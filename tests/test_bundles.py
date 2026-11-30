@@ -86,7 +86,7 @@ class BundleTests(unittest.TestCase):
                      "shellcheck", "shfmt", "fnm", "sd", "lsd", "skim", "duckdb", "zellij", "herdr"):
             self.assertIn(f'[envs."{tool}"]', desired)
         self.assertIn('"duckdb-python" = "python"', desired)
-        self.assertIn('"samtools" = "==1.24"', desired)
+        self.assertIn('"samtools" = "==1.25"', desired)
         for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl",
                          ".config/lsd/config.yaml", ".config/lsd/colors.yaml", ".local/bin/fetchChromSizes"):
             payload = self.home / relative
@@ -120,14 +120,14 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(result.returncode, 37, result.stderr)
             self.assertIn("install-common.pixi-sync", result.stderr)
             registered = tomllib.loads(registry.read_text())
-            self.assertEqual(registered["envs"]["samtools"]["dependencies"], {"samtools": "==1.24"})
+            self.assertEqual(registered["envs"]["samtools"]["dependencies"], {"samtools": "==1.25"})
             self.assertEqual(registered["envs"]["device-extra"]["exposed"], {"device-zoxide": "zoxide"})
 
     def test_bundle_plan_declares_exact_tools_channels_and_host_prerequisites(self):
         plan = self.plan("--platform", "linux", "--arch", "aarch64", "--bundles", "bio,gpu")
         packages = {item["environment"]: item for item in plan["bundlePackages"]}
         self.assertEqual(len(packages), 16)
-        self.assertEqual(packages["samtools"]["dependencies"], {"samtools": "==1.24"})
+        self.assertEqual(packages["samtools"]["dependencies"], {"samtools": "==1.25"})
         self.assertEqual(packages["samtools"]["channels"], ["conda-forge", "bioconda"])
         self.assertEqual(packages["nvtop"]["exposed"], {"nvtop": "nvtop"})
         self.assertIn("driver", plan["bundlePrerequisites"]["gpu"])
@@ -173,12 +173,12 @@ class BundleTests(unittest.TestCase):
     def test_linux_desktop_owns_firefox_runtime_libraries_without_foreign_linux_dependencies(self):
         linux = self.plan("--platform", "linux", "--arch", "x86_64", "--bundles", "desktop")
         firefox = next(package for package in linux["bundlePackages"] if package["environment"] == "firefox")
-        self.assertEqual(firefox["dependencies"]["xorg-libx11"], "==1.8.13")
+        self.assertEqual(firefox["dependencies"]["xorg-libx11"], "==1.8.14")
         self.assertEqual(firefox["dependencies"]["gtk3"], "==3.24.52")
         for platform in ("macos", "windows"):
             plan = self.plan("--platform", platform, "--arch", "x86_64", "--bundles", "desktop")
             firefox = next(package for package in plan["bundlePackages"] if package["environment"] == "firefox")
-            self.assertEqual(firefox["dependencies"], {"firefox": "==157.0.1"})
+            self.assertEqual(firefox["dependencies"], {"firefox": "==159.0"})
 
 
 if __name__ == "__main__":
