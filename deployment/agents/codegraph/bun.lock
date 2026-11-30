@@ -5,23 +5,23 @@
     "": {
       "name": "dotfiles-managed-codegraph",
       "dependencies": {
-        "@colbymchenry/codegraph": "1.6.4",
+        "@colbymchenry/codegraph": "1.6.5",
       },
     },
   },
   "packages": {
-    "@colbymchenry/codegraph": ["@colbymchenry/codegraph@1.6.4", "", { "optionalDependencies": { "@colbymchenry/codegraph-darwin-arm64": "1.6.4", "@colbymchenry/codegraph-darwin-x64": "1.6.4", "@colbymchenry/codegraph-linux-arm64": "1.6.4", "@colbymchenry/codegraph-linux-x64": "1.6.4", "@colbymchenry/codegraph-win32-arm64": "1.6.4", "@colbymchenry/codegraph-win32-x64": "1.6.4" }, "bin": { "codegraph": "npm-shim.js" } }, "sha512-Vn4rKe3wTDi8jV3Ni3nUtCX17X3y+hv5rBGkOrO1dtE9ICj3eByVbHM/A9CmR68Cjl8QiGRoOhn7phnS1hyjZg=="],
+    "@colbymchenry/codegraph": ["@colbymchenry/codegraph@1.6.5", "", { "optionalDependencies": { "@colbymchenry/codegraph-darwin-arm64": "1.6.5", "@colbymchenry/codegraph-darwin-x64": "1.6.5", "@colbymchenry/codegraph-linux-arm64": "1.6.5", "@colbymchenry/codegraph-linux-x64": "1.6.5", "@colbymchenry/codegraph-win32-arm64": "1.6.5", "@colbymchenry/codegraph-win32-x64": "1.6.5" }, "bin": { "codegraph": "npm-shim.js" } }, "sha512-Iups31HYMwfi1vJ//0DvcgF25F3IEbnEMp0yRsS1tOHaH4lhtiEZWlWwIP1iPt9P9nKMqMV1parH4/ZAljwkVg=="],
 
-    "@colbymchenry/codegraph-darwin-arm64": ["@colbymchenry/codegraph-darwin-arm64@1.6.4", "", { "os": "darwin", "cpu": "arm64" }, "sha512-kbUVrDpMJyi3KtPZBPHskqAT5e+tOs3JoP9BYk0ZOWVnAl4GhcCZAkiLqLAk12iQf21Qwe0ju/Aflv2JIhBvaw=="],
+    "@colbymchenry/codegraph-darwin-arm64": ["@colbymchenry/codegraph-darwin-arm64@1.6.5", "", { "os": "darwin", "cpu": "arm64" }, "sha512-kYYHcrsoe33nykQ9luCtIRc0JDxqqibEA2WRRYL5hpkQCQQsolQDFDFQ8m9mIFOP4a5QP+S0CAPGf4w3AQTllA=="],
 
-    "@colbymchenry/codegraph-darwin-x64": ["@colbymchenry/codegraph-darwin-x64@1.6.4", "", { "os": "darwin", "cpu": "x64" }, "sha512-EqET7Pvjm+Jcpjt6m2LBXE4PFnUtM0TKtgNiDKhXIZaIrKhn0UyvvhS01jZWrIwI+snedspSAhEdCHFP8hfhoQ=="],
+    "@colbymchenry/codegraph-darwin-x64": ["@colbymchenry/codegraph-darwin-x64@1.6.5", "", { "os": "darwin", "cpu": "x64" }, "sha512-D09ET2ZDdZdQ0GtI1uTzZbo7XG9uMiXg/5j+oTzh6fpTNlYe412w/l8bRh61DiGT68WJhuUb7VzmAW3wlFqOow=="],
 
-    "@colbymchenry/codegraph-linux-arm64": ["@colbymchenry/codegraph-linux-arm64@1.6.4", "", { "os": "linux", "cpu": "arm64" }, "sha512-ltLpoFlaCSXPhBdyWlwA5XtJOvTtIBSjURK5eBoYEcIlYIBPIQVqC0O6XBuE4bCQvZLGFW5/GKoOvZelzXrLsw=="],
+    "@colbymchenry/codegraph-linux-arm64": ["@colbymchenry/codegraph-linux-arm64@1.6.5", "", { "os": "linux", "cpu": "arm64" }, "sha512-F0LCptkYORmnyNefJjPfDGw4pdsIIOO6QMBVvZA7kiZq7kpHI869jB9pFz9lKmkO9tRPyWL8GIw3jppEbH11jw=="],
 
-    "@colbymchenry/codegraph-linux-x64": ["@colbymchenry/codegraph-linux-x64@1.6.4", "", { "os": "linux", "cpu": "x64" }, "sha512-oY1ycOKNFZlSy23tIuJdMbyhV4KSftQf+5CxDFg+/E7Et7fHICXv1nAhuOncd+1cLSWnwaIGuzJFw10/l41UvA=="],
+    "@colbymchenry/codegraph-linux-x64": ["@colbymchenry/codegraph-linux-x64@1.6.5", "", { "os": "linux", "cpu": "x64" }, "sha512-QROujP4QAJv33tHHLtndGiFWXYippzmIbnaWC7FxQQ5BY+/+JrAIOobQBwVrI4J+h7Pc1pB15jFWCTWFC30Baw=="],
 
-    "@colbymchenry/codegraph-win32-arm64": ["@colbymchenry/codegraph-win32-arm64@1.6.4", "", { "os": "win32", "cpu": "arm64" }, "sha512-MaXr2S/G5I9t8eIH6ViAFNPwSS+iOLwMzRKI2wVyFK+fw5o1Gz7iRr1mzINZVdnHKQ4Ks+ROwSDzdpF0606yzg=="],
+    "@colbymchenry/codegraph-win32-arm64": ["@colbymchenry/codegraph-win32-arm64@1.6.5", "", { "os": "win32", "cpu": "arm64" }, "sha512-wkJXRnIlMjT1eikNLc49VIEXXQFhE266rJuqIlfg4cbl51WRrdMzloBiXaOXRwbFGgWFI2EpdEHm9kDk7uc2RQ=="],
 
-    "@colbymchenry/codegraph-win32-x64": ["@colbymchenry/codegraph-win32-x64@1.6.4", "", { "os": "win32", "cpu": "x64" }, "sha512-7AjniuQ9I9y7D2tA4PlruOfHRxxtHMue940S+emhwvmogKZwzmWClgyRvaKKD8TByWvDwlpq91pSjXAQ7/9I8A=="],
+    "@colbymchenry/codegraph-win32-x64": ["@colbymchenry/codegraph-win32-x64@1.6.5", "", { "os": "win32", "cpu": "x64" }, "sha512-JM0DzP5CqL7u91HTYEazwkHUShSs4TipXVYouPppQmiqP7sCLW6Y2djJAjCBIc1XNsP7bjqxeOzys9NFNsaOJA=="],
   }
 }
