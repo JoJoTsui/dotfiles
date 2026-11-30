@@ -575,7 +575,11 @@ def managed_paths(home, plan, chezmoi=None):
     # merged by the adapter; its target catalog remains their ownership source.
     for line in (SOURCE / "deployment/client-settings/targets.tsv").read_text().splitlines():
         if line and not line.startswith("#"):
-            _format, _source, destination, _policy = line.split("|")
+            fields = line.split("|")
+            _format, _source, destination, _policy = fields[:4]
+            bundle = fields[4] if len(fields) > 4 else ""
+            if bundle and bundle not in plan.get("bundles", []):
+                continue
             paths.add(home / destination)
     for relative in trees:
         paths.update(path for path in (home / relative).rglob("*") if path.is_file())

@@ -2673,7 +2673,14 @@ else { Assert-OwnedState }
         managed_paths = set()
         for row in (SOURCE / 'deployment/client-settings/targets.tsv').read_text().splitlines():
             if row and not row.startswith('#'):
-                _, _, target, policy = row.split('|')
+                fields = row.split('|')
+                _, _, target, policy = fields[:4]
+                target = {
+                    '.config/helix/config.toml': 'AppData/Roaming/helix/config.toml',
+                    '.config/yazi/theme.toml': 'AppData/Roaming/yazi/config/theme.toml',
+                    '.config/lazygit/config.yml': 'AppData/Local/lazygit/config.yml',
+                    '.config/zed/settings.json': 'AppData/Roaming/Zed/settings.json',
+                }.get(target, target)
                 managed_paths.add(self.home / target)
                 managed_paths.add(self.home / f'.local/state/dotfiles/client-settings/{policy}.json')
 

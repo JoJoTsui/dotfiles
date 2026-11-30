@@ -87,7 +87,7 @@ umask {{ .sharedShell.umask }}
 export DOTFILES_PLATFORM={{ .platform | toJson }}
 
 if command -v vivid >/dev/null 2>&1; then
-    : "${LS_COLORS:=$(vivid generate dracula)}"
+    : "${LS_COLORS:=$(vivid generate catppuccin-mocha)}"
     export LS_COLORS
 fi
 

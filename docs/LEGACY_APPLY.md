@@ -109,6 +109,51 @@ Two constraints belong to this host:
   rehearsed shell migration replaces them with the rendered resources it
   prepares. Linking them is the last step, not a repair.
 
+## Agent package updates on the legacy home
+
+The managed `dotfiles-agents install` and `dotfiles-agents update` commands can
+target the legacy home without manually deleting its Bun-global or vendor
+launcher links. They still call the public bootstrap, but only in the targeted
+`--agents-only` / `--agent-update` modes. Before the public state-root guard,
+bootstrap identifies the live tree shared by at least three of `.local`,
+`.config`, `.cache`, `.pixi`, and `.bun`, then uses that tree as the deployment
+home. It prepares `.local`, `.config`, `.cache`, `.pixi`, `.bun`, `.codex`,
+`.claude`, `.kimi-code`, `.pi`, `.qoder`, `.minimax`, `.minimax-code`,
+`.minimax-code-install-logs`, `.cargo`, `.rustup`, `.agents`, `.opencode`,
+`.codegraph`, `.herdr`, `.dsh`, and `.dsh-tui`: missing roots are created under
+the live tree and linked into the account home; a conflicting file, directory,
+or symlink is moved to `<path>.bak.<UTC timestamp>` first. A full deployment or
+an explicitly supplied `--home` remains a failure at the copy-mode boundary.
+A symlink inside the live tree is still refused rather than followed.
+
+Topology changes are journaled under
+`<live-root>/.local/state/dotfiles/legacy-agent-links/<batch>/restore.tsv` as
+`path|backup`; `NEW` marks a previously missing root. The same preparation
+normalizes the managed skill roots `.agents/skills`, `.claude/skills`, and
+`.minimax/skills`: a legacy alias such as `.minimax/skills ->
+../.agents/skills` is backed up and replaced with the regular copy root the
+repository manages. To roll back one entry, remove the prepared symlink or
+directory and move its backup back, or remove the new link/directory for a
+`NEW` row. The adapter never merges a displaced directory silently; its bytes
+remain in the backup for review.
+
+Selected launcher symlinks are validated as a set before any of them move.
+Recognized links are moved, not copied or followed, into a private batch under
+`<live-root>/.local/state/dotfiles/agent-launchers/`. The batch's `restore.tsv`
+records `path|backup`; the backup preserves the original link text. On a fresh
+home the automatic adoption is narrower: only a Bun-global link into the same
+package or its platform-specific companion package is retired. An unmarked
+regular file or any other symlink still stops the update. The Bun-global package
+is left installed, so commands it provides beyond the managed launcher (for
+example `mcode-tools`) keep working. `bun remove -g <package>` is optional
+cleanup after reviewing those extra commands. Targeted legacy runs accept
+compatible newer Bun/Node runtimes; fresh Linux installs still enforce the
+exact common pins.
+
+To roll back one link deliberately, remove the managed regular launcher and
+move its recorded backup back to the original path. Keep the recovery batch
+until the updated agents and their integrations have been exercised.
+
 ## Incremental T9K jobs
 
 Use the explicit T9K job mode on the existing symlink-managed T9K host.
@@ -209,10 +254,21 @@ replaced. When it already holds the pinned bytes it is adopted, so a later
 apply owns it; when the pinned bytes moved on, remove that directory
 deliberately to take the new bytes.
 
-`dotfiles-host-up up` invokes the adapter after Mihomo and before agent daemons.
-Thus `link-home` reasserts the policy before the laptop starts Herdr. Missing
-cached source or a policy failure stops preparation. Running clients retain
-their existing skill catalogs until they restart; this adapter never restarts them.
+`dotfiles-host-up up` invokes the adapter after Mihomo and shell preparation,
+then applies the Magpie catalogs and starts the gateway before the Codex daemon
+or Herdr restore. Shell preparation runs the source-owned preparer, completion
+module, and completion catalog with `HOME` and XDG roots under the canonical live
+root, so a symlinked account home cannot block or redirect generated resources.
+The Magpie step reads the current checkout's engine and catalogs directly, so an
+incremental source update does not depend on stale rendered copies. It sources
+the engine in a child shell with `HOME` set to the canonical live root, which
+keeps the direct command's account-home guard while using the legacy tree's
+real managed directories. For apply it also loads the payload and client-settings
+mergers with Chezmoi and XDG roots under that live home, so Claude Code and Pi
+receive the same backed-up gateway migration as a full deployment. Missing
+cached skill source or a policy/gateway failure stops preparation. Running
+clients retain their existing skill catalogs until they restart; the adapter
+never restarts them.
 
 The same adapter enforces the source-owned Claude, Codex and Kimi updater
 controls without applying provider defaults or replacing device authentication.

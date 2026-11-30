@@ -54,3 +54,9 @@ Mac and an updated Mac can run different agent builds; `dotfiles-agents status`
 reports the effective provider and version rather than only a pin comparison.
 A Homebrew package below its floor falls through to the Bun fallback until the
 formula or cask catches up. Homebrew itself is still adopted, never installed.
+
+Codex additionally keeps a parallel Pixi-managed copy in the common-tool
+catalog. That copy is not a provider-chain competitor: the selected provider
+launcher remains primary, while the Pixi binary provides an independent fallback
+and diagnostic path. The provider catalog owns the version, the common catalog
+mirrors it, and the version checker rejects drift between the two.

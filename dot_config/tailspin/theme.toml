@@ -1,0 +1,83 @@
+# Catppuccin Mocha for Tailspin. Tailspin 7 accepts ANSI color names, not hex;
+# Ghostty/the terminal's Mocha ANSI palette supplies the final RGB values.
+[numbers]
+style = { fg = "yellow" }
+
+[uuids]
+number = { fg = "bright_blue", italic = true }
+letter = { fg = "magenta", italic = true }
+separator = { fg = "red" }
+
+[quotes]
+quote_token = '"'
+style = { fg = "green" }
+
+[ipv4]
+number = { fg = "bright_blue", italic = true }
+separator = { fg = "red" }
+
+[ipv6]
+number = { fg = "bright_blue", italic = true }
+letter = { fg = "magenta", italic = true }
+separator = { fg = "red" }
+
+[dates]
+date = { fg = "magenta" }
+time = { fg = "bright_blue" }
+zone = { fg = "red" }
+separator = { faint = true }
+
+[durations]
+value = { fg = "bright_blue" }
+separator = { fg = "magenta" }
+unit = { fg = "magenta", italic = true }
+
+[paths]
+segment = { fg = "green" }
+separator = { fg = "yellow" }
+
+[urls]
+http = { fg = "red", faint = true }
+https = { fg = "green", faint = true }
+host = { fg = "bright_blue", faint = true }
+path = { fg = "bright_blue" }
+query_params_key = { fg = "magenta" }
+query_params_value = { fg = "cyan" }
+symbols = { fg = "red" }
+
+[emails]
+local_part = { fg = "green", underline = true }
+at_sign = { fg = "red" }
+domain = { fg = "green", underline = true }
+dot = { fg = "red" }
+
+[pointers]
+number = { fg = "bright_blue", italic = true }
+letter = { fg = "magenta", italic = true }
+x = { fg = "red" }
+
+[processes]
+name = { fg = "yellow" }
+id = { fg = "cyan" }
+bracket = { fg = "red" }
+
+[key_value_pairs]
+key = { fg = "bright_black", faint = true }
+separator = { fg = "white" }
+
+[json]
+key = { fg = "bright_black", faint = true }
+quote_token = { fg = "bright_black", faint = true }
+curly_bracket = { fg = "bright_black", faint = true }
+square_bracket = { fg = "bright_black", faint = true }
+comma = { fg = "bright_black", faint = true }
+colon = { fg = "bright_black", faint = true }
+
+[jvm_stack_traces]
+caused_by = { bold = true }
+package = { fg = "red", faint = true }
+exception = { fg = "red" }
+frame = { fg = "red", faint = true }
+file = { fg = "yellow" }
+unknown_source = { fg = "yellow", faint = true }
+line_number = { fg = "cyan" }

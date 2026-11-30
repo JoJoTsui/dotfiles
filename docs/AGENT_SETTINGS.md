@@ -8,7 +8,7 @@ settings before the merge. The renderer uses the already-required Chezmoi;
 apply-only does not require Python, Node, Bun, or an installed agent.
 
 `targets.tsv` declares format, source, target relative to the designated home,
-and ownership policy. `policies.json` names the enforced fields: the seven owned
+ownership policy, and an optional owning bundle. `policies.json` names the enforced fields: the seven owned
 CodeGraph server entries and the clients' disabled self-updaters. Other defaults
 fill missing fields. Existing device values, including false values, custom
 providers, hooks, MCP servers, project trust, and authentication survive.
@@ -30,6 +30,13 @@ The explicit disabled-integration policy removes Serena registrations from
 known MCP objects and retains existing Serena plugin-enable entries as false.
 Other server entries and device values are preserved. The approved legacy
 integration adapter uses the same settings codec without replacing defaults.
+
+Mocha theme selectors are ordinary defaults in the same merger. Fresh homes use
+Catppuccin Mocha; an existing explicit theme choice survives. Custom discovery
+files live under each agent's own `themes/` directory. OpenCode V2's selection
+lives in the separate `cli.json`, not `opencode.jsonc`. Helix, Yazi, lazygit, and
+Zed use the same preservation boundary for their main settings files. See
+[Catppuccin Mocha](CATPPUCCIN.md) for the full matrix.
 
 Private baselines under `~/.local/state/dotfiles/client-settings/` omit token,
 API-key, password, authorization, and secret fields; authentication is never
@@ -98,28 +105,26 @@ still present, before the gateway merge replaces it. This is a one-time cleanup
 of a deployment-owned value, not a universal ceiling on model strength: a
 device may still select any model for its subagents explicitly.
 
-Caveman gateway configuration and lifecycle are device-owned. Bootstrap leaves
-existing configuration, run state, and old merge baselines untouched and creates
-none on fresh homes. Standalone skills continue to deploy through the skill
-catalog. See [Caveman retirement](CAVEMAN.md#skills-only-operation).
+Caveman is skills-only in this repository. Bootstrap creates no CLI/gateway
+configuration and leaves existing device-side state untouched. Standalone skills
+continue to deploy through the skill catalog. See [Caveman skills](CAVEMAN.md).
 
 | Client | Managed CodeGraph location | Integration |
 | --- | --- | --- |
-| Claude 2.1.325 | `~/.claude.json`, `mcpServers.codegraph` | stdio, `alwaysLoad: true` |
-| Codex 0.169.0 | `~/.codex/config.toml`, `mcp_servers.codegraph` | stdio |
-| Kimi 2.4.1 | `~/.kimi-code/mcp.json`, `mcpServers.codegraph` | inferred stdio |
-| OpenCode 2.2.5 | `~/.config/opencode/opencode.jsonc`, `mcp.servers.codegraph` | local, enabled, `codemode: false` |
-| Pi 1.5.2 | `~/.pi/agent/mcp.json`, `mcpServers.codegraph` | stdio, user scope |
-| MiniMax Code 0.7.0 | `~/.minimax/mcp.json`, `mcpServers.codegraph` | inferred stdio |
-| Qoder 1.1.82 | `~/.qoder/settings.json`, `mcpServers.codegraph` | user scope stdio |
+| Claude Code | `~/.claude.json`, `mcpServers.codegraph` | stdio, `alwaysLoad: true` |
+| Codex | `~/.codex/config.toml`, `mcp_servers.codegraph` | stdio |
+| Kimi Code | `~/.kimi-code/mcp.json`, `mcpServers.codegraph` | inferred stdio |
+| OpenCode | `~/.config/opencode/opencode.jsonc`, `mcp.servers.codegraph` | local, enabled, `codemode: false` |
+| Pi | `~/.pi/agent/mcp.json`, `mcpServers.codegraph` | stdio, user scope |
+| MiniMax Code | `~/.minimax/mcp.json`, `mcpServers.codegraph` | inferred stdio |
+| Qoder | `~/.qoder/settings.json`, `mcpServers.codegraph` | user scope stdio |
 
 Every MCP entry launches managed `codegraph serve --mcp`, with no credentials,
 downloads through `npx`/`bunx`, or project-specific path. OpenCode's shape is
-verified against its [pinned MCP schema](https://github.com/anomalyco/opencode/blob/v2.2.0/packages/schema/src/mcp.ts)
-and [MCP container](https://github.com/anomalyco/opencode/blob/v2.2.0/packages/schema/src/config/mcp.ts),
+verified against the MCP schema shipped with the catalog-pinned release,
 then its actual loader and connected status. Kimi's location and transport
 follow its [MCP configuration](https://moonshotai.github.io/kimi-code/en/customization/mcp.html)
-and the installed 2.3.3 loader. Pi reads user servers from
+and the catalog-pinned loader. Pi reads user servers from
 `~/.pi/agent/mcp.json`. Qoder writes user scope into `~/.qoder/settings.json`
 and MiniMax Code reads its user file at `<data-dir>/mcp.json`; both use the same
 `mcpServers` object shape, taken from each client's own user-scope reader.

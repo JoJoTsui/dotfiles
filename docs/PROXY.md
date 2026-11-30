@@ -34,6 +34,12 @@ fails there with that reason instead of installing a Linux binary. The Codex
 launcher still asks `with-proxy --if-available`, which uses whatever proxy the
 device runs (Clash Verge on macOS) and otherwise starts direct.
 
+Destination validation refuses symlinks in every proxy path the deployment
+writes. The device-owned `~/.local/share/mihomo/releases/` tree is the one
+exception: legacy installers keep versioned virtualenvs there, whose Python
+entry points are normally symlinks. The `releases` directory itself must still
+be a real directory inside the selected home.
+
 ## Refresh
 
 The refresh fetches the subscription, converts it, validates it, and publishes
@@ -149,7 +155,9 @@ command, so exit status and signals pass through. Override the endpoint with
 The endpoint is resolved per call, not per platform. A port belongs to the
 proxy process that owns it — the deployment instance uses 7890, Clash Verge
 uses 7897, on every OS — so `with-proxy` probes 7897 then 7890 and falls back
-to 7890 when neither answers. An explicit `PROXY_HTTP` skips the probe.
+to 7890 when neither answers. It uses `nc` when installed and Bash's built-in
+TCP redirection otherwise, so detection has no undeclared package dependency.
+An explicit `PROXY_HTTP` skips the probe.
 `with-proxy --print-url-if-available` instead exits unsuccessfully with no
 output when no endpoint is configured or observed; use it when persisting an
 endpoint, rather than persisting the ordinary fallback.

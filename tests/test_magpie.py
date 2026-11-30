@@ -182,6 +182,10 @@ elif argv[:1] == ["visible"]:
     else:
         if os.environ.get("FAKE_MAGPIE_FAIL_VISIBLE") == "1":
             sys.exit(1)
+        names = argv[2].split(",")
+        if "zed" in names and "zed" not in load("providers.json", []):
+            print('magpie: zed is no family, provider or group', file=sys.stderr)
+            sys.exit(1)
         visible[argv[1]] = argv[2]
         save("visible.json", visible)
         print("saved")
@@ -605,6 +609,28 @@ class MagpieCatalogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MagpieVisibilityTests(unittest.TestCase):
+    """Visibility keeps only names the gateway can currently accept."""
+
+    def test_an_unpublished_route_is_omitted(self):
+        script = "\n".join([
+            "source " + repr(str(ENGINE)),
+            "MAGPIE_GROUP_IDS='|workhorse|'",
+            "MAGPIE_GROUP_MODELS='|workhorse=minimax-cn/model|'",
+            "MAGPIE_PROVIDER_PRESET_IDS='|openai|'",
+            "MAGPIE_PROVIDER_READY='|openai|'",
+            "MAGPIE_FAMILY_NAME=(auto-route)",
+            "MAGPIE_FAMILY_ID=(auto/missing)",
+            "MAGPIE_FAMILY_NAMES='|auto-route|'",
+            "magpie_visible_names_for 'workhorse,openai,auto-route' '|openai/gpt||minimax-cn/model|'",
+        ]) + "\n"
+        result = subprocess.run(["/bin/bash", "-c", script],
+                                env={"HOME": "/tmp", "PATH": "/usr/bin:/bin"},
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "workhorse,openai")
 
 
 class MagpieApplyTests(unittest.TestCase):
@@ -1687,11 +1713,19 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertFalse(any("sk-fixture" in command for command in self.commands()))
 
     def test_an_absent_plugin_account_is_not_reported_as_a_tui_key(self):
-        result = self.apply(setup=lambda: self.provision(
+        result = self.apply(shell=["DEPLOY_AGENTS=(claude pi dsh)"], setup=lambda: self.provision(
             ["opencode-go", "kimi-code-cn", "minimax-cn", "openai"]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("the provider zed has no credential", result.stdout)
         self.assertNotIn("zed preset", result.stderr)
+        narrowing = [command for command in self.commands() if len(command.split()) == 3
+                     and command.startswith("visible ")]
+        self.assertEqual(len(narrowing), 3, narrowing)
+        for command in narrowing:
+            names = command.split()[2].split(",")
+            self.assertNotIn("zed", names)
+            self.assertIn("openai", names)
+            self.assertIn("workhorse", names)
 
     def test_an_absent_optional_key_provider_is_reported_on_native_hosts(self):
         # A key-requiring provider that is optional and absent must be reported
@@ -2634,6 +2668,13 @@ class MagpieCommandTests(MagpieApplyTests):
         self.assertNotIn("dsh-compact|drift", result.stdout)
         self.assertNotIn("picked dsh", result.stderr)
 
+    def test_status_reports_a_missing_gateway_without_crashing(self):
+        self.seed_home()
+        result = self.run_command("status", environment={"FAKE_MAGPIE_FAIL_STATUS": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("gateway|http://127.0.0.1:3425|does not answer", result.stdout)
+        self.assertNotIn("unbound variable", result.stderr)
+
     def test_the_status_exits_zero_on_a_healthy_gateway(self):
         self.seed_home()
         self.healthy_gateway()
@@ -2833,6 +2874,9 @@ class MagpieCommandTests(MagpieApplyTests):
 
     def test_the_test_command_fails_a_role_with_no_live_candidate(self):
         self.seed_home()
+        # Install the managed command and its catalog copy before mutating the
+        # fixture model row the command will read.
+        self.run_command("providers")
         catalog = self.home / ".config/dotfiles/magpie"
         text = (catalog / "models.tsv").read_text(encoding="utf-8").replace(
             "workhorse.minimax|minimax-cn/MiniMax-M3.1-Flash|yes",
@@ -3267,6 +3311,23 @@ class ClaudeSubagentInheritanceTests(unittest.TestCase):
         self.assertNotIn("CLAUDE_CODE_SUBAGENT_MODEL", self.live())
 
 
+class MagpieCodexProfileModeTests(unittest.TestCase):
+    """The profile guard reads the file mode on BSD and GNU stat."""
+
+    def test_the_profile_mode_is_the_file_permission(self):
+        with tempfile.TemporaryDirectory(prefix="dotfiles-codex-profile-mode-") as temporary:
+            profile = Path(temporary) / "magpie.config.toml"
+            profile.write_text('model_provider = "magpie"\n', encoding="utf-8")
+            profile.chmod(0o600)
+            script = ("source " + repr(str(ENGINE)) + "\n"
+                      "magpie_codex_profile_mode " + repr(str(profile)) + "\n")
+            result = subprocess.run(["/bin/bash", "-c", script],
+                                    env={"HOME": temporary, "PATH": "/usr/bin:/bin"},
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "600")
+
+
 class CodexTomlBytesTests(unittest.TestCase):
     """An unchanged Codex configuration keeps its file and its mtime.
 
@@ -3314,6 +3375,7 @@ command = "codegraph"
 args = ["serve", "--mcp"]
 
 [tui]
+theme = "catppuccin-mocha"
 status_line = [
     "model-with-reasoning",
     "current-dir",

@@ -4,6 +4,8 @@ set -euo pipefail
 
 DEPLOY_SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 DEPLOY_HOME="${HOME:?HOME must be set}"
+DEPLOY_HOME_SET=false
+DEPLOY_LEGACY_AGENT_HOME=false
 DEPLOY_PLAN=false
 DEPLOY_APPLY_ONLY=false
 DEPLOY_AGENTS_ONLY=false
@@ -191,6 +193,10 @@ DOTFILES_CLASS, DOTFILES_ARCH, DOTFILES_AGENTS, DOTFILES_BUNDLES, DOTFILES_PROXY
 DOTFILES_MAGPIE, DOTFILES_MIRROR (tuna or upstream).
 Explicit flags override environment selectors.
 Conflicting explicit preset/component flags are errors.
+A targeted --agents-only/--agent-update run on a legacy symlink home prepares
+missing managed links, backs up conflicting roots, and uses the canonical live
+tree; full deployments and explicit --home targets still require the copy-mode
+boundary.
 Every state root is scoped to the target home. System Bash configuration and
 the account login shell change only with their explicit options; auth, history
 imports, and project indexes remain separate actions.
@@ -209,7 +215,7 @@ HELP
         --home|--platform|--role|--profile|--class|--arch|--source|--agents|--bundles)
             [ "$#" -ge 2 ] || fail "$1 requires a value"
             case "$1" in
-                --home) DEPLOY_HOME="$2" ;;
+                --home) DEPLOY_HOME="$2"; DEPLOY_HOME_SET=true ;;
                 --platform) CLI_PLATFORM="$2" ;;
                 --role) CLI_ROLE="$2" ;;
                 --profile) CLI_PROFILE="$2" ;;
@@ -241,6 +247,9 @@ DEPLOY_HOME=${DEPLOY_HOME%/}
 DEPLOY_SOURCE="$(cd "$DEPLOY_SOURCE" 2>/dev/null && pwd -P)" || fail '--source must be an existing source directory'
 [ -f "$DEPLOY_SOURCE/.chezmoi.toml.tmpl" ] || fail '--source must contain the chezmoi source template'
 [ "$DEPLOY_HOME" != "$DEPLOY_SOURCE" ] || fail '--home cannot equal --source'
+# shellcheck source=deployment/legacy/agent-home.sh
+source "$DEPLOY_SOURCE/deployment/legacy/agent-home.sh"
+adopt_legacy_agent_home
 # shellcheck source=deployment/profile.sh
 source "$DEPLOY_SOURCE/deployment/profile.sh"
 resolve_profile

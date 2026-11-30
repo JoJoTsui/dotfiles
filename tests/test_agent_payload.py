@@ -284,6 +284,9 @@ class AgentPayloadTests(unittest.TestCase):
     def test_shared_instructions_name_the_preferred_workflows(self):
         block = (SOURCE / "deployment/agent-payload/AGENTS.md").read_text()
         self.assertIn("## Preferred workflows", block)
+        self.assertIn("rsync -a -- source/ destination/", block)
+        self.assertIn("omit `--delete` unless an exact mirror sync is required", block)
+        self.assertIn("prefer over `cp`", block)
         section = block.split("## Preferred workflows", 1)[1].split("\n## ", 1)[0]
         for area, choice in (
             ("Engineering and productivity method", "mattpocock"),
@@ -353,7 +356,13 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(stale.exists(), "the retired Kimi instruction file must stay absent")
         destinations = [destination for kind, _, destination in targets if kind == "block"]
-        self.assertEqual(len(destinations), 7)
+        expected_destinations = {
+            ".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/CLAUDE.md",
+            ".pi/agent/AGENTS.md", ".config/opencode/AGENTS.md",
+            ".minimax/AGENTS.md", ".qoder/AGENTS.md",
+        }
+        self.assertEqual(len(destinations), len(expected_destinations))
+        self.assertEqual(set(destinations), expected_destinations)
         expected = self.expected_instruction_block()
         for relative in destinations:
             path = self.home / relative
@@ -381,6 +390,28 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertFalse(old.exists())
         state = self.home / ".local/state/dotfiles/disabled-integrations"
         self.assertEqual(len(list(state.glob("skills.*"))), 1)
+
+    def test_symlinked_device_discovery_root_is_preserved(self):
+        outside = self.root / "outside-skills"
+        linked = outside / "pubmed-database/SKILL.md"
+        linked.parent.mkdir(parents=True)
+        linked.write_text("linked device bytes\n")
+        qoder = self.home / ".qoder/skills"
+        qoder.parent.mkdir(parents=True)
+        qoder.symlink_to(outside, target_is_directory=True)
+        real = self.home / ".codex/skills/pubmed-database/SKILL.md"
+        real.parent.mkdir(parents=True)
+        real.write_text("real device bytes\n")
+
+        result = self.deploy("--agents", "none")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(qoder.is_symlink())
+        self.assertEqual(linked.read_text(), "linked device bytes\n")
+        self.assertFalse(real.exists())
+        backups = list((self.home / ".local/state/dotfiles/disabled-integrations").glob(
+            "skills.*/.codex/skills/pubmed-database/SKILL.md"))
+        self.assertEqual([p.read_text() for p in backups], ["real device bytes\n"])
 
     def test_platform_overlay_replaces_only_the_managed_instruction_block(self):
         target = self.home / ".claude/CLAUDE.md"

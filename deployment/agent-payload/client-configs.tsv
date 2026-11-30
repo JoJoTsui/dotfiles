@@ -6,8 +6,11 @@ json|.claude/settings.json
 json|.claude/settings.oc-cc.json
 jsonc|.config/opencode/opencode.jsonc
 json|.config/opencode/opencode.json
+json|.config/opencode/cli.json
 json|.pi/agent/mcp.json
 json|.kimi-code/mcp.json
 json|.qoder/settings.json
 json|.minimax/mcp.json
+json|.minimax/tui/tui-settings.json
+json|.dsh-tui/theme.json
 json|.gemini/settings.json

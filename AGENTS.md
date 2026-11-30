@@ -141,8 +141,9 @@ explains every changed pair.
   loader keeps the generation it names. A loader stores each import as a JSON
   string, so the retirement check decodes that reference instead of matching
   raw text. `dotfiles-shell-prepare` and the native Windows preparation select
-  the loaders and call the module; they never write the loader themselves. The
-  macOS catalog does not copy the pinned loader, so the deployment's discovery
+  the loaders and call the module; they never write the loader themselves. Legacy
+  `dotfiles-host-up up` runs the preparer with the canonical live root and the
+  current source module/catalog before agent startup. The macOS catalog does not copy the pinned loader, so the deployment's discovery
   adapter is not a second publisher; a Nu that cannot answer the discovery
   command falls back to the documented macOS directories, so a required loader
   path is never omitted. Read `docs/SHARED_SHELL_SETTINGS.md` before changing
@@ -160,7 +161,9 @@ explains every changed pair.
   digests that verify it move with it. `deployment/update_versions.py` refreshes
   the manager digests when it bumps a manager version, and `check` fails when a
   pinned target is missing. A version bump that leaves a digest, a runtime
-  version check, or a second catalog behind breaks the deployment.
+  version check, or a second catalog behind breaks the deployment. Bun lock
+  refresh resolves from the candidate manifest without seeding the previous
+  lock, so stale peer versions cannot survive a package-graph change.
 - **A device may own the version it runs**: `~/.config/dotfiles/versions.tsv`
   is device state that the deployment reads and never writes. An `agent` entry
   replaces a client pin, a `tool` entry a Pixi specification, and a `cli` entry
@@ -179,6 +182,22 @@ explains every changed pair.
   deployment-owned record keeps an exact pin. Read
   `docs/AGENT_INSTALLATION.md` before changing an agent's provider, pin,
   command, or Herdr kind.
+- **Managed agent launchers retire recognized legacy links reversibly**:
+  before replacing any selected launcher, the Unix installer validates the
+  complete target set. An unmarked regular file or foreign symlink remains a
+  collision. A Bun-global link into the same package or its platform-specific
+  companion package is moved into a private recovery batch on every host. A
+  targeted agent run on a legacy symlink home identifies the canonical live
+  tree, creates missing managed roots, and moves conflicting top-level entries
+  to timestamped backups before linking them; topology changes are journaled
+  under `legacy-agent-links/`. Managed skill-root aliases are normalized into
+  regular copy roots in the same recovery batch. Full deployments and explicit
+  `--home` targets
+  still use the strict copy-mode boundary, and a symlink inside the live tree
+  is never followed. The global package stays installed, and
+  `agent-launchers/<batch>/restore.tsv` records each original launcher link for
+  deliberate rollback. Targeted legacy runs accept compatible newer Bun/Node
+  runtimes while fresh Linux installs keep exact runtime pins.
 - **Herdr owns its integration bytes**: the deployment triggers
   `herdr integration install <kind>` for the selected managed agents, after
   the agent step and before the final client-settings merge, and never writes
@@ -308,6 +327,9 @@ explains every changed pair.
   installs and refreshes the profile, and the managed tree under
   `dot_local/share/dotfiles/proxy/` owns routing and supervision. The
   subscription URL is template data (`MIHOMO_SUBSCRIPTION_URL`), never git.
+  Destination validation rejects symlinks in managed proxy paths; the
+  device-owned `mihomo/releases/` tree may contain legacy virtualenv links, but
+  the `releases` directory itself must remain a real directory inside the home.
   Read `docs/PROXY.md` before changing either side.
 - **The proxy launchers share one endpoint decision**: `with-proxy` owns the
   precedence, the health check, the overrides (`PROXY_HTTP`, `PROXY_SOCKS`,
@@ -367,7 +389,8 @@ explains every changed pair.
   `~/.local/state/dotfiles/managed-skills.tsv`, and the prune step removes a
   recorded directory that leaves the selection. A device-created skill, a
   generated skill, and a symlinked entry are preserved and reported, never
-  removed.
+  removed. Disabled-skill quarantine skips symlinked client-owned discovery
+  roots instead of following them; managed copy roots remain strict.
 - **A copy root is inspected before a skill is written there**: a device entry
   that carries the name of a selected skill is preserved and reported, and the
   copy never follows a link or writes through it. An unrecorded directory that
@@ -440,7 +463,11 @@ explains every changed pair.
   starts `magpie serve`, writes no systemd unit, no login item, and no
   registry key, and never writes its temporary proxy into the gateway's own
   settings. Native Windows currently installs only the CLI; it does not wire a
-  gateway or clients. Magpie owns the provider keys,
+  gateway or clients. The legacy `dotfiles-host-up up` path applies the current
+  checkout's Magpie engine, catalogs, and client-settings merger before starting
+  agent daemons; `status` checks the same contract read-only. Direct Magpie
+  commands keep the native account-home guard and then follow only a proven
+  `.local` alias to their physical install root. Magpie owns the provider keys,
   the accounts, the usage store, Pi's generated `~/.pi/agent/models.json`, and
   DSH's Magpie route and compaction field; none of them is ever committed.
   Magpie's CLI owns the compaction field: the apply reads and sets it only
@@ -480,10 +507,11 @@ explains every changed pair.
   pinned and installed, never signed in: the browser sign-in is the
   operator's. Read `docs/MAGPIE.md` before changing the
   catalogs, the switch, the apply, or the credential sources.
-- **Caveman uses standalone skills**: bootstrap leaves gateway configuration,
-  runtime state, and old merge baselines device-owned. Existing integrations
-  retire through the focused migration in `docs/CAVEMAN.md`; read it before
-  changing that migration or gateway ownership.
+- **Caveman uses standalone skills**: the repository does not install, configure,
+  start, stop, or health-check the Caveman CLI/gateway. Existing device-side
+  `~/.caveman` state and old client settings remain device-owned and are never
+  removed as a skill-cleanup side effect. Read `docs/CAVEMAN.md` before changing
+  skill selection or that ownership boundary.
 
 ## CLI tools
 

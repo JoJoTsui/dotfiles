@@ -9,15 +9,21 @@ comma-separated list selects which client executables to install. Names are
 deduplicated in catalog order. Flags override `DOTFILES_AGENTS`.
 Unknown/empty/mixed all-or-none selections fail before writing files.
 
-The two DeepSeek Harness agents are ordinary managed agents. `dsh` is the
-frozen Bun project `@deepseek-ai/dsh` pinned at 0.2.2-rc.1, which needs Node
-24.9.0 or newer and exposes the `dsh` command. `dsh-tui` is the frozen Bun
-project `@deepseek-harness-tui/dsh-tui` pinned at 0.20.1, which needs Node
-22.19 or newer and exposes `dsh-tui` and `dst`. Neither has a Herdr
-integration kind, because Herdr 0.9.5 has no dsh integration, and neither
-trusts a lifecycle script. The TUI bootstraps its own profile on the first
-run, so `pnpm` is a pinned common tool (`pnpm==12.21.0`) and the launcher
-finds it without a Homebrew dependency.
+Codex also has a parallel Pixi-managed installation declared in
+`deployment/common-tools.tsv`. The provider catalog owns the version; the common
+catalog mirrors it and the version checker rejects drift. The selected provider
+launcher remains primary, so the Pixi copy is an independent fallback and
+diagnostic installation rather than a second PATH winner. Use
+`dotfiles-agents update codex` to move both managed pins; `codex update` or a
+manual `npm install -g @openai/codex` changes only device-local npm state and is
+not the repository update path.
+
+The two DeepSeek Harness agents are ordinary managed agents. Their package
+pins, Node floors, exposed commands, and lockfiles come from
+`deployment/agents/providers.tsv`; do not duplicate those versions in this
+document. Neither agent has a Herdr integration kind or trusts a lifecycle
+script. The TUI bootstraps its own profile on first run, so the common-tool
+catalog supplies `pnpm` without a Homebrew dependency.
 
 On Unix, only the `dsh-tui` and `dst` launchers prepend the managed DSH
 project's `~/.bun/managed/dsh/node_modules/.bin` to PATH, ahead of the managed
@@ -31,20 +37,19 @@ prepended directory simply holds no `dsh`, leaving other PATH entries available
 for discovery. No other agent launcher changes, and the Windows `.cmd`
 launchers already point directly at JavaScript.
 
-This fixes discovery only. It does not make the headless automation adapter
-work: the pinned `dsh-tui` 0.20.1 adapter validates only DSH `0.2.0-rc.2`,
-`0.2.1-rc.2` through
-`0.2.1-rc.5`, so it reports the pinned DSH `0.2.2-rc.1` as unvalidated and
-`dsh-tui run` exits with `ADAPTER_UNAVAILABLE`. The deployment does not bypass
-that upstream gate, change either pin, or claim the pair works headlessly;
-acceptance requires an adapter that validates the pinned DSH release.
+This fixes discovery only. Headless automation still depends on the installed
+TUI adapter's own `dst cli capabilities --json` verdict. The deployment reports
+`validated`, `unvalidated`, or `unknown` separately from installation and does
+not bypass an upstream rejection. At the 2026-11-27 audit, the catalog-pinned
+pair still reported `validated:false`; `dsh-tui run` therefore remains outside
+headless acceptance until the adapter validates the pinned DSH runtime.
 
-`dst dsh <args...>` is a separate, documented native DSH passthrough. It does
-not use the automation adapter's version gate or provide its JSON automation
-contract. An isolated `dst dsh --profile headless --help` probe confirms that
-the pinned DSH command starts; it does not establish profile initialization,
-Magpie routing, or a successful headless model request. See the upstream
-[CLI guide](https://github.com/ccch1mneyyy/dsh-TUI/blob/v0.20.1/guide/dsh-tui-guide/cli.en.md).
+`dst dsh <args...>` is a separate native DSH passthrough. It does not use the
+automation adapter's version gate or provide its JSON automation contract. An
+isolated `dst dsh --profile headless --help` probe confirms that DSH starts; it
+does not establish profile initialization, Magpie routing, or a successful
+headless model request. See the upstream
+[DSH TUI repository](https://github.com/ccch1mneyyy/dsh-TUI).
 
 Ordinary bootstrap selects CodeGraph, including with `--agents none`.
 Installation never indexes a repository or uninstalls omitted clients.
@@ -74,6 +79,9 @@ proposal exists, and then reinstalls through the same boundary. A single-agent
 update uses the narrower dispatch described below. Vendor
 self-updaters are not invoked. The working checkout remains the source of
 truth, so the refreshed manifests and locks can be reviewed and committed.
+On Unix, neither command requires manually removing Bun-global launcher links;
+recognized links are backed up automatically, and a legacy symlink home is
+prepared and routed to its canonical live tree.
 
 The update report distinguishes changed Homebrew versions from packages that
 were already current or not installed. Repository proposals likewise show
@@ -85,16 +93,36 @@ and reinstall that agent through the targeted boundary.
 ## Updating a client CLI
 
 The managed launchers own `~/.bun/bin/<command>` and `~/.local/bin/<command>`.
-Before writing a selected agent's launchers, the installer checks every target:
-it refuses symlinks and regular files without its managed marker, preserving
-the device entry. Resolve a collision with a protected backup before retrying.
-Bun's global installer links into the same directory and refuses to replace an
-existing file, so `bun add -g @anthropic-ai/claude-code` fails with `EEXIST`.
-The package still lands in `~/.bun/install/global/node_modules`, where it can
-never run: the managed launcher keeps the command. Remove such a leftover with
-`bun remove -g <package>`. The deployment reports every leftover it finds, and
-`dotfiles-agents status` lists each copy with its version, the commands it
-would provide, and the command that removes it.
+Before writing a selected agent's launchers, the installer checks every target.
+An unmarked regular file and a foreign symlink are still preserved and stop the
+update. A Bun-global symlink into the selected package (including its
+platform-specific companion package) is a previous installation of the same
+client: the installer moves the link, not its target, into a private recovery
+batch and then writes the managed regular launchers. The global package itself
+stays device-owned, so an extra binary it provides remains available; removing
+that package is optional cleanup, not a prerequisite. Bun's global installer
+links into the same directory and refuses to replace an existing file, so
+`bun add -g @anthropic-ai/claude-code` fails with `EEXIST`. The package still
+lands in `~/.bun/install/global/node_modules`, where it can never run: the
+managed launcher keeps the command. The deployment reports every leftover it
+finds, and `dotfiles-agents status` lists each copy with its version, the
+commands it would provide, and the optional command that removes it.
+
+On the legacy T9K symlink home, a targeted `--agents-only` or `--agent-update`
+run made through `dotfiles-agents` identifies the persistent live tree shared
+by the core state links and uses that canonical tree as its home. It creates
+missing managed roots in the live tree, links them into the account home, and
+moves a conflicting file, directory, or symlink to a timestamped backup before
+publishing the correct link. A full deployment and an explicit `--home` still
+use the public copy-mode boundary and refuse these links. Topology changes are
+recorded in
+`~/.local/state/dotfiles/legacy-agent-links/<batch>/restore.tsv` as `path|backup`;
+`NEW` marks a root that did not previously exist. Targeted legacy runs also
+accept compatible newer Bun/Node runtimes while keeping the frozen agent
+package pins. Launcher changes are recorded separately in
+`~/.local/state/dotfiles/agent-launchers/<batch>/restore.tsv` as `path|backup`;
+the backup is the original symlink and can be moved back after removing the
+managed launcher.
 
 The Homebrew-managed clients are the other half of the same rule. Homebrew
 owns an installed formula or cask: the catalog states a floor, and the
@@ -158,7 +186,10 @@ is unverified, while an observed policy mismatch or difference from the
 last apply is drift.
 
 Lock generation requires the exact Bun pin from the common catalog. When a
-proposal changes Bun-managed pins, `update` reuses the selected Bun only at that
+proposal changes Bun-managed pins, `update` resolves each candidate from its
+`package.json` without seeding the previous `bun.lock`; stale peer resolutions
+from an older package graph must not survive a version bump. `update` reuses
+the selected Bun only at that
 version; otherwise managed Pixi supplies a separate cached runtime through
 `pixi exec --spec bun==<pin>`. The command verifies that runtime before refresh
 and leaves device Bun intact. Empty and native-only proposals need no lock
@@ -210,16 +241,19 @@ strings and foreign optional native payloads. Bun's
 [frozen installation](https://bun.sh/docs/pm/cli/install) are the supported
 mechanism; a filtered monolithic manifest is not used.
 
-| Selection | Exact package | CLI |
+| Selection | Package | CLI |
 | --- | --- | --- |
-| kimi | `@moonshot-ai/kimi-code` 2.4.1 | `kimi` |
-| pi | `@earendil-works/pi-coding-agent` 1.5.2 | `pi` |
-| opencode | `@opencode/cli` 2.2.5 | `opencode`, `opencode2` |
-| claude | `@anthropic-ai/claude-code` 2.1.325 | `claude` |
-| codex | `@openai/codex` 0.169.0 | `codex` |
-| minimax | `@minimax-ai/code` 0.7.0 | `mcode` |
-| qoder (native) | release manifest pin 1.1.82 | `qoder`, `qodercli` |
-| independent default | `@colbymchenry/codegraph` 1.6.2 | `codegraph` |
+| kimi | `@moonshot-ai/kimi-code` | `kimi` |
+| pi | `@earendil-works/pi-coding-agent` | `pi` |
+| opencode | `@opencode/cli` | `opencode`, `opencode2` |
+| claude | `@anthropic-ai/claude-code` | `claude` |
+| codex | `@openai/codex` | `codex` |
+| minimax | `@minimax-ai/code` | `mcode` |
+| qoder (native) | verified release manifest | `qoder`, `qodercli` |
+| independent default | `@colbymchenry/codegraph` | `codegraph` |
+
+Exact versions and floors have one owner: `deployment/agents/providers.tsv`.
+The table above names packages and commands, not a second version catalog.
 
 On native macOS, the provider chain resolves Homebrew first and the frozen Bun
 project second. The catalog declares the Homebrew package of every agent
@@ -289,9 +323,10 @@ reports Apple silicon under Rosetta so the native archive is selected.
 
 A native release that drops the baseline Linux archive cannot be pinned: the
 fallback has nothing to install on a host without AVX and AVX2. The update
-refuses such a bump and keeps the pin, and a device that runs a newer release
-owns that version in its own `~/.config/dotfiles/versions.tsv`. The qoder pin
-is 1.1.82 for that reason: the 1.1.94 manifest no longer carries the baseline
+refuses such a bump, keeps that agent's pin, reports the skipped release, and
+continues proposing or applying the other selected agents. A device that runs
+a newer release owns that version in its own `~/.config/dotfiles/versions.tsv`.
+The qoder pin is 1.1.82 for that reason: the 1.1.94 manifest no longer carries the baseline
 archive.
 
 The common toolchain supplies Bun 1.4.2 and Node 26.12.1. Bootstrap checks both

@@ -19,6 +19,16 @@ The installer writes `~/.local/bin/herdr`. There is no version pin here because
 `herdr update` owns upgrades; record the installed version in the session report
 when behavior matters.
 
+## Theme and agent rows
+
+Herdr uses fixed Catppuccin Mocha. The custom surface tokens are mantle
+`#181825`, surface0 `#313244`, surface1 `#45475a`, and mauve `#cba6f7`.
+`active_row_bg` highlights the focused agent/workspace row; `selection_bg`
+highlights the Navigate-mode cursor. Agent status uses distinct symbols, and the
+sidebar shows agent kind plus state on the first row and workspace/tab on the
+second. This styling belongs to Herdr's chrome; pane applications keep their own
+colors.
+
 Client integrations are installed by Herdr:
 
 ```bash
@@ -249,7 +259,7 @@ worktree persistence rule in the shared agent instructions.
 
 Before a restore, or when a pane cannot reach its provider, run
 `~/.local/bin/dotfiles-agent-health`. The full check covers Mihomo, U.S.
-egress, Caveman, the Codex app-server daemon, Herdr, and CodeGraph.
+egress, the Codex app-server daemon, Herdr, and CodeGraph.
 `--codex` narrows it to the Codex launch path (no CodeGraph), `--clients`
 reports client binaries, config paths, and the Herdr integration drift,
 and `--probe` adds one paid Codex model round trip. After a reboot,

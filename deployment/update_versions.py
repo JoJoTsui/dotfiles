@@ -63,6 +63,16 @@ class VersionError(ValueError):
     pass
 
 
+class NativeBaselineUnavailable(VersionError):
+    """The latest native release cannot serve Linux hosts without AVX/AVX2."""
+
+    def __init__(self, version: str):
+        self.version = version
+        super().__init__(
+            f"native release {version} dropped the linux amd64-baseline build"
+        )
+
+
 def rows(path: Path, minimum_fields: int) -> list[list[str]]:
     result = []
     for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -422,6 +432,9 @@ def check(root: Path) -> dict[str, int]:
     node_pin = common.get("nodejs")
     if node_pin is None:
         raise VersionError("common catalog is missing the Node runtime pin")
+    codex = agents.get("codex")
+    if codex is None or common.get("codex") != codex["version"]:
+        raise VersionError("Codex provider and parallel Pixi pins disagree")
     for name, agent in agents.items():
         if version_tuple(node_pin) < version_tuple(agent["minimumNode"]):
             raise VersionError(f"Node {node_pin} is below {name}'s declared minimum {agent['minimumNode']}")
@@ -721,6 +734,8 @@ def native_latest(manifest_base: str) -> str:
     version = manifest.get("latest")
     if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
         raise VersionError("native manifest returned an invalid latest version")
+    if not native_has_baseline(manifest):
+        raise NativeBaselineUnavailable(version)
     return version
 
 
@@ -785,7 +800,9 @@ def _regenerate_bun_locks(root: Path, changed_agents: set[str], bun: Path,
             project = Path(temporary) / "projects" / name
             project.mkdir(parents=True)
             shutil.copy2(source / "package.json", project / "package.json")
-            shutil.copy2(source / "bun.lock", project / "bun.lock")
+            # Resolve from the manifest, never from the previous lock. A lock
+            # produced by an older Bun or package graph can retain stale peer
+            # versions that satisfy the new direct pin but break runtime imports.
             result = subprocess.run([str(bun), "install", "--cwd", str(project),
                                      "--lockfile-only", "--ignore-scripts"],
                                    check=False, env=environment, capture_output=True, text=True, timeout=900)
@@ -839,13 +856,20 @@ def refresh(root: Path, proposal_path: Path, bun: Path) -> list[Path]:
         raise VersionError("cannot find the current Bun pin")
     original_agents = agent_rows(root)
     original_native = native_agent_rows(root)
+    original_codex = original_agents["codex"]["version"]
+    common_updates = dict(proposal.get("common", {}))
+    target_codex = proposal.get("agents", {}).get("codex", original_codex)
+    if common_updates.get("codex", target_codex) != target_codex:
+        raise VersionError("Codex common and agent proposal pins disagree")
+    if "codex" in proposal.get("agents", {}):
+        common_updates["codex"] = target_codex
 
     with tempfile.TemporaryDirectory(prefix="dotfiles-version-candidate-") as temporary:
         stage = Path(temporary)
         shutil.copytree(root / "deployment", stage / "deployment",
                         ignore=shutil.ignore_patterns("agent-payload"))
         staged_deployment = stage / "deployment"
-        _rewrite_tsv_pins(staged_deployment / "common-tools.tsv", proposal.get("common", {}), 1, "common")
+        _rewrite_tsv_pins(staged_deployment / "common-tools.tsv", common_updates, 1, "common")
         _rewrite_bundle_pins(staged_deployment / "bundle-tools.tsv", proposal.get("bundles", {}))
         manager_constants = {"pixi": ("PIXI_VERSION", "common.sh"),
                              "rustup": ("RUSTUP_VERSION", "common.sh"),
@@ -1003,7 +1027,15 @@ def propose_agents(root: Path, selection: str,
             latest = npm_latest(agents[name]["package"])
             current = agents[name]["version"]
         else:
-            latest = native_latest(native[name]["manifest"])
+            try:
+                latest = native_latest(native[name]["manifest"])
+            except NativeBaselineUnavailable as error:
+                print(
+                    f"dotfiles: version update: {name} {error.version} dropped the "
+                    "linux amd64-baseline build; keeping the repository pin",
+                    file=sys.stderr,
+                )
+                continue
             current = native[name]["version"]
         if latest != current:
             updates[name] = latest

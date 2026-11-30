@@ -27,7 +27,16 @@ clash
 .kimi-code/tui.toml
 .kimi-code/mcp.json
 .config/opencode/opencode.jsonc
+.config/opencode/cli.json
+.config/zed/settings.json
+.minimax/tui/tui-settings.json
+.dsh-tui/theme.json
+.config/helix/config.toml
+.config/yazi/theme.toml
+.config/lazygit/config.yml
+.config/lsd/config.yaml
 .pi/agent/settings.json
+.pi/agent/themes/catppuccin-mocha.json
 .pi/agent/models-store.json
 # Magpie owns Pi's model catalog: it generates the provider block and the
 # group model entry from the routing group the deployment selects.
@@ -41,6 +50,14 @@ clash
 {{- if not (has "developer" .bundles) }}
 .config/herdr
 .config/zellij
+.config/yazi
+.config/gitui
+.config/fish
+.config/nvim
+{{- end }}
+{{- if not (has "developer-portable" .bundles) }}
+.config/lazygit
+.config/lsd
 {{- end }}
 {{- if not (has "bio" .bundles) }}
 .local/bin/fetchChromSizes

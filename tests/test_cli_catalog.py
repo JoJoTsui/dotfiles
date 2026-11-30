@@ -37,6 +37,39 @@ class CliCatalogTests(unittest.TestCase):
             self.assertNotIn('skim', packages)
             self.assertEqual(packages['uutils-coreutils']['exposed'], {'coreutils': 'coreutils'})
 
+    def test_windows_portable_bundle_keeps_lsd_but_skips_unix_only_skim(self):
+        with tempfile.TemporaryDirectory(prefix='dotfiles-cli-plan-') as temporary:
+            home = Path(temporary) / 'not-created'
+            result = subprocess.run([
+                '/bin/bash', str(SOURCE / 'bootstrap.sh'), '--home', str(home), '--plan',
+                '--platform', 'windows', '--arch', 'x86_64', '--bundles', 'developer-portable',
+            ], check=False, env={'HOME': temporary, 'PATH': '/usr/bin:/bin'},
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            plan = json.loads(result.stdout)
+            self.assertIn('lsd', plan['tools'])
+            self.assertNotIn('sk', plan['tools'])
+            self.assertNotIn('sk-tmux', plan['tools'])
+            self.assertNotIn('skim', {package['environment'] for package in plan['bundlePackages']})
+
+
+    def test_developer_portable_adds_lsd_and_skim(self):
+        with tempfile.TemporaryDirectory(prefix='dotfiles-cli-plan-') as temporary:
+            home = Path(temporary) / 'not-created'
+            result = subprocess.run([
+                '/bin/bash', str(SOURCE / 'bootstrap.sh'), '--home', str(home), '--plan',
+                '--platform', 'linux', '--arch', 'x86_64', '--bundles', 'developer-portable',
+            ], check=False, env={'HOME': temporary, 'PATH': '/usr/bin:/bin'},
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            plan = json.loads(result.stdout)
+            self.assertTrue({'lsd', 'sk', 'sk-tmux'} <= set(plan['tools']))
+            packages = {package['environment']: package for package in plan['bundlePackages']}
+            self.assertEqual(packages['lsd']['dependencies'], {'lsd-rust': '==1.1.5'})
+            self.assertEqual(packages['lsd']['exposed'], {'lsd': 'lsd'})
+            self.assertEqual(packages['skim']['dependencies'], {'skim': '==5.9.0'})
+            self.assertEqual(packages['skim']['exposed'], {'sk': 'sk', 'sk-tmux': 'sk-tmux'})
+
 
 @unittest.skipUnless(tomllib, 'registry assertions require Python 3.11 or newer')
 class CoreutilsRegistryMigrationTests(unittest.TestCase):

@@ -6,13 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from deployment.update_versions import (
     MANAGER_DIGEST_SOURCES,
+    NativeBaselineUnavailable,
     VersionError,
     agent_rows,
     agent_version_overrides,
@@ -49,6 +50,7 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertGreater(counts["commonPins"], 20)
         self.assertGreater(counts["bundlePins"], 50)
         self.assertEqual(counts["windowsAssets"], 8)
+        self.assertEqual(common_versions(SOURCE)["codex"], agent_rows(SOURCE)["codex"]["version"])
 
     def test_node_engine_ranges_cover_supported_npm_forms_and_reject_unknown_syntax(self):
         self.assertTrue(node_satisfies("24.21.0", ">=20.19.0 <25"))
@@ -126,10 +128,9 @@ class VersionUpdateTests(unittest.TestCase):
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             "manifest = json.loads((project / 'package.json').read_text())\n"
             "path = project / 'bun.lock'\n"
-            "lock = json.loads(re.sub(r',(?=\\s*[}\\]])', '', path.read_text()))\n"
+            "if path.exists(): raise SystemExit(92)\n"
             "package, version = next(iter(manifest['dependencies'].items()))\n"
-            "lock['workspaces']['']['dependencies'] = manifest['dependencies']\n"
-            "lock['packages'][package][0] = f'{package}@{version}'\n"
+            "lock = {'lockfileVersion': 1, 'workspaces': {'': {'dependencies': manifest['dependencies']}}, 'packages': {package: [f'{package}@{version}', '', {}]}}\n"
             "path.write_text(json.dumps(lock) + '\\n')\n"
         , encoding="utf-8")
         fake_bun.chmod(0o755)
@@ -160,10 +161,9 @@ class VersionUpdateTests(unittest.TestCase):
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             "manifest = json.loads((project / 'package.json').read_text())\n"
             "path = project / 'bun.lock'\n"
-            "lock = json.loads(re.sub(r',(?=\\s*[}\\]])', '', path.read_text()))\n"
+            "if path.exists(): raise SystemExit(92)\n"
             "package, version = next(iter(manifest['dependencies'].items()))\n"
-            "lock['workspaces']['']['dependencies'] = manifest['dependencies']\n"
-            "lock['packages'][package][0] = f'{package}@{version}'\n"
+            "lock = {'lockfileVersion': 1, 'workspaces': {'': {'dependencies': manifest['dependencies']}}, 'packages': {package: [f'{package}@{version}', '', {}]}}\n"
             "path.write_text(json.dumps(lock) + '\\n')\n"
         , encoding="utf-8")
         fake_bun.chmod(0o755)
@@ -181,7 +181,20 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertEqual([record[4] for record in owned], ["99.1.0"])
         self.assertEqual([record[4] for record in floor], ["0.169.0"])
         self.assertEqual(len([record for record in records if record[0] == name]), 2)
+        self.assertEqual(common_versions(self.root)["codex"], "99.1.0")
         self.assertEqual(check(self.root)["agents"], 9)
+
+    def test_codex_parallel_pixi_pin_cannot_drift_from_the_provider(self):
+        path = self.root / "deployment/common-tools.tsv"
+        current = common_versions(self.root)["codex"]
+        drifted = "99.1.0" if current != "99.1.0" else "99.1.1"
+        path.write_text(path.read_text().replace(f"codex=={current}", f"codex=={drifted}"))
+        with self.assertRaisesRegex(VersionError, "Codex provider and parallel Pixi pins disagree"):
+            check(self.root)
+
+    def test_codex_common_proposal_must_match_the_agent_proposal(self):
+        with self.assertRaisesRegex(VersionError, "Codex common and agent proposal pins disagree"):
+            refresh(self.root, self.proposal({"common": {"codex": "99.1.0"}}), Path("unused"))
 
     def test_native_agent_refresh_rewrites_only_the_pin_and_validates_the_release(self):
         name = "qoder"
@@ -235,6 +248,24 @@ class VersionUpdateTests(unittest.TestCase):
         with patch("deployment.update_versions.npm_latest", return_value="1.0.0"), \
                 patch("deployment.update_versions.native_latest", return_value="1.0.0"):
             self.assertEqual(propose_agents(self.root, "none"), {"agents": {}})
+
+    def test_propose_agents_skips_a_native_release_without_the_baseline_build(self):
+        def latest(package):
+            if package == "@moonshot-ai/kimi-code":
+                return "99.0.0"
+            return next(item["version"] for item in agent_rows(self.root).values()
+                        if item["package"] == package)
+
+        errors = StringIO()
+        with patch("deployment.update_versions.npm_latest", side_effect=latest), \
+                patch("deployment.update_versions.native_latest",
+                      side_effect=NativeBaselineUnavailable("99.0.0")), \
+                redirect_stderr(errors):
+            proposal = propose_agents(self.root, "kimi,qoder")
+
+        self.assertEqual(proposal, {"agents": {"kimi": "99.0.0"}})
+        self.assertIn("qoder 99.0.0 dropped the linux amd64-baseline build", errors.getvalue())
+        self.assertIn("keeping the repository pin", errors.getvalue())
 
     def test_propose_agents_skips_device_owned_versions(self):
         with patch("deployment.update_versions.npm_latest", return_value="99.0.0"), \

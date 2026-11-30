@@ -92,6 +92,21 @@ class ProviderCatalogTests(unittest.TestCase):
                 self.assertTrue((SOURCE / record[13]).is_file())
                 self.assertTrue((SOURCE / f"deployment/agents/{name}/package.json").is_file())
 
+    def test_codex_keeps_the_bun_provider_with_a_parallel_pixi_copy(self):
+        codex = next(record for record in self.catalog_records()
+                     if record[0] == "codex" and record[1] == "bun")
+        common = {}
+        for line in (SOURCE / "deployment/common-tools.tsv").read_text().splitlines():
+            if line and not line.startswith("#"):
+                row = line.split("|")
+                common[row[0]] = row
+        pixi = common["codex"]
+        self.assertEqual(pixi[1], f"codex=={codex[4]}")
+        self.assertEqual(pixi[2], "codex=codex")
+        self.assertEqual(pixi[3], "all")
+        path_order = (SOURCE / ".chezmoidata.toml").read_text()
+        self.assertLess(path_order.index('"bun"'), path_order.index('"pixi"'))
+
     def test_plan_names_provider_version_commands_and_herdr_kind_for_every_platform(self):
         # macOS resolves Homebrew first; the other platforms use the
         # deployment-owned provider alone.

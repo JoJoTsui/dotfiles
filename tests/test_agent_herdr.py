@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -200,6 +201,19 @@ class AgentHerdrTests(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        parsed = tomllib.loads(config.read_text(encoding="utf-8"))
+        self.assertEqual(parsed["theme"]["name"], "catppuccin")
+        self.assertEqual(parsed["theme"]["custom"], {
+            "sidebar_bg": "#181825",
+            "active_row_bg": "#313244",
+            "selection_bg": "#45475a",
+            "accent": "#cba6f7",
+        })
+        self.assertEqual(parsed["ui"]["status_indicators"], "symbols")
+        self.assertEqual(parsed["ui"]["sidebar"]["agents"]["rows"], [
+            ["state_icon", "agent", "state_text"],
+            ["workspace", "tab"],
+        ])
 
     def test_hook_installer_is_idempotent_and_preserves_other_hooks(self):
         hooks = self.root / "hooks.json"
