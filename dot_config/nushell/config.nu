@@ -4,6 +4,7 @@
 use micromamba.nu *
 source direnv.nu
 source proxy.nu
+use rclone.nu *
 source zoxide.nu
 
 def --wrapped logs [...arguments: string] {

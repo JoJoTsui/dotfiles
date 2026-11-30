@@ -41,7 +41,10 @@ Tailspin, less, zoxide and Node. The exact upstream Windows exceptions are in
 Bun baseline, Atuin, PortableGit, Helix with its runtime, jq and Rustup. Each
 download is SHA-256 verified before extraction or execution. Rustup installs its
 manager with no default compiler toolchain. Windows build SDKs and graphical
-session prerequisites remain explicit, on-use dependencies.
+session prerequisites remain explicit, on-use dependencies. Rclone is a common
+Pixi default; managed Nu and Git Bash receive the `pvc:` remote overlay and the
+`pvc-pull`, `pvc-push`, and `pvc-ls` shortcuts. Existing rclone configuration and
+T9K forwarding remain device-owned. See [managed rclone](RCLONE.md).
 
 PortableGit ships internal filesystem links. The installation has its own
 lifecycle. A repeat apply of the same pin reuses the verified installation

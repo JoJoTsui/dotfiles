@@ -223,6 +223,12 @@ explains every changed pair.
   runs only on the real account home. Read
   `docs/adr/0008-installer-order.md` before changing the order, the catalog, or
   the tier step.
+- **Rclone owns a remote overlay, not the device config**: the common and
+  installer catalogs own the rclone version, `.chezmoidata.toml` owns the
+  `pvc:` SFTP values, and the POSIX wrappers plus Nu module own the shortcuts.
+  The overlay preserves the device's `rclone.conf`, SSH keys, and T9K CLIs;
+  native Nu discovery copies `rclone.nu`. Read `docs/RCLONE.md` before changing
+  the remote, package pin, or shortcut contract.
 - **Legacy tool dirs stay off PATH**: `.env_core`/`env.nu` keep `$GIZMO`/
   `$BIO_GIZMO`/`$NUSHELL_PATH` as variables for legacy hosts and scripts, but
   never prepend them — every CLI (bio tools included) comes from the pixi

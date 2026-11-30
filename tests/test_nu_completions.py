@@ -726,7 +726,7 @@ class ShellPreparationPublicationTests(unittest.TestCase):
         (nushell / "env.nu").write_text("# managed environment\n")
         # The macOS catalog names the canonical sources it copies into the
         # native discovery directories.
-        for name in ("proxy.nu", "zoxide.nu", "micromamba.nu", "direnv.nu"):
+        for name in ("proxy.nu", "rclone.nu", "zoxide.nu", "micromamba.nu", "direnv.nu"):
             (nushell / name).write_text(f"# managed {name}\n")
         pip = self.home / ".config/pip"
         pip.mkdir(parents=True)

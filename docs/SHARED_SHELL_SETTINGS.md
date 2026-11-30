@@ -204,6 +204,15 @@ limitations of each shell's separate native history.
 keeps ANSI highlighting visible; existing pager overrides win. `logs --print
 application.log` prints without a pager. See [Tailspin usage](https://github.com/bensadeh/tailspin).
 
+## PVC shortcuts
+
+`pvc-pull`, `pvc-push`, and `pvc-ls` expose the managed rclone remote in Bash,
+Zsh, Nushell, and Git Bash. POSIX wrappers share `~/.local/lib/dotfiles/pvc.sh`;
+Nushell loads the adjacent `rclone.nu` module. Both native discovery adapters
+copy that module. The remote values come from the shared environment, while the
+device's rclone config and T9K forwarding stay device-owned. See
+[managed rclone](RCLONE.md) for arguments, flags, and prerequisites.
+
 ## Pane and agent shells
 
 The account shell is `/bin/bash` on Linux and WSL and `/bin/zsh` on macOS;
