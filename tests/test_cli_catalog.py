@@ -67,7 +67,7 @@ class CliCatalogTests(unittest.TestCase):
             packages = {package['environment']: package for package in plan['bundlePackages']}
             self.assertEqual(packages['lsd']['dependencies'], {'lsd-rust': '==1.1.5'})
             self.assertEqual(packages['lsd']['exposed'], {'lsd': 'lsd'})
-            self.assertEqual(packages['skim']['dependencies'], {'skim': '==5.7.4'})
+            self.assertEqual(packages['skim']['dependencies'], {'skim': '==5.9.0'})
             self.assertEqual(packages['skim']['exposed'], {'sk': 'sk', 'sk-tmux': 'sk-tmux'})
 
 
