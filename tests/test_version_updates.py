@@ -50,6 +50,7 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertGreater(counts["commonPins"], 20)
         self.assertGreater(counts["bundlePins"], 50)
         self.assertEqual(counts["windowsAssets"], 8)
+        self.assertEqual(common_versions(SOURCE)["codex"], agent_rows(SOURCE)["codex"]["version"])
 
     def test_node_engine_ranges_cover_supported_npm_forms_and_reject_unknown_syntax(self):
         self.assertTrue(node_satisfies("24.21.0", ">=20.19.0 <25"))
@@ -180,7 +181,20 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertEqual([record[4] for record in owned], ["99.1.0"])
         self.assertEqual([record[4] for record in floor], ["0.169.0"])
         self.assertEqual(len([record for record in records if record[0] == name]), 2)
+        self.assertEqual(common_versions(self.root)["codex"], "99.1.0")
         self.assertEqual(check(self.root)["agents"], 9)
+
+    def test_codex_parallel_pixi_pin_cannot_drift_from_the_provider(self):
+        path = self.root / "deployment/common-tools.tsv"
+        current = common_versions(self.root)["codex"]
+        drifted = "99.1.0" if current != "99.1.0" else "99.1.1"
+        path.write_text(path.read_text().replace(f"codex=={current}", f"codex=={drifted}"))
+        with self.assertRaisesRegex(VersionError, "Codex provider and parallel Pixi pins disagree"):
+            check(self.root)
+
+    def test_codex_common_proposal_must_match_the_agent_proposal(self):
+        with self.assertRaisesRegex(VersionError, "Codex common and agent proposal pins disagree"):
+            refresh(self.root, self.proposal({"common": {"codex": "99.1.0"}}), Path("unused"))
 
     def test_native_agent_refresh_rewrites_only_the_pin_and_validates_the_release(self):
         name = "qoder"

@@ -9,6 +9,15 @@ comma-separated list selects which client executables to install. Names are
 deduplicated in catalog order. Flags override `DOTFILES_AGENTS`.
 Unknown/empty/mixed all-or-none selections fail before writing files.
 
+Codex also has a parallel Pixi-managed installation declared in
+`deployment/common-tools.tsv`. The provider catalog owns the version; the common
+catalog mirrors it and the version checker rejects drift. The selected provider
+launcher remains primary, so the Pixi copy is an independent fallback and
+diagnostic installation rather than a second PATH winner. Use
+`dotfiles-agents update codex` to move both managed pins; `codex update` or a
+manual `npm install -g @openai/codex` changes only device-local npm state and is
+not the repository update path.
+
 The two DeepSeek Harness agents are ordinary managed agents. Their package
 pins, Node floors, exposed commands, and lockfiles come from
 `deployment/agents/providers.tsv`; do not duplicate those versions in this

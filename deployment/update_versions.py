@@ -432,6 +432,9 @@ def check(root: Path) -> dict[str, int]:
     node_pin = common.get("nodejs")
     if node_pin is None:
         raise VersionError("common catalog is missing the Node runtime pin")
+    codex = agents.get("codex")
+    if codex is None or common.get("codex") != codex["version"]:
+        raise VersionError("Codex provider and parallel Pixi pins disagree")
     for name, agent in agents.items():
         if version_tuple(node_pin) < version_tuple(agent["minimumNode"]):
             raise VersionError(f"Node {node_pin} is below {name}'s declared minimum {agent['minimumNode']}")
@@ -853,13 +856,20 @@ def refresh(root: Path, proposal_path: Path, bun: Path) -> list[Path]:
         raise VersionError("cannot find the current Bun pin")
     original_agents = agent_rows(root)
     original_native = native_agent_rows(root)
+    original_codex = original_agents["codex"]["version"]
+    common_updates = dict(proposal.get("common", {}))
+    target_codex = proposal.get("agents", {}).get("codex", original_codex)
+    if common_updates.get("codex", target_codex) != target_codex:
+        raise VersionError("Codex common and agent proposal pins disagree")
+    if "codex" in proposal.get("agents", {}):
+        common_updates["codex"] = target_codex
 
     with tempfile.TemporaryDirectory(prefix="dotfiles-version-candidate-") as temporary:
         stage = Path(temporary)
         shutil.copytree(root / "deployment", stage / "deployment",
                         ignore=shutil.ignore_patterns("agent-payload"))
         staged_deployment = stage / "deployment"
-        _rewrite_tsv_pins(staged_deployment / "common-tools.tsv", proposal.get("common", {}), 1, "common")
+        _rewrite_tsv_pins(staged_deployment / "common-tools.tsv", common_updates, 1, "common")
         _rewrite_bundle_pins(staged_deployment / "bundle-tools.tsv", proposal.get("bundles", {}))
         manager_constants = {"pixi": ("PIXI_VERSION", "common.sh"),
                              "rustup": ("RUSTUP_VERSION", "common.sh"),

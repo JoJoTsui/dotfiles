@@ -308,7 +308,10 @@ Codex is adopted. `--agents none` or `--agents codex,qoder` controls installatio
 without removing omitted clients; CodeGraph remains a default independent of
 selection. Both managed launchers point at the selected provider's executable
 and are revalidated on every apply; the frozen Bun project stays on disk as the
-offline fallback. Qoder's verified archive installs under `~/.qoder` with
+offline fallback. Codex also has a parallel Pixi-managed copy from
+`deployment/common-tools.tsv`; it is a fallback/diagnostic installation, while
+the provider launcher remains primary and the two pins are checked for drift.
+Qoder's verified archive installs under `~/.qoder` with
 managed `qoder`/`qodercli` launchers. The existing global Bun registry remains
 intact. `dotfiles-agents install|update|status` wraps selection, pin refresh,
 lock regeneration, reinstallation, and provider/version reporting. See

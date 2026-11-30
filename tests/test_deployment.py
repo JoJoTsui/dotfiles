@@ -178,7 +178,7 @@ prepare_shell() { :; }
 
     def test_common_plan_names_default_tools_and_exact_package_owners(self):
         plan = self.plan("--platform", "linux")
-        for command in ("pixi", "uv", "bun", "node", "nu", "bash", "zsh",
+        for command in ("pixi", "uv", "bun", "node", "codex", "nu", "bash", "zsh",
                         "rtk", "atuin", "zoxide", "tspin", "less", "rustup"):
             self.assertIn(command, plan["tools"])
         packages = {item["environment"]: item for item in plan["packages"]}
@@ -186,7 +186,7 @@ prepare_shell() { :; }
         self.assertEqual(packages["tailspin"]["exposed"], {"tspin": "tspin"})
         self.assertEqual(packages["nodejs"]["dependencies"], {"nodejs": "==" + common_pin("nodejs")})
         self.assertEqual(packages["python"]["dependencies"], {"python": "==" + common_pin("python"), "pip": "==" + common_pin("pip")})
-        self.assertNotIn("codex", packages)
+        self.assertEqual(packages["codex"]["dependencies"], {"codex": "==" + common_pin("codex")})
         for specialist in ("samtools", "nvtop", "zed", "firefox"):
             self.assertNotIn(specialist, packages)
         self.assertFalse(self.home.exists())
@@ -414,7 +414,8 @@ prepare_shell() { :; }
         self.assertIn('"rtk-cli" = "==' + common_pin("rtk-cli") + '"', desired)
         self.assertIn('"tspin" = "tspin"', desired)
         self.assertIn('"pip" = "==' + common_pin("pip") + '"', desired)
-        self.assertNotIn('[envs."codex"]', desired)
+        self.assertIn('[envs."codex"]', desired)
+        self.assertIn('"codex" = "==' + common_pin("codex") + '"', desired)
         for specialist in ("samtools", "nvtop", "zed", "firefox"):
             self.assertNotIn(f'[envs."{specialist}"]', desired)
 
