@@ -5,9 +5,26 @@ auto_switch = false
 light_name = "catppuccin-latte"
 dark_name = "catppuccin"
 
+# Catppuccin Mocha surfaces: mantle, surface0, surface1, and mauve.
+[theme.custom]
+sidebar_bg = "#181825"
+active_row_bg = "#313244"
+selection_bg = "#45475a"
+accent = "#cba6f7"
+
 [terminal]
 default_shell = "nu-login"
 shell_mode = "non_login"
+
+[ui]
+status_indicators = "symbols"
+
+[ui.sidebar.agents]
+row_gap = 0
+rows = [
+  ["state_icon", "agent", "state_text"],
+  ["workspace", "tab"],
+]
 
 [session]
 resume_agents_on_restore = true

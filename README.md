@@ -143,7 +143,7 @@ dot_pixi/
 dot_vscode-server/…         # remote compute Machine settings
 system/bash.bashrc          # manual system banner payload; never auto-applied
 deployment/system/bashrc    # portable Bash defaults; installed only by --system-config
-docs/                       # CLAUDE_SETUP_T9K.md, CLASH.md, vscode-win-settings.jsonc
+docs/                       # CLAUDE_SETUP_T9K.md, CLASH.md, CATPPUCCIN.md, vscode-win-settings.jsonc
 clash/                      # Clash Verge merge, rules, groups, script (app config, not $HOME)
                             # reference copies of profiles/ under Application Support
 ```

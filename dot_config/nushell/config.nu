@@ -1,6 +1,7 @@
 # Paths are relative to this source file so native adapters can deploy this
 # complete directory at the platform's discovery location. Nothing is fetched
 # or generated during startup; optional generated hooks use Nu vendor autoload.
+source catppuccin_mocha.nu
 use micromamba.nu *
 source direnv.nu
 source proxy.nu

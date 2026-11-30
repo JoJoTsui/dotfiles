@@ -83,11 +83,12 @@ class BundleTests(unittest.TestCase):
         desired = (self.home / ".config/dotfiles/pixi-bundles.toml").read_text()
         for tool in ("aardvark", "bcftools", "bedtools", "gdc-client", "htslib", "kmc", "mosdepth", "picard",
                      "salmon", "sambamba", "samtools", "seqkit", "tgv", "vg", "nvtop", "zed", "firefox",
-                     "shellcheck", "shfmt", "fnm", "sd", "duckdb", "zellij", "herdr"):
+                     "shellcheck", "shfmt", "fnm", "sd", "lsd", "skim", "duckdb", "zellij", "herdr"):
             self.assertIn(f'[envs."{tool}"]', desired)
         self.assertIn('"duckdb-python" = "python"', desired)
         self.assertIn('"samtools" = "==1.24"', desired)
-        for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl", ".local/bin/fetchChromSizes"):
+        for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl",
+                         ".config/lsd/config.yaml", ".config/lsd/colors.yaml", ".local/bin/fetchChromSizes"):
             payload = self.home / relative
             self.assertTrue(payload.is_file(), relative)
             self.assertFalse(payload.is_symlink(), relative)
@@ -155,7 +156,7 @@ class BundleTests(unittest.TestCase):
                     plan = self.plan("--platform", platform, "--arch", architecture, "--role", role)
                     self.assertEqual(plan["bundles"], [])
                     self.assertEqual(plan["bundlePackages"], [])
-                    for tool in ("samtools", "nvtop", "zed", "firefox", "herdr", "zellij"):
+                    for tool in ("samtools", "nvtop", "zed", "firefox", "herdr", "zellij", "lsd", "sk", "sk-tmux"):
                         self.assertNotIn(tool, plan["tools"])
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if chezmoi:
@@ -164,7 +165,8 @@ class BundleTests(unittest.TestCase):
                 result = self.deploy("--apply-only", "--platform", "linux", "--role", role,
                                      environment=dict(self.environment, DOTFILES_CHEZMOI_BIN=chezmoi))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl", ".local/bin/fetchChromSizes"):
+                for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl",
+                         ".config/lsd/config.yaml", ".config/lsd/colors.yaml", ".local/bin/fetchChromSizes"):
                     self.assertFalse((self.home / relative).exists(), relative)
                 self.assertNotIn('[envs."samtools"]', (self.home / ".config/dotfiles/pixi-bundles.toml").read_text())
 

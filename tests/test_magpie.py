@@ -3375,6 +3375,7 @@ command = "codegraph"
 args = ["serve", "--mcp"]
 
 [tui]
+theme = "catppuccin-mocha"
 status_line = [
     "model-with-reasoning",
     "current-dir",

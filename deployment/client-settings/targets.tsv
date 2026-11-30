@@ -1,4 +1,4 @@
-# format|default source relative to client-settings|target relative to designated home|policy
+# format|default source relative to client-settings|target relative to designated home|policy|optional bundle
 json|claude-mcp.json|.claude.json|codegraph-mcp
 json|claude-settings.json.tmpl|.claude/settings.json|claude-settings
 toml|codex.toml|.codex/config.toml|codex
@@ -8,7 +8,16 @@ toml|kimi-tui.toml|.kimi-code/tui.toml|kimi-tui
 json|mcp-codegraph.json|.kimi-code/mcp.json|codegraph-mcp
 json|mcp-codegraph.json|.pi/agent/mcp.json|codegraph-mcp
 json|mcp-codegraph.json|.minimax/mcp.json|codegraph-mcp
-json|mcp-codegraph.json|.qoder/settings.json|codegraph-mcp
+json|qoder-settings.json|.qoder/settings.json|codegraph-mcp
 jsonc|opencode.jsonc.tmpl|.config/opencode/opencode.jsonc|opencode
+json|opencode-cli.json|.config/opencode/cli.json|opencode-cli
 json|pi-settings.json.tmpl|.pi/agent/settings.json|pi-settings
+json|pi-theme.json|.pi/agent/themes/catppuccin-mocha.json|pi-theme
 json|pi-models-store.json|.pi/agent/models-store.json|pi-models-store
+json|minimax-tui-settings.json|.minimax/tui/tui-settings.json|minimax-tui-settings
+json|dsh-tui-theme.json|.dsh-tui/theme.json|dsh-tui-theme
+json|zed-settings.json|.config/zed/settings.json|zed-settings|desktop
+toml|helix-settings.toml|.config/helix/config.toml|helix-settings
+toml|yazi-theme.toml|.config/yazi/theme.toml|yazi-theme|developer
+yaml|lazygit-settings.yml|.config/lazygit/config.yml|lazygit-settings|developer-portable
+yaml|lsd-settings.yaml|.config/lsd/config.yaml|lsd-settings|developer-portable

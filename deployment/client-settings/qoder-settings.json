@@ -1,0 +1,40 @@
+{
+  "mcpServers": {
+    "codegraph": {
+      "command": "codegraph",
+      "args": ["serve", "--mcp"]
+    }
+  },
+  "ui": {
+    "theme": "Catppuccin Mocha",
+    "customThemes": {
+      "Catppuccin Mocha": {
+        "name": "Catppuccin Mocha",
+        "text": {
+          "primary": "#cdd6f4",
+          "secondary": "#a6adc8",
+          "link": "#89b4fa",
+          "accent": "#cba6f7"
+        },
+        "background": {
+          "primary": "#1e1e2e",
+          "diff": {
+            "added": "#a6e3a1",
+            "removed": "#f38ba8"
+          }
+        },
+        "ui": {
+          "comment": "#6c7086",
+          "symbol": "#94e2d5",
+          "active": "#89b4fa",
+          "focus": "#cba6f7"
+        },
+        "status": {
+          "error": "#f38ba8",
+          "success": "#a6e3a1",
+          "warning": "#f9e2af"
+        }
+      }
+    }
+  }
+}

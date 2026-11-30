@@ -1,0 +1,41 @@
+{
+  "name": "catppuccin-mocha",
+  "appearance": "dark",
+  "colors": {
+    "brand": "#cba6f7",
+    "wordmarkHighlight": "#f5e0dc",
+    "wordmarkShadow": "#585b70",
+    "signal": "#89b4fa",
+    "orbit": "#94e2d5",
+    "accent": "#89b4fa",
+    "markdownHeading": "#cba6f7",
+    "markdownCode": "#a6e3a1",
+    "markdownLink": "#89b4fa",
+    "userMessageBg": "#313244",
+    "diffAddedBg": "#24312b",
+    "diffRemovedBg": "#3c2a32",
+    "text": "#cdd6f4",
+    "muted": "#a6adc8",
+    "dim": "#6c7086",
+    "border": "#45475a",
+    "line": "#6c7086",
+    "success": "#a6e3a1",
+    "warning": "#f9e2af",
+    "error": "#f38ba8"
+  },
+  "syntax": {
+    "blue": "#89b4fa",
+    "flamingo": "#f2cdcd",
+    "green": "#a6e3a1",
+    "mauve": "#cba6f7",
+    "overlay2": "#9399b2",
+    "peach": "#fab387",
+    "pink": "#f5c2e7",
+    "red": "#f38ba8",
+    "sapphire": "#74c7ec",
+    "subtext0": "#a6adc8",
+    "teal": "#94e2d5",
+    "text": "#cdd6f4",
+    "yellow": "#f9e2af"
+  }
+}

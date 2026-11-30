@@ -16,6 +16,7 @@
     diffFilter = delta --color-only
 
 [delta]
+    features = catppuccin-mocha
     navigate = true    # use n and N to move between diff sections
 	side-by-side = true
 	wrap-max-lines = unlimited  # Prevents hard truncation
@@ -46,6 +47,10 @@
 #	proxy = 127.0.0.1:7890
 [http]
 	postBuffer = 524288000
+
+# Catppuccin Mocha diff palette.
+[include]
+    path = ~/.config/git/catppuccin.gitconfig
 
 # Unmanaged device settings override these defaults. Missing includes are safe.
 [include]

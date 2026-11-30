@@ -19,6 +19,16 @@ The installer writes `~/.local/bin/herdr`. There is no version pin here because
 `herdr update` owns upgrades; record the installed version in the session report
 when behavior matters.
 
+## Theme and agent rows
+
+Herdr uses fixed Catppuccin Mocha. The custom surface tokens are mantle
+`#181825`, surface0 `#313244`, surface1 `#45475a`, and mauve `#cba6f7`.
+`active_row_bg` highlights the focused agent/workspace row; `selection_bg`
+highlights the Navigate-mode cursor. Agent status uses distinct symbols, and the
+sidebar shows agent kind plus state on the first row and workspace/tab on the
+second. This styling belongs to Herdr's chrome; pane applications keep their own
+colors.
+
 Client integrations are installed by Herdr:
 
 ```bash

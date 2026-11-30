@@ -18,6 +18,25 @@ client_settings_policy_selected() {
     return 1
 }
 
+# The merger is also a standalone public seam. Bootstrap supplies the canonical
+# bundle CSV; a standalone caller without bundle state owns no optional bundle.
+client_settings_bundle_selected() {
+    local bundle=$1
+    [ -n "$bundle" ] || return 0
+    case ",${DEPLOY_BUNDLES_CSV:-}," in
+        *",$bundle,"*) return 0 ;;
+    esac
+    return 1
+}
+
+client_settings_target_path() {
+    local target=$1
+    if [ "${DEPLOY_PLATFORM:-}" = macos ] && [ "$target" = .config/lazygit/config.yml ]; then
+        target='Library/Application Support/lazygit/config.yml'
+    fi
+    printf '%s/%s' "$DEPLOY_HOME" "$target"
+}
+
 client_claude_uses_plain_opus() {
     local result
     # Source application already validated and normalized this target. Read it
@@ -30,16 +49,22 @@ client_claude_uses_plain_opus() {
 }
 
 validate_client_settings() {
-    local format source target policy value policies=${1:-}
-    while IFS=$'|\r' read -r format source target policy; do
+    local format source target policy bundle destination value policies=${1:-}
+    while IFS=$'|\r' read -r format source target policy bundle; do
         case "$format" in ''|\#*) continue ;; json|jsonc|toml|yaml) ;; *) fail "unknown client settings format: $format" ;; esac
         client_settings_policy_selected "$policy" "$policies" || continue
+        case "$bundle" in
+            '') ;;
+            bio|gpu|desktop|developer|developer-portable) client_settings_bundle_selected "$bundle" || continue ;;
+            *) fail "unknown client settings bundle: $bundle" ;;
+        esac
         for value in "$source" "$target" "$policy"; do
             case "$value" in ''|/*|..|../*|*/../*|*/..) fail "client settings catalog path must be relative: $value" ;; esac
         done
-        payload_safe_destination "$DEPLOY_HOME/$target"
+        destination=$(client_settings_target_path "$target")
+        payload_safe_destination "$destination"
         payload_safe_destination "$DEPLOY_HOME/.local/state/dotfiles/client-settings/$policy.json"
-        [ ! -e "$DEPLOY_HOME/$target" ] || [ -f "$DEPLOY_HOME/$target" ] || fail "client settings target must be a regular file: $target"
+        [ ! -e "$destination" ] || [ -f "$destination" ] || fail "client settings target must be a regular file: $target"
         [ ! -e "$DEPLOY_HOME/.local/state/dotfiles/client-settings/$policy.json" ] || [ -f "$DEPLOY_HOME/.local/state/dotfiles/client-settings/$policy.json" ] || fail "client settings baseline must be a regular file: $policy"
         [ -f "$DEPLOY_SOURCE/deployment/client-settings/$source" ] || fail "client settings source is missing: $source"
         [ ! -L "$DEPLOY_SOURCE/deployment/client-settings/$source" ] || fail "client settings source is a symlink: $source"
@@ -47,7 +72,7 @@ validate_client_settings() {
 }
 
 deploy_client_settings() {
-    local format source target policy stage key trace_policy keep_plain_opus=${1:-0} magpie_wiring=${2:-0} policies=${3:-}
+    local format source target policy bundle destination stage key trace_policy keep_plain_opus=${1:-0} magpie_wiring=${2:-0} policies=${3:-}
     local config=${DEPLOY_CHEZMOI_CONFIG:-$XDG_CONFIG_HOME/chezmoi/chezmoi.toml}
     case "$keep_plain_opus" in 0|1) ;; *) fail 'invalid internal Claude model preservation request' ;; esac
     case "$magpie_wiring" in 0|1) ;; *) fail 'invalid internal Magpie client wiring request' ;; esac
@@ -64,15 +89,17 @@ deploy_client_settings() {
     stage=$(mktemp -d "$TMPDIR/client-settings.XXXXXX")
     # Render the entire batch before changing a client's files. Invalid existing
     # JSONC/TOML propagates a named failure while all client settings stay intact.
-    while IFS=$'|\r' read -r format source target policy; do
+    while IFS=$'|\r' read -r format source target policy bundle; do
         case "$format" in ''|\#*) continue ;; esac
         client_settings_policy_selected "$policy" "$policies" || continue
+        if [ -n "$bundle" ] && ! client_settings_bundle_selected "$bundle"; then continue; fi
         # One policy may own several targets; the staged file key follows the
         # target so a shared policy cannot overwrite an earlier render.
         key=$(printf '%s' "$target" | tr '/.' '__')
         export DOTFILES_SETTINGS_FORMAT="$format" DOTFILES_SETTINGS_POLICY="$policy"
         export DOTFILES_SETTINGS_SOURCE="$DEPLOY_SOURCE/deployment/client-settings/$source"
-        export DOTFILES_SETTINGS_TARGET="$HOME/$target"
+        destination=$(client_settings_target_path "$target")
+        export DOTFILES_SETTINGS_TARGET="$destination"
         export DOTFILES_SETTINGS_BASELINE="$XDG_STATE_HOME/dotfiles/client-settings/$policy.json"
         if ! DOTFILES_SETTINGS_OUTPUT=config "$DEPLOY_CHEZMOI" --source "$DEPLOY_SOURCE" --destination "$HOME" --config "$config" --no-tty execute-template --file "$DEPLOY_SOURCE/deployment/client-settings/merge.tmpl" > "$stage/$key.config" 2> "$stage/parser.log"; then
             if [ "${DOTFILES_TEST_TRACE_CLIENT_SETTINGS:-}" = 1 ]; then
@@ -95,16 +122,18 @@ deploy_client_settings() {
             fail "cannot prepare client config baseline ($format): $target"
         fi
     done < "$DEPLOY_SOURCE/deployment/client-settings/targets.tsv"
-    while IFS=$'|\r' read -r format source target policy; do
+    while IFS=$'|\r' read -r format source target policy bundle; do
         case "$format" in ''|\#*) continue ;; esac
         client_settings_policy_selected "$policy" "$policies" || continue
+        if [ -n "$bundle" ] && ! client_settings_bundle_selected "$bundle"; then continue; fi
         key=$(printf '%s' "$target" | tr '/.' '__')
-        mkdir -p "$(dirname "$HOME/$target")" "$XDG_STATE_HOME/dotfiles/client-settings"
+        destination=$(client_settings_target_path "$target")
+        mkdir -p "$(dirname "$destination")" "$XDG_STATE_HOME/dotfiles/client-settings"
         chmod 600 "$stage/$key.config" "$stage/$key.baseline"
         # An unchanged configuration keeps its device file untouched, so file
         # times stay meaningful for the services that read them.
-        if [ ! -f "$HOME/$target" ] || ! cmp -s "$stage/$key.config" "$HOME/$target"; then
-            mv "$stage/$key.config" "$HOME/$target"
+        if [ ! -f "$destination" ] || ! cmp -s "$stage/$key.config" "$destination"; then
+            mv "$stage/$key.config" "$destination"
         fi
         mv "$stage/$key.baseline" "$XDG_STATE_HOME/dotfiles/client-settings/$policy.json"
     done < "$DEPLOY_SOURCE/deployment/client-settings/targets.tsv"
@@ -120,25 +149,27 @@ deploy_client_settings() {
 # a client that rewrote its own file in another format is not a change.
 # Returns success when a migration is pending.
 client_settings_magpie_pending() {
-    local format source target policy stage key pending=1
+    local format source target policy bundle destination stage key pending=1
     stage=$(mktemp -d "$TMPDIR/client-settings-pending.XXXXXX")
     export DOTFILES_SETTINGS_MAGPIE=true DOTFILES_SETTINGS_KEEP_PLAIN_OPUS=0
     cat > "$stage/normalize.tmpl" <<'TEMPLATE'
 {{- (include (env "DOTFILES_SETTINGS_TARGET") | fromJsonc) | toPrettyJson -}}
 TEMPLATE
-    while IFS=$'|\r' read -r format source target policy; do
+    while IFS=$'|\r' read -r format source target policy bundle; do
         case "$format" in ''|\#*) continue ;; esac
+        if [ -n "$bundle" ] && ! client_settings_bundle_selected "$bundle"; then continue; fi
         case " $CLIENT_SETTINGS_MAGPIE_POLICIES " in *" $policy "*) ;; *) continue ;; esac
         key=$(printf '%s' "$target" | tr '/.' '__')
         export DOTFILES_SETTINGS_FORMAT="$format" DOTFILES_SETTINGS_POLICY="$policy"
         export DOTFILES_SETTINGS_SOURCE="$DEPLOY_SOURCE/deployment/client-settings/$source"
-        export DOTFILES_SETTINGS_TARGET="$HOME/$target"
+        destination=$(client_settings_target_path "$target")
+        export DOTFILES_SETTINGS_TARGET="$destination"
         export DOTFILES_SETTINGS_BASELINE="$XDG_STATE_HOME/dotfiles/client-settings/$policy.json"
         if ! DOTFILES_SETTINGS_OUTPUT=config "$DEPLOY_CHEZMOI" --source "$DEPLOY_SOURCE" --destination "$HOME" --config "$XDG_CONFIG_HOME/chezmoi/chezmoi.toml" --no-tty execute-template --file "$DEPLOY_SOURCE/deployment/client-settings/merge.tmpl" > "$stage/$key.config" 2> "$stage/parser.log"; then
             rm -rf "$stage"
             fail "cannot inspect the Magpie client migration ($format): $target; check its syntax"
         fi
-        [ -f "$HOME/$target" ] || { pending=0; continue; }
+        [ -f "$destination" ] || { pending=0; continue; }
         case "$format" in
             json|jsonc)
                 # The live file is read with the same parser the merge uses,
@@ -150,7 +181,7 @@ TEMPLATE
                 cmp -s "$stage/$key.config" "$stage/$key.live" || pending=0
                 ;;
             *)
-                cmp -s "$stage/$key.config" "$HOME/$target" || pending=0
+                cmp -s "$stage/$key.config" "$destination" || pending=0
                 ;;
         esac
     done < "$DEPLOY_SOURCE/deployment/client-settings/targets.tsv"

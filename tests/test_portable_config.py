@@ -109,7 +109,7 @@ class PortableConfigTests(TemporaryDevice):
     def test_portable_bundle_renders_on_arm_without_linux_only_tools(self):
         self.deploy(bundles='developer-portable', arch='aarch64')
         desired = (self.home / '.config/dotfiles/pixi-bundles.toml').read_text()
-        for tool in ['sd', 'just', 'hyperfine', 'lazygit', 'go-yq', 'xh']:
+        for tool in ['sd', 'just', 'hyperfine', 'lazygit', 'lsd', 'skim', 'go-yq', 'xh']:
             self.assertIn(f'[envs."{tool}"]', desired)
         self.assertNotIn('[envs."bubblewrap"]', desired)
 

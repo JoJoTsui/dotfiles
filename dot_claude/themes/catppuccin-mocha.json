@@ -1,0 +1,13 @@
+{
+  "name": "Catppuccin Mocha",
+  "base": "dark",
+  "overrides": {
+    "claude": "#cba6f7",
+    "text": "#cdd6f4",
+    "inactive": "#a6adc8",
+    "subtle": "#6c7086",
+    "success": "#a6e3a1",
+    "error": "#f38ba8",
+    "warning": "#f9e2af"
+  }
+}

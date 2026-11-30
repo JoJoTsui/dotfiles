@@ -32,6 +32,11 @@ defaults = [
   { name = "LESSCHARSET", value = "utf-8" },
   { name = "PAGER", value = "less" },
   { name = "TAILSPIN_PAGER", value = "less -R [FILE]" },
+  { name = "BAT_THEME", value = "Catppuccin Mocha" },
+  { name = "BAT_CONFIG_DIR", base = "XDG_CONFIG_HOME", suffix = "bat" },
+  { name = "TAILSPIN_THEME", base = "XDG_CONFIG_HOME", suffix = "tailspin/theme.toml" },
+  { name = "FZF_DEFAULT_OPTS", value = "--color=bg+:#313244,bg:#1E1E2E,spinner:#F5E0DC,hl:#F38BA8 --color=fg:#CDD6F4,header:#F38BA8,info:#CBA6F7,pointer:#F5E0DC --color=marker:#B4BEFE,fg+:#CDD6F4,prompt:#CBA6F7,hl+:#F38BA8 --color=selected-bg:#45475A --color=border:#6C7086,label:#CDD6F4" },
+  { name = "SKIM_DEFAULT_OPTIONS", value = "--color=fg:#cdd6f4,bg:#1e1e2e,matched:#313244,matched_bg:#f2cdcd,current:#cdd6f4,current_bg:#45475a,current_match:#1e1e2e,current_match_bg:#f5e0dc,spinner:#a6e3a1,info:#cba6f7,prompt:#89b4fa,cursor:#f38ba8,selected:#eba0ac,header:#94e2d5,border:#6c7086" },
 ]
 windowsDefaults = [
   { name = "APPDATA", base = "HOME", suffix = "AppData/Roaming" },

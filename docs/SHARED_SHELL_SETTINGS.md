@@ -173,10 +173,9 @@ An empty installed selection needs no download. `--apply-only` deploys the
 configuration and helper without provisioning completion resources.
 
 fzf supplies file/directory picking in Bash, Zsh, and Nu. Its Nu adapter leaves
-Ctrl-R to Atuin, preserving the configured shared-history search. eza remains
-the managed directory-listing alternative. Skim and lsd are retained only in
-the historical inventory; omitting their active catalog entries preserves
-existing device installations.
+Ctrl-R to Atuin, preserving the configured shared-history search. eza and fzf
+remain the common lister/finder; Skim (`sk`) and lsd are portable alternatives
+in the `developer-portable` bundle. All four receive the managed Mocha colors.
 
 Nu vendor autoload is interactive: ordinary `-c` execution omits it. macOS and
 native Windows receive regular discovery copies of the same prepared loaders.

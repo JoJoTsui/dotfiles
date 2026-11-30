@@ -91,6 +91,15 @@
       "update"
     ]
   ],
+  "opencode-cli": [],
+  "minimax-tui-settings": [],
+  "dsh-tui-theme": [],
+  "zed-settings": [],
+  "helix-settings": [],
+  "yazi-theme": [],
+  "lazygit-settings": [],
+  "lsd-settings": [],
+  "pi-theme": [],
   "pi-settings": [
     [
       "defaultProvider"

@@ -78,7 +78,8 @@ class BundleInstallTests(unittest.TestCase):
             diagnostics = {"bio": (("samtools", "--version"), ("seqkit", "version"), ("fetchChromSizes", "--help")),
                            "gpu": (("nvtop", "--version"),),
                            "desktop": (("firefox", "--version"), ("zed", "--version")),
-                           "developer-portable": (("sd", "--version"), ("just", "--version"), ("xh", "--version")),
+                           "developer-portable": (("sd", "--version"), ("just", "--version"), ("xh", "--version"),
+                                                  ("lsd", "--version"), ("sk", "--version")),
                            "developer": (("shellcheck", "--version"), ("herdr", "--version"), ("zellij", "--version"),
                                          ("duckdb-python", "-c", "import duckdb; assert duckdb.sql('select 42').fetchone() == (42,)"))}
             for bundle in selected:

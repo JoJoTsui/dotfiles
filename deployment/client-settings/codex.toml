@@ -44,5 +44,6 @@ args = ["serve", "--mcp"]
 
 # ── TUI ───────────────────────────────────────────────────────────────
 [tui]
+theme = "catppuccin-mocha"
 status_line = ["model-with-reasoning", "current-dir", "git-branch", "branch-changes", "run-state", "context-used", "context-window-size", "weekly-limit"]
 status_line_use_colors = true

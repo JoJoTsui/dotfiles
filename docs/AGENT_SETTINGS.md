@@ -8,7 +8,7 @@ settings before the merge. The renderer uses the already-required Chezmoi;
 apply-only does not require Python, Node, Bun, or an installed agent.
 
 `targets.tsv` declares format, source, target relative to the designated home,
-and ownership policy. `policies.json` names the enforced fields: the seven owned
+ownership policy, and an optional owning bundle. `policies.json` names the enforced fields: the seven owned
 CodeGraph server entries and the clients' disabled self-updaters. Other defaults
 fill missing fields. Existing device values, including false values, custom
 providers, hooks, MCP servers, project trust, and authentication survive.
@@ -30,6 +30,13 @@ The explicit disabled-integration policy removes Serena registrations from
 known MCP objects and retains existing Serena plugin-enable entries as false.
 Other server entries and device values are preserved. The approved legacy
 integration adapter uses the same settings codec without replacing defaults.
+
+Mocha theme selectors are ordinary defaults in the same merger. Fresh homes use
+Catppuccin Mocha; an existing explicit theme choice survives. Custom discovery
+files live under each agent's own `themes/` directory. OpenCode V2's selection
+lives in the separate `cli.json`, not `opencode.jsonc`. Helix, Yazi, lazygit, and
+Zed use the same preservation boundary for their main settings files. See
+[Catppuccin Mocha](CATPPUCCIN.md) for the full matrix.
 
 Private baselines under `~/.local/state/dotfiles/client-settings/` omit token,
 API-key, password, authorization, and secret fields; authentication is never

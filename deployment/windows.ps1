@@ -11,7 +11,23 @@ function Test-AgentSelected($Row) {
 
 function Get-SelectedClientSettings {
     foreach ($row in (Read-Catalog 'deployment/client-settings/targets.tsv')) {
+        $bundle = if ($row.columns.Count -gt 4) { [string]$row.columns[4] } else { '' }
+        if ($bundle) {
+            if ($bundle -notin @('bio', 'gpu', 'desktop', 'developer', 'developer-portable')) {
+                Stop-Deployment "unknown client settings bundle: $bundle"
+            }
+            if ($bundle -notin $selectedBundles) { continue }
+        }
         if (-not $script:TargetedAgent -or $row.columns[3] -in $script:TargetedPolicies) { $row }
+    }
+}
+function Get-ClientSettingsDestination($Row) {
+    switch ([string]$Row.columns[2]) {
+        '.config/helix/config.toml' { return (Join-Path $roots.appData 'helix/config.toml') }
+        '.config/yazi/theme.toml' { return (Join-Path $roots.appData 'yazi/config/theme.toml') }
+        '.config/lazygit/config.yml' { return (Join-Path $roots.localAppData 'lazygit/config.yml') }
+        '.config/zed/settings.json' { return (Join-Path $roots.appData 'Zed/settings.json') }
+        default { return (Join-Path $TargetHome $Row.columns[2]) }
     }
 }
 
@@ -211,7 +227,7 @@ function Assert-ClientSettingsPaths {
     foreach ($row in (Get-SelectedClientSettings)) {
         foreach ($part in $row.columns) { Assert-Relative $part }
         Assert-SafePath (Join-Path $Source "deployment/client-settings/$($row.columns[1])") -SourcePath
-        Assert-SafePath (Join-Path -Path $TargetHome -ChildPath ([string]$row.columns[2]))
+        Assert-SafePath (Get-ClientSettingsDestination $row)
         Assert-SafePath (Join-Path $TargetHome ".local/state/dotfiles/client-settings/$($row.columns[3]).json")
     }
 }
@@ -866,7 +882,7 @@ function Merge-ClientSettings {
         foreach ($row in $clientSettings) {
             $env:DOTFILES_SETTINGS_FORMAT = $row.columns[0]; $env:DOTFILES_SETTINGS_POLICY = $row.columns[3]
             $env:DOTFILES_SETTINGS_SOURCE = Join-Path $Source "deployment/client-settings/$($row.columns[1])"
-            $env:DOTFILES_SETTINGS_TARGET = Join-Path $TargetHome $row.columns[2]
+            $env:DOTFILES_SETTINGS_TARGET = Get-ClientSettingsDestination $row
             $env:DOTFILES_SETTINGS_BASELINE = Join-Path $roots.state "dotfiles/client-settings/$($row.columns[3]).json"
             # A policy can own several targets; key the staged file by target.
             $key = $row.columns[2] -replace '[/.]', '_'
@@ -882,7 +898,7 @@ function Merge-ClientSettings {
             }
         }
         foreach ($row in $clientSettings) {
-            $destination = Join-Path $TargetHome $row.columns[2]
+            $destination = Get-ClientSettingsDestination $row
             $baseline = Join-Path $roots.state "dotfiles/client-settings/$($row.columns[3]).json"
             $key = $row.columns[2] -replace '[/.]', '_'
             [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
@@ -901,6 +917,70 @@ function Merge-ClientSettings {
         foreach ($name in @('FORMAT', 'POLICY', 'SOURCE', 'TARGET', 'BASELINE', 'OUTPUT', 'KEEP_PLAIN_OPUS', 'MAGPIE')) { [Environment]::SetEnvironmentVariable("DOTFILES_SETTINGS_$name", $null, 'Process') }
     }
 }
+function Get-WindowsTerminalSettingsPath {
+    $storeRoot = Join-Path $roots.localAppData 'Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe'
+    $storeSettings = Join-Path $storeRoot 'LocalState/settings.json'
+    $unpackagedSettings = Join-Path $roots.localAppData 'Microsoft/Windows Terminal/settings.json'
+    if ([IO.File]::Exists($unpackagedSettings)) { return $unpackagedSettings }
+    if ([IO.Directory]::Exists($storeRoot)) { return $storeSettings }
+    return $storeSettings
+}
+function Add-WindowsTerminalNamedEntry($Entries, [string]$Name, $Value) {
+    $result = @()
+    foreach ($entry in @($Entries)) {
+        if ($null -ne $entry -and [string]$entry.name -ne $Name) { $result += $entry }
+    }
+    $result += $Value
+    return ,$result
+}
+function Set-WindowsTerminalProperty($Object, [string]$Name, $Value) {
+    if ($Object.PSObject.Properties.Name -contains $Name) { $Object.$Name = $Value }
+    else { $Object | Add-Member -MemberType NoteProperty -Name $Name -Value $Value }
+}
+function Merge-WindowsTerminalSettings {
+    $script:Step = 'apply-source.windows-terminal-theme'
+    $target = Get-WindowsTerminalSettingsPath
+    Assert-SafePath $target
+    $stage = Get-Scratch 'windows-terminal-theme'
+    try {
+        $normalize = Join-Path $stage 'normalize.tmpl'
+        Write-Utf8 $normalize '{{- if lstat (env "DOTFILES_WINDOWS_TERMINAL_TARGET") -}}{{- include (env "DOTFILES_WINDOWS_TERMINAL_TARGET") | fromJsonc | toPrettyJson -}}{{- else -}}{}{{- end -}}'
+        $normalized = Join-Path $stage 'settings.json'
+        $env:DOTFILES_WINDOWS_TERMINAL_TARGET = $target
+        Invoke-Tool $script:Chezmoi (@($script:ChezmoiArguments) + @('--output', $normalized, 'execute-template', '--file', $normalize)) -Quiet | Out-Null
+        $settings = if ((Test-Path -LiteralPath $normalized) -and (Get-Item -LiteralPath $normalized).Length -gt 0) {
+            [IO.File]::ReadAllText($normalized) | ConvertFrom-Json
+        } else { '{}' | ConvertFrom-Json }
+        $scheme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mocha.json')) | ConvertFrom-Json
+        $theme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mochaTheme.json')) | ConvertFrom-Json
+        Set-WindowsTerminalProperty $settings 'schemes' (Add-WindowsTerminalNamedEntry $settings.schemes 'Catppuccin Mocha' $scheme)
+        Set-WindowsTerminalProperty $settings 'themes' (Add-WindowsTerminalNamedEntry $settings.themes 'Catppuccin Mocha' $theme)
+        Set-WindowsTerminalProperty $settings 'theme' 'Catppuccin Mocha'
+        if (-not $settings.profiles) { Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json) }
+        if (-not $settings.profiles.defaults) { Set-WindowsTerminalProperty $settings.profiles 'defaults' ('{}' | ConvertFrom-Json) }
+        Set-WindowsTerminalProperty $settings.profiles.defaults 'colorScheme' 'Catppuccin Mocha'
+        $candidate = Join-Path $stage 'settings.candidate.json'
+        Write-Utf8 $candidate ($settings | ConvertTo-Json -Depth 100)
+        if ([IO.File]::Exists($target) -and
+            (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash) {
+            return
+        }
+        if ([IO.File]::Exists($target)) {
+            $backupRoot = Join-Path $roots.state 'dotfiles/backups/windows-terminal'
+            [IO.Directory]::CreateDirectory($backupRoot) | Out-Null
+            Set-Private $backupRoot
+            $backup = Join-Path $backupRoot ('settings-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
+            Copy-Item -LiteralPath $target -Destination $backup
+            Set-Private $backup
+        }
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+        Move-Item -LiteralPath $candidate -Destination $target -Force
+        Set-Private $target
+    } finally {
+        [Environment]::SetEnvironmentVariable('DOTFILES_WINDOWS_TERMINAL_TARGET', $null, 'Process')
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+}
 function Copy-NativeConfiguration {
     $script:Step = 'apply-source.native-discovery'
     # A rendered config directory may also contain device history/plugins.
@@ -911,6 +991,11 @@ function Copy-NativeConfiguration {
     }
     Copy-RegularTree (Join-Path $roots.config 'uv/uv.toml') (Join-Path $roots.appData 'uv/uv.toml')
     Copy-RegularTree (Join-Path $roots.config 'pip/pip.conf') (Join-Path $roots.appData 'pip/pip.ini')
+    if ($selectedBundles -contains 'developer') {
+        Copy-RegularTree (Join-Path $roots.config 'yazi/flavors') (Join-Path $roots.appData 'yazi/config/flavors')
+        Copy-RegularTree (Join-Path $roots.config 'gitui/theme.ron') (Join-Path $roots.appData 'gitui/theme.ron')
+    }
+    if ($selectedBundles -contains 'desktop') { Merge-WindowsTerminalSettings }
     $environmentScript = "# Process-scoped managed Windows roots.`n"
     foreach ($name in $DeviceEnvironment.Keys) {
         $literal = $DeviceEnvironment[$name].Replace("'", "''")

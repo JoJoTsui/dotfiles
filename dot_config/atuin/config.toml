@@ -225,3 +225,6 @@ enabled = false
 
 [logs.ai]
 enabled = false
+
+[theme]
+name = "catppuccin-mocha-mauve"
