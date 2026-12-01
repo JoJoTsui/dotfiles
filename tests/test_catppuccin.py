@@ -176,6 +176,9 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertEqual(qoder["ui"]["theme"], "Catppuccin Mocha")
         self.assertEqual(qoder["ui"]["customThemes"]["Catppuccin Mocha"]["background"]["primary"],
                          MOCHA["base"])
+        # Qoder requires a custom theme to declare its type, and reports a
+        # rejected setting on stderr, where the deployment reads the version.
+        self.assertEqual(qoder["ui"]["customThemes"]["Catppuccin Mocha"]["type"], "custom")
         self.assertIn("codegraph", qoder["mcpServers"])
         self.assertEqual(load_json("deployment/client-settings/dsh-tui-theme.json")["theme"],
                          "catppuccin-mocha")

@@ -10,6 +10,7 @@
     "customThemes": {
       "Catppuccin Mocha": {
         "name": "Catppuccin Mocha",
+        "type": "custom",
         "text": {
           "primary": "#cdd6f4",
           "secondary": "#a6adc8",
@@ -25,9 +26,7 @@
         },
         "ui": {
           "comment": "#6c7086",
-          "symbol": "#94e2d5",
-          "active": "#89b4fa",
-          "focus": "#cba6f7"
+          "symbol": "#94e2d5"
         },
         "status": {
           "error": "#f38ba8",
