@@ -19,6 +19,15 @@ the complete Nushell/Bash/Zsh environment. Native Windows supplies Nushell and
 PortableGit's Git Bash. Ordinary deployment changes neither system PATH, account
 login shell, registry, Known Folder registration, nor driver/toolchain settings.
 
+The deployment needs no elevation. Every write lands inside the selected home,
+and the copy mode keeps plain files where Windows would otherwise need
+Developer Mode for symlinks. The boundary refuses a symlinked target instead
+of writing through it. The one security change is a protected DACL that grants
+the account full control; re-applying that DACL to a target that already
+carries it needs the `SeSecurityPrivilege` an unelevated process does not
+hold, so the deployment adopts such a target without rewriting it. A target
+whose protected DACL grants anything else still needs an elevated run.
+
 `-Plan` retains the legacy `actions` summary and reports the actual dispatch
 order in `steps`. The manager stage still resolves Chezmoi in apply-only and
 agents-only modes. A full run lists the selected Magpie CLI installation
