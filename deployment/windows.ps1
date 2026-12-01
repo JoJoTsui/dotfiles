@@ -2,6 +2,8 @@
 $script:TargetedAgent = ''
 $script:TargetedPolicies = @()
 $script:TargetedRenderDirectory = ''
+# The tar flavor is resolved once and then reused for every archive call.
+$script:TarIsGnu = $null
 
 function Test-AgentSelected($Row) {
     if ($Row.agent -in $selectedAgents) { return $true }
@@ -661,13 +663,39 @@ function Remove-InstructionBlock([string]$To) {
     if ([string]::IsNullOrWhiteSpace($text)) { Remove-Item -LiteralPath $To }
     else { Write-Utf8 $To $text }
 }
+function Test-GnuTar {
+    # bsdtar reads a Windows path as a local file; GNU tar reads `C:\path` as
+    # a remote host and refuses it. The deployment's archives and destinations
+    # are Windows paths, so the flavor decides how they are spelled.
+    if ($null -eq $script:TarIsGnu) {
+        $script:TarIsGnu = $false
+        try {
+            $version = (& tar --version 2>$null | Select-Object -First 1)
+            if ("$version" -match 'GNU tar') { $script:TarIsGnu = $true }
+        } catch { $script:TarIsGnu = $false }
+    }
+    return $script:TarIsGnu
+}
+function Get-TarArguments([string[]]$Arguments) {
+    # GNU tar only keeps a drive path local when it is told to, and it reads
+    # the separators in a Windows path as escapes. The GNU flag that keeps
+    # the path local and the forward-slash spelling are both accepted by
+    # bsdtar, so a single argument list serves either flavor.
+    if (-not (Test-GnuTar)) { return $Arguments }
+    $adjusted = @('--force-local')
+    foreach ($argument in $Arguments) {
+        if ($argument -match '^[A-Za-z]:[\\/]') { $adjusted += $argument.Replace('\', '/') }
+        else { $adjusted += $argument }
+    }
+    return $adjusted
+}
 function Test-SkillArchive([string]$Archive) {
-    $entries = & tar -tzf $Archive
+    $entries = & tar @(Get-TarArguments @('-tzf', $Archive))
     if ($LASTEXITCODE -ne 0) { return $false }
     foreach ($entry in $entries) {
         if ($entry -match '^(/|\.\.(/|$))' -or $entry -match '(^|/)\.\.(/|$)') { return $false }
     }
-    $modes = & tar -tvzf $Archive
+    $modes = & tar @(Get-TarArguments @('-tvzf', $Archive))
     foreach ($mode in $modes) { if ($mode.Substring(0, 1) -eq 'l') { return $false } }
     return $true
 }
@@ -748,7 +776,7 @@ function Import-SkillLibrary {
             if ($LASTEXITCODE -ne 0) { Stop-Deployment "cannot read skill $name from $sourceUrl" }
             $destination = Join-Path $stage $name
             [IO.Directory]::CreateDirectory($destination) | Out-Null
-            & tar -xf $archive -C $destination --strip-components=$depth
+            & tar @(Get-TarArguments @('-xf', $archive, '-C', $destination, "--strip-components=$depth"))
             if ($LASTEXITCODE -ne 0) { Stop-Deployment "cannot extract skill $name" }
             Remove-Item -LiteralPath $archive -Force
             $layouts = @()
@@ -806,7 +834,7 @@ function Import-SkillLibrary {
             if (-not (Test-SkillArchive $cached)) { Stop-Deployment "unsafe skill archive: $name" }
             $destination = Join-Path $stage $name
             [IO.Directory]::CreateDirectory($destination) | Out-Null
-            & tar -xzf $cached -C $destination
+            & tar @(Get-TarArguments @('-xzf', $cached, '-C', $destination))
             if (-not (Test-Path -LiteralPath (Join-Path $destination 'SKILL.md'))) { Stop-Deployment "skill $name has no SKILL.md" }
             $lockRows += "$name|tarball|$sourceUrl|$digest"
         } else { Stop-Deployment "unknown skill kind: $kind" }
