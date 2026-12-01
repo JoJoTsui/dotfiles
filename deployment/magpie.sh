@@ -68,6 +68,25 @@ magpie_fail() {
     return 1
 }
 
+magpie_retry() {
+    local attempts=3 attempt=1 status=1
+    while [ "$attempt" -le "$attempts" ]; do
+        # The call is guarded: a bare failing command would be ended by the
+        # errexit the bootstrap runs with, before the status is captured and
+        # the attempt can be retried. A release download that ends in a
+        # partial transfer is a dropped connection, not a missing asset.
+        if "$@"; then
+            status=0
+        else
+            status=$?
+        fi
+        [ "$status" -eq 0 ] && return 0
+        attempt=$((attempt + 1))
+        [ "$attempt" -le "$attempts" ] && sleep 3
+    done
+    return "$status"
+}
+
 # The directory the catalogs are read from. The deployment reads the working
 # tree; the managed command reads the copy the source application leaves in
 # the home.
@@ -558,7 +577,7 @@ magpie_install_cli() {
     download=$(mktemp -d "${TMPDIR:-/tmp}/magpie-download.XXXXXX") ||
         { magpie_fail 'cannot create a private Magpie download directory'; return 1; }
     partial="$download/magpie-cli-$version-$target"
-    if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 600 -o "$partial" "$url"; then
+    if ! magpie_retry curl -fsSL --retry 2 --connect-timeout 15 --max-time 600 -o "$partial" "$url"; then
         rm -rf "$download"
         magpie_fail "cannot download the Magpie CLI $version ($target)"
         return 1

@@ -629,7 +629,7 @@ install_native_release() {
         scratch=$(mktemp -d "$TMPDIR/$name.XXXXXX")
         manifest="$scratch/manifest.json"
         DEPLOY_STEP="install-agents.$name.manifest"
-        curl -fsSL --retry 2 --connect-timeout 30 --max-time 300 \
+        agent_retry curl -fsSL --connect-timeout 30 --max-time 300 \
             "$manifest_base/$version/manifest.json" -o "$manifest" ||
             fail "cannot download the pinned $name $version manifest"
         manifest_json=$(cat "$manifest")
