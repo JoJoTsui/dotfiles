@@ -859,6 +859,8 @@ function Read-Catalog([string]$Relative) {
         @{ columns = @('cached-skill', 'tarball', 'https://example.invalid/skill.tgz', $env:DOTFILES_TEST_DIGEST) }
     } elseif ($Relative -eq 'deployment/skills.tsv') {
         @{ columns = @('cached-skill', 'tarball', 'https://example.invalid/skill.tgz', '', '', 'auto') }
+    } elseif ($Relative -eq 'deployment/skill-smoke.tsv') {
+        # The repository ships this catalog; this fixture stages no smoke check.
     } else { throw 'unexpected catalog' }
 }
 function Invoke-WebRequest { throw 'unexpected network request' }
@@ -985,6 +987,11 @@ Import-SkillLibrary
             'figures|bin/smoke.mjs|bin/smoke.mjs|repo\n'
             'figures|runtime.mjs|runtime.mjs|upstream\n')
         (source / 'deployment/skill-smoke.tsv').write_text('figures|bin/smoke.mjs|smoke\n')
+        # The deployment reads the lock through Read-Catalog, which this
+        # fixture overrides, but it still requires the reviewed lock to be
+        # present on disk before it fetches anything.
+        (source / 'deployment/skills.lock.tsv').write_text(
+            'figures|git|' + repo.resolve().as_uri() + '|' + pin + '|optional\n')
         marker = self.root / 'windows-smoke.marker'
         temporary = home / '.cache/tmp'
         temporary.mkdir(parents=True)
