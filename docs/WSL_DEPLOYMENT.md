@@ -98,6 +98,30 @@ and [ARM64 SHA256SUMS](https://cdimage.ubuntu.com/releases/24.04.5/release/SHA25
 Provisioning follows [Microsoft's custom distro import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)
 and [WSL command reference](https://learn.microsoft.com/en-us/windows/wsl/basic-commands).
 
+## The Codex app-server daemon in WSL
+
+Codex keeps a shared app-server daemon outside Herdr, and its control socket
+lives under `/tmp`. WSL clears `/tmp` when the distribution stops, so the
+socket link in `~/.codex/app-server-control/` points at a path that no longer
+exists. A daemon that was killed without its cleanup leaves the same state
+behind, and the two together make the app-server's `account/read` fail with a
+workspace routing discovery timeout.
+
+That failure reads like a login problem and is not one. The account stays
+valid: `codex login status` still reports the ChatGPT login, the stored tokens
+still work against the backend, and `codex doctor` still shows the auth and
+the websocket as healthy. The client is failing to reach its own daemon.
+
+The daemon state is runtime state that the deployment never writes, so a stale
+copy survives every apply. Clear it and let Codex build it again:
+
+```bash
+codex remote-control stop
+rm -rf ~/.codex/app-server-daemon ~/.codex/app-server-control
+codex remote-control start
+codex doctor   # the app-server reports a running status again
+```
+
 ## Evidence recorded here
 
 The local compute-host checks passed selection via WSL variables and a kernel
