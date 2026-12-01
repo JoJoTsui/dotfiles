@@ -79,7 +79,7 @@ class BundleInstallTests(unittest.TestCase):
                            "gpu": (("nvtop", "--version"),),
                            "desktop": (("firefox", "--version"), ("zed", "--version")),
                            "developer-portable": (("sd", "--version"), ("just", "--version"), ("xh", "--version"),
-                                                  ("lsd", "--version"), ("sk", "--version")),
+                                                  ("lsd", "--version"), ("sk", "--version"), ("btm", "--version")),
                            "developer": (("shellcheck", "--version"), ("herdr", "--version"), ("zellij", "--version"),
                                          ("duckdb-python", "-c", "import duckdb; assert duckdb.sql('select 42').fetchone() == (42,)"))}
             for bundle in selected:

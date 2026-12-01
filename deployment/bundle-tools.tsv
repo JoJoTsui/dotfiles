@@ -20,6 +20,7 @@ developer|aria2|aria2==1.37.0|aria2c=aria2c|conda-forge|all
 developer|awscli|awscli==1.46.1|aws=aws|conda-forge|all
 developer|bat-extras|bat-extras==2024.08.24|batdiff=batdiff,batgrep=batgrep,batman=batman,batpipe=batpipe,batwatch=batwatch,prettybat=prettybat|conda-forge|all
 developer|bazel|bazel==9.3.3|bazel=bazel,bazel-real=bazel-real|conda-forge|all
+developer-portable|bottom|bottom==0.15.0|btm=btm|conda-forge|all
 developer|bubblewrap|bubblewrap==0.13.1|bwrap=bwrap|conda-forge|all
 developer|difftastic|difftastic==0.72.0|difft=difft|conda-forge|all
 developer|doggo|doggo==1.4.0|doggo=doggo|conda-forge|all
