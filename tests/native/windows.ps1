@@ -17,7 +17,22 @@ $reportPath = Join-Path $ReportDirectory 'windows.json'
 $stagedReportPath = Join-Path $ReportDirectory ("windows-$runId.json")
 $factsPath = Join-Path $ReportDirectory ("windows-facts-$runId.json")
 $testLogPath = Join-Path $ReportDirectory ("windows-tests-$runId.log")
-$managerHome = Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ReportDirectory))) ('dotfiles-windows-manager-' + [Guid]::NewGuid().ToString('N'))
+# The fixture homes and the manager home must sit outside the account home.
+# Pi, like git, discovers resources by walking up the directory tree, so a
+# working area under the profile would pick up the device's own skill roots
+# and report them as collisions inside the disposable home. The report
+# directory stays where the caller asked for it; only the working area moves.
+# The names stay short because Git writes its pack files under this tree, and
+# a long working root pushes those paths past the Windows path limit.
+$volumeRoot = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($ReportDirectory))
+$workingRoot = Join-Path $volumeRoot ('Users\Public\dw-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+[IO.Directory]::CreateDirectory($workingRoot) | Out-Null
+$managerHome = Join-Path $workingRoot ('m-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+# Git writes its pack files under the skill cache, so the deepest path the
+# deployment reaches has to stay inside the Windows path limit. A working
+# root that is too long would otherwise fail as an unreadable keep file.
+$deepest = Join-Path $managerHome '.cache\dotfiles\skills\git\github.com_Imbad0202_academic-research-skills\.git\objects\pack\pack-0000000000000000000000000000000000000000.keep'
+if ($deepest.Length -gt 259) { throw "the native working root exceeds the Windows path limit: $($deepest.Length) characters" }
 $started = [DateTime]::UtcNow.ToString('o')
 $scenarios = New-Object 'System.Collections.Generic.List[object]'
 
@@ -138,7 +153,7 @@ try {
         $env:DOTFILES_TEST_WINDOWS_ROLE = $Role
         if ($Bundles) { $env:DOTFILES_TEST_WINDOWS_BUNDLES = $Bundles } else { Remove-Item Env:\DOTFILES_TEST_WINDOWS_BUNDLES -ErrorAction SilentlyContinue }
         $env:PYTHONUTF8 = '1'
-        $env:DOTFILES_TEST_WINDOWS_TEMP = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ReportDirectory))
+        $env:DOTFILES_TEST_WINDOWS_TEMP = $workingRoot
         try {
             # A native ApplyOnly seed verifies stock PowerShell without Git Bash
             # and supplies the pinned renderer to every preservation test. It
@@ -283,6 +298,7 @@ try {
     } finally {
         # Never upload homes containing runtime authentication/history state.
         if (Test-Path -LiteralPath $managerHome) { Remove-Item -LiteralPath $managerHome -Recurse -Force }
+        if (Test-Path -LiteralPath $workingRoot) { Remove-Item -LiteralPath $workingRoot -Recurse -Force }
     }
 }
 $established = $false
