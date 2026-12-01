@@ -794,7 +794,21 @@ function Import-SkillLibrary {
             # A cache miss is routine. PowerShell 5.1 can make native stderr
             # terminating even when redirected, so use a quiet Git probe.
             & git -C $repo rev-parse --verify --quiet "$pin^{commit}" | Out-Null
-            if ($LASTEXITCODE -ne 0) { Invoke-Tool git @('-C', $repo, 'fetch', '--quiet', '--depth', '1', 'origin', $pin) -Quiet | Out-Null }
+            if ($LASTEXITCODE -ne 0) {
+                # A remote that drops the connection is transient on a shared
+                # link, so the fetch is retried before the deployment gives up.
+                $attempts = 3
+                foreach ($attempt in 1..$attempts) {
+                    try {
+                        Invoke-Tool git @('-C', $repo, 'fetch', '--quiet', '--depth', '1', 'origin', $pin) -Quiet | Out-Null
+                        break
+                    } catch {
+                        if ($attempt -ge $attempts) { throw }
+                        [Console]::Error.WriteLine("dotfiles: skill $name fetch attempt $attempt of $attempts failed; retrying")
+                        Start-Sleep -Seconds (3 * $attempt)
+                    }
+                }
+            }
             $resolved = $pin
             $archive = Join-Path $stage "$name.tar"
             $depth = ($path -split '/').Count
@@ -841,13 +855,25 @@ function Import-SkillLibrary {
             $cached = Join-Path $cache "tarballs/$slug.tgz"
             if ($refresh -or -not (Test-Path -LiteralPath $cached)) {
                 $download = "$cached.part"
-                try {
-                    Invoke-WebRequest -Uri $sourceUrl -OutFile $download -UseBasicParsing -TimeoutSec 90
-                }
-                catch {
-                    $refreshSucceeded = $false
-                    Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
-                    if (-not (Test-Path -LiteralPath $cached)) { Stop-Deployment "cannot download skill $name" }
+                # A remote that drops the connection is transient on a shared
+                # link, so the download is retried before the deployment gives
+                # up. A cached archive still serves the skill when every
+                # attempt fails.
+                $downloads = 3
+                foreach ($attempt in 1..$downloads) {
+                    try {
+                        Invoke-WebRequest -Uri $sourceUrl -OutFile $download -UseBasicParsing -TimeoutSec 90
+                        break
+                    } catch {
+                        Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
+                        if ($attempt -ge $downloads) {
+                            $refreshSucceeded = $false
+                            if (-not (Test-Path -LiteralPath $cached)) { Stop-Deployment "cannot download skill $name" }
+                            break
+                        }
+                        [Console]::Error.WriteLine("dotfiles: skill $name download attempt $attempt of $downloads failed; retrying")
+                        Start-Sleep -Seconds (3 * $attempt)
+                    }
                 }
                 if (Test-Path -LiteralPath $download) {
                     if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin) {
