@@ -282,6 +282,33 @@ function Write-Utf8([string]$Path, [string]$Text) {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
 }
+function Test-PrivateAcl([string]$Path, $DesiredAcl) {
+    # The deployment writes one protected DACL that grants the current account
+    # full control and inherits nothing. Re-applying that DACL over a target
+    # that already carries it needs SeSecurityPrivilege, which an unelevated
+    # deployment does not hold, so a target that already holds exactly these
+    # rules is adopted without a rewrite. A target with any other rules is
+    # reported as different, so the deployment still replaces it.
+    try { $current = Get-Acl -LiteralPath $Path } catch { return $false }
+    if (-not $current.AreAccessRulesProtected) { return $false }
+    try {
+        $desired = @($DesiredAcl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))
+        $actual = @($current.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))
+    } catch { return $false }
+    if ($desired.Count -ne $actual.Count) { return $false }
+    foreach ($rule in $desired) {
+        $match = @($actual | Where-Object {
+            $_.IdentityReference.Value -eq $rule.IdentityReference.Value -and
+            $_.AccessControlType -eq $rule.AccessControlType -and
+            $_.FileSystemRights -eq $rule.FileSystemRights -and
+            $_.InheritanceFlags -eq $rule.InheritanceFlags -and
+            $_.PropagationFlags -eq $rule.PropagationFlags -and
+            $_.IsInherited -eq $rule.IsInherited
+        })
+        if ($match.Count -ne 1) { return $false }
+    }
+    return $true
+}
 function Set-Private([string]$Path) {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -295,6 +322,7 @@ function Set-Private([string]$Path) {
         New-Object Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', 'Allow')
     }
     $acl.AddAccessRule($rule)
+    if (Test-PrivateAcl $Path $acl) { return }
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 function Copy-RegularTree([string]$From, [string]$To) {
