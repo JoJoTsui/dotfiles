@@ -33,6 +33,13 @@ options:
   --no-alt-screen  run the picker without the alternate screen
   --no-daemon    run without the shared background server
 
+Without --cd the thread resumes in the directory it recorded. Codex asks
+which directory a resumed thread should use when that directory differs from
+the current one, and its picker waits for an answer: a restore that runs
+headless would wait forever. The directory comes from Codex's own thread
+state, and only the directory: the provider, the model, and the reasoning
+effort still come from the thread.
+
 The resume covers every working directory and the resumable non-interactive
 threads. An explicit model, provider, reasoning effort, or profile is refused:
 it would defeat the per-thread preservation of the saved provider, the saved
@@ -87,6 +94,7 @@ session=''
 prompt=''
 positional=0
 last=0
+cd_named=0
 passthrough=()
 user_overrides=()
 
@@ -125,10 +133,12 @@ while [ "$#" -gt 0 ]; do
         -C|--cd)
             [ "$#" -ge 2 ] || refuse "$1" "a directory is needed."
             passthrough+=("--cd" "$2")
+            cd_named=1
             shift 2
             ;;
         --cd=*)
             passthrough+=("--cd" "${1#--cd=}")
+            cd_named=1
             shift
             ;;
         --no-alt-screen)
@@ -469,6 +479,97 @@ done <<< "$layer"
 for assignment in ${environment[@]+"${environment[@]}"}; do
     export "$assignment"
 done
+
+# Codex asks which working directory a resumed thread should use when the
+# thread's own directory differs from the current one, and its picker waits
+# for an answer. A restore runs headless, so nobody answers it, and the
+# thread stays on the picker instead of resuming. The command therefore pins
+# the thread's own directory, which is the choice Codex offers first, unless
+# the caller named a directory.
+#
+# The directory is read from Codex's own thread state, read-only, and only
+# the directory is taken from it: the provider, the model, and the reasoning
+# effort still come from the thread. A thread the state does not know, a
+# state file the command cannot read, and a directory that is gone each leave
+# the resume as it was.
+thread_directory() {
+    "$python" - "$1" "$2" <<'PY'
+import glob
+import os
+import pathlib
+import sqlite3
+import sys
+
+session, codex_home = sys.argv[1], sys.argv[2]
+if not session or not codex_home:
+    raise SystemExit(0)
+candidates = glob.glob(os.path.join(codex_home, "state_*.sqlite"))
+for candidate in sorted(candidates, key=os.path.getmtime, reverse=True):
+    # The state file is read the way the deployment's Codex boundary reads a
+    # path: a link is not read through, and a file of another kind is not
+    # read at all.
+    if os.path.islink(candidate) or not os.path.isfile(candidate):
+        continue
+    try:
+        connection = sqlite3.connect(
+            pathlib.Path(candidate).as_uri() + "?mode=ro", uri=True
+        )
+        try:
+            row = connection.execute(
+                "select cwd from threads where id = ?", (session,)
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        continue
+    if not row:
+        continue
+    directory = row[0]
+    if not isinstance(directory, str) or not directory.startswith("/"):
+        continue
+    if not os.path.isdir(directory):
+        continue
+    print(directory)
+    raise SystemExit(0)
+PY
+}
+
+herdr_terminal=false
+if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ] && [ -n "${HERDR_SOCKET_PATH:-}" ] && [ -t 0 ] && [ -t 1 ]; then
+    herdr_terminal=true
+fi
+if [[ "$session" =~ $session_id_pattern ]] && { [ "$cd_named" -eq 0 ] || [ "$herdr_terminal" = true ]; }; then
+    codex_home=${CODEX_HOME:-$HOME/.codex}
+    directory=$(thread_directory "$session" "$codex_home") || directory=''
+    if [ -n "$directory" ] && [ "$cd_named" -eq 0 ]; then
+        passthrough+=(--cd "$directory")
+        printf 'dotfiles-codex-resume: resuming in the directory the thread recorded: %s\n' "$directory" >&2
+    fi
+    # An idle resumed TUI can wait until its first turn to run SessionStart.
+    # Herdr accepts the command once its foreground detector sees Codex.
+    if [ -n "$directory" ] && [ "$herdr_terminal" = true ]; then
+        resume=(codex-herdr)
+        if [ "${DOTFILES_HERDR_PROXY_MODE:-${PROXY:+required}}" = required ]; then
+            resume+=(--with-proxy)
+        fi
+        resume+=(resume "$session")
+        # Use the launch time so a later /resume or /new in this same TUI wins.
+        report_seq=$("$python" -c 'import time; print(time.time_ns())')
+        (
+            for ((attempt = 0; attempt < 40; attempt++)); do
+                kill -0 "$$" || exit 0
+                if herdr agent get "$HERDR_PANE_ID" | "$python" -c \
+                    'import json,sys; sys.exit(json.load(sys.stdin)["result"]["agent"]["agent"] != "codex")'; then
+                    herdr pane report-agent-session "$HERDR_PANE_ID" --source herdr:codex --agent codex \
+                        --seq "$report_seq" --agent-session-id "$session" --session-start-source resume \
+                        -- "${resume[@]}"
+                    exit
+                fi
+                sleep 0.25
+            done
+        ) </dev/null >/dev/null 2>&1 &
+    fi
+fi
 
 args=(resume --all --include-non-interactive)
 [ "$last" -eq 1 ] && args+=(--last)

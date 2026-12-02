@@ -190,6 +190,19 @@ if [[ $# -eq 0 ]]; then
     exit 64
 fi
 
+# Keep the requested policy even when both forms find the same endpoint.
+if [[ ${HERDR_ENV:-} == 1 ]]; then
+    case ${1##*/} in
+        codex|dotfiles-codex-resume)
+            if [[ $if_available == 1 ]]; then
+                export DOTFILES_HERDR_PROXY_MODE=optional
+            else
+                export DOTFILES_HERDR_PROXY_MODE=required
+            fi
+            ;;
+    esac
+fi
+
 # --if-available: a caller that only wants the proxy when one exists. Without a
 # reachable endpoint it runs direct and drops inherited variables, so a stale
 # http_proxy in the parent cannot make the command fail against a dead port.

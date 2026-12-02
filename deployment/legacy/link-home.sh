@@ -574,6 +574,11 @@ if [ "$LINKS_ONLY" = false ] &&
         set +u
         . "$TARGET_HOME/.env_core" || exit 1
         export DOTFILES_SOURCE="$REPO_ROOT" DOTFILES_LIVE_ROOT="$SOURCE"
+        if [ -d "$SOURCE/.codex" ]; then
+            bash "$REPO_ROOT/deployment/legacy/apply.sh" --home "$TARGET_HOME" --live-root "$SOURCE" \
+                --targets '.bun/bin/codex,.local/bin/codex,.local/bin/with-proxy,.local/bin/codex-herdr,.local/bin/dotfiles-codex-resume,.codex/herdr-codex-resume.sh' \
+                --apply || exit 1
+        fi
         exec "$helper" up
     ) || die "agent preparation failed; do not attach remote Herdr yet"
 fi

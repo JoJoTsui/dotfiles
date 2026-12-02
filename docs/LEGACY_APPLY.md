@@ -16,6 +16,13 @@ files listed in `deployment/legacy/apply.tsv`:
   local-storage launcher;
 - the Herdr config.
 
+For Codex the agent group also refreshes the Herdr terminal handling in
+existing managed Bun launchers at `~/.bun/bin/codex` and `~/.local/bin/codex`.
+It keeps their installed entry point and runtime paths. Missing launchers
+and device-owned regular executables are reported as `SKIP`.
+The adapter also upgrades the previous stock `with-proxy` by its SHA-256.
+A device's own proxy launcher stays in place.
+
 It deliberately excludes client settings, agent instruction blocks, shell rc,
 authentication, `.caveman` runtime state, worktrees, and packages. Use
 `link-home.sh` for the symlink topology and this adapter for the listed files.

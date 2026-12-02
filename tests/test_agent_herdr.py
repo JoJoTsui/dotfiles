@@ -126,6 +126,8 @@ class AgentHerdrTests(unittest.TestCase):
             DOTFILES_WITH_PROXY=str(self.with_proxy),
             ARGS_FILE=str(self.args),
         )
+        self.env.pop("PROXY", None)
+        self.env.pop("DOTFILES_HERDR_PROXY_MODE", None)
 
     def run_wrapper(self):
         return subprocess.run(
@@ -183,6 +185,17 @@ class AgentHerdrTests(unittest.TestCase):
         self.assertIn("--session-start-source startup", output)
         self.assertIn("codex-herdr resume test-123", output)
         self.assertEqual(len(output.strip().splitlines()), 2)
+
+    def test_sessionstart_keeps_explicit_proxy_across_restores(self):
+        for mode, expected in ((None, "--with-proxy "), ("required", "--with-proxy "), ("optional", "")):
+            env = dict(self.env, HERDR_ENV="1", HERDR_SOCKET_PATH="/tmp/herdr.sock",
+                       HERDR_PANE_ID="wTest:p1", PROXY="http://127.0.0.1:1")
+            if mode:
+                env["DOTFILES_HERDR_PROXY_MODE"] = mode
+            result = subprocess.run(["bash", str(HOOK), "--dry-run"], env=env, check=True,
+                                    input='{"session_id":"thread","source":"resume"}',
+                                    text=True, capture_output=True)
+            self.assertEqual(result.stdout.count(f"-- codex-herdr {expected}resume thread"), 2)
 
     def test_herdr_config_is_valid(self):
         herdr = shutil.which("herdr")

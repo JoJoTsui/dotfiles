@@ -2,6 +2,9 @@
 # public bootstrap. Device-owned client settings, payload blocks, shell rc,
 # auth, state, and packages are deliberately absent.
 # group|source relative to checkout|target relative to home|mode
+agent|deployment/agents/codex-herdr-terminal.sh|.bun/bin/codex|0755
+agent|deployment/agents/codex-herdr-terminal.sh|.local/bin/codex|0755
+agent|dot_local/bin/executable_with-proxy|.local/bin/with-proxy|0755
 agent|dot_local/bin/executable_dotfiles-agent-health|.local/bin/dotfiles-agent-health|0755
 agent|dot_local/bin/executable_codex-herdr|.local/bin/codex-herdr|0755
 agent|dot_local/bin/executable_dotfiles-codex-resume|.local/bin/dotfiles-codex-resume|0755

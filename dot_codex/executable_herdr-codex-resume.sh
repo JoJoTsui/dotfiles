@@ -49,11 +49,18 @@ PY
 ) || exit 0
 [ -n "${session_id:-}" ] || exit 0
 
+resume=(codex-herdr)
+# An external `with-proxy codex` inherits the launcher's PROXY binding.
+# codex-herdr states its policy explicitly, including its optional route.
+if [ "${DOTFILES_HERDR_PROXY_MODE:-${PROXY:+required}}" = required ]; then
+    resume+=(--with-proxy)
+fi
+resume+=(resume "$session_id")
 report_agent=(
     herdr pane report-agent "$HERDR_PANE_ID"
     --source herdr:codex --agent codex --state unknown
     --seq "$report_seq" --agent-session-id "$session_id"
-    -- codex-herdr resume "$session_id"
+    -- "${resume[@]}"
 )
 report_session=(
     herdr pane report-agent-session "$HERDR_PANE_ID"
@@ -61,7 +68,7 @@ report_session=(
     --seq "$report_seq" --agent-session-id "$session_id"
 )
 [ -z "${session_source:-}" ] || report_session+=(--session-start-source "$session_source")
-report_session+=(-- codex-herdr resume "$session_id")
+report_session+=(-- "${resume[@]}")
 
 if [ "$dry_run" = true ]; then
     printf '%s\n' "${report_agent[*]}"

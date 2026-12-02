@@ -131,7 +131,7 @@ Rules that follow from the CLI:
 
 ## Codex under Herdr
 
-Codex 0.166 (the repo pin) keeps hooks in its shared app-server daemon, which
+Codex can run hooks in its shared app-server daemon, which
 retains the environment of the pane that first started it. Under Herdr that
 pane identity is wrong, so every Codex session is reported to another pane and
 cannot be resumed with the right command. Inside interactive Herdr shells,
@@ -151,9 +151,21 @@ answer keeps the plain proxied route it had before the flag existed, which is
 the case on a legacy tree that keeps its own `with-proxy`. The narrow health
 set keeps the proxy readiness for such a launcher, because its launch always
 proxies and therefore depends on the proxy stack.
-Non-interactive `with-proxy codex exec` bypasses the shell wrapper and keeps
-the shared daemon; it has no pane identity to preserve. Outside Herdr, `codex`
-keeps the shared daemon.
+`with-proxy codex` resolves the executable on PATH and bypasses the shell
+function. Both managed Unix `codex` launchers therefore supply `--no-daemon`
+when their input and output are a Herdr terminal. This keeps SessionStart
+reports attached to the launching pane for both fresh and resumed threads.
+The managed SessionStart hook saves an explicitly proxied conversation as
+`codex-herdr --with-proxy resume <id>`. Herdr replays that command through
+`with-proxy dotfiles-codex-resume --no-daemon <id>` using the proxy endpoint
+on the current host. A normal `codex-herdr` launch and an explicit
+`with-proxy --if-available` launch retain their optional proxy.
+In a Herdr terminal, `with-proxy codex resume <uuid>` and its `-C` or
+`--cd` forms also reach the managed resume command. An explicitly resumed
+thread can therefore be saved before its first turn, including when the
+caller provides the working directory.
+An explicit `--remote` still selects the caller's app server. Launches outside
+Herdr and commands with redirected input or output keep their original argv.
 
 The launcher has two routes, and they stay distinct. A fresh launch keeps the
 plain route above: it starts a new session, so the configuration of the device
@@ -171,6 +183,16 @@ A launcher that cannot answer `--if-available` receives the plain form of
 both routes, `with-proxy codex --no-daemon` and
 `with-proxy dotfiles-codex-resume --no-daemon <id>`.
 
+The resume also pins the directory the thread recorded. Codex asks which
+directory a resumed thread should use when that directory differs from the
+current one, and its picker waits for an answer: a restore runs headless, so
+nobody answers it and the thread stays on the picker instead of resuming. The
+directory comes from Codex's own thread state, read-only, and only the
+directory is taken from it. A caller that names a directory with `--cd` keeps
+that choice. When the thread is found, the managed resume command also reports
+its ID to Herdr immediately. This keeps an idle restored pane recoverable
+before Codex runs its first SessionStart hook.
+
 Both routes keep the health gate, the proxy gate, and the in-process app
 server, so the hooks of a restored session still report to the pane that
 restored them. See
@@ -187,8 +209,8 @@ own values, its own credentials are never written, and its own hook commands
 keep their place in the group.
 
 `~/.codex/herdr-codex-resume.sh` is a custom SessionStart hook beside the
-Herdr-installed `herdr-agent-state.sh`. It reports `codex-herdr resume <id>` as
-the resume argv, so a workspace restore keeps the health gate, proxy, and
+Herdr-installed `herdr-agent-state.sh`. It reports the thread ID and the
+required or optional proxy mode, so a workspace restore keeps the health gate, proxy, and
 `--no-daemon`. The script is managed, but `~/.codex/hooks.json` is device-owned;
 register it once after `herdr integration install codex`:
 

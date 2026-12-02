@@ -118,10 +118,15 @@ prepare_agent_update() {
         local target targets=("$HOME/.local/bin/dotfiles-codex-herdr"
             "$HOME/.local/bin/codex-herdr" "$HOME/.codex/herdr-codex-resume.sh"
             "$HOME/.local/bin/dotfiles-codex-resume")
-        # These shared commands are dependencies of codex-herdr. Restore
-        # missing copies while leaving existing shared configuration alone.
+        # Refresh the previous stock proxy launcher so raw --if-available
+        # sessions also remember their policy. Preserve device-owned copies.
         for target in "$HOME/.local/bin/dotfiles-agent-health" "$HOME/.local/bin/with-proxy"; do
-            if [ ! -e "$target" ]; then targets+=("$target"); fi
+            if [ ! -e "$target" ]; then
+                targets+=("$target")
+            elif [ "${target##*/}" = with-proxy ] && [ -f "$target" ] && [ ! -L "$target" ] &&
+                grep -Fxq "$(proxy_sha256 "$target")" "$DEPLOY_SOURCE/deployment/agents/with-proxy-legacy.sha256"; then
+                targets+=("$target")
+            fi
         done
         for target in "${targets[@]}"; do payload_safe_destination "$target"; done
         mkdir -p "$HOME/.codex"
