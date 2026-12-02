@@ -85,6 +85,17 @@ class ProxyLauncherTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.fixture = LauncherFixture(Path(temporary.name))
 
+    def test_herdr_codex_inherits_the_requested_proxy_policy(self):
+        for name in ("codex", "dotfiles-codex-resume"):
+            child = self.fixture.bin / name
+            child.write_text('#!/bin/sh\nprintf "%s %s" "$DOTFILES_HERDR_PROXY_MODE" "${PROXY:+proxied}"\n')
+            child.chmod(0o755)
+            for flags, port, expected in (([], "none", "required proxied"),
+                                          (["--if-available"], "7890", "optional proxied"),
+                                          (["--if-available"], "none", "optional ")):
+                result = self.fixture.run([*flags, str(child)], {"HERDR_ENV":"1", "LISTENING_PORT":port})
+                self.assertEqual((result.returncode, result.stdout), (0, expected))
+
     def test_the_explicit_endpoint_wins_over_the_probe(self):
         result, variables = self.fixture.child_environment(
             [], {"PROXY_HTTP": "http://proxy.example.invalid:8080",

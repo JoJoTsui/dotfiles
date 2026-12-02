@@ -132,6 +132,8 @@ fi
 [ "$LIVE_ROOT_SET" = true ] || LIVE_ROOT=$(dirname "$CHECKOUT")
 LIVE_REAL=$(realpath_py "$LIVE_ROOT") || fail "cannot resolve live root: $LIVE_ROOT"
 FAILURES=0
+rendered=''
+trap '[ -z "$rendered" ] || rm -f -- "$rendered"' EXIT
 
 backup_target() {
     local target=$1 backup="$target.bak.$(date +%Y%m%d-%H%M%S)" suffix=1
@@ -160,6 +162,15 @@ while IFS='|' read -r group source_rel target_rel mode; do
         FAILURES=$((FAILURES + 1))
         continue
     fi
+    if [ "$source_rel" = deployment/agents/codex-herdr-terminal.sh ] || [ "$target_rel" = .local/bin/with-proxy ]; then
+        if [ -L "$target" ]; then
+            printf 'SKIP %s (device launcher symlink preserved)\n' "$target_rel"
+            continue
+        elif [ ! -e "$target" ]; then
+            printf 'SKIP %s (no installed launcher)\n' "$target_rel"
+            continue
+        fi
+    fi
     if [ -L "$target" ] || { [ -e "$target" ] && [ ! -f "$target" ]; }; then
         printf 'FOREIGN %s (target is not a regular file)\n' "$target_rel" >&2
         FAILURES=$((FAILURES + 1))
@@ -182,8 +193,48 @@ while IFS='|' read -r group source_rel target_rel mode; do
         printf 'WRITE %s\n' "$target_rel"
         continue
     fi
+    if [ "$source_rel" = deployment/agents/codex-herdr-terminal.sh ]; then
+        # Retain the installed Bun entry point and runtime PATH. The adapter
+        # can upgrade the original five-line launcher without installing Bun.
+        [ "$target_real" = "$LIVE_REAL/$target_rel" ] || fail "aliased Codex launcher: $target_rel"
+        if [ -z "$rendered" ]; then rendered=$(mktemp) || exit 1; fi
+        python3 - "$target" "$source_file" "$rendered" <<'PY'
+from pathlib import Path
+import hashlib
+import sys
+
+target, fragment, output = map(Path, sys.argv[1:])
+header = b"#!/bin/sh\n# Managed by dotfiles; Bun installs the frozen project.\n"
+with target.open("rb") as stream:
+    if stream.read(len(header)) != header:
+        sys.exit(3)
+    lines = stream.readlines()
+body = fragment.read_bytes()
+installed = b"".join(lines[2:-1])
+# The first deployed fix added only --no-daemon. Adopt that exact stanza too.
+previous = hashlib.sha256(installed).hexdigest() == "9b12149707b00d83988abec2f8c54b563429626dc8088c84db0b2fcc635ab03e"
+if not (len(lines) >= 3
+        and lines[0].startswith(b"PATH='") and lines[0].endswith(b"':\"$PATH\"\n")
+        and lines[1] == b"export PATH\n"
+        and lines[-1].startswith(b"exec '")
+        and lines[-1].endswith(b"/managed/codex/node_modules/.bin/codex' \"$@\"\n")
+        and (installed in (b"", body) or previous)):
+    sys.exit(3)
+output.write_bytes(header + b"".join(lines[:2]) + body + lines[-1])
+PY
+        case $? in
+            0) source_file=$rendered ;;
+            3) printf 'SKIP %s (device launcher preserved)\n' "$target_rel"; continue ;;
+            *) fail "cannot render $target_rel" ;;
+        esac
+    fi
     source_hash=$(hash_file "$source_file") || fail 'no SHA-256 tool'
     target_hash=$(hash_file "$target") || fail 'no SHA-256 tool'
+    if [ "$target_rel" = .local/bin/with-proxy ] && [ "$target_hash" != "$source_hash" ] &&
+        ! grep -Fxq "$target_hash" "$CHECKOUT/deployment/agents/with-proxy-legacy.sha256"; then
+        printf 'SKIP %s (device launcher preserved)\n' "$target_rel"
+        continue
+    fi
     want_mode=${mode#0}
     target_mode=$(file_mode "$target") || { printf 'CONFLICT %s mode unreadable\n' "$target_rel" >&2; FAILURES=$((FAILURES + 1)); continue; }
     target_mode=${target_mode#0}

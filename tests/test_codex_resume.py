@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -100,6 +101,27 @@ class CodexResumeCommandTests(unittest.TestCase):
 
     def write_profile(self, token=MAGPIE_TOKEN):
         (self.codex_home / "magpie.config.toml").write_text(PROFILE.format(token=token))
+
+    def write_thread_state(self, threads, name="state_5.sqlite"):
+        """Codex's own thread state, the way the command reads it.
+
+        The table carries the directory each thread recorded, which is the
+        directory Codex's picker offers first when a resume starts somewhere
+        else.
+        """
+        database = self.codex_home / name
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute(
+                "create table threads (id text primary key, cwd text not null)"
+            )
+            connection.executemany(
+                "insert into threads (id, cwd) values (?, ?)", list(threads)
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        return database
 
     def write_base_config(self, text):
         (self.codex_home / "config.toml").write_text(text)
@@ -362,6 +384,107 @@ class CodexResumeCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.overrides(), [], "the linked configuration was read through the link")
         self.assertIn("symlink", result.stderr)
+
+    def test_the_thread_directory_is_pinned_when_the_caller_names_none(self):
+        # Codex asks which directory a resumed thread should use when that
+        # directory differs from the current one, and its picker waits for an
+        # answer. A restore that runs headless cannot answer it.
+        directory = self.root / "thread-directory"
+        directory.mkdir()
+        session = "0199abcd-1111-2222-3333-444455556666"
+        self.write_thread_state([(session, str(directory))])
+        result = self.run_command(session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.recorded()["argv"]
+        self.assertIn("--cd", argv)
+        self.assertEqual(argv[argv.index("--cd") + 1], str(directory))
+        self.assertIn(str(directory), result.stderr)
+
+    def test_a_named_directory_wins_over_the_thread_directory(self):
+        directory = self.root / "thread-directory"
+        directory.mkdir()
+        chosen = self.root / "chosen-directory"
+        chosen.mkdir()
+        session = "0199abcd-1111-2222-3333-444455556666"
+        self.write_thread_state([(session, str(directory))])
+        result = self.run_command(session, "--cd", str(chosen))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.recorded()["argv"]
+        self.assertEqual(argv[argv.index("--cd") + 1], str(chosen))
+
+    def test_idle_herdr_resume_reports_only_a_known_thread_in_its_terminal(self):
+        session = "0199abcd-1111-2222-3333-444455556666"
+        self.write_thread_state([(session, str(self.root))])
+        report = self.root / "report"
+        herdr = self.bin / "herdr"
+        herdr.write_text('#!/bin/sh\nif [ "$1" = agent ]; then\n'
+                         '  if [ ! -f "$REPORT.probed" ]; then touch "$REPORT.probed"; exit 1; fi\n'
+                         '  echo \'{"result":{"agent":{"agent":"codex"}}}\'\n'
+                         'else\n  test -f "$REPORT.probed" || exit 1\n'
+                         '  printf "%s\\n" "$@" > "$REPORT"\nfi\n')
+        herdr.chmod(0o755)
+        # A real TUI stays open while Herdr detects its foreground process.
+        (self.bin / "codex").write_text(FAKE_CODEX + """
+import time
+if os.environ["KNOWN_THREAD"] in sys.argv:
+    deadline = time.monotonic() + 6
+    while not pathlib.Path(os.environ["REPORT"]).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+""")
+        env = dict(self.env, REPORT=str(report), KNOWN_THREAD=session, HERDR_ENV="1", HERDR_PANE_ID="wA:p2",
+                   HERDR_SOCKET_PATH="/test/socket", PROXY="http://localhost:1")
+        master, terminal = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, terminal)
+        for thread in ("0199abcd-0000-0000-0000-000000000000", session):
+            subprocess.run([COMMAND, "--cd", str(self.root), thread], env=env, check=True,
+                           stdin=terminal, stdout=terminal, stderr=subprocess.PIPE)
+            self.assertEqual(report.exists(), thread == session)
+        args = report.read_text().splitlines()
+        self.assertTrue(args[args.index("--seq") + 1].isdigit())
+        self.assertEqual(args, ["pane", "report-agent-session", "wA:p2", "--source", "herdr:codex",
+                                "--agent", "codex", "--seq", args[8], "--agent-session-id", session,
+                                "--session-start-source", "resume", "--", "codex-herdr",
+                                "--with-proxy", "resume", session])
+
+    def test_an_unknown_thread_leaves_the_resume_plain(self):
+        session = "0199abcd-1111-2222-3333-444455556666"
+        self.write_thread_state([(session, "/a/directory/that/is/there")])
+        result = self.run_command("0199abcd-0000-0000-0000-000000000000")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--cd", self.recorded()["argv"])
+
+    def test_a_thread_directory_that_is_gone_leaves_the_resume_plain(self):
+        session = "0199abcd-1111-2222-3333-444455556666"
+        self.write_thread_state([(session, str(self.root / "gone"))])
+        result = self.run_command(session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--cd", self.recorded()["argv"])
+
+    def test_a_linked_thread_state_is_not_read_through(self):
+        # The deployment's Codex boundary refuses an aliased path, and the
+        # resume command reads the same path the same way.
+        outside = self.root / "outside-state.sqlite"
+        connection = sqlite3.connect(outside)
+        try:
+            connection.execute(
+                "create table threads (id text primary key, cwd text not null)"
+            )
+            connection.execute(
+                "insert into threads (id, cwd) values (?, ?)",
+                ("0199abcd-1111-2222-3333-444455556666", "/a/directory/that/is/there"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        link = self.codex_home / "state_5.sqlite"
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            self.skipTest("the host does not allow a symlink")
+        result = self.run_command("0199abcd-1111-2222-3333-444455556666")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--cd", self.recorded()["argv"])
 
     def test_the_command_changes_no_file_in_the_codex_home(self):
         self.write_profile()

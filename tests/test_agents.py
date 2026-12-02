@@ -55,6 +55,51 @@ class AgentTests(unittest.TestCase):
         node.chmod(0o755)
         return bun, node
 
+    def test_proxied_codex_terminal_keeps_the_herdr_pane(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual agent install requires Chezmoi")
+        bun, node = self.fake_runtime()
+        installed = self.deploy("--agents-only", "--agents", "codex", env=dict(
+            self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
+            DOTFILES_NODE_BIN=str(node)))
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        client = self.home / ".bun/managed/codex/node_modules/.bin/codex"
+        client.write_text('#!/bin/sh\nprintf "%s\\0" "$@" > "$RECORD"\n')
+        record = self.root / "argv"
+        proxy = SOURCE / "dot_local/bin/executable_with-proxy"
+        helper = self.home / ".local/bin/dotfiles-codex-resume"
+        helper.write_text('#!/bin/sh\nprintf "%s\\0" managed "$@" > "$RECORD"\n')
+        uid = "0199abcd-1111-2222-3333-444455556666"
+        master, terminal = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, terminal)
+        for directory in (".bun/bin", ".local/bin"):
+            for herdr, tty, arguments, expected in (
+                ("1", True, [], ["--no-daemon"]),
+                ("1", True, ["-C", "project one"], ["--no-daemon", "-C", "project one"]),
+                ("1", True, ["resume", "id"], ["--no-daemon", "resume", "id"]),
+                ("1", True, ["resume", uid], ["managed", "--no-daemon", uid]),
+                ("1", True, ["resume", "-C", "my project", uid], ["managed", "--no-daemon", "-C", "my project", uid]),
+                ("1", True, ["resume", uid, "--cd=my project"], ["managed", "--no-daemon", uid, "--cd=my project"]),
+                ("1", True, ["resume", "--last", uid], ["--no-daemon", "resume", "--last", uid]),
+                ("1", True, ["--no-daemon"], ["--no-daemon"]),
+                ("1", True, ["resume", "--no-daemon", "id"], ["resume", "--no-daemon", "id"]),
+                ("1", True, ["--remote=unix://"], ["--remote=unix://"]),
+                ("1", True, ["--", "--no-daemon"], ["--no-daemon", "--", "--no-daemon"]),
+                ("1", False, ["exec", "prompt"], ["exec", "prompt"]),
+                ("0", True, ["resume", "id"], ["resume", "id"]),
+            ):
+                with self.subTest(directory=directory, herdr=herdr, tty=tty, arguments=arguments):
+                    subprocess.run([proxy, "codex", *arguments], check=True,
+                                   stdin=terminal if tty else subprocess.DEVNULL,
+                                   stdout=terminal if tty else subprocess.DEVNULL,
+                                   env=dict(self.env, HOME=str(self.home), PATH=f"{self.home / directory}:/usr/bin:/bin",
+                                            HERDR_ENV=herdr, RECORD=str(record),
+                                            PROXY_HTTP="http://127.0.0.1:1"))
+                    self.assertEqual(record.read_bytes().split(b"\0")[:-1],
+                                     [arg.encode() for arg in expected])
+
     def legacy_home(self, missing=()):
         legacy = self.root / "legacy-home"
         live = self.root / "live-tree"

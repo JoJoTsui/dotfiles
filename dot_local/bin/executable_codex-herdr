@@ -26,6 +26,13 @@ health=${DOTFILES_AGENT_HEALTH:-$HOME/.local/bin/dotfiles-agent-health}
 with_proxy=${DOTFILES_WITH_PROXY:-$HOME/.local/bin/with-proxy}
 resume_command=${DOTFILES_CODEX_RESUME:-$HOME/.local/bin/dotfiles-codex-resume}
 
+# The saved argv carries the launcher's proxy choice across a reboot.
+export DOTFILES_HERDR_PROXY_MODE=optional
+if [ "${1:-}" = --with-proxy ]; then
+    shift
+    DOTFILES_HERDR_PROXY_MODE=required
+fi
+
 if [ ! -x "$health" ]; then
     printf 'codex-herdr: %s is missing\n' "$health" >&2
     exit 1
@@ -55,7 +62,7 @@ launcher_accepts_if_available() {
 }
 
 run_with_proxy() {
-    if launcher_accepts_if_available; then
+    if [ "$DOTFILES_HERDR_PROXY_MODE" = optional ] && launcher_accepts_if_available; then
         exec "$with_proxy" --if-available "$@"
     fi
     exec "$with_proxy" "$@"

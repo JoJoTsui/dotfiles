@@ -1,5 +1,6 @@
 """Checks for the legacy repo-owned file adapter; all writes stay in temp roots."""
 import os
+import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -66,6 +67,44 @@ class LegacyApplyTests(unittest.TestCase):
         repair = self.run_apply("--apply", "--groups", "agent")
         self.assertEqual(repair.returncode, 0, repair.stderr)
         self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+
+    def test_incremental_codex_launcher_upgrade_preserves_runtime_and_device_wrapper(self):
+        (self.live / ".bun/bin").mkdir(parents=True)
+        (self.home / ".bun").symlink_to(self.live / ".bun")
+        managed = self.live / ".bun/bin/codex"
+        device = self.live / ".local/bin/codex"
+        original = ("#!/bin/sh\n# Managed by dotfiles; Bun installs the frozen project.\n"
+                    "PATH='/custom node/bin':\"$PATH\"\nexport PATH\n"
+                    "exec '/custom bun/managed/codex/node_modules/.bin/codex' \"$@\"\n")
+        managed.write_text(original)
+        device.write_text("#!/bin/sh\nexec /device/codex\n")
+        targets = "--targets", ".bun/bin/codex,.local/bin/codex"
+        for mode, status in (("--check", 1), ("--dry-run", 0), ("--apply", 0), ("--check", 0)):
+            result = self.run_apply(*targets, mode)
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertIn("device launcher preserved", result.stdout)
+        fragment = (SOURCE / "deployment/agents/codex-herdr-terminal.sh").read_text()
+        self.assertEqual(managed.read_text(), original.replace("export PATH\n", "export PATH\n" + fragment))
+        self.assertEqual(next(managed.parent.glob("codex.bak.*")).read_text(), original)
+        self.assertEqual(device.read_text(), "#!/bin/sh\nexec /device/codex\n")
+
+    def test_only_a_recognized_previous_proxy_is_refreshed(self):
+        checkout = self.root / "checkout"
+        catalog = checkout / "deployment/agents/with-proxy-legacy.sha256"
+        catalog.parent.mkdir(parents=True)
+        old = b"previous stock launcher\n"
+        catalog.write_text(hashlib.sha256(old).hexdigest() + "\n")
+        (checkout / "dot_local").symlink_to(SOURCE / "dot_local")
+        target = self.live / ".local/bin/with-proxy"
+        args = "--checkout", str(checkout), "--targets", ".local/bin/with-proxy"
+        target.write_text("device proxy\n")
+        self.assertIn("device launcher preserved", self.run_apply(*args, "--apply").stdout)
+        self.assertEqual(target.read_text(), "device proxy\n")
+        target.write_bytes(old)
+        result = self.run_apply(*args, "--apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_bytes(), (SOURCE / "dot_local/bin/executable_with-proxy").read_bytes())
+        self.assertEqual(next(target.parent.glob("with-proxy.bak.*")).read_bytes(), old)
 
     def test_config_group_does_not_install_agent_files(self):
         result = self.run_apply("--apply", "--groups", "config")

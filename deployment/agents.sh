@@ -1131,6 +1131,12 @@ agent_install_launchers() {
         {
             printf '#!/bin/sh\n# Managed by dotfiles; %s.\n' "$comment"
             printf 'PATH='; agent_shell_quote "$path_prefix"; printf ':"$PATH"\nexport PATH\n'
+            if [ "$command" = codex ]; then
+                # An external caller such as with-proxy bypasses the shell's
+                # codex function. A shared daemon reports all its threads to
+                # the pane that started it, so set the local TUI default here.
+                cat "$DEPLOY_SOURCE/deployment/agents/codex-herdr-terminal.sh" || fail 'cannot render the Codex terminal launcher'
+            fi
             printf 'exec '; agent_shell_quote "$entrypoint"; printf ' "$@"\n'
         } > "$launcher"
         chmod 755 "$launcher"

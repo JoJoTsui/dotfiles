@@ -184,6 +184,12 @@ class HerdrRestoreRouteTests(unittest.TestCase, DisposableHome):
         self.assertNotIn(MAGPIE_TOKEN, " ".join(payload["argv"]))
         self.assertEqual(payload["env"]["DOTFILES_CODEX_RESUME_MAGPIE_TOKEN"], MAGPIE_TOKEN)
 
+    def test_explicit_proxy_restore_reaches_the_required_proxy_route(self):
+        result = self.run_launcher("--with-proxy", "resume", SESSION)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.proxy_args(), [str(self.local / "dotfiles-codex-resume"),
+                                             "--no-daemon", SESSION])
+
     def test_a_restore_leaves_the_provider_the_device_defines_alone(self):
         # The device's own provider is a supported path of its own: the
         # restore must not override it and must not select it.

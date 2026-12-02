@@ -411,7 +411,12 @@ together with `--last` is refused with a message that names the fix — drop
 `--last` to resume that thread — because Codex would otherwise type the id
 as the prompt. `--cd`, `--no-alt-screen`, and `--no-daemon` are passed
 through as well; they change where the session runs, not which provider the
-thread uses. Archived threads are not resumable and are not
+thread uses. Without `--cd` the thread resumes in the directory it recorded:
+Codex asks which directory a resumed thread should use when that directory
+differs from the current one, and its picker waits for an answer that a
+headless restore cannot give. The directory is read from Codex's own thread
+state, read-only, and only the directory comes from it. Archived threads are
+not resumable and are not
 offered. `codex exec resume` always sends resolved settings and is not a
 substitute for this command.
 

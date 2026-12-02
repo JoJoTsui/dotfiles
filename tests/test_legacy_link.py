@@ -76,9 +76,14 @@ class LegacyLinkTests(unittest.TestCase):
 
     def test_full_account_link_loads_environment_then_prepares_without_restore(self):
         log = self.preparation_fixture()
+        (self.source / ".codex").mkdir()
         result = self.run_link()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(log.read_text().strip(), f"loaded up {self.source}")
+        self.assertEqual((self.home / ".codex/herdr-codex-resume.sh").read_bytes(),
+                         (SOURCE / "dot_codex/executable_herdr-codex-resume.sh").read_bytes())
+        self.assertEqual((self.home / ".local/bin/codex-herdr").read_bytes(),
+                         (SOURCE / "dot_local/bin/executable_codex-herdr").read_bytes())
 
     def test_read_only_and_links_only_modes_never_prepare(self):
         log = self.preparation_fixture()

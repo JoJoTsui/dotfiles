@@ -20,7 +20,10 @@ would replace copy-mode files with symlinks. Do not do that.
 A full link pass targeting the account's own `$HOME` also loads the linked
 `.env_core` and runs `dotfiles-host-up up`: Mihomo first, then agent dependencies
 and saved-session preparation. Herdr startup is left to the laptop's remote
-attach. The helper must already be installed through the approved legacy apply.
+attach. On a host with a persistent `.codex` directory, the relinker refreshes
+the two managed Codex launchers, the stock proxy launcher, the Herdr wrapper, the resume command, and
+the SessionStart hook from this checkout before running host preparation.
+The helper must already be installed through the approved legacy apply.
 On a migrated history host, preparation also restores the notebook-local
 SQLite databases from the persistent history snapshot. The `.local` link
 preserves the launcher and snapshots, not the active SQLite/WAL files; see

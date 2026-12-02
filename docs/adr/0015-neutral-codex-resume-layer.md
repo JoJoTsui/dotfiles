@@ -74,6 +74,17 @@ carries definitions only:
   which provider, model, or reasoning effort the thread uses. `--no-daemon`
   keeps the app server in the process, which is what a Herdr pane needs for
   its hooks to report to the pane that resumed the thread.
+- The command pins the thread's own directory when the caller names none.
+  Codex asks which directory a resumed thread should use when that directory
+  differs from the current one, and its picker waits for an answer; a restore
+  runs headless, so the answer never comes and the thread stays on the picker
+  instead of resuming. The directory is the one Codex itself offers first,
+  read from Codex's own thread state in read-only mode, and only the
+  directory is taken from it: the provider, the model, and the reasoning
+  effort still come from the thread. A caller that names a directory with
+  `--cd` keeps that choice, and a thread the state does not know, a state
+  file that cannot be read, and a directory that is gone each leave the
+  resume as it was.
 
 ## Consumers
 
@@ -96,6 +107,10 @@ resume` is not a substitute: it always sends resolved settings.
 
 ## Consequences
 
+- A restored thread does not wait for an answer to Codex's working-directory
+  picker: the command resumes it in the directory it recorded. A restore that
+  runs headless therefore brings the thread back instead of leaving it on a
+  question nobody is there to answer.
 - A thread of the gateway and a thread of the subscription both resume
   through one command, each with its own saved provider, model, and reasoning
   effort. The synthetic run against two fake loopback providers shows the
