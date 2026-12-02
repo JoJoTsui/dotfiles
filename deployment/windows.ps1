@@ -1016,14 +1016,18 @@ function Add-WindowsTerminalNamedEntry($Entries, [string]$Name, $Value) {
     return ,$result
 }
 function Set-WindowsTerminalProperty($Object, [string]$Name, $Value) {
-    if ($Object.PSObject.Properties.Name -contains $Name) { $Object.$Name = $Value }
+    # The property index is used because the name collection of an object that
+    # has no property at all cannot be enumerated under StrictMode.
+    if ($null -ne $Object.PSObject.Properties[$Name]) { $Object.$Name = $Value }
     else { $Object | Add-Member -MemberType NoteProperty -Name $Name -Value $Value }
 }
-function Merge-WindowsTerminalSettings {
-    $script:Step = 'apply-source.windows-terminal-theme'
+function Update-WindowsTerminalSettings([scriptblock]$Transform) {
+    # The terminal owns its settings file. The deployment merges its own values
+    # into it, keeps a backup of the bytes it replaces, and leaves the file
+    # untouched when the merge changes nothing.
     $target = Get-WindowsTerminalSettingsPath
     Assert-SafePath $target
-    $stage = Get-Scratch 'windows-terminal-theme'
+    $stage = Get-Scratch 'windows-terminal-settings'
     try {
         $normalize = Join-Path $stage 'normalize.tmpl'
         Write-Utf8 $normalize '{{- if lstat (env "DOTFILES_WINDOWS_TERMINAL_TARGET") -}}{{- include (env "DOTFILES_WINDOWS_TERMINAL_TARGET") | fromJsonc | toPrettyJson -}}{{- else -}}{}{{- end -}}'
@@ -1033,14 +1037,7 @@ function Merge-WindowsTerminalSettings {
         $settings = if ((Test-Path -LiteralPath $normalized) -and (Get-Item -LiteralPath $normalized).Length -gt 0) {
             [IO.File]::ReadAllText($normalized) | ConvertFrom-Json
         } else { '{}' | ConvertFrom-Json }
-        $scheme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mocha.json')) | ConvertFrom-Json
-        $theme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mochaTheme.json')) | ConvertFrom-Json
-        Set-WindowsTerminalProperty $settings 'schemes' (Add-WindowsTerminalNamedEntry $settings.schemes 'Catppuccin Mocha' $scheme)
-        Set-WindowsTerminalProperty $settings 'themes' (Add-WindowsTerminalNamedEntry $settings.themes 'Catppuccin Mocha' $theme)
-        Set-WindowsTerminalProperty $settings 'theme' 'Catppuccin Mocha'
-        if (-not $settings.profiles) { Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json) }
-        if (-not $settings.profiles.defaults) { Set-WindowsTerminalProperty $settings.profiles 'defaults' ('{}' | ConvertFrom-Json) }
-        Set-WindowsTerminalProperty $settings.profiles.defaults 'colorScheme' 'Catppuccin Mocha'
+        & $Transform $settings
         $candidate = Join-Path $stage 'settings.candidate.json'
         Write-Utf8 $candidate ($settings | ConvertTo-Json -Depth 100)
         if ([IO.File]::Exists($target) -and
@@ -1061,6 +1058,66 @@ function Merge-WindowsTerminalSettings {
     } finally {
         [Environment]::SetEnvironmentVariable('DOTFILES_WINDOWS_TERMINAL_TARGET', $null, 'Process')
         Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+}
+function Merge-WindowsTerminalSettings {
+    $script:Step = 'apply-source.windows-terminal-theme'
+    Update-WindowsTerminalSettings {
+        param($settings)
+        $scheme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mocha.json')) | ConvertFrom-Json
+        $theme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mochaTheme.json')) | ConvertFrom-Json
+        Set-WindowsTerminalProperty $settings 'schemes' (Add-WindowsTerminalNamedEntry $settings.schemes 'Catppuccin Mocha' $scheme)
+        Set-WindowsTerminalProperty $settings 'themes' (Add-WindowsTerminalNamedEntry $settings.themes 'Catppuccin Mocha' $theme)
+        Set-WindowsTerminalProperty $settings 'theme' 'Catppuccin Mocha'
+        $profilesProperty = $settings.PSObject.Properties['profiles']
+        if ($null -eq $profilesProperty) {
+            Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json)
+            $profilesProperty = $settings.PSObject.Properties['profiles']
+        }
+        $profilesObject = $profilesProperty.Value
+        $defaultsProperty = $profilesObject.PSObject.Properties['defaults']
+        if ($null -eq $defaultsProperty) {
+            Set-WindowsTerminalProperty $profilesObject 'defaults' ('{}' | ConvertFrom-Json)
+        }
+        Set-WindowsTerminalProperty $profilesObject.PSObject.Properties['defaults'].Value 'colorScheme' 'Catppuccin Mocha'
+    }
+}
+function Set-WindowsTerminalManagedShell {
+    $script:Step = 'apply-source.windows-terminal-shell'
+    # The terminal's Nushell profile is generated from whatever `nu` the system
+    # PATH holds. Another Nushell parses the pinned completions differently and
+    # breaks the interactive session, so the profile starts the managed shell,
+    # which runs the pinned Nushell with the managed environment.
+    $launcher = Join-Path $TargetHome '.local/bin/dotfiles-shell.cmd'
+    if (-not [IO.File]::Exists($launcher)) { return }
+    Update-WindowsTerminalSettings {
+        param($settings)
+        $profilesProperty = $settings.PSObject.Properties['profiles']
+        if ($null -eq $profilesProperty) {
+            Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json)
+            $profilesProperty = $settings.PSObject.Properties['profiles']
+        }
+        $listProperty = $profilesProperty.Value.PSObject.Properties['list']
+        # The list is collected into an array first: a single profile would
+        # otherwise arrive as one object, and an empty one as nothing at all.
+        $profiles = @()
+        if ($null -ne $listProperty) { $profiles = @($listProperty.Value) }
+        if (-not $profiles.Count) { return }
+        $updated = @()
+        foreach ($profile in $profiles) {
+            $sourceProperty = $profile.PSObject.Properties['source']
+            $source = if ($null -eq $sourceProperty) { '' } else { [string]$sourceProperty.Value }
+            if ($source -ne 'nu') { $updated += $profile; continue }
+            # The profile keeps its identity so the terminal resolves the same
+            # entry, and only the command it starts changes.
+            $copy = [pscustomobject]@{}
+            foreach ($property in $profile.PSObject.Properties) {
+                $copy | Add-Member -MemberType NoteProperty -Name $property.Name -Value $property.Value
+            }
+            Set-WindowsTerminalProperty $copy 'commandline' ('"' + $launcher + '"')
+            $updated += $copy
+        }
+        Set-WindowsTerminalProperty $settings.profiles 'list' $updated
     }
 }
 function Copy-NativeConfiguration {
@@ -1092,6 +1149,8 @@ function Copy-NativeConfiguration {
     foreach ($name in @('dotfiles-shell', 'dotfiles-history', 'dotfiles-git-bash')) {
         Write-Utf8 (Join-Path $TargetHome ".local/bin/$name.cmd") ("@echo off`r`npowershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File `"%~dp0$name.ps1`" %*`r`nexit /b %errorlevel%`r`n")
     }
+    # The managed shell exists now, so the terminal can start it.
+    Set-WindowsTerminalManagedShell
 }
 function Set-ChezmoiArguments([string]$ConfigDirectory = (Join-Path $roots.config 'chezmoi')) {
     $script:ChezmoiArguments = @('--source', $Source, '--destination', $TargetHome, '--config', (Join-Path $ConfigDirectory 'chezmoi.toml'), '--cache', (Join-Path $roots.cache 'chezmoi'), '--persistent-state', (Join-Path $ConfigDirectory 'chezmoistate.boltdb'), '--no-tty', '--force')
