@@ -33,6 +33,7 @@ bat|homebrew|formula|bat|0.26.1|common|macos
 eza|homebrew|formula|eza|0.23.5|common|macos
 fd-find|homebrew|formula|fd|10.5.0|common|macos
 ripgrep|homebrew|formula|ripgrep|15.2.0|common|macos
+rclone|homebrew|formula|rclone|1.76.0|common|macos
 jq|homebrew|formula|jq|1.8.2|common|macos
 fzf|homebrew|formula|fzf|0.74.5|common|macos
 vivid|homebrew|formula|vivid|0.11.1|common|macos

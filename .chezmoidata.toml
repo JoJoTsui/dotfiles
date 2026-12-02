@@ -32,6 +32,14 @@ defaults = [
   { name = "LESSCHARSET", value = "utf-8" },
   { name = "PAGER", value = "less" },
   { name = "TAILSPIN_PAGER", value = "less -R [FILE]" },
+  # The managed pvc remote is an environment overlay, not a replacement for
+  # the device's rclone.conf. Other remotes and credentials stay device-owned.
+  { name = "RCLONE_CONFIG_PVC_TYPE", value = "sftp" },
+  { name = "RCLONE_CONFIG_PVC_HOST", value = "127.0.0.1" },
+  { name = "RCLONE_CONFIG_PVC_USER", value = "t9kuser" },
+  { name = "RCLONE_CONFIG_PVC_PORT", value = "23331" },
+  { name = "RCLONE_CONFIG_PVC_KEY_FILE", base = "HOME", suffix = ".ssh/id_ed25519" },
+  { name = "RCLONE_CONFIG_PVC_KNOWN_HOSTS_FILE", base = "HOME", suffix = ".ssh/known_hosts" },
   { name = "BAT_THEME", value = "Catppuccin Mocha" },
   { name = "BAT_CONFIG_DIR", base = "XDG_CONFIG_HOME", suffix = "bat" },
   { name = "TAILSPIN_THEME", base = "XDG_CONFIG_HOME", suffix = "tailspin/theme.toml" },

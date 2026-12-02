@@ -1,0 +1,3 @@
+#!/bin/sh
+. "$HOME/.local/lib/dotfiles/pvc.sh"
+pvc_list "$@"

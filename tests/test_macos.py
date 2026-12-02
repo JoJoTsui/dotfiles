@@ -42,7 +42,7 @@ class MacOSProfileTests(unittest.TestCase):
         result = self.deploy("--apply-only", "--arch", "aarch64")
         self.assertEqual(result.returncode, 0, result.stderr)
         native = self.home / "Library/Application Support"
-        for filename in ("env.nu", "config.nu", "proxy.nu", "zoxide.nu", "micromamba.nu", "direnv.nu"):
+        for filename in ("env.nu", "config.nu", "proxy.nu", "rclone.nu", "zoxide.nu", "micromamba.nu", "direnv.nu"):
             copied = native / "nushell" / filename
             self.assertTrue(copied.is_file(), str(copied))
             self.assertFalse(copied.is_symlink())
@@ -98,7 +98,8 @@ class MacOSProfileTests(unittest.TestCase):
         ):
             with self.subTest(platform=platform):
                 self.home = self.root / f'{platform} "quoted" \\ home'
-                result = self.deploy("--platform", platform, "--role", "remote-compute", "--apply-only")
+                result = self.deploy("--platform", platform, "--arch", "x86_64",
+                                     "--role", "remote-compute", "--apply-only")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 text = (self.home / ".vscode-server/data/Machine/settings.json").read_text()
                 config = json.loads('\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('//')))

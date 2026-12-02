@@ -283,7 +283,7 @@ def check_native_discovery(home, role):
     require(offline.returncode != 0, "ordinary uv offline dry run")
     # Validate ordinary discovery plus relative imports; --config flags would
     # hide a broken native location and are deliberately absent above.
-    for name in ("env.nu", "config.nu", "proxy.nu", "direnv.nu", "micromamba.nu", "zoxide.nu"):
+    for name in ("env.nu", "config.nu", "proxy.nu", "rclone.nu", "direnv.nu", "micromamba.nu", "zoxide.nu"):
         path = native / name
         require(path.is_file() and not path.is_symlink(), f"native Nu regular file: {name}")
         require(path.read_bytes() == (home / ".config/nushell" / name).read_bytes(), f"canonical Nu copy: {name}")
@@ -291,6 +291,13 @@ def check_native_discovery(home, role):
         require((native / "autoload" / name).read_bytes() ==
                 (home / ".local/share/nushell/vendor/autoload" / name).read_bytes(),
                 f"canonical startup copy: {name}")
+    remote = run(["/bin/sh", "-c", '. "$HOME/.env_core"; rclone listremotes'], env=env, cwd=home)
+    require(remote.stdout.strip() == "pvc:", "managed rclone remote discovery")
+    shortcut = run(["/bin/sh", "-c", '. "$HOME/.env_core"; pvc-ls --help'], env=env, cwd=home)
+    require("rclone lsd remote:path [flags]" in shortcut.stdout + shortcut.stderr,
+            "managed PVC shortcut reaches rclone without a network request")
+    nu_remote = run([str(home / ".pixi/bin/nu"), "-e", "rclone listremotes; exit"], env=env, cwd=home)
+    require(nu_remote.stdout.strip() == "pvc:", "native Nu loads the managed rclone remote")
 
 
 def reported_version(output):

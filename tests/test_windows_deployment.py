@@ -2108,7 +2108,7 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
             self.assertEqual(native_nu_history.read_text(), 'synthetic-existing-native-history\n')
             self.assertIn('[envs.device]', registry.read_text())
             native = self.home / 'AppData/Roaming'
-            for relative in ('nushell/env.nu', 'nushell/config.nu', 'nushell/zoxide.nu', 'nushell/proxy.nu', 'uv/uv.toml', 'pip/pip.ini'):
+            for relative in ('nushell/env.nu', 'nushell/config.nu', 'nushell/zoxide.nu', 'nushell/proxy.nu', 'nushell/rclone.nu', 'uv/uv.toml', 'pip/pip.ini'):
                 self.assertTrue((native / relative).is_file(), relative)
                 self.assertFalse((native / relative).is_symlink(), relative)
             self.assertEqual((native / 'nushell/env.nu').read_bytes(), (self.home / '.config/nushell/env.nu').read_bytes())
@@ -2138,6 +2138,14 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertEqual(plan['bundles'], ['desktop'])
         self.assertIn('zed', plan['tools'])
         self.assertIn('firefox', plan['tools'])
+        self.assertFalse(self.home.exists())
+
+    def test_rclone_is_a_default_common_tool(self):
+        plan = json.loads(self.deploy('-Plan').stdout)
+        self.assertIn('rclone', plan['tools'])
+        packages = {entry['environment']: entry for entry in plan['packages']}
+        self.assertEqual(packages['rclone']['dependencies'], {'rclone': '==' + common_pin('rclone')})
+        self.assertEqual(packages['rclone']['exposed'], {'rclone': 'rclone'})
         self.assertFalse(self.home.exists())
 
     def test_the_plan_reports_the_shared_magpie_pin_and_the_cli_slice(self):
@@ -2944,6 +2952,7 @@ class WindowsNativeInstallTests(unittest.TestCase):
                     'atuin': (windows_assets()['atuin']['version'], '.pixi/bin/atuin.exe'),
                     'nu': (common_pin('nushell'), '.pixi/bin/nu.exe'),
                     'rtk': (common_pin('rtk-cli'), '.pixi/bin/rtk.exe'),
+                     'rclone': (common_pin('rclone'), '.pixi/bin/rclone.exe'),
                     'hx': (windows_assets()['helix']['version'], '.pixi/bin/hx.exe'),
                     'jq': (windows_assets()['jq']['version'], '.pixi/bin/jq.exe'),
                     'kimi': (agent_pins()['kimi']['version'], '.bun/bin/kimi.cmd'),
@@ -2997,6 +3006,12 @@ class WindowsNativeInstallTests(unittest.TestCase):
         values = json.loads(probe.stdout)
         self.assertEqual(Path(values[0]), self.home / '.config/nushell')
         self.assertEqual(values[1:], ['hx', 'managed'])
+        nu_pvc = subprocess.run([str(self.home / '.pixi/bin/nu.exe'), '-e',
+                                 'rclone listremotes; pvc-ls --help; exit'],
+                                env=ordinary, capture_output=True, text=True, timeout=30)
+        self.assertEqual(nu_pvc.returncode, 0, nu_pvc.stderr)
+        self.assertIn('pvc:', nu_pvc.stdout)
+        self.assertIn('rclone lsd remote:path [flags]', nu_pvc.stdout + nu_pvc.stderr)
         # Actual shell discovery must exercise the launchers used in each
         # managed shell, including Git Bash's bare companion scripts.
         pins = [pin for name, (pin, _) in commands.items() if name in ('kimi', 'pi', 'opencode', 'claude', 'codex', 'minimax', 'qoder', 'qodercli', 'codegraph')]
@@ -3028,6 +3043,16 @@ class WindowsNativeInstallTests(unittest.TestCase):
         self.assertEqual(bash.returncode, 0, bash.stderr)
         self.assertIn('.pixi', bash.stdout)
         self.assertEqual(Path(bash.stdout.splitlines()[-1]), self.home / '.local/share/atuin/history.db')
+        pvc_remote = subprocess.run([environment['KIMI_SHELL_PATH'], '--noprofile', '-c',
+                                     '. "$HOME/.env_core"; rclone listremotes'],
+                                    env=environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(pvc_remote.returncode, 0, pvc_remote.stderr)
+        self.assertEqual(pvc_remote.stdout.strip(), 'pvc:')
+        pvc_help = subprocess.run([environment['KIMI_SHELL_PATH'], '--noprofile', '-c',
+                                   '. "$HOME/.env_core"; pvc-ls --help'],
+                                  env=environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(pvc_help.returncode, 0, pvc_help.stderr)
+        self.assertIn('rclone lsd remote:path [flags]', pvc_help.stdout + pvc_help.stderr)
         bash_versions = subprocess.run([environment['KIMI_SHELL_PATH'], '--noprofile', '-c',
                                         'set -e; . "$HOME/.env_core"; command -v bunx; kimi --version; pi --version; opencode --version; '
                                         'claude --version; codex --version; mcode --version; qodercli --version; codegraph --version'],
