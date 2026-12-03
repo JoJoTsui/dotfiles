@@ -64,3 +64,17 @@ the old bytes for an upgrade and left a cold destination absent. Unix draft
 checks rejected malformed or aliased receipts before producing plan JSON and
 preserved an existing directory at the Pixi executable path during update.
 These checks need to be repeated against the next committed revisions.
+
+## Unix receipt preflight follow-up
+
+All 42 public release fixture invocations passed at `72de5ed` on Bash
+3.2.57. Direct probes verified no successful plan JSON or provider request
+for wrong-arity or directory receipts or for symlinks below the selected
+home. A directory at the occupied Pixi path and its contents stayed in place,
+and the previous receipt remained intact.
+
+Two plan cases still block approval. A symlink passed as the selected home
+can expose the target directory's receipt even though apply rejects that
+home. A nine-field receipt with an invalid version string is reported as an
+accepted installation. Check the selected home before reading its receipt,
+and validate selected receipt fields before reporting accepted identity.
