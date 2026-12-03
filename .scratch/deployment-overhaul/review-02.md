@@ -208,3 +208,15 @@ Zsh's `zsystem flock` each excluded a second Bash process and released
 after SIGKILL of the owning process. Apple publishes the Zsh module used
 by the probe. Availability and behavior on the native macOS baseline
 remain a platform gate. [Zsh module documentation](https://zsh.sourceforge.io/Doc/Release/Zsh-Modules.html#The-zsh_002fsystem-Module) [Apple Zsh module source](https://github.com/apple-oss-distributions/zsh/blob/main/zsh/Src/Modules/system.mdd)
+
+Windows `bb5f376` stages and verifies a copy while retaining the recovery
+source. All 56 release fixtures passed from that exact commit under
+PowerShell 7.5.13 on Linux. The overlap fix is a separate change in review.
+The Unix SIGKILL control also passed with Bash 3.2.57 explicitly selected
+on PATH and an empty fixture provider during ordinary recovery.
+
+The Mihomo draft's stop handler still performed unconditional cleanup using a
+path computed from the shell PID. In an isolated fixture with an empty proxy
+PID and an aliased cache parent, the cleanup removed a pre-existing marker
+outside the selected home. Only cleanup of a privately created and confined
+stage is authorized. An external proxy reuse needs no stage cleanup.
