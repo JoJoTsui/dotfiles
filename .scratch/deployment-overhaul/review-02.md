@@ -38,3 +38,7 @@ directory at the Pixi executable path is moved to a hidden backup during
 publication. The commit also references the undefined `RUSTUP_MINIMUM` in
 the existing Rustup handler, which exits under Bash nounset even with the
 current Rustup present. Scoped dispatch and the remaining providers are open.
+
+Follow-up `e8e16d8` restored the existing Rustup pin name. The same healthy
+Rustup fixture that had exited on an undefined variable passed under strict
+GNU Bash 3.2.57. Receipt confinement and destination type checks remain open.
