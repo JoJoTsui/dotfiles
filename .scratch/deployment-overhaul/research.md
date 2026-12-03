@@ -48,3 +48,14 @@ updater also checks Sigstore workflow provenance for newer artifacts. Native
 macOS and Windows verification remain untested.
 [Vendor signing code](https://github.com/yetone/magpie/blob/main/internal/update/signed.go)
 [Vendor verification policy](https://github.com/yetone/magpie/blob/main/docs/reference.md)
+
+## Rustup publication check
+
+The official Stable manifest selected Rustup 1.29.3. The versioned SHA-256
+matched the Linux x86-64 installer. With temporary `HOME`, `CARGO_HOME`
+and `RUSTUP_HOME`, the installer created the manager and its proxies without
+installing a toolchain. The manager still reported 1.29.3 after moving the
+staged bin directory to a second temporary Cargo home. This supports staging
+before publication on Linux. The deployer's ownership checks and rollback
+still need public-command coverage so unrelated Cargo tools and existing Rust
+toolchains are preserved. [Rustup installation guide](https://rust-lang.github.io/rustup/installation/index.html)
