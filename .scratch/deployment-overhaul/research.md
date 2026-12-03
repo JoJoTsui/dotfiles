@@ -104,3 +104,16 @@ a current Stable version and matching publisher checksum for both managers
 under PowerShell 7.5.13 on Linux. Native 5.1 remains pending.
 [Pixi historical release](https://github.com/prefix-dev/pixi/releases/tag/v0.83.0)
 [Chezmoi historical release](https://github.com/twpayne/chezmoi/releases/tag/v2.73.3)
+
+## Cold deployment proxy ordering
+
+The first Unix manager stage invokes the temporary deployment proxy before
+installing Pixi or provisioning managed Python. The proxy invokes its
+Mihomo installer before trying the Python profile builder. In a disposable
+no-Python fixture, the real startup path reached the installer and then
+reported direct downloads because it could not build the profile. A resolver
+that always requires managed Python would fail earlier and could block the
+first manager. Preserve a verified cold acquisition path or schedule the
+verified runtime prerequisite before temporary proxy startup. Rehearse a
+configured cold proxy separately from reuse of a healthy endpoint. The
+explicit saved-session restore rules remain the recovery ticket's policy.
