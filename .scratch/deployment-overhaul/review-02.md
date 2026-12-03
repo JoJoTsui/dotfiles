@@ -20,3 +20,21 @@ adopt-then-repair probe failed with a SHA-256 mismatch on the exact commit.
 Shared post-bootstrap policy and the remaining native consumers are still
 open under [ticket 02](issues/02-managed-bootstrap-and-native-releases.md).
 The native Windows and macOS gates have not run for this checkpoint.
+
+## Pixi receipt follow-up
+
+All 39 public release fixture invocations passed on exact commit `957bdb7`
+under GNU Bash 3.2.57 on Linux. Independent probes verified historical
+adoption followed by exact repair and offline reuse, refusal before executing
+an unowned binary, same-version substitution repair, and preservation after
+candidate or receipt publication failure. A legacy update made one provider
+lookup and preserved the installed version when the lookup failed or offered
+an older candidate.
+
+This commit still needs corrections before integration. Plan can report
+success for malformed or directory receipts. Plan and apply follow a receipt
+parent symlink outside the selected home. With an accepted receipt, a device
+directory at the Pixi executable path is moved to a hidden backup during
+publication. The commit also references the undefined `RUSTUP_MINIMUM` in
+the existing Rustup handler, which exits under Bash nounset even with the
+current Rustup present. Scoped dispatch and the remaining providers are open.
