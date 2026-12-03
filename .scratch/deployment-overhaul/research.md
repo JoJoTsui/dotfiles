@@ -90,3 +90,17 @@ Its release checksum catalog contained one matching
 native Windows scope is x86-64. WSL keeps its own architecture selection.
 [Pixi releases](https://github.com/prefix-dev/pixi/releases)
 [Chezmoi download verification](https://www.chezmoi.io/install/#verify-your-download)
+
+## Windows historical adoption proof
+
+The prior Windows bootstrap catalog recorded Pixi 0.83.0 and Chezmoi 2.73.3.
+Their checksum rows matched the official publisher metadata. The historical
+Pixi ZIP also matched its checksum after download in scratch. Its sole
+`pixi.exe` member had a different SHA-256 from the ZIP, so adoption uses the
+member digest for the installed file and the archive digest for repair.
+Chezmoi distributes the executable directly, so the same digest proves both.
+No Windows executable was run. The draft PowerShell resolver also resolved
+a current Stable version and matching publisher checksum for both managers
+under PowerShell 7.5.13 on Linux. Native 5.1 remains pending.
+[Pixi historical release](https://github.com/prefix-dev/pixi/releases/tag/v0.83.0)
+[Chezmoi historical release](https://github.com/twpayne/chezmoi/releases/tag/v2.73.3)
