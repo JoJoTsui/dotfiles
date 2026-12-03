@@ -267,7 +267,7 @@ install_chezmoi() {
 
 install_rustup() {
     local rustup="$CARGO_HOME/bin/rustup" target digest scratch
-    if [ -x "$rustup" ] && [[ "$("$rustup" --version 2>/dev/null)" = "rustup $RUSTUP_MINIMUM "* ]]; then return; fi
+    if [ -x "$rustup" ] && [[ "$("$rustup" --version 2>/dev/null)" = "rustup $RUSTUP_VERSION "* ]]; then return; fi
     case "$DEPLOY_PLATFORM-$DEPLOY_ARCH" in
         linux-x86_64|wsl-x86_64) target=x86_64-unknown-linux-gnu; digest=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4 ;;
         linux-aarch64|wsl-aarch64) target=aarch64-unknown-linux-gnu; digest=a9c168dbea81a84671c6b7a5c1795cb0eb699020110d107ddfca427bd797e697 ;;
@@ -276,9 +276,9 @@ install_rustup() {
         *) fail 'native Windows rustup provisioning requires the PowerShell adapter' ;;
     esac
     scratch=$(mktemp -d "$TMPDIR/rustup.XXXXXX")
-    download_verified "https://static.rust-lang.org/rustup/archive/$RUSTUP_MINIMUM/$target/rustup-init" "$scratch/rustup-init" "$digest"
+    download_verified "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$target/rustup-init" "$scratch/rustup-init" "$digest"
     chmod 755 "$scratch/rustup-init"
     "$scratch/rustup-init" -y --no-modify-path --default-toolchain none --profile minimal
     rm -rf "$scratch"
-    [[ "$("$rustup" --version 2>/dev/null)" = "rustup $RUSTUP_MINIMUM "* ]] || fail 'installed rustup version does not match its pin'
+    [[ "$("$rustup" --version 2>/dev/null)" = "rustup $RUSTUP_VERSION "* ]] || fail 'installed rustup version does not match its pin'
 }
