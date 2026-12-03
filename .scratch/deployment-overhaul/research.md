@@ -25,3 +25,14 @@
 Use current releases to test the rolling path, with deterministic tests for offline and failed verification. The release strings in these references identify the sampled evidence. Production policy obtains versions from the selected source.
 
 Follow-up availability check: the public GitHub asset listings were reachable even while GitHub REST returned HTTP 403 in this environment. For both Linux Mihomo archives and the Windows Helix archive, the listing paired an exact download link with a SHA-256 labeled for the same asset. These listings establish that verified metadata is available through GitHub. Prefer a documented structured provider interface when available. A fallback parser needs to require the expected HTTPS repository, tag and asset, one matching digest, and failure on ambiguous or missing metadata. [Mihomo release asset listing](https://github.com/MetaCubeX/mihomo/releases/expanded_assets/v1.19.34), [Helix release asset listing](https://github.com/helix-editor/helix/releases/expanded_assets/25.07.1)
+
+## Atuin history compatibility
+
+The existing Linux fixture passed with Atuin 18.24.6 and a simulated profile
+minimum of 18.0.0. It used temporary account and runtime directories, preserved
+an existing history row, imported the requested row, kept its filter and
+settings, survived deletion of the disposable runtime, and skipped the repeat
+import. Use the current transfer-schema and receipt checks when replacing the
+rendered catalog version with device acceptance. Verify a candidate on a copy
+of existing history before publishing an update that can migrate the database.
+[Atuin's database compatibility check](https://github.com/atuinsh/atuin/blob/main/crates/atuin-client/src/database.rs)
