@@ -185,3 +185,26 @@ an unrelated `.chezmoi.exe.previous-personal` file on a successful update.
 transaction's own backup, and tries offline recovery when the live leaf is
 missing. Exact fixture review is underway on PowerShell 7.5.13 on Linux.
 Native Windows PowerShell 5.1 and filesystem behavior remain open.
+
+The exact Windows recovery review found that a device-created regular
+backup with bytes matching the receipt could still be consumed by the
+recovery scan, including a file with a GUID-shaped name. Matching bytes
+authorize restoring a copy. Transaction ownership authorizes removing
+the source. Eight existing recovery controls passed on PowerShell 7.5.13
+on Linux, alongside this independently reproduced defect.
+
+An exact Windows two-process probe paused an explicit update after
+`File.Replace` and before the receipt write. Ordinary apply restored
+2.74.1, then the publisher recorded 2.74.2. Both calls returned success
+with 2.74.1 active. The equivalent public Unix draft probe paused after
+replacing Pixi with 9.9.10. Ordinary apply restored 9.9.9 and both runs
+returned success, with the updater reporting acceptance of 9.9.10.
+Cover recovery and publication with the same exclusion through the receipt
+write, including the shared receipt read-modify-write when components
+differ. Plans remain read-only.
+
+On Linux, an isolated native host probe verified util-linux `flock` and
+Zsh's `zsystem flock` each excluded a second Bash process and released
+after SIGKILL of the owning process. Apple publishes the Zsh module used
+by the probe. Availability and behavior on the native macOS baseline
+remain a platform gate. [Zsh module documentation](https://zsh.sourceforge.io/Doc/Release/Zsh-Modules.html#The-zsh_002fsystem-Module) [Apple Zsh module source](https://github.com/apple-oss-distributions/zsh/blob/main/zsh/Src/Modules/system.mdd)
