@@ -24,26 +24,40 @@ mode onto those names, so a stage declares when it runs instead of each
 adapter re-encoding the mode rules. The network class replaces the separate
 proxy policy file: `proxy` routes a stage through the deployment proxy,
 `direct` sends its traffic out without one, and `local` marks a stage with no
-network. The contract reader replaces the proxy policy reader in
-`deployment/proxy.sh`, so the deployment proxy keeps its own machinery and
-loses its own copy of the routing decision.
+network of its own. It is the Unix adapter's routing decision, because native
+Windows never starts the temporary proxy; the native single source-apply
+stage may fetch skill archives directly. The contract reader replaces the
+proxy policy reader in `deployment/proxy.sh`, so the deployment proxy keeps
+its own machinery and loses its own copy of the routing decision.
 
 Each adapter keeps the handler of the stages it runs. The Bash adapter maps a
 stage to its shell function in `deployment/stages.sh`; the native adapter maps
 a stage to its PowerShell function in `bootstrap.ps1`. The native phases stay
 the native ones: it applies the source in a single stage where the Unix
-adapter separates the skill, payload, settings, and discovery stages. A stage
-without a handler in the adapter that owns it stops the deployment before
-anything is written, so the contract cannot name work that no adapter can
-perform.
+adapter separates the skill, payload, settings, and discovery stages. The
+contract and the handler map must cover each other: a stage without a handler
+in the adapter that owns it, and a handler whose stage the contract no longer
+gives that adapter, both stop the deployment before anything is written. So
+the contract cannot name work no adapter can perform, and removing a record
+cannot silently retire work an adapter still owns.
 
 Both adapters validate the contract before the plan is printed and before the
-first write. A record with an unknown platform, fact, or network class, a
-duplicate stage, an order that does not increase, or a stage without a
-handler is rejected as malformed data. The records are read as data: no
-adapter evaluates a record as shell or PowerShell, and the cold-start
-prerequisites stay unchanged, because the contract reader is plain Bash 3.2
-and plain Windows PowerShell 5.1.
+first write, with one case-sensitive canonical grammar: exactly six
+`|`-separated columns, a lowercase stage identifier, a positive decimal order
+without sign or padding, a lowercase platform, comma-separated lowercase
+facts with no empty element, a lowercase network class, and a non-empty
+reason. A record that breaks that grammar, a duplicate stage, an order that
+does not increase, or a handler/record mismatch is rejected as malformed
+data. The records are read as data: no adapter evaluates a record as shell or
+PowerShell, and the cold-start prerequisites stay unchanged, because the
+contract reader is plain Bash 3.2 and plain Windows PowerShell 5.1.
+
+The Bash adapter resolves the plan once, before the plan is printed: the
+selected stage identifiers, their handlers, and their network classes are
+validated together and the dispatch runs exactly those values. It never
+re-reads the contract to rebuild a stage list or a routing decision, so a
+stage cannot fail open to direct traffic because its record disappeared
+mid-run.
 
 The legacy `actions` summary of both adapters stays as it was. It is a
 compatibility summary that never matched the dispatch order, and the plan
@@ -53,5 +67,6 @@ compare exactly.
 
 Consequences: adding a stage is one contract record plus the handler in the
 adapter that runs it, and the deployment proxy routing for that stage comes
-from the same record. The stage set becomes reviewed data, so removing a
-record changes what a deployment does and is visible in the plan.
+from the same record. The stage set and the handler maps must agree, so
+removing a record an adapter still handles stops the deployment before the
+plan is printed instead of quietly retiring the work.

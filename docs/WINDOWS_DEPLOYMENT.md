@@ -34,8 +34,11 @@ agents-only modes. A full run lists the selected Magpie CLI installation
 before shell preparation. The native adapter resolves those stages from the
 shared stage contract (`deployment/stages.tsv`), which the Bash adapter reads
 too, so both adapters agree on the stage identifiers and their order while
-each keeps the handler of the stages it runs. Set `DOTFILES_STEP_TRACE=1` to
-observe started steps on stderr during execution.
+each keeps the handler of the stages it runs. The contract's network column
+routes the Unix stages through the temporary deployment proxy; the native
+adapter never starts that proxy, and its single `apply-source` stage fetches
+skill archives directly when the selected skills are not cached. Set
+`DOTFILES_STEP_TRACE=1` to observe started steps on stderr during execution.
 [Deployment boundary](DEPLOYMENT_BOUNDARY.md)
 
 `TargetHome` designates HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG roots,

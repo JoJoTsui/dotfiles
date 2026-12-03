@@ -276,13 +276,22 @@ explains every changed pair.
   that owns it, the run facts it requires, and its network class. Both
   adapters resolve their ordered stages from that table, so the plan and the
   dispatch consume the same sequence; each adapter keeps the handler of the
-  stages it runs, and a stage without a handler in its adapter stops the
-  deployment before anything is written. The facts are a finite vocabulary
-  (`source`, `agents`, `full`, `update`, `gateway`, `proxy`, `system`,
-  `login`), so an unknown fact is a contract error instead of a stage that
-  silently never runs. The native adapter keeps its own phases: it applies
-  the source in one stage where the Unix adapter has several. Read
-  `docs/DEPLOYMENT_BOUNDARY.md` before changing the stage selection.
+  stages it runs. The contract and each handler map must cover each other: a
+  stage without a handler in its owning adapter, and a handler whose stage
+  the contract no longer gives that adapter, both stop the deployment before
+  anything is written. The facts are a finite vocabulary (`source`, `agents`,
+  `full`, `update`, `gateway`, `proxy`, `system`, `login`), and one
+  case-sensitive canonical grammar reads the table: exactly six pipe-separated
+  columns, a lowercase stage, a positive unpadded decimal order, a lowercase
+  platform, comma-separated facts with no empty element, a lowercase network
+  class, and a non-empty reason. The Bash adapter resolves the plan (stage,
+  handler, network class) once and dispatches exactly that plan, so no stage
+  is re-read from the contract mid-run. The network class is the Unix
+  adapter's routing decision; native Windows never starts the temporary
+  proxy, so its single source-apply stage may fetch skill archives directly.
+  The native adapter keeps its own phases: it applies the source in one stage
+  where the Unix adapter has several. Read `docs/DEPLOYMENT_BOUNDARY.md`
+  before changing the stage selection.
 - **Every platform plan is read from its own public adapter**: the portable
   check calls `bootstrap.sh` for Linux, macOS, and WSL and `bootstrap.ps1` for
   native Windows, compares the fields the two adapters share, and asserts the
@@ -361,10 +370,12 @@ explains every changed pair.
   decision itself.
 - **The deployment proxy is a process, not a service**:
   `deployment/stages.tsv` is the stage contract, and its network column says
-  which stages need a proxy and which do not; the contract validation
+  which Unix stages need a proxy and which do not; the contract validation
   rejects a stage without a known network class before anything is written.
   The instance starts with the first stage that needs it and stops with the
-  deployment. A proxy client the user already runs is detected and left
+  deployment. Native Windows never starts it, so the column orders only the
+  Unix stages; the native single source-apply stage can fetch skill archives
+  directly. A proxy client the user already runs is detected and left
   alone: the deployment takes another port rather than competing for the
   usual one. The instance routes through US nodes on its own ports and its
   own profile, so the long-standing service keeps its profile and its

@@ -1,9 +1,13 @@
 # The stage contract reader for the Bash adapter.
 #
+# shellcheck shell=bash
+# shellcheck disable=SC2034 # The resolved plan belongs to the sourcing bootstrap adapter.
+#
 # The shared data lives in deployment/stages.tsv. This file owns the Unix
-# reader, the validation of the shared records, and the map from a stage to
-# the Unix handler that runs it. The native adapter keeps its own reader and
-# its own handlers; both resolve the same ordered stages from the same table.
+# reader, the validation of the shared records, the map from a stage to the
+# Unix handler that runs it, and the resolved plan of this run. The native
+# adapter keeps its own reader and its own handlers; both resolve the same
+# ordered stages from the same table.
 #
 # Bash 3.2-compatible for a fresh macOS host.
 
@@ -14,69 +18,95 @@ DEPLOY_STAGE_CONTRACT="$DEPLOY_SOURCE/deployment/stages.tsv"
 # silently never runs. The native adapter accepts the same names.
 DEPLOY_STAGE_FACT_NAMES='source agents full update gateway proxy system login'
 
-# The fields of the record that was read last.
-DEPLOY_STAGE_FIELD_COUNT=0
-DEPLOY_STAGE_FIELD_STAGE=''
-DEPLOY_STAGE_FIELD_ORDER=''
-DEPLOY_STAGE_FIELD_PLATFORMS=''
-DEPLOY_STAGE_FIELD_REQUIRES=''
-DEPLOY_STAGE_FIELD_NETWORK=''
-DEPLOY_STAGE_FIELD_REASON=''
+# The Unix handler of every stage this adapter runs. The contract owns the
+# identifier, the order, and the network class; this map owns the shell
+# function. Validation checks the map in both directions, so a contract
+# record without a handler and a handler without a record both stop the
+# deployment before anything is written.
+DEPLOY_STAGE_HANDLER_MAP='
+magpie-snapshot=snapshot_magpie_clients
+install-managers=install_managers
+prepare-agent-update=prepare_agent_update
+apply-source=apply_source
+apply-source.skills=prepare_skill_library
+apply-source.agent-payload=deploy_agent_payload
+apply-source.skills-prune=prune_managed_skills
+apply-source.client-settings=deploy_client_settings
+apply-source.macos-discovery=deploy_macos_config
+install-installer-tools=install_installer_tools
+install-common=install_common
+install-agents=install_agents
+install-proxy=install_proxy
+magpie-apply=magpie_apply
+prepare-shell=prepare_shell
+configure-system=configure_system
+set-login-shell=set_login_shell
+'
 
-# Split one contract record into its fields. A record has exactly six
-# columns; the count tells the caller whether the record is well formed.
+# The plan of this run, resolved and validated once before the plan is
+# printed or the first stage runs: the selected stage identifiers, the Unix
+# handler of each, and the network class of each. The dispatch reads only
+# these values, so a stage cannot change or lose its routing decision
+# halfway through a deployment.
+DEPLOY_STAGE_PLAN_COUNT=0
+DEPLOY_STAGE_PLAN_IDS=()
+DEPLOY_STAGE_PLAN_HANDLERS=()
+DEPLOY_STAGE_PLAN_NETWORKS=()
+
+# Split one contract record into DEPLOY_STAGE_FIELDS. The split keeps empty
+# fields, so a record with the wrong number of column separators is visible
+# instead of being silently repaired.
 deploy_stage_split() {
-    local line=${1%$'\r'} old_ifs=$IFS globbing=''
-    case "$-" in *f*) globbing='set -f' ;; esac
-    set -f
-    IFS='|'
-    # The record is split on the column separator, so the fields are words
-    # here and not one quoted argument.
-    # shellcheck disable=SC2086
-    set -- $line
-    IFS=$old_ifs
-    set +f
-    if [ -n "$globbing" ]; then set -f; fi
-    DEPLOY_STAGE_FIELD_COUNT=$#
-    DEPLOY_STAGE_FIELD_STAGE=''
-    DEPLOY_STAGE_FIELD_ORDER=''
-    DEPLOY_STAGE_FIELD_PLATFORMS=''
-    DEPLOY_STAGE_FIELD_REQUIRES=''
-    DEPLOY_STAGE_FIELD_NETWORK=''
-    DEPLOY_STAGE_FIELD_REASON=''
-    if [ "$#" -ge 1 ]; then DEPLOY_STAGE_FIELD_STAGE=$1; fi
-    if [ "$#" -ge 2 ]; then DEPLOY_STAGE_FIELD_ORDER=$2; fi
-    if [ "$#" -ge 3 ]; then DEPLOY_STAGE_FIELD_PLATFORMS=$3; fi
-    if [ "$#" -ge 4 ]; then DEPLOY_STAGE_FIELD_REQUIRES=$4; fi
-    if [ "$#" -ge 5 ]; then DEPLOY_STAGE_FIELD_NETWORK=$5; fi
-    if [ "$#" -ge 6 ]; then DEPLOY_STAGE_FIELD_REASON=$6; fi
-}
-
-# Whether a named fact is one this adapter understands.
-deploy_stage_fact_known() {
-    case " $DEPLOY_STAGE_FACT_NAMES " in
-        *" $1 "*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-# Whether the named fact holds for this run.
-deploy_stage_fact_holds() {
-    case " ${DEPLOY_STAGE_FACT_SET:-} " in
-        *" $1 "*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-# Every fact a stage requires must be one of the finite vocabulary.
-deploy_stage_requires_known() {
-    local rest=$1 token
-    while [ -n "$rest" ]; do
-        token=${rest%%,*}
-        if [ "$token" = "$rest" ]; then rest=''; else rest=${rest#*,}; fi
-        deploy_stage_fact_known "$token" || return 1
+    local rest=$1 field count=0
+    DEPLOY_STAGE_FIELDS=()
+    while :; do
+        field=${rest%%|*}
+        DEPLOY_STAGE_FIELDS[$count]=$field
+        count=$((count + 1))
+        [ "$field" != "$rest" ] || break
+        rest=${rest#*|}
     done
+    DEPLOY_STAGE_FIELD_COUNT=$count
+}
+
+# Whether a value is one of the exact, case-sensitive words of a list. An
+# empty value never matches, and an empty word never enters the vocabulary.
+deploy_stage_in_list() {
+    [ -n "$1" ] || return 1
+    case " $2 " in
+        *" $1 "*) return 0 ;;
+    esac
+    return 1
+}
+
+# A stage identifier uses lowercase letters, digits, dots, and dashes.
+deploy_stage_name_valid() {
+    case "$1" in
+        ''|[!a-z0-9]*|*[!a-z0-9.-]*) return 1 ;;
+    esac
     return 0
+}
+
+# An order is a canonical decimal number: no sign, no padding, no leading
+# zero. Both adapters read the same spelling.
+deploy_stage_order_valid() {
+    case "$1" in
+        ''|0*|*[!0-9]*) return 1 ;;
+    esac
+    return 0
+}
+
+# A required-fact list is empty, or comma-separated words of the vocabulary
+# with no empty element and nothing at either end.
+deploy_stage_requires_valid() {
+    local rest=$1 token
+    [ -n "$rest" ] || return 0
+    while :; do
+        token=${rest%%,*}
+        deploy_stage_in_list "$token" "$DEPLOY_STAGE_FACT_NAMES" || return 1
+        [ "$token" != "$rest" ] || return 0
+        rest=${rest#*,}
+    done
 }
 
 # The facts this run offers. The names are the shared vocabulary; the native
@@ -94,141 +124,95 @@ deploy_stage_facts() {
     return 0
 }
 
-# The Unix handler of a stage. The handler stays with this adapter; the
-# contract owns the identifier, the order, and the network class.
-deploy_stage_handler() {
-    case "$1" in
-        magpie-snapshot) printf 'snapshot_magpie_clients' ;;
-        install-managers) printf 'install_managers' ;;
-        prepare-agent-update) printf 'prepare_agent_update' ;;
-        apply-source) printf 'apply_source' ;;
-        apply-source.skills) printf 'prepare_skill_library' ;;
-        apply-source.agent-payload) printf 'deploy_agent_payload' ;;
-        apply-source.skills-prune) printf 'prune_managed_skills' ;;
-        apply-source.client-settings) printf 'deploy_client_settings' ;;
-        apply-source.macos-discovery) printf 'deploy_macos_config' ;;
-        install-installer-tools) printf 'install_installer_tools' ;;
-        install-common) printf 'install_common' ;;
-        install-agents) printf 'install_agents' ;;
-        install-proxy) printf 'install_proxy' ;;
-        magpie-apply) printf 'magpie_apply' ;;
-        prepare-shell) printf 'prepare_shell' ;;
-        configure-system) printf 'configure_system' ;;
-        set-login-shell) printf 'set_login_shell' ;;
-        *) return 1 ;;
-    esac
-}
-
-# Whether a contract record belongs to this run: this adapter owns the
-# platform, and every fact the record requires holds.
-deploy_stage_selected() {
-    local platforms=$1 requires=$2 rest token
-    case "$platforms" in
-        all|unix) ;;
-        *) return 1 ;;
-    esac
-    [ -n "$requires" ] || return 0
-    rest=$requires
-    while [ -n "$rest" ]; do
+# Whether every fact a record requires holds for this run.
+deploy_stage_requires_hold() {
+    local rest=$1 token
+    [ -n "$rest" ] || return 0
+    while :; do
         token=${rest%%,*}
-        if [ "$token" = "$rest" ]; then rest=''; else rest=${rest#*,}; fi
-        deploy_stage_fact_holds "$token" || return 1
+        deploy_stage_in_list "$token" "${DEPLOY_STAGE_FACT_SET:-}" || return 1
+        [ "$token" != "$rest" ] || return 0
+        rest=${rest#*,}
     done
-    return 0
 }
 
-# The stages this run dispatches, in the order the contract declares.
-deploy_stage_ids() {
-    local line
-    while IFS= read -r line || [ -n "$line" ]; do
-        line=${line%$'\r'}
-        case "$line" in ''|\#*) continue ;; esac
-        deploy_stage_split "$line"
-        [ "$DEPLOY_STAGE_FIELD_COUNT" -eq 6 ] || continue
-        deploy_stage_selected "$DEPLOY_STAGE_FIELD_PLATFORMS" "$DEPLOY_STAGE_FIELD_REQUIRES" || continue
-        printf '%s\n' "$DEPLOY_STAGE_FIELD_STAGE"
-    done < "$DEPLOY_STAGE_CONTRACT"
-}
-
-# The network class of a stage: proxy, direct, or local.
-deploy_stage_network() {
-    local stage=$1 line
-    while IFS= read -r line || [ -n "$line" ]; do
-        line=${line%$'\r'}
-        case "$line" in ''|\#*) continue ;; esac
-        deploy_stage_split "$line"
-        [ "$DEPLOY_STAGE_FIELD_COUNT" -eq 6 ] || continue
-        [ "$DEPLOY_STAGE_FIELD_STAGE" = "$stage" ] || continue
-        printf '%s' "$DEPLOY_STAGE_FIELD_NETWORK"
-        return 0
-    done < "$DEPLOY_STAGE_CONTRACT"
+# The Unix handler of a stage, from the adapter's own map.
+deploy_stage_handler() {
+    local entry
+    for entry in $DEPLOY_STAGE_HANDLER_MAP; do
+        case "$entry" in
+            "$1="*) printf '%s' "${entry#*=}"; return 0 ;;
+        esac
+    done
     return 1
 }
 
-# Whether a stage reaches the internet through the deployment proxy. The
-# contract owns the network class, so the choice is reviewed in one table
-# instead of implied by the order of the stages.
-deploy_stage_uses_proxy() {
-    local stage=$1 network
-    network=$(deploy_stage_network "$stage") || return 1
-    if [ "$network" = proxy ]; then return 0; fi
-    return 1
-}
-
-# The contract must be complete and finite before the deployment writes
-# anything: every record names a known stage, platform, fact, and network
-# class, the order increases, and every stage this adapter can run has a
-# handler here.
-deploy_stage_contract_validate() {
-    local contract="$DEPLOY_STAGE_CONTRACT"
-    local line previous_order=0 seen='' records=0
-    [ -f "$contract" ] || fail 'the stage contract is missing'
+# Resolve the stages of this run from the contract, validating it in the same
+# pass. Every record must be canonical data, a stage this adapter owns must
+# have a handler here, and every handler here must have a record that gives
+# this adapter its stage. The result is the plan the dispatch runs, so no
+# stage, handler, or network decision is read again after this point.
+deploy_stage_resolve() {
+    local line records=0 previous_order=0 seen=' ' owned=' ' selected=0
+    local stage_name order requires network handler
+    [ -f "$DEPLOY_STAGE_CONTRACT" ] || fail 'the stage contract is missing'
+    DEPLOY_STAGE_PLAN_IDS=()
+    DEPLOY_STAGE_PLAN_HANDLERS=()
+    DEPLOY_STAGE_PLAN_NETWORKS=()
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
         records=$((records + 1))
         deploy_stage_split "$line"
-        if [ "$DEPLOY_STAGE_FIELD_COUNT" -ne 6 ]; then
+        [ "$DEPLOY_STAGE_FIELD_COUNT" -eq 6 ] ||
             fail "invalid stage contract record (expected 6 columns): $line"
-        fi
-        case "$DEPLOY_STAGE_FIELD_STAGE" in
-            [a-z0-9]*) ;;
-            *) fail "invalid stage contract record (stage name): $DEPLOY_STAGE_FIELD_STAGE" ;;
+        stage_name=${DEPLOY_STAGE_FIELDS[0]}
+        deploy_stage_name_valid "$stage_name" ||
+            fail "invalid stage contract record (stage name '$stage_name')"
+        order=${DEPLOY_STAGE_FIELDS[1]}
+        deploy_stage_order_valid "$order" ||
+            fail "invalid stage contract record (order '$order'): $stage_name"
+        [ "$order" -gt "$previous_order" ] ||
+            fail "invalid stage contract record (the order must increase): $stage_name"
+        previous_order=$order
+        case "$seen" in
+            *" $stage_name "*) fail "duplicate stage contract record: $stage_name" ;;
         esac
-        case "$DEPLOY_STAGE_FIELD_STAGE" in
-            *[!a-z0-9.-]*) fail "invalid stage contract record (stage name): $DEPLOY_STAGE_FIELD_STAGE" ;;
-        esac
-        case "$DEPLOY_STAGE_FIELD_ORDER" in
-            ''|*[!0-9]*) fail "invalid stage contract record (order): $DEPLOY_STAGE_FIELD_STAGE" ;;
-        esac
-        [ "$DEPLOY_STAGE_FIELD_ORDER" -gt "$previous_order" ] ||
-            fail "invalid stage contract record (the order must increase): $DEPLOY_STAGE_FIELD_STAGE"
-        previous_order=$DEPLOY_STAGE_FIELD_ORDER
-        case " $seen " in
-            *" $DEPLOY_STAGE_FIELD_STAGE "*) fail "duplicate stage contract record: $DEPLOY_STAGE_FIELD_STAGE" ;;
-        esac
-        seen="$seen $DEPLOY_STAGE_FIELD_STAGE"
-        case "$DEPLOY_STAGE_FIELD_PLATFORMS" in
-            all|unix|windows) ;;
-            *) fail "invalid stage contract record (platform '$DEPLOY_STAGE_FIELD_PLATFORMS'): $DEPLOY_STAGE_FIELD_STAGE" ;;
-        esac
-        case "$DEPLOY_STAGE_FIELD_NETWORK" in
-            proxy|direct|local) ;;
-            *) fail "invalid stage contract record (network '$DEPLOY_STAGE_FIELD_NETWORK'): $DEPLOY_STAGE_FIELD_STAGE" ;;
-        esac
-        [ -n "$DEPLOY_STAGE_FIELD_REASON" ] ||
-            fail "invalid stage contract record (reason): $DEPLOY_STAGE_FIELD_STAGE"
-        deploy_stage_requires_known "$DEPLOY_STAGE_FIELD_REQUIRES" ||
-            fail "invalid stage contract record (an unknown fact): $DEPLOY_STAGE_FIELD_STAGE"
-        # A stage this adapter can run needs a handler here. A stage another
-        # adapter owns stays with that adapter.
-        case "$DEPLOY_STAGE_FIELD_PLATFORMS" in
+        seen="$seen$stage_name "
+        deploy_stage_in_list "${DEPLOY_STAGE_FIELDS[2]}" 'all unix windows' ||
+            fail "invalid stage contract record (platform '${DEPLOY_STAGE_FIELDS[2]}'): $stage_name"
+        requires=${DEPLOY_STAGE_FIELDS[3]}
+        deploy_stage_requires_valid "$requires" ||
+            fail "invalid stage contract record (required facts '$requires'): $stage_name"
+        network=${DEPLOY_STAGE_FIELDS[4]}
+        deploy_stage_in_list "$network" 'proxy direct local' ||
+            fail "invalid stage contract record (network '$network'): $stage_name"
+        [ -n "${DEPLOY_STAGE_FIELDS[5]}" ] ||
+            fail "invalid stage contract record (reason): $stage_name"
+        case "${DEPLOY_STAGE_FIELDS[2]}" in
             all|unix)
-                deploy_stage_handler "$DEPLOY_STAGE_FIELD_STAGE" >/dev/null ||
-                    fail "the stage contract names a stage without a Unix handler: $DEPLOY_STAGE_FIELD_STAGE"
+                handler=$(deploy_stage_handler "$stage_name") ||
+                    fail "the stage contract names a stage without a Unix handler: $stage_name"
+                owned="$owned$stage_name "
+                if deploy_stage_requires_hold "$requires"; then
+                    DEPLOY_STAGE_PLAN_IDS[$selected]=$stage_name
+                    DEPLOY_STAGE_PLAN_HANDLERS[$selected]=$handler
+                    DEPLOY_STAGE_PLAN_NETWORKS[$selected]=$network
+                    selected=$((selected + 1))
+                fi
                 ;;
         esac
-    done < "$contract"
+    done < "$DEPLOY_STAGE_CONTRACT"
     [ "$records" -gt 0 ] || fail 'the stage contract declares no stage'
+    # A handler without a record is a stage this adapter would silently stop
+    # running, so the adapter's own set must be covered as well.
+    for line in $DEPLOY_STAGE_HANDLER_MAP; do
+        stage_name=${line%%=*}
+        case "$owned" in
+            *" $stage_name "*) ;;
+            *) fail "the stage contract does not give the Unix adapter a stage it runs: $stage_name" ;;
+        esac
+    done
+    DEPLOY_STAGE_PLAN_COUNT=$selected
     return 0
 }

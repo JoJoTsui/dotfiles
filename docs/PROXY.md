@@ -92,7 +92,9 @@ the proxy, so the local agent daemons stay reachable.
 The proxy that serves those sections is a **process, not a service**. It
 starts with the first section that needs it and stops when the deployment
 ends; it is not a unit and does not outlive the run. It is not the
-long-standing service above.
+long-standing service above. Native Windows never starts it: the network
+column orders the Unix stages, while the native single source-apply stage
+fetches skill archives directly when it needs them.
 
 The deployment reuses a proxy that is already answering on the usual port. If
 none is, it starts its own instance with the pinned binary and a profile

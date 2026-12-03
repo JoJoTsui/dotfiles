@@ -1,7 +1,6 @@
 """Proxy catalog and provisioning checks without network access."""
 import hashlib
 import gzip
-import json
 import os
 import socket
 from pathlib import Path
@@ -185,57 +184,12 @@ class ProxyTests(unittest.TestCase):
             f"DEPLOY_SOURCE='{SOURCE}'\n"
             f"export HOME='{self.home}'\n"
             "fail() { echo \"$*\" >&2; exit 1; }\n"
-            f"source '{SOURCE}/deployment/stages.sh'\n"
             f"source '{SOURCE}/deployment/proxy.sh'\n"
             + body,
             encoding="utf-8")
         environment = dict(os.environ, **(env or {}))
         return subprocess.run(["/bin/bash", str(script)], env=environment,
                               capture_output=True, text=True, timeout=120)
-
-    def test_the_stage_contract_covers_every_deployment_step(self):
-        classes = {}
-        for line in (SOURCE / "deployment/stages.tsv").read_text(encoding="utf-8").splitlines():
-            if not line or line.startswith("#"):
-                continue
-            fields = line.split("|")
-            self.assertEqual(len(fields), 6, line)
-            classes[fields[0]] = fields[4]
-        self.assertTrue(classes)
-        for name, network in classes.items():
-            self.assertIn(network, ("proxy", "direct", "local"), name)
-        # Every stage the deployment dispatches is a contract record, so no
-        # stage can inherit or lose its network class.
-        environment = dict(os.environ)
-        for name in tuple(environment):
-            if name.startswith("DOTFILES_"):
-                environment.pop(name)
-        with tempfile.TemporaryDirectory(prefix="dotfiles-proxy-policy-") as temporary:
-            result = subprocess.run(
-                ["bash", str(SOURCE / "bootstrap.sh"), "--source", str(SOURCE),
-                 "--home", str(Path(temporary) / "home"), "--platform", "linux", "--plan"],
-                env=environment, capture_output=True, text=True, timeout=120)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            plan = json.loads(result.stdout)
-        self.assertTrue(plan["steps"])
-        for stage in plan["steps"]:
-            self.assertIn(stage, classes)
-
-    def test_a_stage_needs_the_proxy_only_when_the_contract_says_so(self):
-        result = self.run_proxy_script(
-            'for stage in install-managers apply-source.skills install-agents install-common '
-            'apply-source prepare-shell; do\n'
-            '  if deploy_stage_uses_proxy "$stage"; then printf "%s yes\\n" "$stage"; '
-            'else printf "%s no\\n" "$stage"; fi\n'
-            'done')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        rules = dict(line.split() for line in result.stdout.splitlines() if line.split())
-        self.assertEqual(rules["install-managers"], "yes")
-        self.assertEqual(rules["apply-source.skills"], "yes")
-        self.assertEqual(rules["install-agents"], "yes")
-        self.assertEqual(rules["install-common"], "no")
-        self.assertEqual(rules["apply-source"], "no")
-        self.assertEqual(rules["prepare-shell"], "no")
 
     def test_the_deployment_proxy_takes_a_free_port_when_one_is_busy(self):
         import socket

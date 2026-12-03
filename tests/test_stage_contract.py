@@ -61,6 +61,8 @@ WINDOWS_NO_MAGPIE_STAGES = [stage for stage in WINDOWS_FULL_STAGES if stage != "
 STUB_ADAPTER = """
 installer_real_account_home() { return 0; }
 deploy_proxy_ensure() { :; }
+deploy_proxy_env_on() { printf 'dotfiles: proxy %s\\n' "$DEPLOY_STEP" >&2; }
+deploy_proxy_env_off() { :; }
 validate_proxy_destinations() { :; }
 magpie_snapshot_clients() { :; }
 magpie_apply() { :; }
@@ -77,6 +79,31 @@ install_proxy() { :; }
 prepare_shell() { :; }
 """
 
+# The rows that break the shared canonical grammar. Both adapters read the
+# same spelling, so both must reject every one of them before anything is
+# written. The field indexes are the contract's columns: 1 order, 2 platforms,
+# 3 required facts, 4 network class, 5 reason.
+MALFORMED_FIELDS = (
+    ("a trailing empty fact", 3, "full,proxy,"),
+    ("a leading empty fact", 3, ",full"),
+    ("a doubled empty fact", 3, "full,,proxy"),
+    ("an uppercase fact", 3, "FULL"),
+    ("an unknown fact", 3, "full,elsewhere"),
+    ("a fact with a trailing space", 3, "full "),
+    ("an uppercase network class", 4, "Direct"),
+    ("an unknown network class", 4, "sometimes"),
+    ("an uppercase platform", 2, "All"),
+    ("an unknown platform", 2, "solaris"),
+    ("a signed order", 1, "+50"),
+    ("a space-padded order", 1, " 50"),
+    ("a zero-padded order", 1, "050"),
+    ("an empty reason", 5, ""),
+)
+MALFORMED_ROWS = (
+    ("an extra column", "install-common|50|all|full|direct|reason|"),
+    ("a duplicate stage", "install-agents|110|all|agents|proxy|duplicate"),
+)
+
 
 class ContractRecordTests(unittest.TestCase):
     """The contract records: finite keys, one order, one identifier per stage."""
@@ -92,13 +119,14 @@ class ContractRecordTests(unittest.TestCase):
     def test_every_record_declares_the_same_columns(self):
         for fields in self.records():
             self.assertEqual(len(fields), 6, fields)
+            self.assertTrue(fields[5], fields)
 
     def test_the_order_increases_and_every_stage_is_unique(self):
         previous = 0
         seen = set()
         for fields in self.records():
             stage, order = fields[0], fields[1]
-            self.assertTrue(order.isdigit(), fields)
+            self.assertRegex(order, r"^[1-9][0-9]*$", fields)
             self.assertGreater(int(order), previous, fields)
             previous = int(order)
             self.assertNotIn(stage, seen)
@@ -110,7 +138,9 @@ class ContractRecordTests(unittest.TestCase):
             stage, platforms, requires, network = fields[0], fields[2], fields[3], fields[4]
             self.assertIn(platforms, {"all", "unix", "windows"}, stage)
             self.assertIn(network, {"proxy", "direct", "local"}, stage)
-            for fact in [item for item in requires.split(",") if item]:
+            required = requires.split(",") if requires else []
+            self.assertNotIn("", required, stage)
+            for fact in required:
                 self.assertIn(fact, facts, stage)
 
     def test_a_shared_stage_carries_one_network_class(self):
@@ -205,6 +235,15 @@ class PublicAdapterCase(unittest.TestCase):
         path.write_text("\n".join("|".join(fields) for fields in records) + "\n", encoding="utf-8")
         return path
 
+    def write_contract(self, source, text):
+        (source / "deployment/stages.tsv").write_text(text, encoding="utf-8")
+
+    def drop_contract_stage(self, source, stage):
+        path = source / "deployment/stages.tsv"
+        rows = [line for line in path.read_text(encoding="utf-8").splitlines()
+                if not line.startswith(stage + "|")]
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
 
 class PublicPlanTests(PublicAdapterCase):
     """Both public plan paths report the stages of the contract."""
@@ -243,6 +282,12 @@ class PublicPlanTests(PublicAdapterCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         observed = re.findall(r"^dotfiles: step ([a-z.-]+) started$", result.stderr, re.MULTILINE)
         self.assertEqual(observed, planned["steps"])
+        # The dispatch applies the plan's network class; it never consults the
+        # catalog again. A proxied stage is exactly the planned stage the
+        # contract declares as `proxy`.
+        proxied = re.findall(r"^dotfiles: proxy ([a-z.-]+)$", result.stderr, re.MULTILINE)
+        self.assertEqual(proxied, ["install-managers", "apply-source.skills", "install-installer-tools",
+                                   "install-agents", "magpie-apply"])
 
     @unittest.skipUnless(POWERSHELL, "set DOTFILES_TEST_POWERSHELL for the public Windows boundary")
     def test_the_windows_dispatch_traces_the_planned_stages(self):
@@ -293,55 +338,114 @@ class ContractReachesBothAdaptersTests(PublicAdapterCase):
 class MalformedContractTests(PublicAdapterCase):
     """Malformed contract data fails before the deployment writes anything."""
 
-    def assert_unix_fails_before_writes(self, source, expected):
-        result = self.bash(source=source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(expected, result.stderr)
-        self.assertFalse(self.home.exists())
-
-    def test_an_unknown_fact_fails_before_writes(self):
-        source = self.working_source()
-        self.rewrite_contract(source, {"install-common": {3: "full,elsewhere"}})
-        self.assert_unix_fails_before_writes(source, "stage contract")
-
-    def test_a_duplicate_stage_fails_before_writes(self):
-        source = self.working_source()
-        path = source / "deployment/stages.tsv"
-        rows = [line for line in path.read_text(encoding="utf-8").splitlines()
+    def malformed_contracts(self):
+        """The shipped contract with one malformed row, as (name, text)."""
+        rows = [line for line in (SOURCE / "deployment/stages.tsv").read_text(encoding="utf-8").splitlines()
                 if line.strip() and not line.startswith("#")]
-        duplicate = next(row for row in rows if row.startswith("install-agents|"))
-        path.write_text("\n".join(rows + [duplicate]) + "\n", encoding="utf-8")
-        self.assert_unix_fails_before_writes(source, "stage contract")
+        for description, index, value in MALFORMED_FIELDS:
+            changed = []
+            for line in rows:
+                fields = line.split("|")
+                if fields[0] == "install-common":
+                    fields[index] = value
+                changed.append("|".join(fields))
+            yield description, "\n".join(changed) + "\n"
+        for description, row in MALFORMED_ROWS:
+            yield description, "\n".join(rows + [row]) + "\n"
 
-    def test_an_unknown_network_class_fails_before_writes(self):
+    def test_the_unix_plan_rejects_every_malformed_record(self):
         source = self.working_source()
-        self.rewrite_contract(source, {"install-common": {4: "sometimes"}})
-        self.assert_unix_fails_before_writes(source, "stage contract")
+        for description, contract in self.malformed_contracts():
+            with self.subTest(description):
+                self.write_contract(source, contract)
+                result = self.bash("--plan", source=source)
+                self.assertNotEqual(result.returncode, 0, description)
+                self.assertIn("stage contract", result.stderr, description)
+                self.assertFalse(self.home.exists(), description)
 
-    def test_an_unknown_platform_fails_before_writes(self):
+    @unittest.skipUnless(POWERSHELL, "set DOTFILES_TEST_POWERSHELL for the public Windows boundary")
+    def test_the_windows_plan_rejects_every_malformed_record(self):
         source = self.working_source()
-        self.rewrite_contract(source, {"install-common": {2: "solaris"}})
-        self.assert_unix_fails_before_writes(source, "stage contract")
+        for description, contract in self.malformed_contracts():
+            with self.subTest(description):
+                self.write_contract(source, contract)
+                result = self.powershell("-Plan", source=source)
+                self.assertNotEqual(result.returncode, 0, description)
+                self.assertIn("stage contract", result.stdout + result.stderr, description)
+                self.assertFalse(self.home.exists(), description)
 
     def test_a_stage_without_a_unix_handler_fails_before_writes(self):
         source = self.working_source()
         self.rewrite_contract(source, {"install-magpie-cli": {2: "all"}})
-        self.assert_unix_fails_before_writes(source, "without a Unix handler")
+        result = self.bash("--plan", source=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("without a Unix handler", result.stderr)
+        self.assertFalse(self.home.exists())
 
     @unittest.skipUnless(POWERSHELL, "set DOTFILES_TEST_POWERSHELL for the public Windows boundary")
     def test_a_stage_without_a_windows_handler_fails_before_writes(self):
         source = self.working_source()
         self.rewrite_contract(source, {"install-installer-tools": {2: "windows"}})
-        result = self.powershell(source=source)
+        result = self.powershell("-Plan", source=source)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("without a Windows handler", result.stdout + result.stderr)
         self.assertFalse(self.home.exists())
 
+
+class RequiredStageCoverageTests(PublicAdapterCase):
+    """Every handler an adapter owns must be declared by a record it owns."""
+
+    def test_a_dropped_shared_stage_fails_the_unix_plan(self):
+        for stage in ("install-managers", "apply-source"):
+            with self.subTest(stage=stage):
+                source = self.working_source(stage)
+                self.drop_contract_stage(source, stage)
+                result = self.bash("--plan", source=source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(stage, result.stderr)
+                self.assertFalse(self.home.exists())
+
     @unittest.skipUnless(POWERSHELL, "set DOTFILES_TEST_POWERSHELL for the public Windows boundary")
-    def test_an_unknown_fact_fails_the_windows_plan_before_writes(self):
+    def test_a_dropped_shared_stage_fails_the_windows_apply_before_writes(self):
+        for stage in ("install-managers", "apply-source"):
+            with self.subTest(stage=stage):
+                source = self.working_source("win-" + stage)
+                self.drop_contract_stage(source, stage)
+                result = self.powershell("-ApplyOnly", source=source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(stage, result.stdout + result.stderr)
+                self.assertFalse(self.home.exists())
+
+    def test_a_comment_only_contract_fails_the_unix_apply_before_writes(self):
         source = self.working_source()
-        self.rewrite_contract(source, {"install-common": {3: "full,elsewhere"}})
+        self.write_contract(source, "# no stage records\n")
+        result = self.bash(source=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("declares no stage", result.stderr)
+        self.assertFalse(self.home.exists())
+
+    @unittest.skipUnless(POWERSHELL, "set DOTFILES_TEST_POWERSHELL for the public Windows boundary")
+    def test_a_comment_only_contract_fails_the_windows_apply_before_writes(self):
+        source = self.working_source()
+        self.write_contract(source, "# no stage records\n")
+        result = self.powershell("-ApplyOnly", source=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("declares no stage", result.stdout + result.stderr)
+        self.assertFalse(self.home.exists())
+
+    def test_a_stage_the_unix_adapter_runs_cannot_become_a_windows_row(self):
+        source = self.working_source()
+        self.rewrite_contract(source, {"install-managers": {2: "windows"}})
+        result = self.bash("--plan", source=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("install-managers", result.stderr)
+        self.assertFalse(self.home.exists())
+
+    @unittest.skipUnless(POWERSHELL, "set DOTFILES_TEST_POWERSHELL for the public Windows boundary")
+    def test_a_stage_the_windows_adapter_runs_cannot_become_a_unix_row(self):
+        source = self.working_source()
+        self.rewrite_contract(source, {"install-managers": {2: "unix"}})
         result = self.powershell("-Plan", source=source)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("stage contract", result.stdout + result.stderr)
+        self.assertIn("install-managers", result.stdout + result.stderr)
         self.assertFalse(self.home.exists())

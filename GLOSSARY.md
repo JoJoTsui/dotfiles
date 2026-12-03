@@ -30,8 +30,10 @@ _Avoid_: Platform adapter, Plan renderer
 **Stage contract**:
 The shared table that names every deployment stage, its common order, the
 platform that owns it, the run facts it requires, and its network class.
-Both public adapters resolve their ordered stages from it, and each adapter
-keeps the handler of the stages it runs.
+Both public adapters resolve their ordered stages from it, each adapter keeps
+the handler of the stages it runs, and the two sets must cover each other.
+The network class is the Unix adapter's routing decision; native Windows does
+not run the temporary deployment proxy.
 _Avoid_: Step list, Proxy policy
 
 **Manager pin**:

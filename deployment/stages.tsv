@@ -5,8 +5,16 @@
 # identifiers, their common order, and the network class of every stage live
 # here. Each adapter keeps its own handler for a stage it owns.
 #
+# A record is exactly six columns separated by five `|` characters, and every
+# field uses the canonical spelling below. Comments and blank lines are
+# ignored. The table is read as data by both adapters, never evaluated.
+#
+# stage:     lowercase letters, digits, dots, and dashes
+# order:     a positive decimal number, no sign, padding, or leading zero;
+#            the file is ordered by this column and every row increases it
 # platforms: all, unix (Linux, macOS, and WSL), windows
-# requires: the run facts a stage needs; empty means every run offers it
+# requires:  the run facts a stage needs, comma-separated without spaces and
+#            without empty elements; empty means every run offers it
 #   source  the run applies the managed source, not a targeted repair
 #   agents  the run installs agents (every mode except apply-only)
 #   full    a full deployment: managers, common tools, and shell preparation
@@ -15,14 +23,18 @@
 #   proxy   the deployment proxy is requested
 #   system  the managed system Bash configuration is requested
 #   login   the managed account login shell is requested
-# network: proxy (the stage's traffic goes through the deployment proxy),
-#   direct (the stage's traffic goes out without it), local (no network)
-#
-# The rows are ordered by the order column, and the file order is that order.
+# network:  the Unix adapter's routing decision for the stage:
+#   proxy  the stage's traffic goes through the deployment proxy
+#   direct the stage's traffic goes out without it
+#   local  the stage has no network traffic of its own
+#   Native Windows never starts the temporary deployment proxy, so this column
+#   is not a Windows claim: the native single apply-source stage can fetch
+#   skill archives directly, where the Unix adapter routes its skill stage.
+# reason:    free text explaining the row; it must not be empty
 magpie-snapshot|10|unix|gateway|local|the client settings backup is local
 install-managers|20|all||proxy|manager releases are fetched from GitHub
 prepare-agent-update|25|all|update|local|the selected agent's local configuration prerequisites
-apply-source|30|all|source|local|the source application only reads and writes local files
+apply-source|30|all|source|local|the Unix source application is local; the native single stage fetches skill archives without the deployment proxy
 apply-source.skills|31|unix|source|proxy|skill clones and archive downloads
 apply-source.agent-payload|32|unix|source|local|the payload copy is local
 apply-source.skills-prune|33|unix|source|local|the skill prune only reads and writes local files

@@ -58,12 +58,8 @@ function Get-StageContract {
         if (-not $line -or $line.StartsWith('#')) { continue }
         $fields = $line.Split('|')
         if ($fields.Count -ne 6) { Stop-Deployment "invalid stage contract record (expected 6 columns): $line" }
-        $order = 0
-        if (-not [int]::TryParse($fields[1], [ref]$order)) {
-            Stop-Deployment "invalid stage contract record (order): $($fields[0])"
-        }
         $rows += [pscustomobject]@{
-            stage = $fields[0]; order = $order; platforms = $fields[2]
+            stage = $fields[0]; order = $fields[1]; platforms = $fields[2]
             requires = $fields[3]; network = $fields[4]; reason = $fields[5]
         }
     }
@@ -72,40 +68,68 @@ function Get-StageContract {
 function Test-StageContract($Rows) {
     # The contract must be complete and finite before the deployment writes
     # anything: every record names a known stage, platform, fact, and network
-    # class, the order increases, and every stage this adapter can run has a
-    # handler here.
+    # class with the shared canonical spelling, the order increases, every
+    # stage this adapter can run has a handler here, and every handler here is
+    # declared as a stage this adapter owns.
     $previousOrder = 0
     $seen = @{}
-    foreach ($row in $Rows) {
-        if ($row.stage -notmatch '^[a-z0-9][a-z0-9.-]*$') {
+    # A reader that found no record returns an empty array, which PowerShell
+    # unwraps to null. The shared shape keeps the checks below uniform.
+    $records = @()
+    if ($null -ne $Rows) { $records = @($Rows) }
+    if ($records.Count -eq 0) { Stop-Deployment 'the stage contract declares no stage' }
+    foreach ($row in $records) {
+        if ($row.stage -cnotmatch '^[a-z0-9][a-z0-9.-]*$') {
             Stop-Deployment "invalid stage contract record (stage name): $($row.stage)"
         }
-        if ($row.order -lt 1 -or $row.order -le $previousOrder) {
+        if ($row.order -cnotmatch '^[1-9][0-9]*$') {
+            Stop-Deployment "invalid stage contract record (order '$($row.order)'): $($row.stage)"
+        }
+        $order = 0
+        if (-not [int]::TryParse($row.order, [ref]$order)) {
+            Stop-Deployment "invalid stage contract record (order '$($row.order)'): $($row.stage)"
+        }
+        if ($order -le $previousOrder) {
             Stop-Deployment "invalid stage contract record (the order must increase): $($row.stage)"
         }
-        $previousOrder = $row.order
+        $previousOrder = $order
         if ($seen.ContainsKey($row.stage)) {
             Stop-Deployment "duplicate stage contract record: $($row.stage)"
         }
         $seen[$row.stage] = $true
-        if ($row.platforms -notin @('all', 'unix', 'windows')) {
+        if ($row.platforms -cnotin @('all', 'unix', 'windows')) {
             Stop-Deployment "invalid stage contract record (platform '$($row.platforms)'): $($row.stage)"
         }
-        if ($row.network -notin @('proxy', 'direct', 'local')) {
+        if ($row.network -cnotin @('proxy', 'direct', 'local')) {
             Stop-Deployment "invalid stage contract record (network '$($row.network)'): $($row.stage)"
         }
         if (-not $row.reason) { Stop-Deployment "invalid stage contract record (reason): $($row.stage)" }
-        foreach ($fact in ($row.requires -split ',' | Where-Object { $_ })) {
-            if ($fact -notin $script:StageFactNames) {
-                Stop-Deployment "invalid stage contract record (an unknown fact '$fact'): $($row.stage)"
+        if ($row.requires) {
+            # The split keeps empty elements, so a trailing, leading, or
+            # doubled comma is an unknown fact instead of a silent omission.
+            foreach ($fact in $row.requires.Split(',')) {
+                if ($fact -cnotin $script:StageFactNames) {
+                    Stop-Deployment "invalid stage contract record (an unknown fact '$fact'): $($row.stage)"
+                }
             }
         }
         # A stage this adapter can run needs a handler here. A stage another
         # adapter owns stays with that adapter.
-        if ($row.platforms -in @('all', 'windows')) {
+        if ($row.platforms -cin @('all', 'windows')) {
             if (-not $script:StageHandlers.Contains($row.stage)) {
                 Stop-Deployment "the stage contract names a stage without a Windows handler: $($row.stage)"
             }
+        }
+    }
+    # A handler without a record is a stage this adapter would silently stop
+    # running, so the adapter's own set must be covered as well.
+    foreach ($name in $script:StageHandlers.Keys) {
+        $declared = @($records | Where-Object { $_.stage -ceq $name })
+        if ($declared.Count -eq 0) {
+            Stop-Deployment "the stage contract omits a stage the Windows adapter runs: $name"
+        }
+        if ($declared[0].platforms -cnotin @('all', 'windows')) {
+            Stop-Deployment "the stage contract does not give the Windows adapter a stage it runs: $name"
         }
     }
 }
@@ -124,10 +148,12 @@ function Get-StageSelection($Rows, $Facts) {
     # The stages this run dispatches, in the order the contract declares.
     $selection = @()
     foreach ($row in $Rows) {
-        if ($row.platforms -notin @('all', 'windows')) { continue }
+        if ($row.platforms -cnotin @('all', 'windows')) { continue }
         $selected = $true
-        foreach ($fact in ($row.requires -split ',' | Where-Object { $_ })) {
-            if ($fact -notin $Facts) { $selected = $false; break }
+        if ($row.requires) {
+            foreach ($fact in $row.requires.Split(',')) {
+                if ($fact -cnotin $Facts) { $selected = $false; break }
+            }
         }
         if ($selected) { $selection += $row }
     }
