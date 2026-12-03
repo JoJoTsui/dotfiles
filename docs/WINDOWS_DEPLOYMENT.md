@@ -68,7 +68,11 @@ neither read nor required, and a device alias on a path the update never writes
 cannot block it. It also creates no state up front: download scratch is made
 on demand behind the safe-path guard, and the selected manager and receipt
 create their own parents, so an unrelated `.config` or `.cache` entry is never
-followed. A candidate that is older, an equal numeric release spelled
+followed. An apply holds a per-home manager lease from the state preflight
+through the last receipt write, so a second apply waits instead of reading a
+receipt another run is about to replace; the lease is an OS file handle and is
+released by process exit. A plan takes no lease and stays read-only. A
+candidate that is older, an equal numeric release spelled
 differently, and a version the native comparator cannot order all preserve the
 accepted installation at its exact accepted version. The
 record carries the archive digest and the installed member digest separately,

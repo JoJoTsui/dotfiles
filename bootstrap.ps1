@@ -587,50 +587,55 @@ try {
         $actions = @('install-managers')
     } elseif ($ApplyOnly) { $actions = @('apply-source') }
     elseif ($AgentsOnly -and -not $script:TargetedAgent) { $actions = @('apply-source', 'install-agents') }
-    # The plan reports the accepted identity of each migrated component and
-    # never resolves a provider: a plan stays offline and writes nothing.
-    $releaseEntries = @()
-    foreach ($component in $script:ManagedReleaseComponents) {
-        $row = Get-ReleaseRow $releaseRows $component (Get-ReleaseTarget)
-        $record = Read-ReleaseRecord $TargetHome $component (Get-ReleaseTarget)
-        $accepted = 'latest'
-        if ($null -ne $record) { $accepted = $record.version }
-        $releaseEntries += [ordered]@{
-            component = $component; provider = $row.provider; policy = $row.version
-            accepted = $accepted; entry = (Get-ManagedReleaseEntry $component)
-        }
-    }
-    $acceptedReleases = @{}
-    foreach ($entry in $releaseEntries) { $acceptedReleases[$entry['component']] = $entry['accepted'] }
-    $rustupVersion = $null
-    foreach ($entry in $exceptions) { if ($entry.name -eq 'rustup') { $rustupVersion = $entry.version } }
-    $result = [ordered]@{
-        platform = $selection.platform; role = $selection.role; arch = $selection.arch; profile = $selection.profile
-        mirror = $selection.mirror
-        source = $Source; home = $TargetHome; roots = $roots; agents = $selectedAgents; bundles = $selectedBundles
-        tools = @($tools | Select-Object -Unique); packages = $packages; bundlePackages = $bundlePackages; agentPackages = $agentPackages
-        actions = $actions; steps = @($steps.Keys); exceptions = $exceptions
-        managers = [ordered]@{ pixi = $acceptedReleases['pixi']; chezmoi = $acceptedReleases['chezmoi']; rustup = $rustupVersion }
-        releases = [ordered]@{
-            target = (Get-ReleaseTarget)
-            update = $(if ($script:ReleaseUpdateScope) { $script:ReleaseUpdateScope } else { $null })
-            components = $releaseEntries
-        }
-        magpie = [ordered]@{
-            cli = $magpie.enabled
-            version = $(if ($magpiePin) { $magpiePin.version } else { $null })
-            target = $(if ($magpiePin) { $magpiePin.target } else { $null })
-            url = $(if ($magpiePin) { $magpiePin.url } else { $null })
-            sha256 = $(if ($magpiePin) { $magpiePin.sha256 } else { $null })
-            path = '.local/share/dotfiles/magpie/bin/magpie.exe'
-            gateway = $false
-            gatewayReason = 'the Windows adapter installs the CLI; it does not wire the model gateway, the providers, or the clients'
-            reason = $magpie.reason
-        }
-        settings = [ordered]@{ mode = 'copy'; primaryShell = 'nu'; secondaryShells = @('git-bash'); systemChanges = $false; loginShellChanges = $false }
-    }
     if (-not $TargetHome -or $TargetHome -eq [IO.Path]::GetPathRoot($TargetHome).TrimEnd([IO.Path]::DirectorySeparatorChar) -or $TargetHome -eq $Source) { Stop-Deployment 'TargetHome cannot be the filesystem root or Source' }
-    if ($Plan) { $result | ConvertTo-Json -Depth 12; exit 0 }
+    if ($Plan) {
+        # The plan reports the accepted identity of each migrated component and
+        # never resolves a provider. It builds its answer here because a plan
+        # is read-only: it must not create the manager lease or any state, and
+        # an apply resolves these receipt reads under the lease below.
+        $releaseEntries = @()
+        foreach ($component in $script:ManagedReleaseComponents) {
+            $row = Get-ReleaseRow $releaseRows $component (Get-ReleaseTarget)
+            $record = Read-ReleaseRecord $TargetHome $component (Get-ReleaseTarget)
+            $accepted = 'latest'
+            if ($null -ne $record) { $accepted = $record.version }
+            $releaseEntries += [ordered]@{
+                component = $component; provider = $row.provider; policy = $row.version
+                accepted = $accepted; entry = (Get-ManagedReleaseEntry $component)
+            }
+        }
+        $acceptedReleases = @{}
+        foreach ($entry in $releaseEntries) { $acceptedReleases[$entry['component']] = $entry['accepted'] }
+        $rustupVersion = $null
+        foreach ($entry in $exceptions) { if ($entry.name -eq 'rustup') { $rustupVersion = $entry.version } }
+        $result = [ordered]@{
+            platform = $selection.platform; role = $selection.role; arch = $selection.arch; profile = $selection.profile
+            mirror = $selection.mirror
+            source = $Source; home = $TargetHome; roots = $roots; agents = $selectedAgents; bundles = $selectedBundles
+            tools = @($tools | Select-Object -Unique); packages = $packages; bundlePackages = $bundlePackages; agentPackages = $agentPackages
+            actions = $actions; steps = @($steps.Keys); exceptions = $exceptions
+            managers = [ordered]@{ pixi = $acceptedReleases['pixi']; chezmoi = $acceptedReleases['chezmoi']; rustup = $rustupVersion }
+            releases = [ordered]@{
+                target = (Get-ReleaseTarget)
+                update = $(if ($script:ReleaseUpdateScope) { $script:ReleaseUpdateScope } else { $null })
+                components = $releaseEntries
+            }
+            magpie = [ordered]@{
+                cli = $magpie.enabled
+                version = $(if ($magpiePin) { $magpiePin.version } else { $null })
+                target = $(if ($magpiePin) { $magpiePin.target } else { $null })
+                url = $(if ($magpiePin) { $magpiePin.url } else { $null })
+                sha256 = $(if ($magpiePin) { $magpiePin.sha256 } else { $null })
+                path = '.local/share/dotfiles/magpie/bin/magpie.exe'
+                gateway = $false
+                gatewayReason = 'the Windows adapter installs the CLI; it does not wire the model gateway, the providers, or the clients'
+                reason = $magpie.reason
+            }
+            settings = [ordered]@{ mode = 'copy'; primaryShell = 'nu'; secondaryShells = @('git-bash'); systemChanges = $false; loginShellChanges = $false }
+        }
+        $result | ConvertTo-Json -Depth 12
+        exit 0
+    }
     if (-not $ApplyOnly -and [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { Stop-Deployment 'native installation requires Windows; Linux planning/rendering is separate evidence' }
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and -not $EntryParameters.ContainsKey('TargetHome')) { Stop-Deployment 'foreign rendering requires an explicitly isolated TargetHome' }
     $script:InitialPath = $env:PATH
@@ -643,6 +648,10 @@ try {
     } else {
         Assert-OwnedState -MagpieEnabled $magpie.enabled
     }
+    # The preflight above only validated paths. The lease now covers every
+    # receipt read, recovery, and state write of this apply; the OS handle is
+    # released by the finally block and by process exit if the run is killed.
+    $script:ReleaseLease = Enter-ReleaseLease $TargetHome
     Set-EnvironmentRoots
     $script:Step = 'prepare-state'
     Initialize-DeploymentState -ReleaseOnly:([bool]$script:ReleaseUpdateScope)
@@ -667,6 +676,12 @@ try {
     [Console]::Error.WriteLine("dotfiles: step $script:Step failed (exit $script:FailureCode)")
     exit $script:FailureCode
 } finally {
+    if (Get-Variable -Name ReleaseLease -Scope Script -ErrorAction SilentlyContinue) {
+        if ($script:ReleaseLease) {
+            $script:ReleaseLease.Dispose()
+            $script:ReleaseLease = $null
+        }
+    }
     if (Get-Variable -Name TargetedRenderDirectory -Scope Script -ErrorAction SilentlyContinue) {
         if ($script:TargetedRenderDirectory) {
             Remove-Item -LiteralPath $script:TargetedRenderDirectory -Recurse -Force -ErrorAction SilentlyContinue

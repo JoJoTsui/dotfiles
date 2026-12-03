@@ -507,6 +507,47 @@ function Assert-ReleaseHome([string]$TargetRoot) {
     }
 }
 
+# The exclusive lease of one home's manager transaction. Every component shares
+# the one receipt, and every apply rewrites it, so a run's read, proof,
+# recovery, publication, and record write must not interleave with another
+# apply on the same home. The stream holds an OS lease until the process exits,
+# so a killed run releases it without a cleanup step and a concurrent run
+# waits instead of reading a receipt the other run is about to replace.
+function Enter-ReleaseLease([string]$TargetRoot) {
+    Assert-ReleaseHome $TargetRoot
+    $state = Get-ReleaseStatePath $TargetRoot
+    Assert-SafePath $state
+    if ([IO.File]::Exists($state)) { Stop-Deployment "the installation state path is a file: $state" }
+    [IO.Directory]::CreateDirectory($state) | Out-Null
+    $path = Join-Path $state 'manager.lock'
+    Assert-SafePath $path
+    if ([IO.Directory]::Exists($path)) { Stop-Deployment "the manager lease is not a regular file: $path" }
+    if (Test-ReparsePath $path) { Stop-Deployment "the manager lease is a symlink or reparse point: $path" }
+    $deadline = [DateTime]::UtcNow.AddSeconds(600)
+    $announced = $false
+    while ($true) {
+        try {
+            $stream = [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            if (Test-ReparsePath $path) {
+                $stream.Dispose()
+                Stop-Deployment "the manager lease is a symlink or reparse point: $path"
+            }
+            return $stream
+        } catch [IO.IOException] {
+            if ([DateTime]::UtcNow -ge $deadline) {
+                Stop-Deployment "another deployment holds the manager lease: $path"
+            }
+        } catch [UnauthorizedAccessException] {
+            Stop-Deployment "the manager lease is not a regular file: $path"
+        }
+        if (-not $announced) {
+            [Console]::Out.WriteLine('dotfiles: waiting for another deployment to finish')
+            $announced = $true
+        }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
 # The digest half of a recorded evidence label. A receipt is device state, so
 # only a lowercase SHA-256 is used to verify anything.
 function Get-ReleaseRecordDigest([string]$Evidence) {

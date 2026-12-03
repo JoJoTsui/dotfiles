@@ -100,7 +100,10 @@ the selected managers and the receipt: the optional agent, bundle, asset, and
 Magpie catalogs are not read, no agent or CLI is advertised, and an unrelated
 device alias cannot block the run. It creates no state before the stage:
 scratch and the selected manager/receipt parents are created on demand behind
-the safe-path guard. Apply-only still resolves Chezmoi and never
+the safe-path guard. An apply holds a per-home manager lease from the state
+preflight through the last receipt write; a second apply waits, the handle is
+released by process exit, and a plan takes no lease. Apply-only still resolves
+Chezmoi and never
 installs Pixi. The remaining Windows assets (Bun, Atuin, PortableGit, Helix,
 jq, Rustup) and the Magpie CLI keep their existing repository records;
 `deployment/windows-assets.json` and `deployment/update_versions.py` are

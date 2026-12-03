@@ -17,6 +17,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -118,6 +119,18 @@ function Invoke-ReleaseProbe([string]$Executable, [string[]]$Arguments) {
 $rows = Read-ReleasePolicy (Join-Path $Source 'deployment/releases.tsv')
 Assert-ManagedReleaseTarget $rows
 $adoptionRows = Read-ReleaseAdoption (Join-Path $Source $script:ReleaseAdoptionCatalog)
+# A role fixture holds the public lease for the whole transaction, and a hold
+# fixture pauses inside the receipt write after the live replacement.
+$script:FixtureLease = $null
+if ($env:DOTFILES_FIXTURE_ROLE) { $script:FixtureLease = Enter-ReleaseLease $TargetHome }
+if ($env:DOTFILES_FIXTURE_ROLE -eq 'hold') {
+    $script:FixtureWriteRecord = ${function:Write-ReleaseRecord}
+    function Write-ReleaseRecord([string]$TargetRoot, $Record) {
+        [IO.File]::WriteAllText($env:DOTFILES_FIXTURE_PAUSED, 'paused')
+        while (-not [IO.File]::Exists($env:DOTFILES_FIXTURE_RESUME)) { Start-Sleep -Milliseconds 50 }
+        & $script:FixtureWriteRecord $TargetRoot $Record
+    }
+}
 if (-not $env:DOTFILES_FIXTURE_ACTION) { Install-ReleaseManager $env:DOTFILES_FIXTURE_COMPONENT $rows $adoptionRows }
 
 function New-FixtureRecord([string]$Version) {
@@ -257,7 +270,8 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.texts.clear()
         self.downloads.clear()
 
-    def invoke(self, component="chezmoi", update="", action="", staged=None):
+    def fixture_environment(self, component="chezmoi", update="", action="", staged=None,
+                            role="", paused=None, resume=None):
         environment = dict(self.env,
                            DOTFILES_FIXTURE_SOURCE=str(self.source),
                            DOTFILES_FIXTURE_HOME=str(self.home),
@@ -265,14 +279,30 @@ class ReleaseFixtureTests(unittest.TestCase):
                            DOTFILES_FIXTURE_CONFIG=str(self.config()),
                            DOTFILES_FIXTURE_LOG=str(self.log),
                            DOTFILES_FIXTURE_COMPONENT=component,
-                           DOTFILES_FIXTURE_ACTION=action)
+                           DOTFILES_FIXTURE_ACTION=action,
+                           DOTFILES_FIXTURE_ROLE=role)
         if staged is not None:
             environment["DOTFILES_FIXTURE_STAGED"] = str(staged)
+        if paused is not None:
+            environment["DOTFILES_FIXTURE_PAUSED"] = str(paused)
+        if resume is not None:
+            environment["DOTFILES_FIXTURE_RESUME"] = str(resume)
+        return environment
+
+    def start(self, **kwargs):
+        return subprocess.Popen([POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive",
+                                 "-File", str(self.harness)],
+                                env=self.fixture_environment(**kwargs), cwd=self.root,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def invoke(self, component="chezmoi", update="", action="", staged=None, role=""):
         if self.log.exists():
             self.log.unlink()
         result = subprocess.run([POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive",
                                  "-File", str(self.harness)],
-                                env=environment, cwd=self.root, capture_output=True,
+                                env=self.fixture_environment(component=component, update=update,
+                                                             action=action, staged=staged, role=role),
+                                cwd=self.root, capture_output=True,
                                 text=True, timeout=120)
         return result
 
@@ -924,6 +954,47 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertEqual(self.leaf().read_bytes(), candidate)
         self.assertIsNone(self.record())
 
+    def test_two_applies_cannot_interleave_publication_and_receipt(self):
+        self.serve_chezmoi("2.74.1")
+        self.assertEqual(self.invoke("chezmoi").returncode, 0)
+        self.serve_chezmoi("2.74.2")
+        paused = self.root / "holder-paused"
+        resume = self.root / "holder-resume"
+        processes = []
+        holder = self.start(component="chezmoi", update="chezmoi", role="hold",
+                            paused=paused, resume=resume)
+        processes.append(holder)
+        try:
+            deadline = time.time() + 60
+            while not paused.exists() and holder.poll() is None and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(paused.exists(), "the held apply did not reach its receipt write")
+            # The held apply has replaced the live bytes and has not written
+            # the receipt: the exact window a second apply must not enter.
+            self.assertEqual(self.leaf().read_bytes(), chezmoi_bytes("2.74.2"))
+            self.assertEqual(self.record()["version"], "2.74.1")
+            other = self.start(component="chezmoi", role="plain")
+            processes.append(other)
+            time.sleep(1.0)
+            self.assertIsNone(other.poll(), "a second apply entered the transaction")
+            resume.write_text("resume\n", encoding="utf-8")
+            holder_stdout, holder_stderr = holder.communicate(timeout=120)
+            self.assertEqual(holder.returncode, 0, holder_stderr)
+            self.assertIn("updated to 2.74.2", holder_stdout)
+            other_stdout, other_stderr = other.communicate(timeout=120)
+            self.assertEqual(other.returncode, 0, other_stderr)
+            self.assertIn("waiting for another deployment to finish", other_stdout)
+            self.assertIn("reusing the accepted installation 2.74.2", other_stdout)
+            self.assertEqual(self.record()["version"], "2.74.2")
+            self.assertEqual(self.leaf().read_bytes(), chezmoi_bytes("2.74.2"))
+            self.assertEqual(
+                [entry.name for entry in (self.home / ".local/bin").iterdir()
+                 if entry.name != "chezmoi.exe"], [])
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+
     def test_a_symlinked_backup_is_never_published_as_the_manager(self):
         self.serve_chezmoi("2.74.1")
         self.assertEqual(self.invoke("chezmoi").returncode, 0)
@@ -1184,6 +1255,19 @@ class PublicPlanTests(unittest.TestCase):
         self.assertRegex(
             text,
             r"Initialize-DeploymentState -ReleaseOnly:\(\[bool\]\$script:ReleaseUpdateScope\)")
+
+    def test_the_public_apply_reads_receipts_under_the_manager_lease(self):
+        text = (SOURCE / "bootstrap.ps1").read_text(encoding="utf-8")
+        plan = text.index("if ($Plan)")
+        lease = text.index("$script:ReleaseLease = Enter-ReleaseLease $TargetHome")
+        self.assertRegex(text, r"\$script:ReleaseLease = Enter-ReleaseLease \$TargetHome")
+        # The only bootstrap receipt read belongs to the plan and happens
+        # before the apply branch; the apply reads under the lease.
+        self.assertLess(plan, text.index("Read-ReleaseRecord"))
+        self.assertLess(text.index("Read-ReleaseRecord"), lease)
+        # The read-only state preflight runs before the lease creates its path.
+        self.assertLess(text.index("$script:Step = 'validate-state'"), lease)
+        self.assertIn("$script:ReleaseLease.Dispose()", text)
 
     def test_an_explicit_release_update_plans_only_the_manager_stage(self):
         for scope in ("pixi", "chezmoi", "all"):

@@ -100,7 +100,10 @@ and advances only the named components in the manager stage. The receipt is
 validated as finite data wherever it is read or rewritten: a duplicate
 component/target row and an unknown provider stop the run, and the plan and
 the apply share the same home-ancestry guard, so a receipt behind an alias
-above the selected home is refused in both. The live manager is replaced in
+above the selected home is refused in both. An apply holds a per-home manager
+lease across its receipt read, proof, recovery, publication, and record write;
+the lease is an OS handle, a second apply waits, and a plan takes none. The
+live manager is replaced in
 one filesystem operation and its displaced bytes are a digest-checked
 transaction backup, so a failed or interrupted publication never removes the
 runnable manager; an interrupted receipt is recovered offline from that
