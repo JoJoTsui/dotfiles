@@ -282,3 +282,16 @@ node-selection helpers execute through symlinked files, and publishing the
 subscription consumes an existing regular `subscription-url.part`.
 The scoped helper needs checks for the individual executable paths. The
 subscription stage needs its own private, mode-0600 temporary file.
+
+The `62b4276` native Mihomo handler resolved and installed 1.19.34
+from the official GitHub asset listing on disposable Linux x86-64 with
+Bash 3.2.57. The verified archive SHA-256 was
+`2763f5b414527f7baf6dc57e3f82f3ab561eedf34bfd7c2f2cde1f7e592efe06`.
+The executable reported 1.19.34 and its SHA-256
+`5b6644c487e5dffae86b0e0e9bb5cec445579a3a9d03977c09576fee2aeefc01`
+matched the mode-0600 receipt. After disabling curl, a healthy apply
+reused the file and a missing executable was repaired byte-for-byte from
+the cached archive. Direct transport attempts failed. This successful
+run used the configured host HTTPS transport with curl over HTTP/1.1 and
+invoked the binary handler only, without starting a proxy process.
+[Official Mihomo publisher checksums](https://github.com/MetaCubeX/mihomo/releases/expanded_assets/v1.19.34)
