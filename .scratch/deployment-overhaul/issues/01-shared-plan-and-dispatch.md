@@ -1,6 +1,6 @@
 # 01. Drive public plan and dispatch from one stage contract
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Blocked by:** None.
 
@@ -50,3 +50,9 @@ runtime exist on this host, so the native install gate and the macOS
 cold-start gate remain unrun here. The native adapter was exercised with a
 local portable PowerShell 7.5.13 for the plan, the apply-only dispatch, the
 trace, and the malformed-contract cases.
+
+The review fixes are integrated at `49749c4`, with production changes through
+`ee05f30`. Final checks passed 26 stage regressions and 112 portable plans
+across 14 cells, including 70 bundle outcomes and zero matrix skips. Both
+simulated Linux profiles applied and started their generated Nushell configs.
+See [the review and evidence](../review-01.md) for the findings and remedies.

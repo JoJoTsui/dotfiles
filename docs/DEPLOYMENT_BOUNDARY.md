@@ -76,13 +76,18 @@ separates the skill, payload, settings, and discovery stages.
 Both adapters validate the contract before the plan is printed and before
 anything is written, using one case-sensitive canonical grammar: exactly six
 `|`-separated columns, a lowercase stage identifier, a positive decimal order
-without sign or padding, a lowercase `all`/`unix`/`windows` platform, comma-
-separated lowercase facts with no empty element, a lowercase network class,
+up to 2147483647 without sign or padding, a lowercase
+`all`/`unix`/`windows` platform, comma-separated lowercase facts with no empty element, a lowercase network class,
 and a non-empty reason. A record that breaks that grammar, a duplicate stage,
 an order that does not increase, a stage without a handler in the adapter that
 owns it, and a handler whose stage the contract no longer gives that adapter,
 are all rejected before the plan is printed. The data is read as data: no
 adapter evaluates a record as shell or PowerShell.
+
+The resolved plan must include manager preparation, source application for
+ordinary modes or targeted preparation for a single-agent update, and agent
+installation when the mode requests it. Both adapters reject a contract that
+filters out one of those required stages before creating state.
 
 `--apply-only` still provisions or uses chezmoi, applies the working source, and
 bypasses common-tool/agent/startup installation. `--plan` does neither and emits
