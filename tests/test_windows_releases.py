@@ -920,6 +920,55 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertEqual(self.leaf().read_bytes(), candidate)
         self.assertIsNone(self.record())
 
+    def test_a_symlinked_backup_is_never_published_as_the_manager(self):
+        self.serve_chezmoi("2.74.1")
+        self.assertEqual(self.invoke("chezmoi").returncode, 0)
+        accepted = chezmoi_bytes("2.74.1")
+        self.leaf().write_bytes(b"tampered\n")
+        outside = self.root / "device-bytes.exe"
+        outside.write_bytes(accepted)
+        backup = self.home / ".local/bin/.chezmoi.exe.previous-0123456789abcdef0123456789abcdef"
+        try:
+            backup.symlink_to(outside)
+        except OSError:
+            self.skipTest("OS policy prohibits creating the test symlink")
+        self.clear_network()
+        result = self.invoke("chezmoi")
+        self.assertNotEqual(result.returncode, 0)  # a repair would need the network
+        self.assertTrue(backup.is_symlink())
+        self.assertEqual(outside.read_bytes(), accepted)
+        self.assertEqual(self.leaf().read_bytes(), b"tampered\n")
+        self.assertEqual(self.probes(), [])
+
+    def test_a_successful_update_keeps_an_unowned_backup_file(self):
+        self.serve_chezmoi("2.74.1")
+        self.assertEqual(self.invoke("chezmoi").returncode, 0)
+        personal = self.home / ".local/bin/.chezmoi.exe.previous-personal"
+        personal.write_bytes(b"device-owned\n")
+        self.serve_chezmoi("2.74.2")
+        result = self.invoke("chezmoi", update="chezmoi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        directory = self.home / ".local/bin"
+        self.assertEqual(personal.read_bytes(), b"device-owned\n")
+        self.assertEqual(
+            [entry.name for entry in directory.iterdir() if entry.name != "chezmoi.exe"],
+            [".chezmoi.exe.previous-personal"])
+    def test_a_missing_live_manager_is_restored_from_its_backup_offline(self):
+        accepted = self.serve_chezmoi("2.74.1")
+        self.assertEqual(self.invoke("chezmoi").returncode, 0)
+        leaf = self.leaf()
+        backup = leaf.parent / ".chezmoi.exe.previous-0123456789abcdef0123456789abcdef"
+        leaf.replace(backup)
+        self.assertFalse(leaf.exists())
+        self.clear_network()
+        result = self.invoke("chezmoi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("restored the accepted installation from an interrupted publication", result.stdout)
+        self.assertIn("reusing the accepted installation 2.74.1", result.stdout)
+        self.assertEqual(leaf.read_bytes(), accepted)
+        self.assertEqual(self.requests(), [])
+        self.assertEqual([entry.name for entry in leaf.parent.iterdir() if entry.name != "chezmoi.exe"], [])
+
 
 class AdoptionEvidenceTests(unittest.TestCase):
     """The repository's historical Windows evidence is the prior bootstrap's."""

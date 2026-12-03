@@ -67,7 +67,9 @@ live manager is replaced in one filesystem operation; a failed receipt write
 restores the displaced accepted bytes, and a kill between the replacement and
 the receipt leaves the verified candidate live with the accepted bytes in a
 transaction backup, which an offline retry restores after checking its digest.
-A device file at a managed path without a receipt or historical proof is
+A backup that is a link is never hashed or published, and a successful run
+removes only its own GUID-named backup. A device file at a managed path
+without a receipt or historical proof is
 preserved and reported, never executed or overwritten.
 
 An explicit update advances only to a strictly newer release. The comparator

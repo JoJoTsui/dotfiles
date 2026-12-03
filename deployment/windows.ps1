@@ -1647,29 +1647,29 @@ function Publish-ManagedRelease([string]$Component, [string]$Staged, [string]$Le
         if ([IO.File]::Exists($stagedBeside)) { Remove-Item -LiteralPath $stagedBeside -Force }
         throw
     }
-    Remove-ManagedReleaseBackups $Leaf
-}
-# Remove the transaction backups this seam left beside a manager. They are
-# rollback copies only; once the receipt names the live bytes, none is needed.
-function Remove-ManagedReleaseBackups([string]$Leaf) {
-    $directory = [IO.Path]::GetDirectoryName($Leaf)
-    $name = [IO.Path]::GetFileName($Leaf)
-    foreach ($backup in @(Get-ChildItem -LiteralPath $directory -Filter ('.' + $name + '.previous-*') -File -Force -ErrorAction SilentlyContinue)) {
-        Remove-Item -LiteralPath $backup.FullName -Force -ErrorAction SilentlyContinue
+    # Delete only the backup this transaction created at its own GUID path. A
+    # wildcard would also match a device file that merely shares the prefix.
+    if ($previous -and [IO.File]::Exists($previous) -and -not (Test-ReparsePath $previous)) {
+        Remove-Item -LiteralPath $previous -Force
     }
 }
 # Recover the accepted bytes after an interrupted publication. The receipt is
 # written last, so a killed run can leave the verified candidate live while
-# the receipt still names the previous installation. The displaced accepted
+# the receipt still names the previous installation, or leave no live leaf at
+# all (an earlier non-atomic run or a partial Replace). The displaced accepted
 # bytes remain in a transaction backup; when that backup hashes to the
 # receipt's leaf, restore it atomically and continue from the accepted
-# installation without a network request.
+# installation without a network request. Only a regular file is a candidate:
+# a link is device state, is never hashed, and is never published at the
+# managed path.
 function Restore-ManagedReleaseBackup([string]$Leaf, [string]$Digest) {
     if (-not $Digest) { return $false }
     $directory = [IO.Path]::GetDirectoryName($Leaf)
     $name = [IO.Path]::GetFileName($Leaf)
     foreach ($backup in @(Get-ChildItem -LiteralPath $directory -Filter ('.' + $name + '.previous-*') -File -Force -ErrorAction SilentlyContinue)) {
+        if (Test-ReparsePath $backup.FullName) { continue }
         if ((Get-ReleaseFileDigest $backup.FullName) -cne $Digest) { continue }
+        if (Test-ReparsePath $backup.FullName) { continue }
         if ([IO.File]::Exists($Leaf)) {
             [IO.File]::Replace($backup.FullName, $Leaf, [NullString]::Value)
         } else {
@@ -1712,6 +1712,16 @@ function Install-ReleaseManager([string]$Component, $Rows, $AdoptionRows) {
     if ($null -eq $acceptedRecord) { $adoptionRow = Get-ReleaseAdoption $AdoptionRows $Component $target }
     $proven = $false
     $observed = ''
+    if (-not [IO.File]::Exists($leaf) -and $null -ne $acceptedRecord -and $acceptedRecord.leaf) {
+        # A missing live leaf with a receipt is the same interrupted state as a
+        # live leaf that disagrees with it: a partial Replace or an earlier
+        # non-atomic run can leave the accepted bytes only in the backup. The
+        # helper moves that regular, digest-checked file into place.
+        if (Restore-ManagedReleaseBackup $leaf $acceptedRecord.leaf) {
+            $occupied = $true
+            [Console]::Out.WriteLine("dotfiles: ${Component}: restored the accepted installation from an interrupted publication")
+        }
+    }
     if ($occupied -and [IO.File]::Exists($leaf)) {
         $leafDigest = Get-ReleaseFileDigest $leaf
         if ($null -ne $acceptedRecord -and $acceptedRecord.leaf -and $leafDigest -cne $acceptedRecord.leaf) {
