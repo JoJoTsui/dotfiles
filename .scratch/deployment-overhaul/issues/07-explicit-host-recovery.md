@@ -23,3 +23,14 @@ Baseline evidence on Linux with Herdr 0.9.5 and integration revision `238c1b8`:
 - All 30 current `test_host_up.py` fixtures passed. The real-server probe exercised process interruption with a synthetic resume command. Native Codex/Pi sessions, delayed or failed network dependencies, and actual reboot remain separate scenarios.
 
 Use this evidence to evaluate an explicit startup config that preserves the user's original file. Report an already running server separately. Preserve its panes and keep the recovery pending if the requested attach cannot safely resume them. [Herdr restore documentation](https://herdr.dev/tui/docs/session-state/#native-agent-session-restore), [Herdr resume command interface](https://herdr.dev/tui/docs/add-herdr-support/#report-the-resume-command)
+
+## Required proxy readiness check
+
+A loopback fixture accepted a TCP connection and refused its HTTPS
+`CONNECT` request with status 503. The existing endpoint selector still
+reported the explicitly configured endpoint, even after the listener
+closed. The deployment HTTPS route probe refused the endpoint. This
+distinction matters at explicit recovery time. Use the saved endpoint
+selector to locate the route, test actual readiness before starting the
+session, and keep a required-proxy session pending when that test fails.
+This fixture did not start Herdr or contact an external service.
