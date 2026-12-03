@@ -65,7 +65,10 @@ and runs only the manager stage, without applying source, skills, agents, or
 shell preparation. Its plan and its state preflight select only those managers
 and the installation receipt: an unrelated agent, Magpie, or asset catalog is
 neither read nor required, and a device alias on a path the update never writes
-cannot block it. A candidate that is older, an equal numeric release spelled
+cannot block it. It also creates no state up front: download scratch is made
+on demand behind the safe-path guard, and the selected manager and receipt
+create their own parents, so an unrelated `.config` or `.cache` entry is never
+followed. A candidate that is older, an equal numeric release spelled
 differently, and a version the native comparator cannot order all preserve the
 accepted installation at its exact accepted version. The
 record carries the archive digest and the installed member digest separately,

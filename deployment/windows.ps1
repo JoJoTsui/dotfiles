@@ -1637,6 +1637,18 @@ function Publish-ManagedRelease([string]$Component, [string]$Staged, [string]$Le
     }
     if ($previous -and [IO.File]::Exists($previous)) { Remove-Item -LiteralPath $previous -Force }
 }
+# Create the directories an ordinary deployment needs before its stages run.
+# A manager-scoped update creates none of them: its download scratch is made on
+# demand by Get-Scratch after the safe-path guard, and the selected manager's
+# leaf and receipt writers create their own parents. Eagerly creating the
+# ordinary set would follow an unrelated `.config`, `.cache`, or `.local`
+# entry that this run never uses.
+function Initialize-DeploymentState([bool]$ReleaseOnly) {
+    if ($ReleaseOnly) { return }
+    foreach ($relative in @('.local/bin', '.config/chezmoi', '.cache/tmp', '.local/run')) {
+        [IO.Directory]::CreateDirectory((Join-Path $TargetHome $relative)) | Out-Null
+    }
+}
 # The lifecycle of one release-policy component. A healthy accepted
 # installation is reused with no request at all; a broken one is repaired
 # from the bytes its receipt names; a cold install and an explicit update

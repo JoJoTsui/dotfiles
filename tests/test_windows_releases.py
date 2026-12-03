@@ -153,6 +153,9 @@ switch ($env:DOTFILES_FIXTURE_ACTION) {
     'assert-update-state' {
         Assert-ReleaseUpdateState $env:DOTFILES_FIXTURE_UPDATE $rows
     }
+    'prepare-release-state' {
+        Initialize-DeploymentState -ReleaseOnly $true
+    }
     '' { }
     default { throw ('unknown fixture action: ' + $env:DOTFILES_FIXTURE_ACTION) }
 }
@@ -367,6 +370,43 @@ class ReleaseFixtureTests(unittest.TestCase):
         result = self.invoke(action="assert-update-state", update="pixi")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("symlink or reparse", result.stderr)
+
+    def test_a_release_update_prepares_no_unrelated_state(self):
+        config = self.root / "outside-config"
+        config.mkdir()
+        (config / "device.toml").write_bytes(b"device\n")
+        local = self.root / "outside-local"
+        local.mkdir()
+        (local / "device.bin").write_bytes(b"device\n")
+        try:
+            (self.home / ".config").symlink_to(config, target_is_directory=True)
+            (self.home / ".local").symlink_to(local, target_is_directory=True)
+        except OSError:
+            self.skipTest("OS policy prohibits creating the test symlink")
+        result = self.invoke(action="prepare-release-state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The unrelated aliases stay untouched; the release-only preparer
+        # creates nothing, not even the ordinary state directories.
+        self.assertEqual(sorted(entry.name for entry in config.iterdir()), ["device.toml"])
+        self.assertEqual(sorted(entry.name for entry in local.iterdir()), ["device.bin"])
+        self.assertEqual((config / "device.toml").read_bytes(), b"device\n")
+        self.assertFalse((self.home / ".local/bin").exists())
+
+    def test_a_cold_manager_update_creates_only_its_own_parents(self):
+        config = self.root / "outside-config"
+        config.mkdir()
+        sentinel = config / "device.toml"
+        sentinel.write_bytes(b"device\n")
+        try:
+            (self.home / ".config").symlink_to(config, target_is_directory=True)
+        except OSError:
+            self.skipTest("OS policy prohibits creating the test symlink")
+        archive, member = self.serve_pixi("0.85.0")
+        result = self.invoke("pixi", update="pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.leaf("pixi").read_bytes(), member)
+        self.assertEqual(sorted(entry.name for entry in config.iterdir()), ["device.toml"])
+        self.assertEqual(sentinel.read_bytes(), b"device\n")
 
     # ------------------------------------------------------------------
     # Cold install, warm reuse, and record shape
@@ -1002,6 +1042,12 @@ class PublicPlanTests(unittest.TestCase):
         result = self.deploy("-Plan", home=alias / "home")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("symlink or reparse", result.stderr)
+
+    def test_the_scoped_prepare_uses_the_confined_helper(self):
+        text = (SOURCE / "bootstrap.ps1").read_text(encoding="utf-8")
+        self.assertRegex(
+            text,
+            r"Initialize-DeploymentState -ReleaseOnly:\(\[bool\]\$script:ReleaseUpdateScope\)")
 
     def test_an_explicit_release_update_plans_only_the_manager_stage(self):
         for scope in ("pixi", "chezmoi", "all"):

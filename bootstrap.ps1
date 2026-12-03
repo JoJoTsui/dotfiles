@@ -645,7 +645,7 @@ try {
     }
     Set-EnvironmentRoots
     $script:Step = 'prepare-state'
-    foreach ($relative in @('.local/bin', '.config/chezmoi', '.cache/tmp', '.local/run')) { [IO.Directory]::CreateDirectory((Join-Path $TargetHome $relative)) | Out-Null }
+    Initialize-DeploymentState -ReleaseOnly:([bool]$script:ReleaseUpdateScope)
     foreach ($stepName in $steps.Keys) {
         $script:Step = $stepName
         if ($env:DOTFILES_STEP_TRACE -eq '1') { [Console]::Error.WriteLine("dotfiles: step $stepName started") }

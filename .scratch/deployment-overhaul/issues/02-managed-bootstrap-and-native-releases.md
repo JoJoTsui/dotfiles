@@ -91,7 +91,9 @@ and runs only `install-managers`; it is refused with `-ApplyOnly`,
 `-AgentsOnly`, and `-AgentUpdate`. A scoped update plans and preflights only
 the selected managers and the receipt: the optional agent, bundle, asset, and
 Magpie catalogs are not read, no agent or CLI is advertised, and an unrelated
-device alias cannot block the run. Apply-only still resolves Chezmoi and never
+device alias cannot block the run. It creates no state before the stage:
+scratch and the selected manager/receipt parents are created on demand behind
+the safe-path guard. Apply-only still resolves Chezmoi and never
 installs Pixi. The remaining Windows assets (Bun, Atuin, PortableGit, Helix,
 jq, Rustup) and the Magpie CLI keep their existing repository records;
 `deployment/windows-assets.json` and `deployment/update_versions.py` are
