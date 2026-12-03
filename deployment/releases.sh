@@ -19,9 +19,15 @@ RELEASE_PROVIDERS='github-tag github-listing rustup-stable gitforwindows-tag mag
 RELEASE_EVIDENCE_KINDS='sha256-sidecar sha256-catalog sha256-file github-listing ed25519-magpie authenticode pixi none'
 RELEASE_UPDATE=''
 
+# Whether a value is one exact member of a list. The value must be one word:
+# an adjacent pair such as "github-tag github-listing" is two identifiers,
+# never one, and a catalog that names it is malformed.
 release_in_list() {
+    case "$1" in
+        ''|*[[:space:]]*) return 1 ;;
+    esac
     case " $2 " in
-        *" $1 "*) [ -n "$1" ] ;;
+        *" $1 "*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -471,15 +477,15 @@ release_verify_download() {
 RELEASE_ADOPTION_CATALOG="${DEPLOY_SOURCE:-}/deployment/release-adoption.tsv"
 
 validate_release_adoption_catalog() {
-    local catalog=${1:-$RELEASE_ADOPTION_CATALOG} line component target version digest reason seen=''
+    local catalog=${1:-$RELEASE_ADOPTION_CATALOG} line component target version archive member reason seen=''
     [ -f "$catalog" ] || fail 'the release adoption table is missing'
     [ ! -L "$catalog" ] || fail 'the release adoption table is a symlink'
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
         release_split "$line"
-        [ "$RELEASE_FIELD_COUNT" -eq 5 ] ||
-            fail "invalid release adoption record (expected 5 columns): $line"
+        [ "$RELEASE_FIELD_COUNT" -eq 6 ] ||
+            fail "invalid release adoption record (expected 6 columns): $line"
         component=${RELEASE_FIELDS[0]}
         release_known_component "$component" ||
             fail "the release adoption table names an unknown component: $component"
@@ -489,10 +495,13 @@ validate_release_adoption_catalog() {
         version=${RELEASE_FIELDS[2]}
         release_version_valid "$version" ||
             fail "invalid release adoption version: $version"
-        digest=${RELEASE_FIELDS[3]}
-        [ "${#digest}" -eq 64 ] || fail "invalid release adoption digest: $component/$target"
-        case "$digest" in *[!0-9a-f]*) fail "invalid release adoption digest: $component/$target" ;; esac
-        [ -n "${RELEASE_FIELDS[4]}" ] || fail "missing release adoption reason: $component/$target"
+        archive=${RELEASE_FIELDS[3]}
+        member=${RELEASE_FIELDS[4]}
+        [ "${#archive}" -eq 64 ] || fail "invalid release adoption archive digest: $component/$target"
+        case "$archive" in *[!0-9a-f]*) fail "invalid release adoption archive digest: $component/$target" ;; esac
+        [ "${#member}" -eq 64 ] || fail "invalid release adoption member digest: $component/$target"
+        case "$member" in *[!0-9a-f]*) fail "invalid release adoption member digest: $component/$target" ;; esac
+        [ -n "${RELEASE_FIELDS[5]}" ] || fail "missing release adoption reason: $component/$target"
         case ",$seen," in
             *",$component/$target,"*) fail "duplicate release adoption row: $component/$target" ;;
         esac
@@ -506,6 +515,7 @@ release_adoption_read() {
     local line file=${RELEASE_ADOPTION_CATALOG}
     RELEASE_ADOPTION_FOUND=false
     RELEASE_ADOPTION_VERSION=''
+    RELEASE_ADOPTION_ARCHIVE=''
     RELEASE_ADOPTION_DIGEST=''
     [ -f "$file" ] || return 0
     [ ! -L "$file" ] || fail "the release adoption table is a symlink: $file"
@@ -517,7 +527,8 @@ release_adoption_read() {
         [ "${RELEASE_FIELDS[1]}" = "$2" ] || continue
         RELEASE_ADOPTION_FOUND=true
         RELEASE_ADOPTION_VERSION=${RELEASE_FIELDS[2]}
-        RELEASE_ADOPTION_DIGEST=${RELEASE_FIELDS[3]}
+        RELEASE_ADOPTION_ARCHIVE=${RELEASE_FIELDS[3]}
+        RELEASE_ADOPTION_DIGEST=${RELEASE_FIELDS[4]}
         return 0
     done < "$file"
     return 0
@@ -559,12 +570,14 @@ release_record_path() {
     printf '%s/installations.tsv' "$(release_state_dir)"
 }
 
-# component|provider|target|version|artifact|evidence|probe|accepted
+# component|provider|target|version|artifact|evidence|probe|accepted|leaf
 # evidence is `<kind>:<digest>@<metadata URL>` for a digest, or
 # `authenticode:<subject>@<artifact>` for a signer. The artifact URL is what a
-# repair re-fetches; the evidence is what proves it.
+# repair re-fetches; the evidence is what proves it. The leaf is the digest
+# of the installed executable: it is compared before the file is ever run,
+# so a device file at a managed path is data until its bytes prove it.
 release_record_read() {
-    local component=$1 target=$2 line fields
+    local component=$1 target=$2 line
     RELEASE_RECORD_FOUND=false
     RELEASE_RECORD_COMPONENT=''
     RELEASE_RECORD_PROVIDER=''
@@ -574,16 +587,25 @@ release_record_read() {
     RELEASE_RECORD_EVIDENCE=''
     RELEASE_RECORD_PROBE=''
     RELEASE_RECORD_ACCEPTED=''
+    RELEASE_RECORD_LEAF=''
     local file
     file=$(release_record_path)
-    [ -f "$file" ] || return 0
-    [ ! -L "$file" ] || fail "the installation record is a symlink: $file"
+    if [ -e "$file" ] || [ -L "$file" ]; then
+        [ -f "$file" ] && [ ! -L "$file" ] ||
+            fail "the installation record is not a regular file: $file"
+    else
+        return 0
+    fi
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
         release_split "$line"
-        [ "$RELEASE_FIELD_COUNT" -eq 8 ] ||
-            fail "invalid installation record (expected 8 columns): $line"
+        # An earlier record carried no leaf; it reads as an empty leaf so a
+        # device is never unable to read the record it already has.
+        case "$RELEASE_FIELD_COUNT" in
+            8|9) ;;
+            *) fail "invalid installation record (expected 8 or 9 columns): $line" ;;
+        esac
         [ "${RELEASE_FIELDS[0]}" = "$component" ] || continue
         [ "${RELEASE_FIELDS[2]}" = "$target" ] || continue
         RELEASE_RECORD_FOUND=true
@@ -595,6 +617,7 @@ release_record_read() {
         RELEASE_RECORD_EVIDENCE=${RELEASE_FIELDS[5]}
         RELEASE_RECORD_PROBE=${RELEASE_FIELDS[6]}
         RELEASE_RECORD_ACCEPTED=${RELEASE_FIELDS[7]}
+        RELEASE_RECORD_LEAF=${RELEASE_FIELDS[8]:-}
         return 0
     done < "$file"
     return 0
@@ -603,24 +626,29 @@ release_record_read() {
 # Publish one accepted row atomically. The record is a device fact, so it is
 # written only after the artifact passed its probe.
 release_accept() {
-    local component=$1 provider=$2 target=$3 version=$4 artifact=$5 evidence=$6 probe=$7
+    local component=$1 provider=$2 target=$3 version=$4 artifact=$5 evidence=$6 probe=$7 leaf=${8:-}
     local state file temporary line accepted
     state=$(release_state_dir)
     [ ! -L "$state" ] || fail 'the installation state directory is a symlink'
     mkdir -p "$state" || fail 'cannot create the installation state directory'
     file=$(release_record_path)
-    [ ! -L "$file" ] || fail 'the installation record is a symlink'
+    if [ -e "$file" ] || [ -L "$file" ]; then
+        [ -f "$file" ] && [ ! -L "$file" ] ||
+            fail "the installation record is not a regular file: $file"
+    fi
     accepted=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     temporary=$(mktemp "$state/.installations.XXXXXX") || fail 'cannot stage the installation record'
     {
-        printf '# component|provider|target|version|artifact|evidence|probe|accepted\n'
+        printf '# component|provider|target|version|artifact|evidence|probe|accepted|leaf\n'
         if [ -f "$file" ]; then
             while IFS= read -r line || [ -n "$line" ]; do
                 line=${line%$'\r'}
                 case "$line" in ''|\#*) continue ;; esac
                 release_split "$line"
-                [ "$RELEASE_FIELD_COUNT" -eq 8 ] ||
-                    fail "invalid installation record (expected 8 columns): $line"
+                case "$RELEASE_FIELD_COUNT" in
+                    8|9) ;;
+                    *) fail "invalid installation record (expected 8 or 9 columns): $line" ;;
+                esac
                 if [ "${RELEASE_FIELDS[0]}" = "$component" ] &&
                     [ "${RELEASE_FIELDS[2]}" = "$target" ]; then
                     continue
@@ -628,9 +656,19 @@ release_accept() {
                 printf '%s\n' "$line"
             done < "$file"
         fi
-        printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
-            "$component" "$provider" "$target" "$version" "$artifact" "$evidence" "$probe" "$accepted"
+        printf '%s|%s|%s|%s|%s|%s|%s|%s|%s\n' \
+            "$component" "$provider" "$target" "$version" "$artifact" "$evidence" "$probe" \
+            "$accepted" "$leaf"
     } > "$temporary" || { rm -f "$temporary"; fail 'cannot write the installation record'; }
+    # A directory at the record path is not a record. Moving the staged file
+    # into it would succeed and report an accepted installation that was
+    # never published.
+    if [ -e "$file" ] || [ -L "$file" ]; then
+        [ -f "$file" ] && [ ! -L "$file" ] || {
+            rm -f "$temporary"
+            fail "cannot publish the installation record: $file is not a regular file"
+        }
+    fi
     mv -f "$temporary" "$file" || { rm -f "$temporary"; fail 'cannot publish the installation record'; }
 }
 
@@ -642,6 +680,7 @@ release_accepted_version() {
     release_record_read "$1" "$target"
     if $RELEASE_RECORD_FOUND; then printf '%s' "$RELEASE_RECORD_VERSION"; else printf 'latest'; fi
 }
+
 
 # ---------------------------------------------------------------------------
 # The decision
@@ -698,9 +737,25 @@ release_version_older() {
     return 0
 }
 
+# Whether a candidate release advances the accepted one. Only numeric
+# releases compare, and the accepted version itself is not an advance.
+release_version_advances() {
+    local candidate=$1 accepted=$2
+    [ -n "$candidate" ] && [ -n "$accepted" ] || return 1
+    [ "$candidate" != "$accepted" ] || return 1
+    case "$candidate" in *[!0-9.]*) return 1 ;; esac
+    case "$accepted" in *[!0-9.]*) return 1 ;; esac
+    installer_version_at_least "$candidate" "$accepted"
+}
+
 # Decide what this run does with one component.
 #
-#   release_plan <component> <live-ok:0|1> <live-version> <live-proven:0|1>
+#   release_plan <component> <live-ok:0|1> <live-version> <live-proven:0|1> [occupied:0|1]
+#
+# `occupied` says a filesystem entry of any kind occupies the managed path.
+# It is separate from `live-ok`, which says the deployment already proved the
+# entry's bytes and the entry answered its diagnostic: an entry at the path is
+# not a reason to run it, and it is never replaced before it is proven.
 #
 # Sets RELEASE_STATUS (reuse, adopt, repair, cold, update, unavailable),
 # RELEASE_VERSION, RELEASE_ARTIFACT, RELEASE_EVIDENCE, RELEASE_PROBE,
@@ -712,9 +767,13 @@ release_version_older() {
 # A live installation with no receipt is adopted only when the historical
 # adoption table proves its version and bytes; an unproven device file is
 # preserved and reported instead of being taken over.
+#
+# The provider is resolved once per decision. A candidate that is older or
+# cannot be ordered against the accepted release preserves the accepted one,
+# so a channel that answers late or unexpectedly never downgrades a device.
 release_plan() {
-    local component=$1 live_ok=$2 live_version=$3 live_proven=${4:-0}
-    local target resolved policy
+    local component=$1 live_ok=$2 live_version=$3 live_proven=${4:-0} occupied=${5:-$2}
+    local target resolved
     RELEASE_STATUS=''
     RELEASE_VERSION=''
     RELEASE_ARTIFACT=''
@@ -726,7 +785,6 @@ release_plan() {
     RELEASE_EVIDENCE_TEMPLATE=''
     RELEASE_TOKEN=''
     RELEASE_RESOLVED_TAG=''
-    RELEASE_NOTE=''
     target=$(release_target) || { RELEASE_STATUS=unavailable
         RELEASE_REASON="no release target for ${DEPLOY_PLATFORM:-this platform}"; return 0; }
     if ! release_row "$component" "$target"; then
@@ -757,10 +815,9 @@ release_plan() {
     release_record_read "$component" "$target"
     if release_update_scoped "$component"; then
         if $RELEASE_RECORD_FOUND; then
-            # `latest` is resolved through the provider; a floor or a fixed
-            # policy is its own answer. The two are separate branches so a
-            # policy that cannot be resolved here never fails a strict shell
-            # through an unchecked assignment.
+            # `latest` is resolved through the provider once; a floor or a
+            # fixed policy is its own answer. A policy that cannot be resolved
+            # never falls through to a second lookup.
             if [ "$RELEASE_POLICY" = latest ]; then
                 resolved=$(release_resolve_provider) || {
                     RELEASE_STATUS=unavailable
@@ -774,11 +831,12 @@ release_plan() {
                 release_reuse_or_repair "$live_ok" "$live_version" || return 0
                 return 0
             fi
-            if release_version_older "$resolved" "$RELEASE_RECORD_VERSION"; then
+            if ! release_version_advances "$resolved" "$RELEASE_RECORD_VERSION"; then
                 # An explicit update advances a release. A channel that points
-                # backward is not an advance, so the accepted installation
-                # stays; a deliberate rollback is a separate operation.
-                RELEASE_NOTE="the provider points at $resolved; the accepted installation $RELEASE_RECORD_VERSION is preserved"
+                # backward, or whose release this deployment cannot order, is
+                # not an advance, so the accepted installation stays; a
+                # deliberate rollback is a separate operation.
+                RELEASE_REASON="the provider points at $resolved; the accepted installation $RELEASE_RECORD_VERSION is preserved"
                 release_reuse_or_repair "$live_ok" "$live_version" || return 0
                 return 0
             fi
@@ -788,17 +846,9 @@ release_plan() {
             RELEASE_STATUS=update
             return 0
         fi
-        if [ "$live_ok" = 1 ] && [ "$live_proven" != 1 ]; then
+        if [ "$occupied" = 1 ] && [ "$live_proven" != 1 ]; then
             RELEASE_STATUS=unavailable
             RELEASE_REASON='an installation the deployment cannot prove occupies the managed path; remove it or select another component'
-            return 0
-        fi
-        if [ "$live_ok" = 1 ] && [ "$live_proven" = 1 ] &&
-            [ "$RELEASE_ROW_VERSION" = latest ] &&
-            release_version_older "$(release_resolve_provider)" "$live_version"; then
-            RELEASE_STATUS=reuse
-            RELEASE_VERSION=$live_version
-            RELEASE_NOTE="the provider points at an older release; the accepted installation $live_version is preserved"
             return 0
         fi
         if [ "$RELEASE_ROW_VERSION" = latest ]; then
@@ -810,6 +860,15 @@ release_plan() {
         else
             resolved=$(release_resolve_version "$RELEASE_ROW_VERSION")
         fi
+        if [ "$live_proven" = 1 ] && ! release_version_advances "$resolved" "$live_version"; then
+            # The proven installation is newer than, equal to, or unorderable
+            # against the channel. Preserve it; only an accepted record can be
+            # recorded again here.
+            RELEASE_STATUS=reuse
+            RELEASE_VERSION=$live_version
+            RELEASE_REASON="the provider points at $resolved; the accepted installation $live_version is preserved"
+            return 0
+        fi
         release_prepare_candidate "$resolved" || return 0
         if [ "$live_ok" = 1 ]; then RELEASE_STATUS=update; else RELEASE_STATUS=cold; fi
         return 0
@@ -818,10 +877,15 @@ release_plan() {
         release_reuse_or_repair "$live_ok" "$live_version" || return 0
         return 0
     fi
-    if [ "$live_ok" = 1 ]; then
+    if [ "$occupied" = 1 ]; then
         if [ "$live_proven" != 1 ]; then
             RELEASE_STATUS=unavailable
             RELEASE_REASON='an installation the deployment cannot prove occupies the managed path; remove it or run an explicit update'
+            return 0
+        fi
+        if [ "$live_ok" != 1 ]; then
+            RELEASE_STATUS=unavailable
+            RELEASE_REASON='the managed installation no longer runs; run an explicit update'
             return 0
         fi
         RELEASE_STATUS=adopt

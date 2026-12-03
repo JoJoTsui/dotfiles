@@ -43,7 +43,8 @@ download_verified() {
 # accepted identity. An ordinary apply reuses or repairs that identity; only
 # an explicit --release-update pixi resolves a newer one.
 install_pixi() {
-    local observed='' live_ok=0 live_proven=0 scratch staged adopted_artifact
+    local observed='' live_ok=0 live_proven=0 occupied=0 scratch staged digest record_leaf=''
+    local adopted_artifact member_digest expected_member
     DEPLOY_PIXI="$PIXI_HOME/bin/pixi"
     if [ -n "${DOTFILES_PIXI_BIN:-}" ]; then
         # A device-owned binary is this run's input only. It is never recorded
@@ -54,34 +55,67 @@ install_pixi() {
         case "$observed" in 'pixi '*) ;; *) fail 'DOTFILES_PIXI_BIN does not report a Pixi version' ;; esac
         return 0
     fi
-    if [ -x "$DEPLOY_PIXI" ] && [ ! -L "$DEPLOY_PIXI" ]; then
-        observed=$("$DEPLOY_PIXI" --version 2>/dev/null) || observed=''
-        case "$observed" in
-            'pixi '*) live_ok=1; observed=${observed#pixi } ;;
-            *) observed='' ;;
-        esac
-        if [ "$live_ok" = 1 ] &&
-            release_adoption_proves pixi "$(release_target)" "$observed" "$DEPLOY_PIXI"; then
-            live_proven=1
+    if [ -e "$DEPLOY_PIXI" ] || [ -L "$DEPLOY_PIXI" ]; then
+        occupied=1
+        if [ -x "$DEPLOY_PIXI" ] && [ ! -L "$DEPLOY_PIXI" ]; then
+            # The installed file is hashed before it runs. A file at the managed
+            # path is data until its bytes prove what they are, so an unproven
+            # device file is never executed.
+            digest=$(release_sha256 "$DEPLOY_PIXI" 2>/dev/null || printf '')
+            release_record_read pixi "$(release_target)"
+            if $RELEASE_RECORD_FOUND; then
+                record_leaf=$RELEASE_RECORD_LEAF
+                if [ -n "$record_leaf" ] && [ "$digest" = "$record_leaf" ]; then
+                    live_proven=1
+                fi
+            else
+                # A pre-record installation proves itself with the historical
+                # leaf digest, which also names its version.
+                release_adoption_read pixi "$(release_target)"
+                if $RELEASE_ADOPTION_FOUND && [ "$digest" = "$RELEASE_ADOPTION_DIGEST" ]; then
+                    live_proven=1
+                fi
+            fi
+            if [ "$live_proven" = 1 ]; then
+                observed=$("$DEPLOY_PIXI" --version 2>/dev/null) || observed=''
+                case "$observed" in
+                    'pixi '*) live_ok=1; observed=${observed#pixi } ;;
+                    *) observed='' ;;
+                esac
+            fi
         fi
     fi
-    release_plan pixi "$live_ok" "$observed" "$live_proven"
+    release_plan pixi "$live_ok" "$observed" "$live_proven" "$occupied"
     case "$RELEASE_STATUS" in
         reuse)
             printf 'dotfiles: pixi: reusing the accepted installation %s\n' "$RELEASE_VERSION"
-            [ -z "$RELEASE_NOTE" ] || printf 'dotfiles: pixi: %s\n' "$RELEASE_NOTE"
+            [ -z "$RELEASE_REASON" ] || printf 'dotfiles: pixi: %s\n' "$RELEASE_REASON"
             return 0
             ;;
         adopt)
             # The proven bytes are a publisher release of the observed
             # version. The policy names its artifact, so a later repair can
-            # fetch and verify the same release again.
+            # fetch and verify the same release again. The historical table
+            # proves two different things: the digest of the release archive
+            # and the digest of the member that was installed. The receipt
+            # records both, separately, so a repair verifies the archive
+            # against the archive digest and the extracted member against the
+            # installed-member digest.
             adopted_artifact=$(release_policy_artifact pixi "$(release_target)" "$observed") ||
                 fail "the release policy names no artifact for the accepted pixi $observed; run --release-update pixi"
+            release_adoption_read pixi "$(release_target)"
+            $RELEASE_ADOPTION_FOUND && [ "$RELEASE_ADOPTION_VERSION" = "$observed" ] ||
+                fail "the historical adoption table does not prove the managed pixi $observed"
+            [ -n "$RELEASE_ADOPTION_ARCHIVE" ] ||
+                fail 'the historical adoption table names no release archive'
+            member_digest=$(release_sha256 "$DEPLOY_PIXI" 2>/dev/null) ||
+                fail 'cannot read the provenance of the managed pixi'
+            [ "$member_digest" = "$RELEASE_ADOPTION_DIGEST" ] ||
+                fail 'the managed pixi bytes do not match their historical installation'
             release_accept pixi adopted "$(release_target)" "$observed" \
                 "$adopted_artifact" \
-                "$(release_evidence_label sha256 "$(release_sha256 "$DEPLOY_PIXI")" "$adopted_artifact")" \
-                "$observed" ||
+                "$(release_evidence_label sha256 "$RELEASE_ADOPTION_ARCHIVE" "$adopted_artifact")" \
+                "pixi $observed" "$member_digest" ||
                 fail 'cannot record the adopted pixi installation'
             printf 'dotfiles: pixi: adopted the proven managed installation %s\n' "$observed"
             return 0
@@ -95,10 +129,18 @@ install_pixi() {
                 { rm -rf "$scratch"; fail "the accepted pixi bytes no longer verify; run --release-update pixi"; }
             tar -xzf "$scratch/pixi.tar.gz" -C "$scratch" pixi ||
                 { rm -rf "$scratch"; fail 'cannot extract the accepted pixi archive'; }
+            member_digest=$(release_sha256 "$scratch/pixi" 2>/dev/null) ||
+                { rm -rf "$scratch"; fail 'cannot read the extracted pixi member'; }
+            expected_member=$(release_expected_member pixi "$RELEASE_VERSION")
+            if [ -n "$expected_member" ] && [ "$member_digest" != "$expected_member" ]; then
+                rm -rf "$scratch"
+                fail 'the extracted pixi member is not the accepted installation'
+            fi
             staged=$(stage_pixi "$scratch/pixi" "$RELEASE_VERSION") || { rm -rf "$scratch"; fail "cannot stage the accepted pixi binary; it did not report $RELEASE_VERSION"; }
             rm -rf "$scratch"
             deploy_pixi_transaction "$staged" "$RELEASE_VERSION" "$RELEASE_PROVIDER" \
-                "$RELEASE_ARTIFACT" "$RELEASE_EVIDENCE" "pixi $RELEASE_VERSION" ||
+                "$RELEASE_ARTIFACT" "$RELEASE_EVIDENCE" "pixi $RELEASE_VERSION" \
+                "$member_digest" ||
                 fail "cannot repair pixi $RELEASE_VERSION; the previous installation is preserved"
             printf 'dotfiles: pixi: repaired the accepted installation %s\n' "$RELEASE_VERSION"
             return 0
@@ -113,11 +155,12 @@ install_pixi() {
             tar -xzf "$scratch/pixi.tar.gz" -C "$scratch" pixi ||
                 { rm -rf "$scratch"; fail 'cannot extract the pixi archive'; }
             staged=$(stage_pixi "$scratch/pixi" "$RELEASE_VERSION") || { rm -rf "$scratch"; fail "cannot stage the verified pixi binary; it did not report $RELEASE_VERSION"; }
+            member_digest=$(release_sha256 "$scratch/pixi") || { rm -rf "$scratch"; fail 'cannot read the extracted pixi member'; }
             rm -rf "$scratch"
             deploy_pixi_transaction "$staged" "$RELEASE_VERSION" "$RELEASE_PROVIDER" \
                 "$RELEASE_ARTIFACT" \
-                "$(release_evidence_label sha256 "$RELEASE_DIGEST" "$RELEASE_EVIDENCE_TEMPLATE")" \
-                "pixi $RELEASE_VERSION" ||
+                "$(release_evidence_label sha256 "$RELEASE_DIGEST" "$RELEASE_ARTIFACT")" \
+                "pixi $RELEASE_VERSION" "$member_digest" ||
                 fail "cannot install pixi $RELEASE_VERSION; the previous installation is preserved"
             printf 'dotfiles: pixi: accepted %s (%s)\n' "$RELEASE_VERSION" "$RELEASE_PROVIDER"
             return 0
@@ -126,6 +169,24 @@ install_pixi() {
             fail "pixi: ${RELEASE_REASON:-no qualifying release}"
             ;;
     esac
+}
+
+# The digest of the member a record or the historical table says was
+# installed for this exact version. The archive digest proves the downloaded
+# archive; this digest proves the executable extracted from it.
+release_expected_member() {
+    local component=$1 version=$2
+    release_record_read "$component" "$(release_target)"
+    if $RELEASE_RECORD_FOUND && [ "$RELEASE_RECORD_VERSION" = "$version" ] &&
+        [ -n "$RELEASE_RECORD_LEAF" ]; then
+        printf '%s' "$RELEASE_RECORD_LEAF"
+        return 0
+    fi
+    release_adoption_read "$component" "$(release_target)"
+    if $RELEASE_ADOPTION_FOUND && [ "$RELEASE_ADOPTION_VERSION" = "$version" ]; then
+        printf '%s' "$RELEASE_ADOPTION_DIGEST"
+    fi
+    return 0
 }
 
 # The deployment's own capability floor. A release below it cannot run this
@@ -155,7 +216,7 @@ stage_pixi() {
 # written: a failed record never leaves an unrecorded binary or loses the
 # last runnable version.
 deploy_pixi_transaction() {
-    local staged=$1 version=$2 provider=$3 artifact=$4 evidence=$5 probe=$6
+    local staged=$1 version=$2 provider=$3 artifact=$4 evidence=$5 probe=$6 leaf=${7:-}
     local destination="$PIXI_HOME/bin/pixi" previous=''
     [ -f "$staged" ] && [ ! -L "$staged" ] || return 1
     if [ -e "$destination" ] || [ -L "$destination" ]; then
@@ -169,7 +230,7 @@ deploy_pixi_transaction() {
         return 1
     fi
     if ! ( release_accept pixi "$provider" "$(release_target)" "$version" \
-        "$artifact" "$evidence" "$probe" ); then
+        "$artifact" "$evidence" "$probe" "$leaf" ); then
         rm -f "$destination"
         if [ -n "$previous" ] && [ -e "$previous" ]; then mv "$previous" "$destination"; fi
         return 1
@@ -206,7 +267,7 @@ install_chezmoi() {
 
 install_rustup() {
     local rustup="$CARGO_HOME/bin/rustup" target digest scratch
-    if [ -x "$rustup" ] && [[ "$("$rustup" --version 2>/dev/null)" = "rustup $RUSTUP_VERSION "* ]]; then return; fi
+    if [ -x "$rustup" ] && [[ "$("$rustup" --version 2>/dev/null)" = "rustup $RUSTUP_MINIMUM "* ]]; then return; fi
     case "$DEPLOY_PLATFORM-$DEPLOY_ARCH" in
         linux-x86_64|wsl-x86_64) target=x86_64-unknown-linux-gnu; digest=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4 ;;
         linux-aarch64|wsl-aarch64) target=aarch64-unknown-linux-gnu; digest=a9c168dbea81a84671c6b7a5c1795cb0eb699020110d107ddfca427bd797e697 ;;
@@ -215,9 +276,9 @@ install_rustup() {
         *) fail 'native Windows rustup provisioning requires the PowerShell adapter' ;;
     esac
     scratch=$(mktemp -d "$TMPDIR/rustup.XXXXXX")
-    download_verified "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$target/rustup-init" "$scratch/rustup-init" "$digest"
+    download_verified "https://static.rust-lang.org/rustup/archive/$RUSTUP_MINIMUM/$target/rustup-init" "$scratch/rustup-init" "$digest"
     chmod 755 "$scratch/rustup-init"
     "$scratch/rustup-init" -y --no-modify-path --default-toolchain none --profile minimal
     rm -rf "$scratch"
-    [[ "$("$rustup" --version 2>/dev/null)" = "rustup $RUSTUP_VERSION "* ]] || fail 'installed rustup version does not match its pin'
+    [[ "$("$rustup" --version 2>/dev/null)" = "rustup $RUSTUP_MINIMUM "* ]] || fail 'installed rustup version does not match its pin'
 }

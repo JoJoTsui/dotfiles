@@ -161,8 +161,9 @@ release_download() {
         rows = [line.split("|") for line in path.read_text().splitlines()
                 if line and not line.startswith("#")]
         self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(len(rows[0]), 9, rows[0])
         return dict(zip(("component", "provider", "target", "version", "artifact",
-                         "evidence", "probe", "accepted"), rows[0]))
+                         "evidence", "probe", "accepted", "leaf"), rows[0]))
 
     def installed_version(self):
         binary = self.home / ".pixi/bin/pixi"
@@ -469,26 +470,31 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         binary.chmod(0o755)
         return binary
 
-    def adoption_row(self, digest, version):
+    def adoption_row(self, archive, member, version):
         (self.source / "deployment/release-adoption.tsv").write_text(
-            "# component|target|version|sha256|reason\n"
-            f"pixi|linux-x86_64|{version}|{digest}|the extracted pixi member of the pre-record installation\n")
-        return digest
+            "# component|target|version|archive|member|reason\n"
+            f"pixi|linux-x86_64|{version}|{archive}|{member}|the pre-record Pixi installation\n")
+        return member
 
-    def test_an_unproven_file_at_the_managed_path_is_preserved_not_adopted(self):
-        binary = self.write_pixi("9.9.9")
+    def test_an_unproven_file_at_the_managed_path_is_preserved_and_never_run(self):
+        marker = self.root / "device-file-ran"
+        binary = self.home / ".pixi/bin/pixi"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text(f'#!/bin/sh\n: > {marker}\nprintf "pixi 9.9.9\\n"\n')
+        binary.chmod(0o755)
         original = binary.read_bytes()
         self.fixture.release("9.9.10")
         result = self.deploy()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("an installation the deployment cannot prove occupies the managed path", result.stderr)
         self.assertEqual(binary.read_bytes(), original)
+        self.assertFalse(marker.exists(), "an unproven device file was executed")
         self.assertIsNone(self.record())
 
     def test_a_proven_legacy_installation_is_adopted_and_its_first_update_advances(self):
         binary = self.write_pixi("9.9.9")
         digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-        self.adoption_row(digest, "9.9.9")
+        self.adoption_row("a" * 64, digest, "9.9.9")
         empty = self.root / "offline"
         empty.mkdir()
         self.env["DOTFILES_FIXTURE_RELEASES"] = str(empty)
@@ -498,7 +504,11 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         row = self.record()
         self.assertEqual(row["provider"], "adopted")
         self.assertEqual(row["version"], "9.9.9")
-        self.assertIn(digest, row["evidence"])
+        # The receipt carries the archive digest as evidence and the member
+        # digest as the installed leaf: two different facts.
+        self.assertIn("a" * 64, row["evidence"])
+        self.assertNotIn(digest, row["evidence"])
+        self.assertEqual(row["leaf"], digest)
         # The first explicit update advances the proven legacy install.
         self.env["DOTFILES_FIXTURE_RELEASES"] = str(self.root / "fixture")
         self.fixture.release("9.9.10")
@@ -507,30 +517,97 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         self.assertEqual(self.installed_version(), "9.9.10")
         self.assertEqual(self.record()["provider"], "github-tag")
 
+    def test_an_adopted_release_repairs_from_its_archive_and_then_reuses_offline(self):
+        # The full legacy lifecycle: adopt the proven installation, delete it,
+        # repair it from the archive its receipt names, then reuse it without
+        # a request. A repair that compared the archive with the installed
+        # member checksum fails here, which is the defect this covers.
+        version = "9.9.9"
+        asset = (f"https://github.com/prefix-dev/pixi/releases/download/v{version}/"
+                 f"pixi-{PIXI_TARGET}.tar.gz")
+        archive = pixi_archive(version)
+        archive_digest = hashlib.sha256(archive).hexdigest()
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as package:
+            member = package.extractfile("pixi").read()
+        member_digest = hashlib.sha256(member).hexdigest()
+        self.fixture.serve(asset, archive)
+        binary = self.write_pixi(version)
+        self.assertEqual(binary.read_bytes(), member)
+        self.adoption_row(archive_digest, member_digest, version)
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: adopted the proven managed installation 9.9.9", result.stdout)
+        row = self.record()
+        self.assertEqual(row["evidence"], f"sha256:{archive_digest}@{asset}")
+        self.assertEqual(row["leaf"], member_digest)
+        # A fresh binary at the managed path, and the accepted bytes fetched
+        # again from the receipt's archive.
+        binary.unlink()
+        if self.fixture.log.exists():
+            self.fixture.log.unlink()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: repaired the accepted installation 9.9.9", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.fixture.requests(), [asset])
+        repaired = self.record()
+        self.assertEqual(repaired["evidence"], row["evidence"])
+        self.assertEqual(repaired["leaf"], member_digest)
+        # The repaired installation is reused with no request at all.
+        self.fixture.log.unlink()
+        empty = self.root / "offline"
+        empty.mkdir()
+        self.env["DOTFILES_FIXTURE_RELEASES"] = str(empty)
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: reusing the accepted installation 9.9.9", result.stdout)
+        self.assertEqual(self.fixture.requests(), [])
+
+    def test_a_same_version_replacement_is_repaired_not_reused(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        marker = self.root / "replacement-ran"
+        binary = self.home / ".pixi/bin/pixi"
+        binary.write_text(
+            f'#!/bin/sh\n: > {marker}\n[ "$1" = --version ] && printf "pixi 9.9.9\\n"\n')
+        binary.chmod(0o755)
+        self.assertNotEqual(hashlib.sha256(binary.read_bytes()).hexdigest(), before["leaf"])
+        self.fixture.log.unlink()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: repaired the accepted installation 9.9.9", result.stdout)
+        self.assertEqual(hashlib.sha256(binary.read_bytes()).hexdigest(), before["leaf"])
+        self.assertEqual(self.record()["leaf"], before["leaf"])
+        self.assertFalse(marker.exists(), "the same-version replacement was executed")
+
     def test_adoption_compares_the_installed_member_not_the_release_archive(self):
         # The archive digest and the extracted member digest differ. The
-        # historical table carries the member digest, so a real legacy
-        # installation is adopted; the archive digest is not accepted as
-        # proof of the installed executable.
+        # historical table carries both, and only the member digest proves the
+        # installed executable.
         archive = pixi_archive("9.9.9")
         archive_digest = hashlib.sha256(archive).hexdigest()
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as package:
             member = package.extractfile("pixi").read()
-        self.assertNotEqual(archive_digest, hashlib.sha256(member).hexdigest())
+        member_digest = hashlib.sha256(member).hexdigest()
+        self.assertNotEqual(archive_digest, member_digest)
         binary = self.write_pixi("9.9.9")
         self.assertEqual(binary.read_bytes(), member)
-        # The archive digest does not prove the installed member.
-        self.adoption_row(archive_digest, "9.9.9")
+        # The archive digest as the member does not prove the installed file.
+        self.adoption_row(archive_digest, archive_digest, "9.9.9")
         result = self.deploy()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot prove occupies the managed path", result.stderr)
         self.assertIsNone(self.record())
         # The member digest does.
-        self.adoption_row(hashlib.sha256(member).hexdigest(), "9.9.9")
+        self.adoption_row(archive_digest, member_digest, "9.9.9")
         result = self.deploy()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("pixi: adopted the proven managed installation 9.9.9", result.stdout)
         self.assertEqual(self.record()["version"], "9.9.9")
+        self.assertEqual(self.record()["evidence"],
+                         f"sha256:{archive_digest}@https://github.com/prefix-dev/pixi/"
+                         f"releases/download/v9.9.9/pixi-{PIXI_TARGET}.tar.gz")
 
     def test_a_failed_receipt_write_restores_the_previous_installation(self):
         self.fixture.release("9.9.9")
