@@ -84,6 +84,22 @@ installer still owns the installed version, and the observed version is
 recorded separately.
 _Avoid_: Minimum pin, exact pin
 
+**Accepted installation**:
+A managed installation that passed the provider and capability checks for its
+target. An ordinary repair preserves its accepted identity.
+
+**Installation record**:
+Device-owned evidence of which provider, artifact, and checks produced an
+accepted installation on this device.
+
+**Explicit update**:
+An operator-selected operation that may advance the accepted installation for
+a named scope.
+
+**Explicit recovery**:
+An operator-selected operation that makes required dependencies ready and
+restores eligible saved sessions through their native owner.
+
 **Installation provider**:
 An installer that supplies one coding agent's command on a platform. Older
 text calls it an agent provider; the two mean the same thing.
