@@ -117,3 +117,17 @@ first manager. Preserve a verified cold acquisition path or schedule the
 verified runtime prerequisite before temporary proxy startup. Rehearse a
 configured cold proxy separately from reuse of a healthy endpoint. The
 explicit saved-session restore rules remain the recovery ticket's policy.
+
+## Pixi capability and version floor
+
+A publisher-verified Pixi 0.82.0 Linux x86-64 build synchronized the local
+fixture with both concurrency flags, kept a healthy accepted package on warm
+sync, advanced one requested package, and restored an accepted package to a
+lost prefix. It also advertised the concurrency flags for `pixi exec`.
+As with 0.83.0, a lost launcher could advance during ordinary sync and a
+missing package file was not repaired in place. This establishes the same
+lifecycle constraints for both tested releases. It gives no evidence that
+0.83.0 is a minimum for these operations or that 0.82.0 qualifies every
+platform-specific scenario. Retain the old pin only as historical adoption
+evidence and derive runtime compatibility from behavior.
+[Pixi 0.82.0 release](https://github.com/prefix-dev/pixi/releases/tag/v0.82.0)
