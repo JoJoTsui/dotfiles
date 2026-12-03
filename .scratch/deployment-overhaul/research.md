@@ -165,3 +165,15 @@ Windows archive checksum. A request for the corresponding nonexistent
 execute the self-extractor or exercise the native Authenticode path.
 [Git for Windows Stable marker](https://gitforwindows.org/latest-tag.txt)
 [Git for Windows release assets](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
+
+## Mihomo historical adoption proof
+
+All four historical Mihomo 1.19.29 archives matched the repository's
+previously verified digest. A bounded streaming decompression produced a
+separate SHA-256 for each installed binary for Linux and macOS on x86-64
+and AArch64. None of the binaries was executed. The original Linux x86-64
+`compatible` archive and the new naming scheme's `v1` archive were both
+present for the sampled tag and had different published checksums. Retain
+the exact historical artifact and its member digest for legacy repair,
+while resolving later releases from the normal publisher policy.
+[Mihomo historical assets](https://github.com/MetaCubeX/mihomo/releases/expanded_assets/v1.19.29)
