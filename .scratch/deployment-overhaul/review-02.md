@@ -258,3 +258,27 @@ fixture restored the prior identity with no network requests. A separate
 fixture verified that malformed unselected Chezmoi value fields reject a
 Pixi-only public plan while the scoped manager preflight and leased Pixi
 handler succeed. Native Windows mutation still requires a native runner.
+
+## Exact Mihomo checkpoint
+
+`62b4276` ran 101 proxy fixtures with 99 passes and two skips on the
+Linux verification host. Bash 3.2.57 was selected for subprocesses using
+PATH, and the independent reproductions used the Bash 3.2.57 executable
+directly. The four historical version, archive URL, and archive digest
+tuples match the previous committed catalog.
+
+The real public adapter with local release fixtures accepted
+`--release-update mihomo` with no subscription and returned success,
+without querying upstream or changing the binary. The plan included
+ordinary stages. Adding `--proxy` and simulating the listener and profile
+enabled both temporary and persistent code to resolve the same update.
+The temporary path accepted a newer binary, followed by a second fetch
+failure in the persistent path and a failure exit with the new receipt
+already present. Select one named update handler even without a
+subscription and keep temporary proxy resolution on the ordinary path.
+
+Separate exact controls confirmed the persistent refresh and temporary
+node-selection helpers execute through symlinked files, and publishing the
+subscription consumes an existing regular `subscription-url.part`.
+The scoped helper needs checks for the individual executable paths. The
+subscription stage needs its own private, mode-0600 temporary file.
