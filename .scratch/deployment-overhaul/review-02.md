@@ -57,3 +57,10 @@ distinguish files it successfully moved or published from pre-existing files.
 Verify both a failure before replacement and a failed receipt write after
 replacement. The executable-publish and native PowerShell 5.1 gates remain
 open.
+
+Later draft checks verified that the Windows staged-copy failure left the
+previous executable intact. A failed receipt write after publication restored
+the old bytes for an upgrade and left a cold destination absent. Unix draft
+checks rejected malformed or aliased receipts before producing plan JSON and
+preserved an existing directory at the Pixi executable path during update.
+These checks need to be repeated against the next committed revisions.
