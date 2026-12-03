@@ -1656,12 +1656,12 @@ function Publish-ManagedRelease([string]$Component, [string]$Staged, [string]$Le
 # Recover the accepted bytes after an interrupted publication. The receipt is
 # written last, so a killed run can leave the verified candidate live while
 # the receipt still names the previous installation, or leave no live leaf at
-# all (an earlier non-atomic run or a partial Replace). The displaced accepted
-# bytes remain in a transaction backup; when that backup hashes to the
-# receipt's leaf, restore it atomically and continue from the accepted
-# installation without a network request. Only a regular file is a candidate:
-# a link is device state, is never hashed, and is never published at the
-# managed path.
+# all (an earlier non-atomic run or a partial Replace). A regular file beside
+# the leaf whose digest matches the receipt's leaf carries the accepted bytes.
+# Matching bytes prove the content, not ownership of the path: a device may
+# keep its own copy. So copy the source into a fresh sibling this call creates
+# exclusively, confirm that staged copy, publish from it atomically, and leave
+# the source path untouched. A link is device state and is never used.
 function Restore-ManagedReleaseBackup([string]$Leaf, [string]$Digest) {
     if (-not $Digest) { return $false }
     $directory = [IO.Path]::GetDirectoryName($Leaf)
@@ -1669,13 +1669,25 @@ function Restore-ManagedReleaseBackup([string]$Leaf, [string]$Digest) {
     foreach ($backup in @(Get-ChildItem -LiteralPath $directory -Filter ('.' + $name + '.previous-*') -File -Force -ErrorAction SilentlyContinue)) {
         if (Test-ReparsePath $backup.FullName) { continue }
         if ((Get-ReleaseFileDigest $backup.FullName) -cne $Digest) { continue }
-        if (Test-ReparsePath $backup.FullName) { continue }
-        if ([IO.File]::Exists($Leaf)) {
-            [IO.File]::Replace($backup.FullName, $Leaf, [NullString]::Value)
-        } else {
-            [IO.File]::Move($backup.FullName, $Leaf)
+        $stage = Join-Path $directory ('.' + $name + '.recover-' + [Guid]::NewGuid().ToString('N'))
+        try {
+            # CreateNew makes the stage path this call's own; a plain copy
+            # would follow a path that changed after the check.
+            $source = [IO.File]::OpenRead($backup.FullName)
+            try {
+                $target = [IO.File]::Open($stage, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try { $source.CopyTo($target) } finally { $target.Dispose() }
+            } finally { $source.Dispose() }
+            if ((Get-ReleaseFileDigest $stage) -cne $Digest) { continue }
+            if ([IO.File]::Exists($Leaf)) {
+                [IO.File]::Replace($stage, $Leaf, [NullString]::Value)
+            } else {
+                [IO.File]::Move($stage, $Leaf)
+            }
+            return $true
+        } finally {
+            if ([IO.File]::Exists($stage)) { Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue }
         }
-        return $true
     }
     return $false
 }

@@ -80,7 +80,9 @@ The live manager is replaced in one filesystem operation: a failed receipt
 write restores the displaced accepted bytes, and a run killed before the
 receipt is recovered on the next apply from the digest-checked transaction
 backup, offline, at the accepted version. A backup that is a link is never
-hashed or published, and cleanup removes only the GUID-named backup this
+hashed or published; recovery copies a matching regular file into a fresh
+sibling this run owns, confirms the copy, publishes from it, and leaves the
+source path intact. Cleanup removes only the GUID-named backup this
 transaction created, never a device file that shares the prefix. A
 device file at a managed path
 without that proof is preserved and reported, never executed or replaced;

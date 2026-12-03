@@ -899,9 +899,13 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertEqual(self.requests(), [])
         self.assertEqual(self.leaf().read_bytes(), accepted)
         self.assertEqual(self.record()["version"], "2.74.1")
-        leftovers = [entry.name for entry in (self.home / ".local/bin").iterdir()
+        # The source backup is not consumed: matching bytes do not prove the
+        # path is this transaction's, so recovery publishes from a copy.
+        remaining = [entry for entry in (self.home / ".local/bin").iterdir()
                      if entry.name != "chezmoi.exe"]
-        self.assertEqual(leftovers, [])
+        self.assertEqual(len(remaining), 1)
+        self.assertTrue(remaining[0].name.startswith(".chezmoi.exe.previous-"))
+        self.assertEqual(remaining[0].read_bytes(), accepted)
 
     def test_an_interrupted_cold_publication_preserves_the_candidate(self):
         candidate = chezmoi_bytes("2.74.2")
@@ -953,6 +957,34 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertEqual(
             [entry.name for entry in directory.iterdir() if entry.name != "chezmoi.exe"],
             [".chezmoi.exe.previous-personal"])
+
+    def test_a_merely_matching_personal_copy_is_preserved_during_recovery(self):
+        for live_state in ("missing", "mismatched"):
+            with self.subTest(live=live_state):
+                if self.home.exists():
+                    shutil.rmtree(self.home)
+                self.home.mkdir()
+                (self.home / ".cache/tmp").mkdir(parents=True)
+                accepted = self.serve_chezmoi("2.74.1")
+                self.assertEqual(self.invoke("chezmoi").returncode, 0)
+                personal = self.home / ".local/bin/.chezmoi.exe.previous-my-copy"
+                personal.write_bytes(accepted)
+                if live_state == "missing":
+                    self.leaf().unlink()
+                else:
+                    self.leaf().write_bytes(b"tampered\n")
+                self.clear_network()
+                result = self.invoke("chezmoi")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("restored the accepted installation", result.stdout)
+                self.assertIn("reusing the accepted installation 2.74.1", result.stdout)
+                self.assertEqual(self.requests(), [])
+                self.assertEqual(self.leaf().read_bytes(), accepted)
+                self.assertEqual(personal.read_bytes(), accepted)
+                self.assertEqual(
+                    sorted(entry.name for entry in (self.home / ".local/bin").iterdir()),
+                    [".chezmoi.exe.previous-my-copy", "chezmoi.exe"])
+
     def test_a_missing_live_manager_is_restored_from_its_backup_offline(self):
         accepted = self.serve_chezmoi("2.74.1")
         self.assertEqual(self.invoke("chezmoi").returncode, 0)
@@ -967,7 +999,10 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertIn("reusing the accepted installation 2.74.1", result.stdout)
         self.assertEqual(leaf.read_bytes(), accepted)
         self.assertEqual(self.requests(), [])
-        self.assertEqual([entry.name for entry in leaf.parent.iterdir() if entry.name != "chezmoi.exe"], [])
+        self.assertEqual(
+            [entry.name for entry in leaf.parent.iterdir() if entry.name != "chezmoi.exe"],
+            [backup.name])
+        self.assertEqual(backup.read_bytes(), accepted)
 
 
 class AdoptionEvidenceTests(unittest.TestCase):

@@ -67,8 +67,10 @@ live manager is replaced in one filesystem operation; a failed receipt write
 restores the displaced accepted bytes, and a kill between the replacement and
 the receipt leaves the verified candidate live with the accepted bytes in a
 transaction backup, which an offline retry restores after checking its digest.
-A backup that is a link is never hashed or published, and a successful run
-removes only its own GUID-named backup. A device file at a managed path
+A backup that is a link is never hashed or published; recovery copies a
+matching regular file into a fresh sibling it owns, confirms the copy,
+publishes from it, and preserves the source. A successful run removes only
+its own GUID-named backup. A device file at a managed path
 without a receipt or historical proof is
 preserved and reported, never executed or overwritten.
 

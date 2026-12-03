@@ -104,8 +104,10 @@ above the selected home is refused in both. The live manager is replaced in
 one filesystem operation and its displaced bytes are a digest-checked
 transaction backup, so a failed or interrupted publication never removes the
 runnable manager; an interrupted receipt is recovered offline from that
-backup. A backup that is a link is never hashed or published, and cleanup
-removes only the transaction's own GUID-named backup. A file without a
+backup. A backup that is a link is never hashed or published; recovery copies
+a matching regular file into a fresh sibling, confirms the copy, publishes
+from it, and preserves the source path. Cleanup removes only the transaction's
+own GUID-named backup. A file without a
 receipt or historical proof is reported and preserved. Its historical Windows
 evidence lives in `deployment/windows-adoption.tsv` in the shared six-column
 schema; consolidating with the shared table moves those rows unchanged and
