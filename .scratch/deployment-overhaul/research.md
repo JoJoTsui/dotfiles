@@ -142,3 +142,14 @@ Windows. Bash 3.2 and PowerShell 7.5.13 on Linux each reported its own target's
 version and left the receipt checksum unchanged. Repeat this rehearsal after
 integration with the temporary Windows-only table removed. Native Windows
 5.1 and macOS verification remain separate.
+
+## Scoped Linux Pixi install
+
+A disposable export of the Unix draft ran the public Pixi-only release update
+on Linux x86-64 with GNU Bash 3.2.57. The initial offline plan reported the
+release update as its sole stage and left the target home absent. The install
+resolved the official Pixi Stable channel, verified the release archive and
+installed Pixi 0.85.0. The executable's SHA-256 matched the recorded installed
+member digest. A follow-up plan reported 0.85.0 as accepted, and the target
+had no Chezmoi executable. Only the Pixi release was under this live test.
+[Pixi release](https://github.com/prefix-dev/pixi/releases/tag/v0.85.0)
