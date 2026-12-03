@@ -36,3 +36,15 @@ import. Use the current transfer-schema and receipt checks when replacing the
 rendered catalog version with device acceptance. Verify a candidate on a copy
 of existing history before publishing an update that can migrate the database.
 [Atuin's database compatibility check](https://github.com/atuinsh/atuin/blob/main/crates/atuin-client/src/database.rs)
+
+## Magpie publisher signature check
+
+The official Stable marker selected 0.1.4916. Its release published 15 entries
+in `SHA256SUMS` and an Ed25519 signature. OpenSSL 3.6.5 verified that signature
+over the version line and exact checksum bytes using the upstream release
+public key. Relabelling the same manifest with another version failed
+verification. This Linux probe downloaded metadata only. The provider's own
+updater also checks Sigstore workflow provenance for newer artifacts. Native
+macOS and Windows verification remain untested.
+[Vendor signing code](https://github.com/yetone/magpie/blob/main/internal/update/signed.go)
+[Vendor verification policy](https://github.com/yetone/magpie/blob/main/docs/reference.md)
