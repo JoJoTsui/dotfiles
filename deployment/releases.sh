@@ -562,12 +562,45 @@ release_sha256() {
 
 release_state_dir() {
     # The plan reads the accepted record of its own target home, so the
-    # caller's XDG roots never leak into an isolated plan.
-    printf '%s' "${DEPLOY_HOME:-$HOME}/.local/state/dotfiles"
+    # caller's XDG roots never leak into an isolated plan. Every component
+    # below the home is checked for an alias: a symlinked state parent is a
+    # path into another tree, never the selected home's own record.
+    local home=${DEPLOY_HOME:-$HOME} path
+    [ -n "$home" ] || fail 'the installation record needs a target home'
+    for path in "$home/.local" "$home/.local/state" "$home/.local/state/dotfiles"; do
+        [ ! -L "$path" ] || fail "the installation state path is a symlink: $path"
+    done
+    printf '%s' "$home/.local/state/dotfiles"
 }
 
 release_record_path() {
-    printf '%s/installations.tsv' "$(release_state_dir)"
+    local state
+    # A failing state path must not be flattened into a successful
+    # `printf` of `/installations.tsv`: the message is already on stderr and
+    # the caller has to see the refusal.
+    state=$(release_state_dir) || return 1
+    printf '%s/installations.tsv' "$state"
+}
+
+# A managed executable is a regular file of this home, reached without an
+# alias. The destination itself and every component below the home are
+# checked before anything is staged or moved, so a directory, a symlink, or a
+# symlinked parent is reported and preserved instead of being renamed aside
+# and replaced.
+release_require_regular_destination() {
+    local path=$1 home=$2 parent
+    case "$home" in
+        ''|/) fail 'a managed destination needs a target home' ;;
+    esac
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        [ -f "$path" ] && [ ! -L "$path" ] ||
+            fail "the managed destination is not a regular file: $path; preserve it separately and retry"
+    fi
+    parent=${path%/*}
+    while [ "$parent" != "$home" ] && [ "$parent" != / ] && [ "$parent" != . ]; do
+        [ ! -L "$parent" ] || fail "the managed destination parent is a symlink: $parent"
+        parent=${parent%/*}
+    done
 }
 
 # component|provider|target|version|artifact|evidence|probe|accepted|leaf
@@ -589,7 +622,7 @@ release_record_read() {
     RELEASE_RECORD_ACCEPTED=''
     RELEASE_RECORD_LEAF=''
     local file
-    file=$(release_record_path)
+    file=$(release_record_path) || return 1
     if [ -e "$file" ] || [ -L "$file" ]; then
         [ -f "$file" ] && [ ! -L "$file" ] ||
             fail "the installation record is not a regular file: $file"
@@ -628,10 +661,10 @@ release_record_read() {
 release_accept() {
     local component=$1 provider=$2 target=$3 version=$4 artifact=$5 evidence=$6 probe=$7 leaf=${8:-}
     local state file temporary line accepted
-    state=$(release_state_dir)
+    state=$(release_state_dir) || return 1
     [ ! -L "$state" ] || fail 'the installation state directory is a symlink'
     mkdir -p "$state" || fail 'cannot create the installation state directory'
-    file=$(release_record_path)
+    file=$(release_record_path) || return 1
     if [ -e "$file" ] || [ -L "$file" ]; then
         [ -f "$file" ] && [ ! -L "$file" ] ||
             fail "the installation record is not a regular file: $file"
@@ -677,7 +710,7 @@ release_accept() {
 release_accepted_version() {
     local target
     target=$(release_target 2>/dev/null) || { printf 'latest'; return 0; }
-    release_record_read "$1" "$target"
+    release_record_read "$1" "$target" || return 1
     if $RELEASE_RECORD_FOUND; then printf '%s' "$RELEASE_RECORD_VERSION"; else printf 'latest'; fi
 }
 

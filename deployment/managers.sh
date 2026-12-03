@@ -55,6 +55,9 @@ install_pixi() {
         case "$observed" in 'pixi '*) ;; *) fail 'DOTFILES_PIXI_BIN does not report a Pixi version' ;; esac
         return 0
     fi
+    # The managed path is checked before a receipt is believed or a directory
+    # is renamed: a record never authorizes replacing a non-regular entry.
+    release_require_regular_destination "$DEPLOY_PIXI" "$HOME"
     if [ -e "$DEPLOY_PIXI" ] || [ -L "$DEPLOY_PIXI" ]; then
         occupied=1
         if [ -x "$DEPLOY_PIXI" ] && [ ! -L "$DEPLOY_PIXI" ]; then
@@ -220,7 +223,7 @@ deploy_pixi_transaction() {
     local destination="$PIXI_HOME/bin/pixi" previous=''
     [ -f "$staged" ] && [ ! -L "$staged" ] || return 1
     if [ -e "$destination" ] || [ -L "$destination" ]; then
-        [ ! -L "$destination" ] || return 1
+        [ -f "$destination" ] && [ ! -L "$destination" ] || return 1
         previous="$PIXI_HOME/bin/.pixi-previous.$$"
         [ ! -e "$previous" ] || return 1
         mv "$destination" "$previous" || return 1

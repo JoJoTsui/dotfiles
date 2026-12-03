@@ -609,7 +609,49 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
                          f"sha256:{archive_digest}@https://github.com/prefix-dev/pixi/"
                          f"releases/download/v9.9.9/pixi-{PIXI_TARGET}.tar.gz")
 
-    def test_a_failed_receipt_write_restores_the_previous_installation(self):
+    def test_the_plan_refuses_a_malformed_receipt(self):
+        state = self.home / ".local/state/dotfiles"
+        state.mkdir(parents=True)
+        (state / "installations.tsv").write_text(
+            "# header\npixi|github-tag\n", encoding="utf-8")
+        result = self.deploy("--plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("invalid installation record", result.stderr)
+
+    def test_the_plan_refuses_a_receipt_reached_through_a_symlinked_parent(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        asset = "https://example.invalid/pixi.tar.gz"
+        (outside / "installations.tsv").write_text(
+            "# header\n"
+            f"pixi|github-tag|linux-x86_64|9.9.9|{asset}|"
+            f"sha256:{'a' * 64}@{asset}|pixi 9.9.9|2026-01-01T00:00:00Z|{'b' * 64}\n",
+            encoding="utf-8")
+        (self.home / ".local").mkdir(parents=True)
+        (self.home / ".local/state").symlink_to(outside)
+        result = self.deploy("--plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("installation state path is a symlink", result.stderr)
+        self.assertIn("9.9.9", (outside / "installations.tsv").read_text())
+
+    def test_a_directory_at_the_managed_path_is_never_replaced(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        binary = self.home / ".pixi/bin/pixi"
+        binary.unlink()
+        binary.mkdir()
+        (binary / "device-file").write_text("user data\n")
+        self.fixture.release("9.9.10")
+        result = self.deploy("--release-update", "pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the managed destination is not a regular file", result.stderr)
+        self.assertEqual((binary / "device-file").read_text(), "user data\n")
+        self.assertEqual(self.record(), before)
+
+    def test_a_symlinked_receipt_parent_preserves_the_previous_installation(self):
         self.fixture.release("9.9.9")
         self.assertEqual(self.deploy().returncode, 0)
         before = self.record()
@@ -620,12 +662,13 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         self.fixture.release("9.9.10")
         result = self.deploy("--release-update", "pixi")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("the previous installation is preserved", result.stderr)
+        self.assertIn("installation state path is a symlink", result.stderr)
         self.assertEqual(self.installed_version(), "9.9.9")
         rows = [line.split("|") for line in (real / "installations.tsv").read_text().splitlines()
                 if line and not line.startswith("#")]
         self.assertEqual(rows[0][3], before["version"])
         self.assertEqual(rows[0][5], before["evidence"])
+        self.assertEqual(rows[0][8], before["leaf"])
 
     def test_a_receipt_artifact_outside_the_release_policy_is_refused(self):
         self.fixture.release("9.9.9")

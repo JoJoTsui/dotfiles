@@ -345,6 +345,10 @@ deploy_stage_resolve
 if "$DEPLOY_PLAN"; then
     # An invalid device override is rejected before the plan is printed.
     validate_version_overrides
+    # The accepted installation is read, and its record validated, before any
+    # plan field is printed: a malformed or aliased record fails the plan
+    # instead of appearing as an empty manager version.
+    plan_pixi_version=$(release_accepted_version pixi)
     DEPLOY_STEPS=()
     deploy_steps
     printf '{"platform":'; json_string "$DEPLOY_PLATFORM"
@@ -365,7 +369,7 @@ printf ',"installerTools":'; if "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else pr
     printf ',"agents":'; json_array ${DEPLOY_AGENTS[@]+"${DEPLOY_AGENTS[@]}"}
     printf ',"agentPackages":'; print_agent_packages
     printf ',"overrides":'; print_version_overrides
-    printf ',"managers":{"pixi":'; json_string "$(release_accepted_version pixi)"
+    printf ',"managers":{"pixi":'; json_string "$plan_pixi_version"
     printf ',"chezmoi":'; json_string "$CHEZMOI_VERSION"
     printf ',"rustup":'; json_string "$RUSTUP_VERSION"; printf '}'
     printf ',"proxy":'; if "$DEPLOY_PROXY"; then printf 'true'; else printf 'false'; fi
