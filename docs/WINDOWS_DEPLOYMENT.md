@@ -83,7 +83,10 @@ the probe; an archive keeps `.zip` and only its verified member is ever run.
 The live manager is replaced in one filesystem operation: a failed receipt
 write restores the displaced accepted bytes, and a run killed before the
 receipt is recovered on the next apply from the digest-checked transaction
-backup, offline, at the accepted version. A backup that is a link is never
+backup, offline, at the accepted version. A cold publication interrupted
+before its receipt keeps its verified bytes: the next run preserves them and
+reports manual disposition rather than guessing, and a pending-publication
+record remains a T02 design item. A backup that is a link is never
 hashed or published; recovery copies a matching regular file into a fresh
 sibling this run owns, confirms the copy, publishes from it, and leaves the
 source path intact. Cleanup removes only the GUID-named backup this

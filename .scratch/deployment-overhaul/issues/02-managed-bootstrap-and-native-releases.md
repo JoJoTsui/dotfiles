@@ -109,7 +109,7 @@ jq, Rustup) and the Magpie CLI keep their existing repository records;
 `deployment/windows-assets.json` and `deployment/update_versions.py` are
 untouched, so the updater still bumps the two rows this seam no longer reads.
 
-Fixtures in `tests/test_windows_releases.py` (38 tests, PowerShell 7 on Linux)
+Fixtures in `tests/test_windows_releases.py` (58 tests, PowerShell 7 on Linux)
 cover cold install, warm offline reuse, provenance-checked repair, a modified
 leaf, the exact-artifact repair refusal, missing trust evidence, a wrong
 digest, failed-update preservation, explicit update and backward channel,
@@ -117,14 +117,27 @@ strict advancement (a pre-release suffix and an equal numeric spelling both
 preserve the accepted version; a repair keeps its exact accepted version),
 audited legacy adoption and repair, unproven device files, malformed receipts
 and aliases, eight-column compatibility, wrong target, policy/adoption grammar,
-and the three publication-failure cases (pre-publication copy, staged digest,
-refused receipt write). `tests/test_windows_deployment.py` (98 tests, 3 native
-skips) and the public plan matrix also pass. Native Windows PowerShell 5.1, the
+the manager-scoped plan and preflight, `.exe` staging, receipt duplicate and
+provider validation, interrupted and cold publication preservation with
+digest-checked recovery that copies rather than consuming a matching device
+file, and a gated two-apply lease case. The three publication-failure cases
+(pre-publication copy, staged digest, refused receipt write) remain.
+`tests/test_windows_deployment.py` (98 tests, 3 native skips) and the public
+plan matrix also passed at the pre-follow-up checkpoint; the large suite was
+not re-run after these focused changes. Native Windows PowerShell 5.1, the
 native Windows filesystem, and the remaining native consumers are not verified
 by this checkpoint.
 
 ### Open for the next increment
 
+- A cold publication interrupted after the verified bytes become live but
+  before the receipt write leaves an unrecorded, runnable manager. The
+  ordinary retry cannot prove it, so it preserves the bytes and reports
+  manual disposition instead of adopting or deleting them. That is safe but
+  not self-healing. A confined pending-publication record written before the
+  live replacement and validated on retry is the candidate design; it sits
+  outside the current manager transaction and is not part of the copy/preserve
+  recovery fix.
 - The remaining native consumers are not migrated yet: Rustup, the native
   Windows assets including PortableGit, Magpie (including its signed channel),
   Mihomo and the temporary deployment instance, and the Atuin installation and
