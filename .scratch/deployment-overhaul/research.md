@@ -74,3 +74,19 @@ passed with disposable provider fixtures. A later working snapshot also
 passed historical adoption, exact repair and offline reuse. These tests
 exercise Bash 3.2 on Linux and leave the native macOS and WSL gates open.
 [GNU Bash source and signature](https://ftp.gnu.org/gnu/bash/)
+
+## Windows first-manager baseline
+
+Five Windows adapter fixtures passed for `28a2cf7` under PowerShell 7.5.13
+on Linux. They covered source-only application with device files preserved,
+offline plans and phase selection, mirror validation, and bundle and native
+asset selection. The native PowerShell 5.1 gate remains pending.
+
+The official Pixi Stable redirect resolved to 0.85.0. Its
+`pixi-x86_64-pc-windows-msvc.zip.sha256` file contained one matching Windows
+archive checksum. The official Chezmoi Stable redirect resolved to 2.74.2.
+Its release checksum catalog contained one matching
+`chezmoi-windows-amd64.exe` row. The probe fetched metadata only. The existing
+native Windows scope is x86-64. WSL keeps its own architecture selection.
+[Pixi releases](https://github.com/prefix-dev/pixi/releases)
+[Chezmoi download verification](https://www.chezmoi.io/install/#verify-your-download)
