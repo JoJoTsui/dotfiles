@@ -1,0 +1,70 @@
+# Release policy: which eligible provider supplies one managed component, and
+# how the deployment verifies the bytes before they run.
+#
+# This table is the only place a native installation is described. The
+# version is resolved from the provider's stable channel at install time, so a
+# normal configuration change never moves an executable. The accepted result
+# is recorded on the device in .local/state/dotfiles/installations.tsv.
+#
+# component|provider|target|token|channel|version|channel-url|asset|evidence|probe
+#
+# component   lowercase component name, one provider per component
+# provider    github-tag       the stable tag is the release page redirect
+#             rustup-stable    the schema-tagged stable manifest
+#             gitforwindows-tag the stable tag is published as text
+#             magpie-signed    the signed stable channel
+#             pixi             the Pixi environment installs and verifies it
+#             none             no trusted verification source is published
+# target      linux|macos|windows plus -x86_64 or -aarch64
+# token       the provider's own name for this target, substituted for
+#             {token}; `-` when the asset name carries no target token
+# channel     stable (the only channel this deployment selects)
+# version     latest, or floor:<x.y.z> for a manager-provided component
+# channel-url the metadata the version is read from, `-` when none
+# asset       HTTPS URL template; {version}, {version_asset}, and {token}
+# evidence    how the bytes are trusted (see below); none reports unavailable
+#   sha256-sidecar;<url>                 a per-artifact SHA-256 file
+#   sha256-catalog;<url>;<name>          "<digest>  <name>" lines
+#   sha256-file;<url>                    one digest, nothing else
+#   ed25519-magpie;<sums>;<sig>;<key>;<name>
+#                                        Magpie's signed SHA256SUMS
+#   authenticode;<subject>               a valid signer with that subject
+#   pixi;<package>                       the Pixi environment owns the bytes
+#   none                                 no qualifying source
+# probe       the --version diagnostic, with {version}
+#
+# The asset version of Git for Windows drops the ".windows" segment:
+# v2.56.1.windows.2 publishes PortableGit-2.56.1.2-64-bit.7z.exe.
+pixi|github-tag|linux-x86_64|x86_64-unknown-linux-musl|stable|latest|https://github.com/prefix-dev/pixi/releases/latest|https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz|sha256-sidecar;{asset}.sha256|pixi {version}
+pixi|github-tag|linux-aarch64|aarch64-unknown-linux-musl|stable|latest|https://github.com/prefix-dev/pixi/releases/latest|https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz|sha256-sidecar;{asset}.sha256|pixi {version}
+pixi|github-tag|macos-x86_64|x86_64-apple-darwin|stable|latest|https://github.com/prefix-dev/pixi/releases/latest|https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz|sha256-sidecar;{asset}.sha256|pixi {version}
+pixi|github-tag|macos-aarch64|aarch64-apple-darwin|stable|latest|https://github.com/prefix-dev/pixi/releases/latest|https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz|sha256-sidecar;{asset}.sha256|pixi {version}
+pixi|github-tag|windows-x86_64|x86_64-pc-windows-msvc|stable|latest|https://github.com/prefix-dev/pixi/releases/latest|https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.zip|sha256-sidecar;{asset}.sha256|pixi {version}
+chezmoi|github-tag|linux-x86_64|linux-musl_amd64|stable|latest|https://github.com/twpayne/chezmoi/releases/latest|https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_{token}.tar.gz|sha256-catalog;https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_checksums.txt;chezmoi_{version}_{token}.tar.gz|chezmoi version v{version}
+chezmoi|github-tag|linux-aarch64|linux_arm64|stable|latest|https://github.com/twpayne/chezmoi/releases/latest|https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_{token}.tar.gz|sha256-catalog;https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_checksums.txt;chezmoi_{version}_{token}.tar.gz|chezmoi version v{version}
+chezmoi|github-tag|macos-x86_64|darwin_amd64|stable|latest|https://github.com/twpayne/chezmoi/releases/latest|https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_{token}.tar.gz|sha256-catalog;https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_checksums.txt;chezmoi_{version}_{token}.tar.gz|chezmoi version v{version}
+chezmoi|github-tag|macos-aarch64|darwin_arm64|stable|latest|https://github.com/twpayne/chezmoi/releases/latest|https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_{token}.tar.gz|sha256-catalog;https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_checksums.txt;chezmoi_{version}_{token}.tar.gz|chezmoi version v{version}
+chezmoi|github-tag|windows-x86_64|windows-amd64.exe|stable|latest|https://github.com/twpayne/chezmoi/releases/latest|https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi-{token}|sha256-catalog;https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_checksums.txt;chezmoi-{token}|chezmoi version v{version}
+rustup|rustup-stable|linux-x86_64|x86_64-unknown-linux-gnu|stable|latest|https://static.rust-lang.org/rustup/release-stable.toml|https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init|sha256-file;https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.sha256|rustup {version}
+rustup|rustup-stable|linux-aarch64|aarch64-unknown-linux-gnu|stable|latest|https://static.rust-lang.org/rustup/release-stable.toml|https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init|sha256-file;https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.sha256|rustup {version}
+rustup|rustup-stable|macos-x86_64|x86_64-apple-darwin|stable|latest|https://static.rust-lang.org/rustup/release-stable.toml|https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init|sha256-file;https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.sha256|rustup {version}
+rustup|rustup-stable|macos-aarch64|aarch64-apple-darwin|stable|latest|https://static.rust-lang.org/rustup/release-stable.toml|https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init|sha256-file;https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.sha256|rustup {version}
+rustup|rustup-stable|windows-x86_64|x86_64-pc-windows-msvc|stable|latest|https://static.rust-lang.org/rustup/release-stable.toml|https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.exe|sha256-file;https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.exe.sha256|rustup {version}
+bun|github-tag|windows-x86_64|x64-baseline|stable|latest|https://github.com/oven-sh/bun/releases/latest|https://github.com/oven-sh/bun/releases/download/bun-v{version}/bun-windows-{token}.zip|sha256-catalog;https://github.com/oven-sh/bun/releases/download/bun-v{version}/SHASUMS256.txt;bun-windows-{token}.zip|{version}
+atuin|pixi|linux-x86_64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
+atuin|pixi|linux-aarch64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
+atuin|pixi|macos-x86_64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
+atuin|pixi|macos-aarch64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
+atuin|github-tag|windows-x86_64|x86_64-pc-windows-msvc|stable|latest|https://github.com/atuinsh/atuin/releases/latest|https://github.com/atuinsh/atuin/releases/download/v{version}/atuin-{token}.zip|sha256-sidecar;{asset}.sha256|atuin {version}
+jq|github-tag|windows-x86_64|windows-amd64.exe|stable|latest|https://github.com/jqlang/jq/releases/latest|https://github.com/jqlang/jq/releases/download/jq-{version}/jq-{token}|sha256-catalog;https://github.com/jqlang/jq/releases/download/jq-{version}/sha256sum.txt;jq-{token}|jq-{version}
+helix|github-listing|windows-x86_64|-|stable|latest|https://github.com/helix-editor/helix/releases/latest|https://github.com/helix-editor/helix/releases/download/{version}/helix-{version}-x86_64-windows.zip|github-listing|helix {version}
+git-bash|gitforwindows-tag|windows-x86_64|64|stable|latest|https://gitforwindows.org/latest-tag.txt|https://github.com/git-for-windows/git/releases/download/v{version}/PortableGit-{version_asset}-{token}-bit.7z.exe|authenticode;Johannes Schindelin|git version {version}
+magpie|magpie-signed|linux-x86_64|linux-amd64|stable|latest|https://raw.githubusercontent.com/yetone/magpie/channels/stable.json|https://github.com/yetone/magpie-releases/releases/download/v{version}/magpie-cli-{token}|ed25519-magpie;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS.sig;deployment/magpie/publisher.ed25519.pem;magpie-cli-{token}|{version}
+magpie|magpie-signed|linux-aarch64|linux-arm64|stable|latest|https://raw.githubusercontent.com/yetone/magpie/channels/stable.json|https://github.com/yetone/magpie-releases/releases/download/v{version}/magpie-cli-{token}|ed25519-magpie;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS.sig;deployment/magpie/publisher.ed25519.pem;magpie-cli-{token}|{version}
+magpie|magpie-signed|macos-x86_64|darwin-amd64|stable|latest|https://raw.githubusercontent.com/yetone/magpie/channels/stable.json|https://github.com/yetone/magpie-releases/releases/download/v{version}/magpie-cli-{token}|ed25519-magpie;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS.sig;deployment/magpie/publisher.ed25519.pem;magpie-cli-{token}|{version}
+magpie|magpie-signed|macos-aarch64|darwin-arm64|stable|latest|https://raw.githubusercontent.com/yetone/magpie/channels/stable.json|https://github.com/yetone/magpie-releases/releases/download/v{version}/magpie-cli-{token}|ed25519-magpie;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS.sig;deployment/magpie/publisher.ed25519.pem;magpie-cli-{token}|{version}
+magpie|magpie-signed|windows-x86_64|windows-amd64.exe|stable|latest|https://raw.githubusercontent.com/yetone/magpie/channels/stable.json|https://github.com/yetone/magpie-releases/releases/download/v{version}/magpie-cli-{token}|ed25519-magpie;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS.sig;deployment/magpie/publisher.ed25519.pem;magpie-cli-{token}|{version}
+mihomo|github-listing|linux-x86_64|linux-amd64|stable|latest|https://github.com/MetaCubeX/mihomo/releases/latest|https://github.com/MetaCubeX/mihomo/releases/download/v{version}/mihomo-linux-amd64-compatible-v{version}.gz|github-listing|v{version}
+mihomo|github-listing|linux-aarch64|linux-arm64|stable|latest|https://github.com/MetaCubeX/mihomo/releases/latest|https://github.com/MetaCubeX/mihomo/releases/download/v{version}/mihomo-linux-arm64-v{version}.gz|github-listing|v{version}
+mihomo|github-listing|macos-x86_64|darwin-amd64|stable|latest|https://github.com/MetaCubeX/mihomo/releases/latest|https://github.com/MetaCubeX/mihomo/releases/download/v{version}/mihomo-darwin-amd64-v{version}.gz|github-listing|v{version}
+mihomo|github-listing|macos-aarch64|darwin-arm64|stable|latest|https://github.com/MetaCubeX/mihomo/releases/latest|https://github.com/MetaCubeX/mihomo/releases/download/v{version}/mihomo-darwin-arm64-v{version}.gz|github-listing|v{version}

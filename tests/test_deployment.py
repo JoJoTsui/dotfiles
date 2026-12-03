@@ -456,8 +456,32 @@ prepare_shell() { :; }
         self.assertNotIn("applied", result.stdout)
 
     def test_unverified_manager_download_fails_before_execution_or_apply(self):
+        # The provider answers with release metadata and a checksum for a
+        # corrupt artifact, so the run fails on the digest, before anything
+        # is published or applied.
         downloader = self.guards / "curl"
-        downloader.write_text('#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then shift; printf "corrupt archive\\n" > "$1"; exit 0; fi; shift; done\nexit 94\n')
+        downloader.write_text("""#!/bin/sh
+url=''; out=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w|--write-out) shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+case "$url" in
+  */releases/latest)
+    printf 'https://github.com/prefix-dev/pixi/releases/tag/v9.9.9'
+    [ -z "$out" ] || : > "$out"
+    exit 0 ;;
+  *.sha256)
+    printf '%s  pixi.tar.gz\n' "$(printf 'corrupt archive' | sha256sum | cut -d' ' -f1)"
+    exit 0 ;;
+esac
+if [ -n "$out" ]; then printf 'corrupt archive\n' > "$out"; exit 0; fi
+exit 94
+""")
         downloader.chmod(0o755)
         # Opt out of the gateway so the real-home guard does not fail before
         # the manager download this test checks.

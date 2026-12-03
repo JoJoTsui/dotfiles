@@ -19,6 +19,7 @@ DEPLOY_PROXY=false
 DEPLOY_MAGPIE=false
 CLI_PLATFORM='' CLI_ROLE='' CLI_PROFILE='' CLI_CLASS='' CLI_ARCH=''
 CLI_BUNDLES='' CLI_BUNDLES_SET=false
+CLI_RELEASE_UPDATE=''
 CLI_AGENTS='' CLI_AGENTS_SET=false
 CLI_NO_MAGPIE=false
 
@@ -176,6 +177,10 @@ Usage: bash bootstrap.sh [options]
   --agent-update            Repair one selected agent and its dependencies
   --proxy                   Install Mihomo from the pinned release and refresh the profile
   --no-magpie               Do not wire the Magpie model gateway
+  --release-update LIST     Advance only these managed releases (all, or a
+                            comma-separated component list) to the resolved
+                            stable candidate; an ordinary apply keeps the
+                            accepted installation
 
 Environment selectors: DOTFILES_PLATFORM, DOTFILES_ROLE, DOTFILES_PROFILE,
 DOTFILES_CLASS, DOTFILES_ARCH, DOTFILES_AGENTS, DOTFILES_BUNDLES, DOTFILES_PROXY,
@@ -201,6 +206,9 @@ HELP
         --proxy) DEPLOY_PROXY=true; shift ;;
         --login-shell) DEPLOY_LOGIN_SHELL=true; shift ;;
         --no-magpie) CLI_NO_MAGPIE=true; shift ;;
+        --release-update)
+            [ "$#" -ge 2 ] || fail '--release-update requires a component list'
+            CLI_RELEASE_UPDATE="$2"; shift 2 ;;
         --home|--platform|--role|--profile|--class|--arch|--source|--agents|--bundles)
             [ "$#" -ge 2 ] || fail "$1 requires a value"
             case "$1" in
@@ -244,6 +252,34 @@ source "$DEPLOY_SOURCE/deployment/profile.sh"
 resolve_profile
 # shellcheck source=deployment/installers.sh
 source "$DEPLOY_SOURCE/deployment/installers.sh"
+# The release policy is finite data: validate it before the plan is printed or
+# anything is written, and resolve the optional explicit update scope.
+DEPLOY_STEP=release-policy
+validate_release_catalog
+validate_release_adoption_catalog
+DEPLOY_RELEASE_UPDATE=''
+if [ -n "$CLI_RELEASE_UPDATE" ]; then
+    case "$CLI_RELEASE_UPDATE" in
+        all) DEPLOY_RELEASE_UPDATE=all ;;
+        *',,'*|,*|*,) fail "invalid --release-update list: $CLI_RELEASE_UPDATE" ;;
+        *)
+            release_scope=''
+            release_saved_ifs=$IFS; IFS=,
+            for release_name in $CLI_RELEASE_UPDATE; do
+                [ -n "$release_name" ] || fail "invalid --release-update list: $CLI_RELEASE_UPDATE"
+                release_known_component "$release_name" ||
+                    fail "unknown release component in --release-update: $release_name"
+                release_scope="$release_scope,$release_name"
+            done
+            IFS=$release_saved_ifs
+            DEPLOY_RELEASE_UPDATE=${release_scope#,}
+            ;;
+    esac
+    if "$DEPLOY_APPLY_ONLY"; then
+        fail '--release-update requires a run that installs managers (drop --apply-only)'
+    fi
+fi
+RELEASE_UPDATE=$DEPLOY_RELEASE_UPDATE
 if "$DEPLOY_SYSTEM_CONFIG" || "$DEPLOY_LOGIN_SHELL"; then
     case "$DEPLOY_PLATFORM" in linux|wsl|macos) ;; *) fail 'system and login-shell options are unavailable on native Windows' ;; esac
 fi
@@ -329,7 +365,7 @@ printf ',"installerTools":'; if "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else pr
     printf ',"agents":'; json_array ${DEPLOY_AGENTS[@]+"${DEPLOY_AGENTS[@]}"}
     printf ',"agentPackages":'; print_agent_packages
     printf ',"overrides":'; print_version_overrides
-    printf ',"managers":{"pixi":'; json_string "$PIXI_VERSION"
+    printf ',"managers":{"pixi":'; json_string "$(release_accepted_version pixi)"
     printf ',"chezmoi":'; json_string "$CHEZMOI_VERSION"
     printf ',"rustup":'; json_string "$RUSTUP_VERSION"; printf '}'
     printf ',"proxy":'; if "$DEPLOY_PROXY"; then printf 'true'; else printf 'false'; fi

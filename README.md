@@ -28,6 +28,12 @@ bash bootstrap.sh --profile linux-remote-compute --plan
 bash bootstrap.sh --profile linux-workstation --home /tmp/example-home --apply-only
 ```
 
+Managed releases resolve from their publisher's stable channel when they are
+installed, and the accepted result is recorded on the device. An ordinary
+apply keeps the accepted version; `--release-update pixi` (or another named
+component) advances only that component. See [the deployment
+boundary](docs/DEPLOYMENT_BOUNDARY.md#verified-releases-and-the-installation-record).
+
 The public boundary applies this **working tree**, including uncommitted
 changes, with an explicit source and destination. Every XDG and package-manager
 state root follows the selected home. Planning prints JSON without creating
@@ -118,6 +124,8 @@ dot_local/bin/executable_fetchChromSizes  # UCSC chrom.sizes fetcher (POSIX sh)
 dot_gitconfig               # identity, delta pager (side-by-side), zdiff3,
                             # rerere, lfs filters, gh credential helper
 dot_condarc.tmpl            # mirror channels with upstream fallback; community only
+deployment/releases.tsv      # release policy: provider, target, evidence
+deployment/release-adoption.tsv # one-time proof of pre-record installations
 deployment/common-tools.tsv  # exact common requirements and command exposures
 deployment/installer-tools.tsv # installer-owned commands: Homebrew casks
 deployment/agents/           # provider catalog + Herdr kinds, per-client

@@ -354,9 +354,10 @@ class VersionUpdateTests(unittest.TestCase):
                 "sha256": "a" * 64,
             }},
         })
-        digests = {target: "b" * 64 for target in MANAGER_DIGEST_SOURCES["pixi"]["targets"]}
-        with patch("deployment.update_versions.manager_digests", return_value=digests):
+        with patch("deployment.update_versions.manager_digests") as published:
             changed = refresh(self.root, proposal, Path("unused"))
+        # Pixi's inline digest is retired: the release policy verifies it.
+        published.assert_not_called()
         self.assertIn(Path("deployment/common.sh"), changed)
         self.assertIn(Path("deployment/windows-assets.json"), changed)
         self.assertIn("PIXI_VERSION=0.82.0", (self.root / "deployment/common.sh").read_text())

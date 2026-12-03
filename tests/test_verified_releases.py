@@ -1,0 +1,590 @@
+"""Verified release resolution and the accepted-installation record.
+
+The release policy, the provider metadata, and the artifact bytes are local
+fixtures here: the test replaces only the seam's three fetch functions, so the
+public bootstrap adapter resolves, verifies, installs, and records exactly as
+it does on a device. Nothing in this module reaches the network.
+"""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+SOURCE = Path(__file__).resolve().parents[1]
+PIXI_TARGET = "x86_64-unknown-linux-musl"
+LATEST = "https://github.com/prefix-dev/pixi/releases/latest"
+
+
+def pixi_archive(version, machine="x86_64"):
+    """A tar.gz whose pixi reports the given version."""
+    payload = f'#!/bin/sh\n[ "$1" = --version ] && printf "pixi {version}\\n"\n'.encode()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        info = tarfile.TarInfo("pixi")
+        info.size = len(payload)
+        info.mode = 0o755
+        archive.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+class ReleaseFixture:
+    """A local provider that answers the seam's fetch functions by URL."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        (self.root / "files").mkdir(parents=True)
+        self.log = self.root / "requests.log"
+
+    def key(self, url):
+        return hashlib.sha256(url.encode()).hexdigest()
+
+    def serve(self, url, data):
+        if isinstance(data, str):
+            data = data.encode()
+        (self.root / "files" / self.key(url)).write_bytes(data)
+
+    def release(self, version, tag=None):
+        tag = tag or f"v{version}"
+        asset = (f"https://github.com/prefix-dev/pixi/releases/download/{tag}/"
+                 f"pixi-{PIXI_TARGET}.tar.gz")
+        archive = pixi_archive(version)
+        self.serve(LATEST, f"https://github.com/prefix-dev/pixi/releases/tag/{tag}")
+        self.serve(asset, archive)
+        self.serve(asset + ".sha256",
+                   f"{hashlib.sha256(archive).hexdigest()}  {asset.rsplit('/', 1)[1]}\n")
+        return asset, hashlib.sha256(archive).hexdigest()
+
+    def requests(self):
+        if not self.log.exists():
+            return []
+        return self.log.read_text().splitlines()
+
+
+class ReleaseHarness:
+    """A public-adapter home with local provider metadata and artifacts."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="dotfiles-releases-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.source = self.root / "source"
+        shutil.copytree(SOURCE, self.source,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".scratch"))
+        # The public adapter keeps its stage handlers; only the stages that
+        # are not under test are replaced, as the dispatcher fixture does.
+        with (self.source / "deployment/installers.sh").open("a") as adapter:
+            adapter.write("""
+apply_source() { :; }
+prepare_skill_library() { :; }
+deploy_agent_payload() { :; }
+prune_managed_skills() { :; }
+deploy_client_settings() { :; }
+deploy_macos_config() { :; }
+install_installer_tools() { :; }
+install_common() { :; }
+install_agents() { :; }
+prepare_shell() { :; }
+validate_client_settings() { :; }
+validate_agent_payload() { :; }
+validate_macos_config() { :; }
+validate_proxy_destinations() { :; }
+""")
+        fixture = self.root / "fixture"
+        self.fixture = ReleaseFixture(fixture)
+        with (self.source / "deployment/releases.sh").open("a") as seam:
+            seam.write("""
+release_fixture_key() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+release_fixture_path() { printf '%s/files/%s' "$DOTFILES_FIXTURE_RELEASES" "$(release_fixture_key "$1")"; }
+release_fixture_note() { printf '%s\\n' "$1" >> "$DOTFILES_FIXTURE_LOG"; }
+release_fetch_redirect() {
+    release_fixture_note "$1"
+    [ -f "$(release_fixture_path "$1")" ] || return 22
+    cat "$(release_fixture_path "$1")"
+}
+release_fetch_text() {
+    release_fixture_note "$1"
+    [ -f "$(release_fixture_path "$1")" ] || return 22
+    cat "$(release_fixture_path "$1")"
+}
+release_download() {
+    release_fixture_note "$1"
+    [ -f "$(release_fixture_path "$1")" ] || return 22
+    cp "$(release_fixture_path "$1")" "$2"
+}
+""")
+        self.home = self.root / "home"
+        self.env = os.environ.copy()
+        for name in tuple(self.env):
+            if name.startswith(("DOTFILES_", "XDG_", "PIXI_", "BUN_", "CARGO_", "RUSTUP_", "ATUIN_", "UV_")):
+                self.env.pop(name)
+        self.env.update(
+            HOME=str(self.root / "caller"),
+            DOTFILES_FIXTURE_RELEASES=str(fixture),
+            DOTFILES_FIXTURE_LOG=str(self.fixture.log),
+            DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library"),
+            DOTFILES_CHEZMOI_BIN="/bin/true",
+            TMPDIR=str(self.root / "tmp"),
+        )
+        (self.root / "caller").mkdir()
+        (self.root / "tmp").mkdir()
+        # No case may fall through to the real network: the seam's fetch
+        # boundary is replaced with the fixture, and an accidental curl is a
+        # loud failure instead of a request to GitHub.
+        guard = self.root / "guards"
+        guard.mkdir()
+        (guard / "curl").write_text('#!/bin/sh\nprintf "unexpected network request: %s\\n" "$*" >&2\nexit 91\n')
+        (guard / "curl").chmod(0o755)
+        self.env["PATH"] = f"{guard}:{self.env['PATH']}"
+
+    def deploy(self, *arguments):
+        command = ["bash", str(self.source / "bootstrap.sh"), "--home", str(self.home),
+                   "--source", str(self.source), "--platform", "linux", "--arch", "x86_64",
+                   "--no-magpie", *arguments]
+        return subprocess.run(command, env=self.env, cwd=self.source,
+                              capture_output=True, text=True, timeout=180)
+
+    def plan(self, *arguments):
+        result = self.deploy("--plan", *arguments)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def record(self):
+        path = self.home / ".local/state/dotfiles/installations.tsv"
+        if not path.exists():
+            return None
+        rows = [line.split("|") for line in path.read_text().splitlines()
+                if line and not line.startswith("#")]
+        self.assertEqual(len(rows), 1, rows)
+        return dict(zip(("component", "provider", "target", "version", "artifact",
+                         "evidence", "probe", "accepted"), rows[0]))
+
+    def installed_version(self):
+        binary = self.home / ".pixi/bin/pixi"
+        if not binary.exists():
+            return None
+        result = subprocess.run([str(binary), "--version"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip().split()[1]
+
+    # ------------------------------------------------------------------
+    # Cold and warm
+    # ------------------------------------------------------------------
+
+    def test_cold_install_resolves_verifies_and_records_the_accepted_release(self):
+        self.assertEqual(self.plan()["managers"]["pixi"], "latest")
+        asset, digest = self.fixture.release("9.9.9")
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        row = self.record()
+        self.assertEqual(row["component"], "pixi")
+        self.assertEqual(row["provider"], "github-tag")
+        self.assertEqual(row["target"], "linux-x86_64")
+        self.assertEqual(row["version"], "9.9.9")
+        self.assertEqual(row["artifact"], asset)
+        self.assertIn(f"sha256:{digest}@", row["evidence"])
+        self.assertEqual(row["probe"], "pixi 9.9.9")
+        self.assertRegex(row["accepted"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(sorted(self.fixture.requests()), sorted([LATEST, asset + ".sha256", asset]))
+        self.assertEqual(self.plan()["managers"]["pixi"], "9.9.9")
+
+    def test_warm_apply_reuses_the_accepted_installation_without_a_request(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        self.fixture.log.unlink()
+        empty = self.root / "no-network"
+        empty.mkdir()
+        self.env["DOTFILES_FIXTURE_RELEASES"] = str(empty)
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: reusing the accepted installation 9.9.9", result.stdout)
+        # plan is offline as well: it reports the accepted identity only.
+        self.assertEqual(self.plan()["managers"]["pixi"], "9.9.9")
+        self.assertEqual(self.fixture.requests(), [])
+        self.assertEqual(self.record()["version"], "9.9.9")
+
+    # ------------------------------------------------------------------
+    # Verification failures preserve the device
+    # ------------------------------------------------------------------
+
+    def test_a_wrong_digest_fails_before_anything_is_published_or_recorded(self):
+        asset = (f"https://github.com/prefix-dev/pixi/releases/download/v9.9.9/"
+                 f"pixi-{PIXI_TARGET}.tar.gz")
+        self.fixture.serve(LATEST, "https://github.com/prefix-dev/pixi/releases/tag/v9.9.9")
+        self.fixture.serve(asset, pixi_archive("9.9.9"))
+        self.fixture.serve(asset + ".sha256", f"{'0' * 64}  pixi.tar.gz\n")
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SHA-256 mismatch", result.stderr)
+        self.assertIsNone(self.installed_version())
+        self.assertIsNone(self.record())
+
+    def test_missing_trust_evidence_reports_the_component_and_installs_nothing(self):
+        asset = (f"https://github.com/prefix-dev/pixi/releases/download/v9.9.9/"
+                 f"pixi-{PIXI_TARGET}.tar.gz")
+        self.fixture.serve(LATEST, "https://github.com/prefix-dev/pixi/releases/tag/v9.9.9")
+        self.fixture.serve(asset, pixi_archive("9.9.9"))
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot resolve or verify a pixi 9.9.9 release", result.stderr)
+        self.assertIsNone(self.installed_version())
+        self.assertIsNone(self.record())
+
+    def test_an_artifact_that_reports_another_version_is_not_published(self):
+        # The signed metadata is for one target; the bytes report a version
+        # this policy did not select.
+        asset = (f"https://github.com/prefix-dev/pixi/releases/download/v9.9.9/"
+                 f"pixi-{PIXI_TARGET}.tar.gz")
+        wrong = pixi_archive("9.9.8")
+        self.fixture.serve(LATEST, "https://github.com/prefix-dev/pixi/releases/tag/v9.9.9")
+        self.fixture.serve(asset, wrong)
+        self.fixture.serve(asset + ".sha256", f"{hashlib.sha256(wrong).hexdigest()}  pixi\n")
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not report 9.9.9", result.stderr)
+        self.assertIsNone(self.installed_version())
+        self.assertIsNone(self.record())
+
+    def test_corrupt_platform_metadata_is_rejected_before_the_plan(self):
+        catalog = self.source / "deployment/releases.tsv"
+        catalog.write_text(catalog.read_text().replace(
+            "pixi|github-tag|linux-x86_64|x86_64-unknown-linux-musl|stable|latest|"
+            "https://github.com/prefix-dev/pixi/releases/latest|",
+            "pixi|github-tag|linux-x86_64|x86_64-unknown-linux-musl|stable|latest|"
+            "http://github.com/prefix-dev/pixi/releases/latest|", 1))
+        result = self.deploy("--plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release channel URL must use HTTPS", result.stderr)
+        self.assertFalse(self.home.exists())
+
+    # ------------------------------------------------------------------
+    # Accepted repair and the explicit update
+    # ------------------------------------------------------------------
+
+    def test_a_missing_accepted_binary_is_repaired_from_the_recorded_artifact(self):
+        asset, _ = self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        (self.home / ".pixi/bin/pixi").unlink()
+        self.fixture.log.unlink()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: repaired the accepted installation 9.9.9", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.fixture.requests(), [asset])
+        self.assertEqual(self.record()["version"], "9.9.9")
+
+    def test_unavailable_accepted_bytes_ask_for_an_explicit_update_and_preserve_state(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        record_before = self.record()
+        (self.home / ".pixi/bin/pixi").unlink()
+        empty = self.root / "empty"
+        empty.mkdir()
+        self.env["DOTFILES_FIXTURE_RELEASES"] = str(empty)
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("accepted pixi bytes are unavailable; run --release-update pixi", result.stderr)
+        self.assertIsNone(self.installed_version())
+        self.assertEqual(self.record(), record_before)
+
+    def test_ordinary_apply_keeps_the_accepted_release_when_upstream_moves(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        self.fixture.release("9.9.10")
+        self.fixture.log.unlink()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.fixture.requests(), [])
+
+    def test_an_explicit_update_advances_only_the_named_component(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        asset, digest = self.fixture.release("9.9.10")
+        self.fixture.log.unlink()
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: accepted 9.9.10", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.10")
+        row = self.record()
+        self.assertEqual(row["version"], "9.9.10")
+        self.assertIn(f"sha256:{digest}@", row["evidence"])
+        self.assertEqual(sorted(self.fixture.requests()), sorted([LATEST, asset + ".sha256", asset]))
+
+    def test_a_failed_update_preserves_the_previous_installation_and_record(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        # A newer release whose published digest does not match its bytes.
+        asset = (f"https://github.com/prefix-dev/pixi/releases/download/v9.9.10/"
+                 f"pixi-{PIXI_TARGET}.tar.gz")
+        self.fixture.serve(LATEST, "https://github.com/prefix-dev/pixi/releases/tag/v9.9.10")
+        self.fixture.serve(asset, pixi_archive("9.9.10"))
+        self.fixture.serve(asset + ".sha256", f"{'1' * 64}  pixi\n")
+        result = self.deploy("--release-update", "pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SHA-256 mismatch", result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.record(), before)
+
+    def test_an_update_does_not_move_the_accepted_installation_backward(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        # The provider's latest pointer moves to an older release.
+        self.fixture.release("9.8.0")
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("the accepted installation 9.9.9 is preserved", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.record(), before)
+
+    def test_an_explicit_update_needs_a_named_component(self):
+        result = self.deploy("--release-update", "not-a-release")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown release component in --release-update: not-a-release", result.stderr)
+        self.assertFalse(self.home.exists())
+        result = self.deploy("--apply-only", "--release-update", "all")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--release-update requires a run that installs managers", result.stderr)
+
+
+class ListingEvidenceTests(unittest.TestCase):
+    """The publisher's expanded asset listing binds one digest to one asset."""
+
+    def digest(self, html, asset=None):
+        with tempfile.TemporaryDirectory(prefix="dotfiles-listing-") as temporary:
+            root = Path(temporary)
+            (root / "page.html").write_text(html)
+            harness = root / "harness.sh"
+            harness.write_text(
+                "set -euo pipefail\n"
+                f"DEPLOY_SOURCE='{SOURCE}'\n"
+                "fail() { printf 'dotfiles: %s\\n' \"$*\" >&2; exit 1; }\n"
+                f"source '{SOURCE}/deployment/releases.sh'\n"
+                "release_fetch_text() { cat \"$LISTING_PAGE\"; }\n"
+                "RELEASE_ROW_CHANNEL_URL='https://github.com/MetaCubeX/mihomo/releases/latest'\n"
+                "RELEASE_RESOLVED_TAG=v1.2.3\n"
+                "release_evidence_digest github-listing 1.2.3 1.2.3 linux-amd64 \"$ASSET_URL\"\n",
+                encoding="utf-8")
+            result = subprocess.run(
+                ["/bin/bash", str(harness)],
+                env={"PATH": os.environ["PATH"], "LISTING_PAGE": str(root / "page.html"),
+                     "ASSET_URL": asset or (
+                         "https://github.com/MetaCubeX/mihomo/releases/download/v1.2.3/"
+                         "mihomo-linux-amd64-compatible-v1.2.3.gz")},
+                capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            return None, result.stderr
+        return result.stdout.strip(), result.stderr
+
+    def page(self, digest, name="mihomo-linux-amd64-compatible-v1.2.3.gz",
+             path=None, extra=""):
+        path = path or f"MetaCubeX/mihomo/releases/download/v1.2.3/{name}"
+        return ("<html><body><ul>"
+                f"<li data-view-component=\"true\" class=\"Box-row\"><a href=\"/{path}\">"
+                f"<span>{name}</span></a><span>sha256:{digest}</span>"
+                f"<clipboard-copy value=\"sha256:{digest}\" "
+                f"aria-label=\"Copy to clipboard digest for {name}\"></clipboard-copy></li>"
+                f"{extra}</ul></body></html>")
+
+    def test_one_digest_bound_to_the_exact_asset_is_accepted(self):
+        digest = "a" * 64
+        value, error = self.digest(self.page(digest))
+        self.assertEqual(value, digest, error)
+
+    def test_the_exact_asset_tag_wins_over_another_tag_in_the_same_row(self):
+        digest = "a" * 64
+        other = (f"<clipboard-copy value=\"sha256:{'b' * 64}\" aria-label=\"Copy to clipboard digest for "
+                 f"another-asset.gz\"></clipboard-copy>")
+        value, error = self.digest(self.page(digest, extra=other))
+        self.assertEqual(value, digest, error)
+
+    def test_a_digest_for_another_asset_is_not_bound_to_this_one(self):
+        other = self.page("b" * 64, name="other-asset.gz",
+                          path="MetaCubeX/mihomo/releases/download/v1.2.3/other-asset.gz")
+        value, _ = self.digest(self.page("a" * 64, extra=other))
+        self.assertEqual(value, "a" * 64)
+
+    def test_missing_or_contradictory_metadata_fails_closed(self):
+        digest = "a" * 64
+        cases = {
+            "no row": "<html><body><ul></ul></body></html>",
+            "no clipboard digest": (f"<li data-view-component=\"true\" class=\"Box-row\">"
+                                    f"<a href=\"/MetaCubeX/mihomo/releases/download/v1.2.3/"
+                                    f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></a></li>"),
+            "two digests in one row": (
+                f"<li data-view-component=\"true\" class=\"Box-row\">"
+                f"<a href=\"/MetaCubeX/mihomo/releases/download/v1.2.3/"
+                f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></a>"
+                f"<clipboard-copy value=\"sha256:{digest}\" aria-label=\"Copy to clipboard digest for "
+                f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></clipboard-copy>"
+                f"<clipboard-copy value=\"sha256:{'c' * 64}\" aria-label=\"Copy to clipboard digest for "
+                f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></clipboard-copy></li>"),
+            "duplicate row": self.page(digest, extra=self.page(digest)),
+            "another repository": self.page(
+                digest, path="attacker/mihomo/releases/download/v1.2.3/"
+                             "mihomo-linux-amd64-compatible-v1.2.3.gz"),
+            "truncated digest": self.page("a" * 12),
+            "only another tag in the same row carries a digest": (
+                f"<li data-view-component=\"true\" class=\"Box-row\">"
+                f"<a href=\"/MetaCubeX/mihomo/releases/download/v1.2.3/"
+                f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></a>"
+                f"<clipboard-copy value=\"sha256:{digest}\" aria-label=\"Copy to clipboard digest for "
+                f"another-asset.gz\"></clipboard-copy>"
+                f"<clipboard-copy aria-label=\"Copy to clipboard digest for "
+                f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></clipboard-copy></li>"),
+            "two clipboard tags for the same asset": (
+                f"<li data-view-component=\"true\" class=\"Box-row\">"
+                f"<a href=\"/MetaCubeX/mihomo/releases/download/v1.2.3/"
+                f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></a>"
+                f"<clipboard-copy value=\"sha256:{digest}\" aria-label=\"Copy to clipboard digest for "
+                f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></clipboard-copy>"
+                f"<clipboard-copy value=\"sha256:{digest}\" aria-label=\"Copy to clipboard digest for "
+                f"mihomo-linux-amd64-compatible-v1.2.3.gz\"></clipboard-copy></li>"),
+        }
+        for label, html in cases.items():
+            with self.subTest(case=label):
+                value, _ = self.digest(html)
+                self.assertIsNone(value)
+
+
+class VerifiedReleaseTests(ReleaseHarness, unittest.TestCase):
+    pass
+
+
+class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
+    """Adoption needs proof, and a failed receipt preserves the device."""
+
+    def write_pixi(self, version):
+        binary = self.home / ".pixi/bin/pixi"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text(f'#!/bin/sh\n[ "$1" = --version ] && printf "pixi {version}\\n"\n')
+        binary.chmod(0o755)
+        return binary
+
+    def adoption_row(self, digest, version):
+        (self.source / "deployment/release-adoption.tsv").write_text(
+            "# component|target|version|sha256|reason\n"
+            f"pixi|linux-x86_64|{version}|{digest}|the extracted pixi member of the pre-record installation\n")
+        return digest
+
+    def test_an_unproven_file_at_the_managed_path_is_preserved_not_adopted(self):
+        binary = self.write_pixi("9.9.9")
+        original = binary.read_bytes()
+        self.fixture.release("9.9.10")
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("an installation the deployment cannot prove occupies the managed path", result.stderr)
+        self.assertEqual(binary.read_bytes(), original)
+        self.assertIsNone(self.record())
+
+    def test_a_proven_legacy_installation_is_adopted_and_its_first_update_advances(self):
+        binary = self.write_pixi("9.9.9")
+        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+        self.adoption_row(digest, "9.9.9")
+        empty = self.root / "offline"
+        empty.mkdir()
+        self.env["DOTFILES_FIXTURE_RELEASES"] = str(empty)
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: adopted the proven managed installation 9.9.9", result.stdout)
+        row = self.record()
+        self.assertEqual(row["provider"], "adopted")
+        self.assertEqual(row["version"], "9.9.9")
+        self.assertIn(digest, row["evidence"])
+        # The first explicit update advances the proven legacy install.
+        self.env["DOTFILES_FIXTURE_RELEASES"] = str(self.root / "fixture")
+        self.fixture.release("9.9.10")
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.10")
+        self.assertEqual(self.record()["provider"], "github-tag")
+
+    def test_adoption_compares_the_installed_member_not_the_release_archive(self):
+        # The archive digest and the extracted member digest differ. The
+        # historical table carries the member digest, so a real legacy
+        # installation is adopted; the archive digest is not accepted as
+        # proof of the installed executable.
+        archive = pixi_archive("9.9.9")
+        archive_digest = hashlib.sha256(archive).hexdigest()
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as package:
+            member = package.extractfile("pixi").read()
+        self.assertNotEqual(archive_digest, hashlib.sha256(member).hexdigest())
+        binary = self.write_pixi("9.9.9")
+        self.assertEqual(binary.read_bytes(), member)
+        # The archive digest does not prove the installed member.
+        self.adoption_row(archive_digest, "9.9.9")
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot prove occupies the managed path", result.stderr)
+        self.assertIsNone(self.record())
+        # The member digest does.
+        self.adoption_row(hashlib.sha256(member).hexdigest(), "9.9.9")
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: adopted the proven managed installation 9.9.9", result.stdout)
+        self.assertEqual(self.record()["version"], "9.9.9")
+
+    def test_a_failed_receipt_write_restores_the_previous_installation(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        state = self.home / ".local/state/dotfiles"
+        real = self.home / ".local/state/dotfiles.real"
+        state.rename(real)
+        state.symlink_to(real)
+        self.fixture.release("9.9.10")
+        result = self.deploy("--release-update", "pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the previous installation is preserved", result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        rows = [line.split("|") for line in (real / "installations.tsv").read_text().splitlines()
+                if line and not line.startswith("#")]
+        self.assertEqual(rows[0][3], before["version"])
+        self.assertEqual(rows[0][5], before["evidence"])
+
+    def test_a_receipt_artifact_outside_the_release_policy_is_refused(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        path = self.home / ".local/state/dotfiles/installations.tsv"
+        fields = path.read_text().splitlines()[1].split("|")
+        fields[4] = "https://example.invalid/pixi.tar.gz"
+        path.write_text("# header\n" + "|".join(fields) + "\n")
+        (self.home / ".pixi/bin/pixi").unlink()
+        self.fixture.log.unlink()
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no longer matches the release policy", result.stderr)
+        self.assertEqual(self.fixture.requests(), [])
+
+    def test_a_receipt_digest_that_is_not_a_sha256_is_refused(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        path = self.home / ".local/state/dotfiles/installations.tsv"
+        fields = path.read_text().splitlines()[1].split("|")
+        fields[5] = "sha256:https://example.invalid/checksums@x"
+        path.write_text("# header\n" + "|".join(fields) + "\n")
+        (self.home / ".pixi/bin/pixi").unlink()
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no verifiable digest", result.stderr)
+
+    def test_a_plaintext_artifact_url_is_rejected_by_the_policy(self):
+        catalog = self.source / "deployment/releases.tsv"
+        catalog.write_text(catalog.read_text().replace(
+            "https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz",
+            "http://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz", 1))
+        result = self.deploy("--plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release asset must use HTTPS", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
