@@ -62,9 +62,12 @@ The native lifecycle is reuse, adopt, repair, cold, and explicit update. A
 warm apply hashes the installed leaf offline and runs the probe only when the
 bytes match the receipt; a missing or modified leaf is repaired from the exact
 artifact and digest the receipt names; a cold install and an explicit update
-resolve the provider once and verify the candidate before publication; a
-failed candidate or receipt write restores the previous runnable file. A
-device file at a managed path without a receipt or historical proof is
+resolve the provider once and verify the candidate before publication. The
+live manager is replaced in one filesystem operation; a failed receipt write
+restores the displaced accepted bytes, and a kill between the replacement and
+the receipt leaves the verified candidate live with the accepted bytes in a
+transaction backup, which an offline retry restores after checking its digest.
+A device file at a managed path without a receipt or historical proof is
 preserved and reported, never executed or overwritten.
 
 An explicit update advances only to a strictly newer release. The comparator

@@ -150,6 +150,11 @@ switch ($env:DOTFILES_FIXTURE_ACTION) {
         $stagedDigest = (Get-ReleaseFileDigest $env:DOTFILES_FIXTURE_STAGED)
         Publish-ManagedRelease 'chezmoi' $env:DOTFILES_FIXTURE_STAGED $leafPath $stagedDigest (New-FixtureRecord '2.73.3')
     }
+    'publish-interrupted' {
+        $stagedDigest = (Get-ReleaseFileDigest $env:DOTFILES_FIXTURE_STAGED)
+        function Write-ReleaseRecord([string]$TargetRoot, $Record) { [Environment]::Exit(9) }
+        Publish-ManagedRelease 'chezmoi' $env:DOTFILES_FIXTURE_STAGED $leafPath $stagedDigest (New-FixtureRecord '2.73.3')
+    }
     'assert-update-state' {
         Assert-ReleaseUpdateState $env:DOTFILES_FIXTURE_UPDATE $rows
     }
@@ -867,6 +872,53 @@ class ReleaseFixtureTests(unittest.TestCase):
                 self.assertIsNone(self.leaf())
                 self.assertEqual(
                     [entry.name for entry in (self.home / ".local/bin").iterdir()], [])
+
+    def test_an_interrupted_publication_recovers_the_accepted_release_offline(self):
+        self.serve_chezmoi("2.74.1")
+        self.assertEqual(self.invoke("chezmoi").returncode, 0)
+        accepted = self.leaf().read_bytes()
+        candidate = chezmoi_bytes("2.74.2")
+        staged = self.root / "candidate.exe"
+        staged.write_bytes(candidate)
+        # A kill between the atomic replacement and the receipt write must
+        # leave the live manager present, with the accepted bytes backed up.
+        interrupted = self.invoke(action="publish-interrupted", staged=staged)
+        self.assertEqual(interrupted.returncode, 9, interrupted.stderr)
+        self.assertEqual(self.leaf().read_bytes(), candidate)
+        self.assertEqual(self.record()["version"], "2.74.1")
+        backups = [entry for entry in (self.home / ".local/bin").iterdir()
+                   if entry.name.startswith(".chezmoi.exe.previous-")]
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), accepted)
+        # The retry restores the digest-checked backup and needs no request.
+        self.clear_network()
+        result = self.invoke("chezmoi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("restored the accepted installation from an interrupted publication", result.stdout)
+        self.assertIn("reusing the accepted installation 2.74.1", result.stdout)
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.leaf().read_bytes(), accepted)
+        self.assertEqual(self.record()["version"], "2.74.1")
+        leftovers = [entry.name for entry in (self.home / ".local/bin").iterdir()
+                     if entry.name != "chezmoi.exe"]
+        self.assertEqual(leftovers, [])
+
+    def test_an_interrupted_cold_publication_preserves_the_candidate(self):
+        candidate = chezmoi_bytes("2.74.2")
+        staged = self.root / "candidate.exe"
+        staged.write_bytes(candidate)
+        interrupted = self.invoke(action="publish-interrupted", staged=staged)
+        self.assertEqual(interrupted.returncode, 9, interrupted.stderr)
+        # With no receipt, the candidate stays exactly where the interrupted
+        # publication put it; a retry neither adopts nor deletes it.
+        self.assertEqual(self.leaf().read_bytes(), candidate)
+        self.assertIsNone(self.record())
+        result = self.invoke("chezmoi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot prove", result.stderr)
+        self.assertEqual(self.probes(), [])
+        self.assertEqual(self.leaf().read_bytes(), candidate)
+        self.assertIsNone(self.record())
 
 
 class AdoptionEvidenceTests(unittest.TestCase):

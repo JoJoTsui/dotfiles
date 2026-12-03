@@ -1597,11 +1597,14 @@ function Expand-ReleaseStagedLeaf([string]$Component, [string]$Archive, [string]
     Stop-Deployment "unknown managed release component: $Component"
 }
 # Publish one verified file beside its destination, then publish the receipt.
-# A failed probe or receipt write restores the previous runnable file, so an
-# interrupted upgrade never leaves the device without its manager. The
-# rollback removes only what this transaction displaced or published: a
-# failure before that point (a refused stage copy, a bad staged digest) must
-# leave the live file exactly where it was.
+# The live path is replaced in one filesystem operation when it already names
+# a manager, so it always holds either the accepted bytes or the verified
+# candidate; the displaced bytes stay at a transaction backup. A failed
+# receipt write restores the backup. A failed Replace is not assumed to have
+# left the original in place: if the backup exists, it is the accepted bytes
+# and is restored before the candidate is removed. A failure before either
+# operation (a refused stage copy, a bad staged digest) leaves the live file
+# exactly where it was.
 function Publish-ManagedRelease([string]$Component, [string]$Staged, [string]$Leaf, [string]$LeafDigest, $Record) {
     $script:Step = "install-managers.$Component.publish"
     $directory = [IO.Path]::GetDirectoryName($Leaf)
@@ -1611,7 +1614,6 @@ function Publish-ManagedRelease([string]$Component, [string]$Staged, [string]$Le
     [IO.Directory]::CreateDirectory($directory) | Out-Null
     $stagedBeside = Join-Path $directory ('.' + $name + '.stage-' + [Guid]::NewGuid().ToString('N'))
     $previous = ''
-    $displaced = $false
     $published = $false
     try {
         [IO.File]::Copy($Staged, $stagedBeside, $false)
@@ -1620,22 +1622,62 @@ function Publish-ManagedRelease([string]$Component, [string]$Staged, [string]$Le
         }
         if ([IO.File]::Exists($Leaf)) {
             $previous = Join-Path $directory ('.' + $name + '.previous-' + [Guid]::NewGuid().ToString('N'))
-            [IO.File]::Move($Leaf, $previous)
-            $displaced = $true
+            [IO.File]::Replace($stagedBeside, $Leaf, $previous)
+        } else {
+            [IO.File]::Move($stagedBeside, $Leaf)
         }
-        [IO.File]::Move($stagedBeside, $Leaf)
         $published = $true
         if ((Get-ReleaseFileDigest $Leaf) -cne $LeafDigest) {
             Stop-Deployment "the published $Component bytes do not match the verified candidate"
         }
         Write-ReleaseRecord $TargetHome $Record
     } catch {
+        # Restore what the backup proves was displaced. Only a candidate this
+        # transaction published over nothing is removed; an uncertain failed
+        # Replace leaves the live path untouched.
+        if ($previous -and [IO.File]::Exists($previous)) {
+            if ([IO.File]::Exists($Leaf)) {
+                [IO.File]::Replace($previous, $Leaf, [NullString]::Value)
+            } else {
+                [IO.File]::Move($previous, $Leaf)
+            }
+            $published = $false
+        }
         if ($published -and [IO.File]::Exists($Leaf)) { Remove-Item -LiteralPath $Leaf -Force }
-        if ($displaced -and [IO.File]::Exists($previous)) { [IO.File]::Move($previous, $Leaf) }
         if ([IO.File]::Exists($stagedBeside)) { Remove-Item -LiteralPath $stagedBeside -Force }
         throw
     }
-    if ($previous -and [IO.File]::Exists($previous)) { Remove-Item -LiteralPath $previous -Force }
+    Remove-ManagedReleaseBackups $Leaf
+}
+# Remove the transaction backups this seam left beside a manager. They are
+# rollback copies only; once the receipt names the live bytes, none is needed.
+function Remove-ManagedReleaseBackups([string]$Leaf) {
+    $directory = [IO.Path]::GetDirectoryName($Leaf)
+    $name = [IO.Path]::GetFileName($Leaf)
+    foreach ($backup in @(Get-ChildItem -LiteralPath $directory -Filter ('.' + $name + '.previous-*') -File -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $backup.FullName -Force -ErrorAction SilentlyContinue
+    }
+}
+# Recover the accepted bytes after an interrupted publication. The receipt is
+# written last, so a killed run can leave the verified candidate live while
+# the receipt still names the previous installation. The displaced accepted
+# bytes remain in a transaction backup; when that backup hashes to the
+# receipt's leaf, restore it atomically and continue from the accepted
+# installation without a network request.
+function Restore-ManagedReleaseBackup([string]$Leaf, [string]$Digest) {
+    if (-not $Digest) { return $false }
+    $directory = [IO.Path]::GetDirectoryName($Leaf)
+    $name = [IO.Path]::GetFileName($Leaf)
+    foreach ($backup in @(Get-ChildItem -LiteralPath $directory -Filter ('.' + $name + '.previous-*') -File -Force -ErrorAction SilentlyContinue)) {
+        if ((Get-ReleaseFileDigest $backup.FullName) -cne $Digest) { continue }
+        if ([IO.File]::Exists($Leaf)) {
+            [IO.File]::Replace($backup.FullName, $Leaf, [NullString]::Value)
+        } else {
+            [IO.File]::Move($backup.FullName, $Leaf)
+        }
+        return $true
+    }
+    return $false
 }
 # Create the directories an ordinary deployment needs before its stages run.
 # A manager-scoped update creates none of them: its download scratch is made on
@@ -1672,6 +1714,17 @@ function Install-ReleaseManager([string]$Component, $Rows, $AdoptionRows) {
     $observed = ''
     if ($occupied -and [IO.File]::Exists($leaf)) {
         $leafDigest = Get-ReleaseFileDigest $leaf
+        if ($null -ne $acceptedRecord -and $acceptedRecord.leaf -and $leafDigest -cne $acceptedRecord.leaf) {
+            # A process killed between the atomic replacement and the receipt
+            # write leaves the verified candidate live while the receipt still
+            # names the accepted installation. The displaced accepted bytes
+            # are a backup beside the leaf; when their digest matches the
+            # receipt, restore them and continue offline.
+            if (Restore-ManagedReleaseBackup $leaf $acceptedRecord.leaf) {
+                $leafDigest = Get-ReleaseFileDigest $leaf
+                [Console]::Out.WriteLine("dotfiles: ${Component}: restored the accepted installation from an interrupted publication")
+            }
+        }
         if ($null -ne $acceptedRecord -and $acceptedRecord.leaf -and $leafDigest -ceq $acceptedRecord.leaf) {
             # The accepted receipt proves these bytes. Only now does the probe
             # run, and its answer is a live observation, not the proof.
