@@ -88,11 +88,18 @@ deploy_stage_name_valid() {
 }
 
 # An order is a canonical decimal number: no sign, no padding, no leading
-# zero. Both adapters read the same spelling.
+# zero, and at most 2147483647, the largest value the native adapter's Int32
+# parse accepts. Both adapters read the same spelling.
 deploy_stage_order_valid() {
     case "$1" in
         ''|0*|*[!0-9]*) return 1 ;;
     esac
+    # The digit count decides a value beyond the shell's integer range, so an
+    # overloaded order is rejected instead of failing arithmetic.
+    [ "${#1}" -le 10 ] || return 1
+    if [ "${#1}" -eq 10 ] && [ "$1" -gt 2147483647 ]; then
+        return 1
+    fi
     return 0
 }
 

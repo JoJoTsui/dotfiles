@@ -10,8 +10,10 @@
 # ignored. The table is read as data by both adapters, never evaluated.
 #
 # stage:     lowercase letters, digits, dots, and dashes
-# order:     a positive decimal number, no sign, padding, or leading zero;
-#            the file is ordered by this column and every row increases it
+# order:     a positive decimal number, no sign, padding, or leading zero, and
+#            at most 2147483647, the largest value the native adapter's Int32
+#            parse accepts; the file is ordered by this column and every row
+#            increases it
 # platforms: all, unix (Linux, macOS, and WSL), windows
 # requires:  the run facts a stage needs, comma-separated without spaces and
 #            without empty elements; empty means every run offers it

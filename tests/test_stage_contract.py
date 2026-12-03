@@ -102,6 +102,10 @@ MALFORMED_FIELDS = (
 MALFORMED_ROWS = (
     ("an extra column", "install-common|50|all|full|direct|reason|"),
     ("a duplicate stage", "install-agents|110|all|agents|proxy|duplicate"),
+    # Appended last with no Unix handler, so an adapter without its own order
+    # ceiling would otherwise accept it and the file still increases.
+    ("an order above the native Int32 maximum",
+     "order-ceiling-probe|2147483648|windows||local|an order above the native Int32 maximum"),
 )
 
 
