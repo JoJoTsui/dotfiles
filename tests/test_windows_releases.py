@@ -146,6 +146,10 @@ switch ($env:DOTFILES_FIXTURE_ACTION) {
         function Write-ReleaseRecord([string]$TargetRoot, $Record) { throw 'fixture: the installation record was refused' }
         Publish-ManagedRelease 'chezmoi' $env:DOTFILES_FIXTURE_STAGED $leafPath $stagedDigest (New-FixtureRecord '2.73.3')
     }
+    'publish-existing-receipt' {
+        $stagedDigest = (Get-ReleaseFileDigest $env:DOTFILES_FIXTURE_STAGED)
+        Publish-ManagedRelease 'chezmoi' $env:DOTFILES_FIXTURE_STAGED $leafPath $stagedDigest (New-FixtureRecord '2.73.3')
+    }
     'assert-update-state' {
         Assert-ReleaseUpdateState $env:DOTFILES_FIXTURE_UPDATE $rows
     }
@@ -802,6 +806,28 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assert_preserved(self.leaf(), payload)
         self.assertIsNone(self.record())
 
+    def test_publication_refuses_an_invalid_existing_receipt_without_a_live_file(self):
+        staged = self.root / "staged.exe"
+        payload = b"chezmoi-fixture:2.73.3"
+        staged.write_bytes(payload)
+        digest = sha(payload)
+        artifact = "https://example.invalid/archive"
+        valid = (f"chezmoi|github-tag|windows-x86_64|2.73.3|{artifact}|sha256:{digest}@{artifact}|"
+                 f"chezmoi version v2.73.3|2026-01-01T00:00:00Z|{digest}\n")
+        for name, line, expected in (
+            ("duplicate", valid + valid, "duplicate installation record"),
+            ("provider", valid.replace("|github-tag|", "|GitHub-Tag|"),
+             "invalid installation record provider"),
+        ):
+            with self.subTest(case=name):
+                self.write_record(line)
+                result = self.invoke(action="publish-existing-receipt", staged=staged)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                self.assertIsNone(self.leaf())
+                self.assertEqual(
+                    [entry.name for entry in (self.home / ".local/bin").iterdir()], [])
+
 
 class AdoptionEvidenceTests(unittest.TestCase):
     """The repository's historical Windows evidence is the prior bootstrap's."""
@@ -942,6 +968,40 @@ class PublicPlanTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("symlink or reparse", result.stderr)
         self.assertEqual(outside.read_text(), "# component|provider|target|version|artifact|evidence|probe|accepted|leaf\n")
+
+    def receipt_row(self, component="chezmoi", provider="github-tag", version="9.9.9"):
+        artifact = asset(component, version)
+        digest = sha(chezmoi_bytes(version)) if component == "chezmoi" else sha(pixi_archive(version)[1])
+        return (f"{component}|{provider}|windows-x86_64|{version}|{artifact}|"
+                f"sha256:{'a' * 64}@{artifact}|{component} version v{version}|"
+                f"2026-01-01T00:00:00Z|{digest}")
+
+    def test_a_receipt_with_duplicate_rows_fails_the_plan(self):
+        row = self.receipt_row()
+        self.seed_receipt([row, row])
+        result = self.deploy("-Plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("duplicate installation record", result.stderr)
+
+    def test_a_receipt_with_an_unknown_provider_fails_the_plan(self):
+        self.seed_receipt([self.receipt_row(provider="GitHub-Tag")])
+        result = self.deploy("-Plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid installation record provider", result.stderr)
+
+    def test_a_plan_refuses_a_home_behind_an_ancestor_alias(self):
+        # The apply preflight refuses an aliased parent; the plan reads the
+        # receipt before that preflight, so it must apply the same guard.
+        real = self.root / "real device"
+        (real / "home").mkdir(parents=True)
+        alias = self.root / "device alias"
+        try:
+            alias.symlink_to(real, target_is_directory=True)
+        except OSError:
+            self.skipTest("OS policy prohibits creating the test symlink")
+        result = self.deploy("-Plan", home=alias / "home")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink or reparse", result.stderr)
 
     def test_an_explicit_release_update_plans_only_the_manager_stage(self):
         for scope in ("pixi", "chezmoi", "all"):

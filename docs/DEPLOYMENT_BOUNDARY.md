@@ -96,7 +96,11 @@ receipt. The record separates the archive digest from the installed member
 digest: a Zip member is proven by the archive digest before extraction and the
 installed executable by its member digest before the probe runs. `-Plan`
 reports each accepted identity read-only, and `-ReleaseUpdate LIST` resolves
-and advances only the named components in the manager stage. A file without a
+and advances only the named components in the manager stage. The receipt is
+validated as finite data wherever it is read or rewritten: a duplicate
+component/target row and an unknown provider stop the run, and the plan and
+the apply share the same home-ancestry guard, so a receipt behind an alias
+above the selected home is refused in both. A file without a
 receipt or historical proof is reported and preserved. Its historical Windows
 evidence lives in `deployment/windows-adoption.tsv` in the shared six-column
 schema; consolidating with the shared table moves those rows unchanged and

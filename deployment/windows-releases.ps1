@@ -29,6 +29,10 @@ $script:ReleaseEvidenceKinds = @(
     'sha256-sidecar', 'sha256-catalog', 'sha256-file', 'github-listing',
     'ed25519-magpie', 'authenticode', 'pixi', 'none'
 )
+# The providers a receipt may name: every release provider, plus the
+# historical adoption this adapter records. The read and the rewrite apply the
+# same grammar, so a plan and an apply cannot disagree about the record.
+$script:ReleaseRecordProviders = $script:ReleaseProviders + @('adopted')
 # The components the native manager stage resolves from the release policy.
 # Everything else stays on its repository pin until the shared engine's
 # migration reaches it.
@@ -520,6 +524,10 @@ function Get-ReleaseRecordDigest([string]$Evidence) {
 # record or a record path that is not a regular file in the selected home
 # stops the run before any installation happens.
 function Read-ReleaseRecord([string]$TargetRoot, [string]$Component, [string]$Target) {
+    # The plan reads the receipt before the apply's state preflight runs, so
+    # the read applies the same home ancestry guard: a receipt behind an alias
+    # above the selected home would describe a different device.
+    Assert-ReleaseHome $TargetRoot
     $state = Get-ReleaseStatePath $TargetRoot
     $path = Get-ReleaseRecordPath $TargetRoot
     Assert-SafePath $state
@@ -532,6 +540,7 @@ function Read-ReleaseRecord([string]$TargetRoot, [string]$Component, [string]$Ta
         Stop-Deployment "the installation record is a symlink or reparse point: $path"
     }
     $record = $null
+    $seen = @{}
     foreach ($line in [IO.File]::ReadAllLines($path)) {
         if (-not $line) { continue }
         $line = $line.TrimEnd([char]13)
@@ -540,6 +549,18 @@ function Read-ReleaseRecord([string]$TargetRoot, [string]$Component, [string]$Ta
         if ($fields.Count -ne 8 -and $fields.Count -ne 9) {
             Stop-Deployment "invalid installation record (expected 8 or 9 columns): $line"
         }
+        if ($fields[0] -cnotmatch '^[a-z][a-z0-9-]*$') {
+            Stop-Deployment "invalid installation record component: $($fields[0])"
+        }
+        if ($script:ReleaseRecordProviders -cnotcontains $fields[1]) {
+            Stop-Deployment "invalid installation record provider: $($fields[1])"
+        }
+        if ($script:ReleaseTargets -cnotcontains $fields[2]) {
+            Stop-Deployment "invalid installation record target: $($fields[2])"
+        }
+        $key = $fields[0] + '|' + $fields[2]
+        if ($seen.ContainsKey($key)) { Stop-Deployment "duplicate installation record: $key" }
+        $seen[$key] = $true
         if ($fields[0] -cne $Component -or $fields[2] -cne $Target) { continue }
         $leaf = ''
         if ($fields.Count -eq 9) { $leaf = $fields[8] }
@@ -569,6 +590,16 @@ function Read-ReleaseRecord([string]$TargetRoot, [string]$Component, [string]$Ta
 # artifact passed its probe, and every existing row is validated before the
 # rewrite, so a malformed record can never be silently rewritten away.
 function Write-ReleaseRecord([string]$TargetRoot, $Record) {
+    Assert-ReleaseHome $TargetRoot
+    if ($Record.component -cnotmatch '^[a-z][a-z0-9-]*$') {
+        Stop-Deployment "invalid installation record component: $($Record.component)"
+    }
+    if ($script:ReleaseRecordProviders -cnotcontains $Record.provider) {
+        Stop-Deployment "invalid installation record provider: $($Record.provider)"
+    }
+    if ($script:ReleaseTargets -cnotcontains $Record.target) {
+        Stop-Deployment "invalid installation record target: $($Record.target)"
+    }
     $state = Get-ReleaseStatePath $TargetRoot
     Assert-SafePath $state
     if ([IO.File]::Exists($state)) { Stop-Deployment "the installation state path is a file: $state" }
@@ -583,6 +614,7 @@ function Write-ReleaseRecord([string]$TargetRoot, $Record) {
         if (Test-ReparsePath $path) {
             Stop-Deployment "the installation record is a symlink or reparse point: $path"
         }
+        $seen = @{}
         foreach ($line in [IO.File]::ReadAllLines($path)) {
             if (-not $line) { continue }
             $line = $line.TrimEnd([char]13)
@@ -591,6 +623,18 @@ function Write-ReleaseRecord([string]$TargetRoot, $Record) {
             if ($fields.Count -ne 8 -and $fields.Count -ne 9) {
                 Stop-Deployment "invalid installation record (expected 8 or 9 columns): $line"
             }
+            if ($fields[0] -cnotmatch '^[a-z][a-z0-9-]*$') {
+                Stop-Deployment "invalid installation record component: $($fields[0])"
+            }
+            if ($script:ReleaseRecordProviders -cnotcontains $fields[1]) {
+                Stop-Deployment "invalid installation record provider: $($fields[1])"
+            }
+            if ($script:ReleaseTargets -cnotcontains $fields[2]) {
+                Stop-Deployment "invalid installation record target: $($fields[2])"
+            }
+            $key = $fields[0] + '|' + $fields[2]
+            if ($seen.ContainsKey($key)) { Stop-Deployment "duplicate installation record: $key" }
+            $seen[$key] = $true
             if ($fields[0] -ceq $Record.component -and $fields[2] -ceq $Record.target) { continue }
             $lines += $line
         }
