@@ -726,6 +726,29 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertIsNone(self.leaf())
         self.assertIn("sha256:abc", path.read_text())
 
+    def test_an_unselected_receipt_field_error_does_not_block_the_selected_manager(self):
+        # The same receipt the plan now stops reading for an unselected
+        # component: its field error belongs to chezmoi, and a pixi-only
+        # update neither reads nor rewrites that identity.
+        path = self.write_record("chezmoi|github-tag|windows-x86_64|2.74.2|https://x|sha256:abc|probe|now\n")
+        archive, member = self.serve_pixi("0.85.0")
+        result = self.invoke("pixi", update="pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.leaf("pixi").read_bytes(), member)
+        self.assertEqual(self.record("pixi")["version"], "0.85.0")
+        # Publishing keeps the unselected row's own bytes, unresolved.
+        self.assertIn("sha256:abc", path.read_text())
+
+    def test_an_unselected_receipt_structural_error_still_stops_the_selected_manager(self):
+        path = self.write_record("chezmoi|GitHub-Tag|windows-x86_64|2.74.2|https://x|sha256:abc|probe|now\n")
+        self.serve_pixi("0.85.0")
+        result = self.invoke("pixi", update="pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid installation record provider", result.stderr)
+        self.assertEqual(self.requests(), [])
+        self.assertIsNone(self.leaf("pixi"))
+        self.assertIn("GitHub-Tag", path.read_text())
+
     def test_a_directory_at_the_receipt_path_stops_before_any_write(self):
         path = self.home / ".local/state/dotfiles/installations.tsv"
         path.mkdir(parents=True)
@@ -1157,7 +1180,7 @@ class PublicPlanTests(unittest.TestCase):
 
     def seed_receipt(self, rows):
         state = self.home / ".local/state/dotfiles"
-        state.mkdir(parents=True)
+        state.mkdir(parents=True, exist_ok=True)
         columns = "component|provider|target|version|artifact|evidence|probe|accepted|leaf"
         (state / "installations.tsv").write_text("# " + columns + "\n" + "".join(row + "\n" for row in rows),
                                                  encoding="utf-8")
@@ -1172,6 +1195,11 @@ class PublicPlanTests(unittest.TestCase):
         plan = self.plan()
         after = sorted(path.relative_to(self.home).as_posix() for path in self.home.rglob("*"))
         self.assertEqual(before, after)
+        # An ordinary plan still reports the whole managed command set, not
+        # only the release components.
+        self.assertIn("pixi", plan["tools"])
+        self.assertIn("chezmoi", plan["tools"])
+        self.assertIn("rtk", plan["tools"])
         self.assertEqual(plan["managers"]["pixi"], "9.9.8")
         self.assertEqual(plan["managers"]["chezmoi"], "9.9.9")
         releases = plan["releases"]
@@ -1298,6 +1326,65 @@ class PublicPlanTests(unittest.TestCase):
         self.assertTrue(full["agents"])
         opt_out = self.plan("-NoMagpie")
         self.assertFalse(opt_out["magpie"]["cli"])
+
+    def test_a_scoped_plan_reports_only_its_selected_manager(self):
+        artifact = "https://github.com/twpayne/chezmoi/releases/download/v9.9.9/chezmoi-windows-amd64.exe"
+        self.seed_receipt([
+            f"pixi|github-tag|windows-x86_64|9.9.8|{asset('pixi', '9.9.8')}|sha256:{'a' * 64}@{asset('pixi', '9.9.8')}|pixi 9.9.8|2026-01-01T00:00:00Z|{'b' * 64}",
+            f"chezmoi|github-tag|windows-x86_64|9.9.9|{artifact}|sha256:{'c' * 64}@{artifact}|chezmoi version v9.9.9|2026-01-01T00:00:00Z|{'d' * 64}",
+        ])
+        before = sorted(path.relative_to(self.home).as_posix() for path in self.home.rglob("*"))
+        cases = {
+            "pixi": (["pixi"], "9.9.8", None),
+            "chezmoi": (["chezmoi"], None, "9.9.9"),
+            "pixi,chezmoi": (["pixi", "chezmoi"], "9.9.8", "9.9.9"),
+            "all": (["pixi", "chezmoi"], "9.9.8", "9.9.9"),
+        }
+        for scope, (tools, pixi, chezmoi) in cases.items():
+            with self.subTest(scope=scope):
+                plan = self.plan("-ReleaseUpdate", scope)
+                self.assertEqual(plan["tools"], tools)
+                self.assertEqual(plan["managers"]["pixi"], pixi)
+                self.assertEqual(plan["managers"]["chezmoi"], chezmoi)
+                self.assertEqual(plan["releases"]["update"], scope)
+                self.assertEqual([entry["component"] for entry in plan["releases"]["components"]], tools)
+        after = sorted(path.relative_to(self.home).as_posix() for path in self.home.rglob("*"))
+        self.assertEqual(before, after)
+
+    def test_a_scoped_plan_ignores_an_unselected_receipt_field_error(self):
+        # The apply that a scoped plan describes reads only its own record, so
+        # an unselected record with an unreadable field cannot fail the plan.
+        row = "chezmoi|github-tag|windows-x86_64|9.9.9|https://x|sha256:abc|probe|now"
+        self.seed_receipt([row])
+        plan = self.plan("-ReleaseUpdate", "pixi")
+        self.assertEqual(plan["tools"], ["pixi"])
+        self.assertEqual(plan["releases"]["update"], "pixi")
+        # A plan that does report that record still refuses it, and so does the
+        # ordinary plan that reads every managed component.
+        for arguments in (("-ReleaseUpdate", "chezmoi"), ()):
+            with self.subTest(arguments=arguments):
+                result = self.deploy("-Plan", *arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("invalid installation record", result.stderr)
+
+    def test_a_scoped_plan_keeps_structural_receipt_safety(self):
+        # Scope narrows the identity this plan reports, never the record's
+        # structure: a row no component can read still stops the plan.
+        cases = {
+            "unknown provider": "chezmoi|GitHub-Tag|windows-x86_64|9.9.9|https://x|sha256:abc|probe|now",
+            "unknown target": "chezmoi|github-tag|beos-x86_64|9.9.9|https://x|sha256:abc|probe|now",
+            "short row": "chezmoi|github-tag|windows-x86_64",
+        }
+        for name, row in cases.items():
+            with self.subTest(case=name):
+                self.seed_receipt([row])
+                result = self.deploy("-Plan", "-ReleaseUpdate", "pixi")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("installation record", result.stderr)
+        self.seed_receipt([self.receipt_row(), self.receipt_row()])
+        result = self.deploy("-Plan", "-ReleaseUpdate", "pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("duplicate installation record", result.stderr)
 
     def manager_only_source(self):
         """A source tree with the manager catalogs and nothing optional."""

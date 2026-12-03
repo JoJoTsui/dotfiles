@@ -593,8 +593,21 @@ try {
         # never resolves a provider. It builds its answer here because a plan
         # is read-only: it must not create the manager lease or any state, and
         # an apply resolves these receipt reads under the lease below.
-        $releaseEntries = @()
+        #
+        # A manager-scoped update reports and reads only the managers it
+        # updates, because the handlers it dispatches read only those records.
+        # A receipt this run never uses cannot make it fail: a malformed
+        # unselected record would otherwise fail the plan while the apply
+        # that reads the same file succeeds.
+        $plannedComponents = @()
         foreach ($component in $script:ManagedReleaseComponents) {
+            if ($script:ReleaseUpdateScope) {
+                if (-not (Test-ReleaseUpdateScoped $component $script:ReleaseUpdateScope)) { continue }
+            }
+            $plannedComponents += $component
+        }
+        $releaseEntries = @()
+        foreach ($component in $plannedComponents) {
             $row = Get-ReleaseRow $releaseRows $component (Get-ReleaseTarget)
             $record = Read-ReleaseRecord $TargetHome $component (Get-ReleaseTarget)
             $accepted = 'latest'
@@ -606,13 +619,23 @@ try {
         }
         $acceptedReleases = @{}
         foreach ($entry in $releaseEntries) { $acceptedReleases[$entry['component']] = $entry['accepted'] }
+        # A scoped update publishes exactly the commands of its selected
+        # managers, so that is what its plan lists. An ordinary plan keeps the
+        # full managed command set.
+        $reportedTools = $tools
+        if ($script:ReleaseUpdateScope) {
+            $reportedTools = @()
+            foreach ($entry in $releaseEntries) {
+                $reportedTools += [IO.Path]::GetFileNameWithoutExtension([string]$entry['entry'])
+            }
+        }
         $rustupVersion = $null
         foreach ($entry in $exceptions) { if ($entry.name -eq 'rustup') { $rustupVersion = $entry.version } }
         $result = [ordered]@{
             platform = $selection.platform; role = $selection.role; arch = $selection.arch; profile = $selection.profile
             mirror = $selection.mirror
             source = $Source; home = $TargetHome; roots = $roots; agents = $selectedAgents; bundles = $selectedBundles
-            tools = @($tools | Select-Object -Unique); packages = $packages; bundlePackages = $bundlePackages; agentPackages = $agentPackages
+            tools = @($reportedTools | Select-Object -Unique); packages = $packages; bundlePackages = $bundlePackages; agentPackages = $agentPackages
             actions = $actions; steps = @($steps.Keys); exceptions = $exceptions
             managers = [ordered]@{ pixi = $acceptedReleases['pixi']; chezmoi = $acceptedReleases['chezmoi']; rustup = $rustupVersion }
             releases = [ordered]@{
