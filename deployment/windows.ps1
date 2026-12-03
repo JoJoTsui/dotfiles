@@ -1570,6 +1570,17 @@ function Get-ManagedReleaseObservedVersion([string]$Component, [string]$Path) {
     }
     return ''
 }
+# The staged name of the downloaded artifact. A standalone executable is the
+# program the probe runs, so it keeps the `.exe` extension Windows PowerShell
+# uses to classify a process; an extensionless download is not a program. An
+# archive keeps its own kind, because only its verified member is executed.
+function Get-ReleaseStagedArtifact([string]$Component, [string]$Scratch) {
+    switch ($Component) {
+        'chezmoi' { return (Join-Path $Scratch 'artifact.exe') }
+        'pixi' { return (Join-Path $Scratch 'artifact.zip') }
+    }
+    Stop-Deployment "unknown managed release component: $Component"
+}
 # The verified member of the downloaded artifact. Chezmoi publishes the
 # executable itself; Pixi publishes a ZIP whose pixi.exe is the installed
 # leaf, so the archive digest and the member digest are recorded separately.
@@ -1690,7 +1701,7 @@ function Install-ReleaseManager([string]$Component, $Rows, $AdoptionRows) {
     # a scratch directory and proven before any executable is run from it.
     $scratch = Get-Scratch "release-$Component"
     try {
-        $archive = Join-Path $scratch 'artifact'
+        $archive = Get-ReleaseStagedArtifact $Component $scratch
         $script:Step = "install-managers.$Component.download"
         Save-ReleaseDownload $decision.artifact $archive
         if ((Get-ReleaseFileDigest $archive) -cne $decision.digest) {

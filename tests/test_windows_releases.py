@@ -102,6 +102,7 @@ function Get-ReleaseRedirectUrl([string]$Url) { return (Get-FixtureMap 'redirect
 function Get-ReleaseText([string]$Url) { return (Get-FixtureMap 'texts' $Url) }
 function Save-ReleaseDownload([string]$Url, [string]$Destination) {
     $path = Get-FixtureMap 'downloads' $Url
+    Write-FixtureLog ('staged:' + [IO.Path]::GetFileName($Destination))
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Destination)) | Out-Null
     [IO.File]::Copy($path, $Destination, $true)
 }
@@ -269,7 +270,10 @@ class ReleaseFixtureTests(unittest.TestCase):
         return [line for line in self.log.read_text(encoding="utf-8").splitlines() if line]
 
     def requests(self):
-        return [line for line in self.logged() if not line.startswith("probe:")]
+        return [line for line in self.logged() if not line.startswith(("probe:", "staged:"))]
+
+    def staged(self):
+        return [line[len("staged:"):] for line in self.logged() if line.startswith("staged:")]
 
     def probes(self):
         return [line[len("probe:"):] for line in self.logged() if line.startswith("probe:")]
@@ -369,6 +373,9 @@ class ReleaseFixtureTests(unittest.TestCase):
         result = self.invoke("chezmoi")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.leaf().read_bytes(), payload)
+        self.assertEqual(self.staged(), ["artifact.exe"])
+        self.assertEqual(len(self.probes()), 1)
+        self.assertTrue(self.probes()[0].endswith("artifact.exe"), self.probes()[0])
         row = self.record()
         self.assertEqual(row["component"], "chezmoi")
         self.assertEqual(row["provider"], "github-tag")
@@ -387,6 +394,8 @@ class ReleaseFixtureTests(unittest.TestCase):
         archive, member = self.serve_pixi("0.85.0")
         result = self.invoke("pixi")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.staged(), ["artifact.zip"])
+        self.assertTrue(self.probes()[0].endswith("pixi.exe"), self.probes()[0])
         self.assertEqual(self.leaf("pixi").read_bytes(), member)
         row = self.record("pixi")
         self.assertEqual(row["evidence"], f"sha256:{sha(archive)}@{asset('pixi', '0.85.0')}")

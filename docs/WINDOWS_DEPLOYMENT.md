@@ -70,7 +70,10 @@ differently, and a version the native comparator cannot order all preserve the
 accepted installation at its exact accepted version. The
 record carries the archive digest and the installed member digest separately,
 so a repaired Pixi zip is proven without executing it and the installed
-`pixi.exe` is proven before its probe runs. A device file at a managed path
+`pixi.exe` is proven before its probe runs. A standalone download is staged as
+`.exe` so Windows PowerShell classifies the verified bytes as a program for
+the probe; an archive keeps `.zip` and only its verified member is ever run. A
+device file at a managed path
 without that proof is preserved and reported, never executed or replaced;
 `DOTFILES_PIXI_BIN` and `DOTFILES_CHEZMOI_BIN` remain device-owned inputs for
 one run and are never recorded as the managed installation.
