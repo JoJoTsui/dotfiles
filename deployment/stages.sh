@@ -70,9 +70,12 @@ deploy_stage_split() {
 }
 
 # Whether a value is one of the exact, case-sensitive words of a list. An
-# empty value never matches, and an empty word never enters the vocabulary.
+# empty value never matches, a value that carries whitespace is not one word,
+# and an empty word never enters the vocabulary.
 deploy_stage_in_list() {
-    [ -n "$1" ] || return 1
+    case "$1" in
+        ''|*[[:space:]]*) return 1 ;;
+    esac
     case " $2 " in
         *" $1 "*) return 0 ;;
     esac
@@ -154,11 +157,42 @@ deploy_stage_handler() {
     return 1
 }
 
+# Whether the resolved plan runs a stage. The selected identifiers have
+# already passed the stage-name grammar, so membership is compared exactly.
+deploy_stage_plan_has() {
+    local id
+    for id in ${DEPLOY_STAGE_PLAN_IDS[@]+"${DEPLOY_STAGE_PLAN_IDS[@]}"}; do
+        [ "$id" != "$1" ] || return 0
+    done
+    return 1
+}
+
+# The stages the selected mode depends on, whatever a contract row requires.
+# A row can stay valid and still be filtered out by facts this run does not
+# offer, so the resolved plan keeps the stages the mode cannot work without;
+# every other stage stays customizable through its own required facts.
+deploy_stage_plan_check() {
+    local required='install-managers' stage
+    if [ -n "$DEPLOY_TARGET_AGENT" ]; then
+        required="$required prepare-agent-update"
+    else
+        required="$required apply-source"
+    fi
+    if deploy_stage_in_list agents "${DEPLOY_STAGE_FACT_SET:-}"; then
+        required="$required install-agents"
+    fi
+    for stage in $required; do
+        deploy_stage_plan_has "$stage" ||
+            fail "the stage contract filters out a stage this run requires: $stage"
+    done
+}
+
 # Resolve the stages of this run from the contract, validating it in the same
 # pass. Every record must be canonical data, a stage this adapter owns must
 # have a handler here, and every handler here must have a record that gives
-# this adapter its stage. The result is the plan the dispatch runs, so no
-# stage, handler, or network decision is read again after this point.
+# this adapter its stage. The result is the plan the dispatch runs, and it
+# keeps the stages the selected mode depends on, so no stage, handler, or
+# network decision is read again after this point.
 deploy_stage_resolve() {
     local line records=0 previous_order=0 seen=' ' owned=' ' selected=0
     local stage_name order requires network handler
@@ -221,5 +255,6 @@ deploy_stage_resolve() {
         esac
     done
     DEPLOY_STAGE_PLAN_COUNT=$selected
+    deploy_stage_plan_check
     return 0
 }

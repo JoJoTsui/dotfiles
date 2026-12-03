@@ -87,10 +87,12 @@ MALFORMED_FIELDS = (
     ("a trailing empty fact", 3, "full,proxy,"),
     ("a leading empty fact", 3, ",full"),
     ("a doubled empty fact", 3, "full,,proxy"),
+    ("a multiword fact", 3, "source agents"),
     ("an uppercase fact", 3, "FULL"),
     ("an unknown fact", 3, "full,elsewhere"),
     ("a fact with a trailing space", 3, "full "),
     ("an uppercase network class", 4, "Direct"),
+    ("a multiword network class", 4, "proxy direct"),
     ("an unknown network class", 4, "sometimes"),
     ("an uppercase platform", 2, "All"),
     ("an unknown platform", 2, "solaris"),
@@ -453,3 +455,37 @@ class RequiredStageCoverageTests(PublicAdapterCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("install-managers", result.stdout + result.stderr)
         self.assertFalse(self.home.exists())
+
+
+# A canonical row that a valid fact still filters out of the plan: the mode,
+# the stage it cannot work without, and the fact the run does not offer.
+FILTERED_MANDATORY_STAGES = (
+    ("install-managers", "full", ("--apply-only",), ("-ApplyOnly",)),
+    ("apply-source", "update", ("--apply-only",), ("-ApplyOnly",)),
+    ("install-agents", "full", ("--agents-only",), ("-AgentsOnly",)),
+)
+
+
+class FilteredMandatoryStageTests(PublicAdapterCase):
+    """A filtered mandatory stage fails before the deployment writes."""
+
+    def test_a_filtered_mandatory_stage_fails_the_unix_apply_before_writes(self):
+        for stage, facts, arguments, _ in FILTERED_MANDATORY_STAGES:
+            with self.subTest(stage=stage):
+                source = self.working_source("unix-" + stage)
+                self.rewrite_contract(source, {stage: {3: facts}})
+                result = self.bash(*arguments, source=source)
+                self.assertNotEqual(result.returncode, 0, facts)
+                self.assertIn(stage, result.stderr, facts)
+                self.assertFalse(self.home.exists(), facts)
+
+    @unittest.skipUnless(POWERSHELL, "set DOTFILES_TEST_POWERSHELL for the public Windows boundary")
+    def test_a_filtered_mandatory_stage_fails_the_windows_apply_before_writes(self):
+        for stage, facts, _, arguments in FILTERED_MANDATORY_STAGES:
+            with self.subTest(stage=stage):
+                source = self.working_source("win-" + stage)
+                self.rewrite_contract(source, {stage: {3: facts}})
+                result = self.powershell(*arguments, source=source)
+                self.assertNotEqual(result.returncode, 0, facts)
+                self.assertIn(stage, result.stdout + result.stderr, facts)
+                self.assertFalse(self.home.exists(), facts)

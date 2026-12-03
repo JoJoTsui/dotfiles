@@ -159,6 +159,26 @@ function Get-StageSelection($Rows, $Facts) {
     }
     return $selection
 }
+function Test-StagePlan($Stages, $Facts) {
+    # A contract row can stay valid and still be filtered out by facts this
+    # run does not offer. The resolved plan keeps the stages the selected mode
+    # depends on, while every other stage stays customizable through its own
+    # required facts. The check runs before anything is written, so a filtered
+    # mandatory stage stops the deployment instead of letting it claim
+    # success without that stage.
+    $planned = @()
+    if ($null -ne $Stages) { $planned = @($Stages) }
+    $offered = @()
+    if ($null -ne $Facts) { $offered = @($Facts) }
+    $required = @('install-managers')
+    if ($script:TargetedAgent) { $required += 'prepare-agent-update' } else { $required += 'apply-source' }
+    if ($offered -ccontains 'agents') { $required += 'install-agents' }
+    foreach ($stage in $required) {
+        if ($stage -cnotin $planned) {
+            Stop-Deployment "the stage contract filters out a stage this run requires: $stage"
+        }
+    }
+}
 function Get-AgentCatalog {
     # The per-agent provider catalog is the only source of agent installation
     # data. The POSIX adapter reads the same records.
@@ -494,13 +514,17 @@ try {
         $agentPackages += $entry
     }
     # The stage contract owns the order and the selection of the stages; this
-    # adapter owns the handler of every stage it runs.
+    # adapter owns the handler of every stage it runs. The resolved plan and
+    # its required stages are checked before the plan is printed and before
+    # the first write.
     $stageContract = Get-StageContract
     Test-StageContract $stageContract
+    $stageFacts = @(Get-StageFacts $magpie.enabled)
     $steps = [ordered]@{}
-    foreach ($row in (Get-StageSelection $stageContract (Get-StageFacts $magpie.enabled))) {
+    foreach ($row in (Get-StageSelection $stageContract $stageFacts)) {
         $steps[$row.stage] = $script:StageHandlers[$row.stage]
     }
+    Test-StagePlan @($steps.Keys) $stageFacts
     # Keep the legacy summary for restricted modes, which omitted managers
     # even though the bootstrap still resolves Chezmoi there.
     $actions = @($steps.Keys)
