@@ -166,3 +166,22 @@ Manager replacement after interruption remains separately open.
 The declared stable Mihomo policy identified the exact publisher metadata
 for Linux and macOS on both x86-64 and AArch64 at 1.19.34. This probe used
 metadata only. [Mihomo release assets](https://github.com/MetaCubeX/mihomo/releases/expanded_assets/v1.19.34)
+
+## Replacement follow-up
+
+A disposable Unix public update was killed immediately after the staged
+Pixi executable replaced the live file. The process exited with SIGKILL,
+the executable path remained present, and the previous receipt and backup
+survived. With the fixture provider empty, ordinary apply restored the
+accepted 9.9.9 executable and returned success. This checks the publication
+boundary on the Unix working draft under Bash 3.2.57. Review must repeat
+against an exact commit after the backup ownership follow-up.
+
+Windows `01db6ee` confines manager-only setup to selected state. Its next
+commit, `9d18748`, used .NET replacement but a synthetic receipt-matching
+backup symlink could become the live executable. The same code removed
+an unrelated `.chezmoi.exe.previous-personal` file on a successful update.
+`cf6ae45` rejects reparse backups, restricts success cleanup to the
+transaction's own backup, and tries offline recovery when the live leaf is
+missing. Exact fixture review is underway on PowerShell 7.5.13 on Linux.
+Native Windows PowerShell 5.1 and filesystem behavior remain open.
