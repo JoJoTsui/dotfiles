@@ -145,3 +145,24 @@ SHA-256 against the old receipt and restored the accepted bytes. This proves
 the recovery operation on those fixtures. The deployment transaction and
 native Windows failure paths still need coverage.
 [Microsoft file replacement](https://learn.microsoft.com/en-us/windows/win32/fileio/moving-and-replacing-files)
+
+## Exact scoped release checkpoints
+
+Unix `4fc574e` passed 65 release fixtures under Bash 3.2.57. Windows
+`ff9187d` passed 47 release fixtures and seven existing deployment
+regressions under PowerShell 7.5.13 on Linux. The Windows follow-ups refuse
+duplicate and unknown receipt providers and aliased target ancestors, and
+pass the staged Chezmoi executable to its probe with an `.exe` suffix.
+
+Targeted review reproduced two outstanding confinement failures. A real
+Unix routed update with a synthetic subscription wrote through an aliased
+Mihomo directory that ordinary apply rejected. On Windows, narrow scope
+validation was followed by unconditional creation of unrelated config and
+cache paths, which followed aliases outside the selected home. Unix plans
+also advertised unrelated selections and disagreed with execution trace
+labels. Keep path validation and planned work tied to the selected operation.
+Manager replacement after interruption remains separately open.
+
+The declared stable Mihomo policy identified the exact publisher metadata
+for Linux and macOS on both x86-64 and AArch64 at 1.19.34. This probe used
+metadata only. [Mihomo release assets](https://github.com/MetaCubeX/mihomo/releases/expanded_assets/v1.19.34)
