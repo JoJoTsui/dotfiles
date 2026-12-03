@@ -137,3 +137,11 @@ Both offline retries failed with the accepted manager still absent. The
 release transaction must keep the executable available or recover the
 verified accepted backup before resolving an external artifact. Test the
 interruption boundary through the public entry point.
+
+A separate same-directory Linux fixture retained the accepted backup while
+publishing the candidate, using POSIX replacement and .NET `File.Replace`
+under PowerShell 7. In each case the offline continuation checked the backup
+SHA-256 against the old receipt and restored the accepted bytes. This proves
+the recovery operation on those fixtures. The deployment transaction and
+native Windows failure paths still need coverage.
+[Microsoft file replacement](https://learn.microsoft.com/en-us/windows/win32/fileio/moving-and-replacing-files)
