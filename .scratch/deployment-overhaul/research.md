@@ -131,3 +131,14 @@ lifecycle constraints for both tested releases. It gives no evidence that
 platform-specific scenario. Retain the old pin only as historical adoption
 evidence and derive runtime compatibility from behavior.
 [Pixi 0.82.0 release](https://github.com/prefix-dev/pixi/releases/tag/v0.82.0)
+
+## Shared adoption catalog rehearsal
+
+A disposable export combined the in-progress Unix and Windows first-manager
+changes. Moving the two Windows historical rows into the six-column shared
+adoption table allowed both adapters to plan from the same source. A test
+receipt carried distinct synthetic accepted Pixi versions for Linux and
+Windows. Bash 3.2 and PowerShell 7.5.13 on Linux each reported its own target's
+version and left the receipt checksum unchanged. Repeat this rehearsal after
+integration with the temporary Windows-only table removed. Native Windows
+5.1 and macOS verification remain separate.
