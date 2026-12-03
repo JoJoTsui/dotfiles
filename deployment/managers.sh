@@ -58,6 +58,10 @@ install_pixi() {
     # The managed path is checked before a receipt is believed or a directory
     # is renamed: a record never authorizes replacing a non-regular entry.
     release_require_regular_destination "$DEPLOY_PIXI" "$HOME"
+    # A publication a killed run interrupted is completed or rolled back from
+    # local, digest-checked bytes before this run decides anything.
+    recover_pixi_publication ||
+        fail 'cannot restore the accepted pixi installation after an interrupted publication'
     if [ -e "$DEPLOY_PIXI" ] || [ -L "$DEPLOY_PIXI" ]; then
         occupied=1
         if [ -x "$DEPLOY_PIXI" ] && [ ! -L "$DEPLOY_PIXI" ]; then
@@ -214,28 +218,112 @@ stage_pixi() {
     printf '%s' "$staged"
 }
 
-# Publish and record as one transaction. The previous binary is moved aside
-# only when the new one is ready, and it is restored if the receipt cannot be
-# written: a failed record never leaves an unrecorded binary or loses the
-# last runnable version.
+# Publish and record as one transaction. The accepted executable keeps a hard
+# link of its own until the receipt is durable, and the replacement is an
+# atomic rename, so the live name is never absent: a process that dies here
+# leaves a runnable command, the accepted bytes, and the receipt of the
+# accepted version. A failed receipt restores the accepted bytes under the
+# live name; a cold publication that cannot be recorded is removed, because an
+# unrecorded binary is not an installation.
+#
+# The link carries this run's own name, so a name a killed run leaves behind
+# never occupies the slot a later transaction needs, and this run reclaims
+# only the link it created itself. Only the accepted digest is evidence about
+# the bytes: a name proves nothing about who wrote the file under it.
+
+# Link the accepted bytes beside the destination under this run's name. The
+# first free name wins, so a leftover from a killed run is passed over instead
+# of blocking the publication.
+pixi_link_previous() {
+    local destination=$1 attempt=0 candidate
+    while [ "$attempt" -lt 16 ]; do
+        attempt=$((attempt + 1))
+        candidate="$PIXI_HOME/bin/.pixi-previous.$$.$attempt"
+        if [ ! -e "$candidate" ] && [ ! -L "$candidate" ] &&
+            ln "$destination" "$candidate" 2>/dev/null; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Finish a publication a killed run interrupted, before this run decides
+# anything. The receipt names the accepted version and the digest of its
+# executable; that digest is authority to restore those bytes and never
+# authority to remove the file that carries them, because a backup name may
+# hold a device copy. Recovery therefore copies proven bytes beside the
+# destination, verifies the copy, and renames the copy into place, so every
+# entry it found stays where it is. Bytes that do not match are device data,
+# including a stale copy of an older release, and are neither restored nor
+# removed.
+recover_pixi_publication() {
+    local trusted='' label='' digest candidate staged
+    release_record_read pixi "$(release_target)"
+    if $RELEASE_RECORD_FOUND && [ -n "$RELEASE_RECORD_LEAF" ]; then
+        trusted=$RELEASE_RECORD_LEAF
+        label=$RELEASE_RECORD_VERSION
+    else
+        # A pre-record installation proves itself with the historical leaf.
+        release_adoption_read pixi "$(release_target)"
+        if $RELEASE_ADOPTION_FOUND && [ -n "$RELEASE_ADOPTION_DIGEST" ]; then
+            trusted=$RELEASE_ADOPTION_DIGEST
+            label=$RELEASE_ADOPTION_VERSION
+        fi
+    fi
+    [ -n "$trusted" ] || return 0
+    digest=''
+    if [ -f "$DEPLOY_PIXI" ] && [ ! -L "$DEPLOY_PIXI" ]; then
+        digest=$(release_sha256 "$DEPLOY_PIXI" 2>/dev/null || printf '')
+    fi
+    if [ "$digest" = "$trusted" ]; then
+        return 0
+    fi
+    # The live command is absent or does not carry the accepted bytes. Only
+    # this run's own regular destination is ever replaced.
+    if [ -e "$DEPLOY_PIXI" ] || [ -L "$DEPLOY_PIXI" ]; then
+        [ -f "$DEPLOY_PIXI" ] && [ ! -L "$DEPLOY_PIXI" ] || return 0
+    fi
+    for candidate in "$PIXI_HOME/bin/.pixi-accepted" "$PIXI_HOME/bin"/.pixi-previous.*; do
+        [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
+        [ "$(release_sha256 "$candidate" 2>/dev/null || printf '')" = "$trusted" ] || continue
+        staged=$(mktemp "$PIXI_HOME/bin/.pixi-restore.XXXXXX") || return 1
+        if ! cp "$candidate" "$staged" || ! chmod 755 "$staged"; then
+            rm -f "$staged"
+            continue
+        fi
+        if [ "$(release_sha256 "$staged" 2>/dev/null || printf '')" != "$trusted" ]; then
+            rm -f "$staged"
+            continue
+        fi
+        mv -f "$staged" "$DEPLOY_PIXI" || { rm -f "$staged"; return 1; }
+        printf 'dotfiles: pixi: restored the accepted installation %s after an interrupted publication\n' "$label"
+        return 0
+    done
+    return 0
+}
+
 deploy_pixi_transaction() {
     local staged=$1 version=$2 provider=$3 artifact=$4 evidence=$5 probe=$6 leaf=${7:-}
     local destination="$PIXI_HOME/bin/pixi" previous=''
     [ -f "$staged" ] && [ ! -L "$staged" ] || return 1
     if [ -e "$destination" ] || [ -L "$destination" ]; then
         [ -f "$destination" ] && [ ! -L "$destination" ] || return 1
-        previous="$PIXI_HOME/bin/.pixi-previous.$$"
-        [ ! -e "$previous" ] || return 1
-        mv "$destination" "$previous" || return 1
+        previous=$(pixi_link_previous "$destination") || return 1
     fi
-    if ! mv "$staged" "$destination"; then
-        [ -z "$previous" ] || mv "$previous" "$destination"
+    if ! mv -f "$staged" "$destination"; then
+        [ -z "$previous" ] || rm -f "$previous"
         return 1
     fi
     if ! ( release_accept pixi "$provider" "$(release_target)" "$version" \
         "$artifact" "$evidence" "$probe" "$leaf" ); then
-        rm -f "$destination"
-        if [ -n "$previous" ] && [ -e "$previous" ]; then mv "$previous" "$destination"; fi
+        # The receipt still names the bytes this run linked, so they return
+        # under the live name; a cold publication has nothing to keep.
+        if [ -n "$previous" ]; then
+            mv -f "$previous" "$destination" || return 1
+        else
+            rm -f "$destination"
+        fi
         return 1
     fi
     [ -z "$previous" ] || rm -f "$previous"

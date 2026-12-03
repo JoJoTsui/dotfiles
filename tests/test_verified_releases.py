@@ -902,6 +902,121 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["managers"]["pixi"], "9.9.9")
 
+    # ------------------------------------------------------------------
+    # An interrupted publication is finished offline
+    # ------------------------------------------------------------------
+
+    def accepted_binary(self):
+        return self.home / ".pixi/bin/pixi"
+
+    def go_offline(self):
+        empty = self.root / "offline"
+        if not empty.exists():
+            empty.mkdir()
+        self.env["DOTFILES_FIXTURE_RELEASES"] = str(empty)
+        if self.fixture.log.exists():
+            self.fixture.log.unlink()
+
+    def test_a_publication_that_lost_its_live_name_is_restored_offline(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        # The state a killed publication leaves behind: the live command is
+        # gone and the accepted bytes survive under a transaction name.
+        backup = self.home / ".pixi/bin/.pixi-previous.4242"
+        self.accepted_binary().rename(backup)
+        self.go_offline()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("restored the accepted installation 9.9.9 after an interrupted publication",
+                      result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(hashlib.sha256(self.accepted_binary().read_bytes()).hexdigest(),
+                         before["leaf"])
+        self.assertEqual(self.record(), before)
+        # The digest restores bytes; it never takes the file that carries them.
+        self.assertTrue(backup.exists(), "recovery moved the source file away")
+        self.assertEqual(self.fixture.requests(), [])
+
+    def test_a_replacement_that_died_before_its_receipt_rolls_back_offline(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        accepted = self.accepted_binary()
+        # The killed transaction renamed the replacement over the live name
+        # and never wrote its receipt; the accepted bytes wait beside it.
+        backup = self.home / ".pixi/bin/.pixi-accepted"
+        backup.write_bytes(accepted.read_bytes())
+        backup.chmod(0o755)
+        accepted.write_text('#!/bin/sh\n[ "$1" = --version ] && printf "pixi 9.9.10\\n"\n')
+        accepted.chmod(0o755)
+        self.go_offline()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("restored the accepted installation 9.9.9", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(hashlib.sha256(accepted.read_bytes()).hexdigest(), before["leaf"])
+        self.assertEqual(self.record(), before)
+        self.assertTrue(backup.exists(), "recovery moved the source file away")
+        self.assertEqual(self.fixture.requests(), [])
+
+    def test_a_backup_the_receipt_does_not_prove_is_preserved_and_never_run(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        marker = self.root / "device-backup-ran"
+        backup = self.home / ".pixi/bin/.pixi-accepted"
+        backup.write_text(f'#!/bin/sh\n: > {marker}\nprintf "pixi 9.9.9\\n"\n')
+        backup.chmod(0o755)
+        self.accepted_binary().unlink()
+        self.go_offline()
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("accepted pixi bytes are unavailable", result.stderr)
+        self.assertTrue(backup.exists(), "a device file at the backup name was removed")
+        self.assertFalse(marker.exists(), "an unproven backup was executed")
+        self.assertIsNone(self.installed_version())
+
+    def test_an_ordinary_apply_keeps_a_device_file_at_a_backup_name(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        device_files = [self.home / ".pixi/bin/.pixi-accepted",
+                        self.home / ".pixi/bin/.pixi-previous.4242"]
+        for path in device_files:
+            path.write_text("device data\n")
+            path.chmod(0o644)
+        self.go_offline()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pixi: reusing the accepted installation 9.9.9", result.stdout)
+        for path in device_files:
+            self.assertEqual(path.read_text(), "device data\n", f"{path.name} was touched")
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.record(), before)
+
+    def test_a_stale_name_does_not_block_the_next_publication(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        stale = self.home / ".pixi/bin/.pixi-accepted"
+        stale.write_text("device data\n")
+        stale.chmod(0o644)
+        self.fixture.release("9.9.10")
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.10")
+        self.assertEqual(stale.read_text(), "device data\n")
+
+    def test_a_successful_publication_leaves_no_transaction_backup(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        self.fixture.release("9.9.10")
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.10")
+        leftovers = [path.name for path in (self.home / ".pixi/bin").iterdir()
+                     if path.name.startswith(".pixi-")]
+        self.assertEqual(leftovers, [])
+
     def test_a_symlinked_receipt_parent_preserves_the_previous_installation(self):
         self.fixture.release("9.9.9")
         self.assertEqual(self.deploy().returncode, 0)
