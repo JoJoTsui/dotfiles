@@ -45,16 +45,75 @@ a receipt artifact outside the policy, a receipt digest that is not a
 SHA-256, a backward channel, and the publisher listing parser's exact-asset
 binding.
 
+### Checkpoint: native Windows minimal manager stage
+
+`deployment/windows-releases.ps1` carries the cold native seam for the two
+managers the stage needs before any managed runtime exists: Pixi and Chezmoi.
+It reads the same `deployment/releases.tsv` rows, resolves the stable
+`github-tag` redirect once, verifies the publisher's sidecar or checksum
+catalog, and records the nine-column receipt in the selected home's
+`.local/state/dotfiles/installations.tsv`. The receipt keeps the archive
+digest (the artifact that can be fetched again) separate from the installed
+member digest (the executable that must be proven before its probe runs).
+Eight-column receipts remain readable, so a device is never unable to read the
+record it already has.
+
+The native lifecycle is reuse, adopt, repair, cold, and explicit update. A
+warm apply hashes the installed leaf offline and runs the probe only when the
+bytes match the receipt; a missing or modified leaf is repaired from the exact
+artifact and digest the receipt names; a cold install and an explicit update
+resolve the provider once and verify the candidate before publication; a
+failed candidate or receipt write restores the previous runnable file. A
+device file at a managed path without a receipt or historical proof is
+preserved and reported, never executed or overwritten.
+
+An explicit update advances only to a strictly newer release. The comparator
+orders dotted numeric versions with an implicit trailing zero, so `9.9.9.0`
+equals `9.9.9`; a candidate that is older, equal under another spelling, or
+not orderable at all (`9.9.8-rc.1`) preserves the accepted installation and is
+reused or repaired from its own receipt at its exact accepted version. The
+same rule covers a proven legacy installation with no receipt.
+
+Historical adoption uses `deployment/windows-adoption.tsv` with the agreed
+six-column record and the prior bootstrap's verified Pixi archive/member and
+Chezmoi executable digests. The adapter ignores rows for other components and
+targets, so the rows can move into the shared six-column
+`release-adoption.tsv` (957bdb7) unchanged; consolidation then changes only
+`$script:ReleaseAdoptionCatalog` in the native seam. Until then the shared
+table in this branch still carries the five-column pre-957bdb7 schema, so the
+Windows rows live beside it rather than forcing a mixed-schema file that the
+Bash reader would reject.
+
+`bootstrap.ps1` keeps its offline no-write `-Plan` and adds the release target
+with each accepted identity. `-ReleaseUpdate LIST` (or `all`) validates the
+scope before the plan, rejects components the native path does not manage,
+and runs only `install-managers`; it is refused with `-ApplyOnly`,
+`-AgentsOnly`, and `-AgentUpdate`. Apply-only still resolves Chezmoi and never
+installs Pixi. The remaining Windows assets (Bun, Atuin, PortableGit, Helix,
+jq, Rustup) and the Magpie CLI keep their existing repository records;
+`deployment/windows-assets.json` and `deployment/update_versions.py` are
+untouched, so the updater still bumps the two rows this seam no longer reads.
+
+Fixtures in `tests/test_windows_releases.py` (38 tests, PowerShell 7 on Linux)
+cover cold install, warm offline reuse, provenance-checked repair, a modified
+leaf, the exact-artifact repair refusal, missing trust evidence, a wrong
+digest, failed-update preservation, explicit update and backward channel,
+strict advancement (a pre-release suffix and an equal numeric spelling both
+preserve the accepted version; a repair keeps its exact accepted version),
+audited legacy adoption and repair, unproven device files, malformed receipts
+and aliases, eight-column compatibility, wrong target, policy/adoption grammar,
+and the three publication-failure cases (pre-publication copy, staged digest,
+refused receipt write). `tests/test_windows_deployment.py` (98 tests, 3 native
+skips) and the public plan matrix also pass. Native Windows PowerShell 5.1, the
+native Windows filesystem, and the remaining native consumers are not verified
+by this checkpoint.
+
 ### Open for the next increment
 
-- The explicit release update is scoped by component but still runs the
-  ordinary deployment stages. It needs its own plan and execution path that
-  shows the selected components and their prerequisites instead of revisiting
-  skill pruning, settings merges, agent installs, and shell preparation.
-- The remaining native consumers are not migrated yet: Chezmoi and Rustup,
-  the native Windows assets including PortableGit, Magpie (including its
-  signed channel), Mihomo and the temporary deployment instance, and the
-  Atuin installation and history compatibility contract.
+- The remaining native consumers are not migrated yet: Rustup, the native
+  Windows assets including PortableGit, Magpie (including its signed channel),
+  Mihomo and the temporary deployment instance, and the Atuin installation and
+  history compatibility contract.
 - The native adapter must not become a second copy of the decision and
   receipt module. The shared resolver and receipt implementation is reused
   once the managed runtime is available, with thin native publication

@@ -2,6 +2,9 @@
 $script:TargetedAgent = ''
 $script:TargetedPolicies = @()
 $script:TargetedRenderDirectory = ''
+# An explicit release update runs only the manager stage for its scope. The
+# bootstrap adapter validates and sets it; an empty scope is an ordinary run.
+$script:ReleaseUpdateScope = ''
 # The tar flavor is resolved once and then reused for every archive call.
 $script:TarIsGnu = $null
 
@@ -1542,22 +1545,217 @@ function Install-Asset([string]$Name) {
         if (-not (Test-AssetVersion $asset $version)) { Stop-Deployment "installed $Name did not report its pinned version" }
     } finally { Remove-Item -LiteralPath $scratch -Recurse -Force }
 }
+# The managed location of a release component this adapter resolves. The
+# location is publication policy; the release policy owns the version and the
+# bytes.
+function Get-ManagedReleaseEntry([string]$Component) {
+    switch ($Component) {
+        'pixi' { return '.pixi/bin/pixi.exe' }
+        'chezmoi' { return '.local/bin/chezmoi.exe' }
+    }
+    Stop-Deployment "unknown managed release component: $Component"
+}
+# The installed command's own version. It is read only after the accepted
+# leaf digest proved the file, so an unproven device file is never executed.
+function Get-ManagedReleaseObservedVersion([string]$Component, [string]$Path) {
+    $savedFailureCode = $script:FailureCode
+    try { $diagnostic = Invoke-ReleaseProbe $Path @('--version') }
+    catch { return '' }
+    finally { $script:FailureCode = $savedFailureCode }
+    if ($Component -ceq 'pixi') {
+        if ($diagnostic -cmatch '(?m)^pixi\s+([0-9A-Za-z][0-9A-Za-z.+_~-]*)') { return $matches[1] }
+    }
+    if ($Component -ceq 'chezmoi') {
+        if ($diagnostic -cmatch 'chezmoi version v([0-9A-Za-z][0-9A-Za-z.+_~-]*)') { return $matches[1] }
+    }
+    return ''
+}
+# The verified member of the downloaded artifact. Chezmoi publishes the
+# executable itself; Pixi publishes a ZIP whose pixi.exe is the installed
+# leaf, so the archive digest and the member digest are recorded separately.
+function Expand-ReleaseStagedLeaf([string]$Component, [string]$Archive, [string]$Scratch) {
+    if ($Component -ceq 'chezmoi') { return $Archive }
+    if ($Component -ceq 'pixi') {
+        $payload = Join-Path $Scratch 'payload'
+        Expand-VerifiedZip $Archive $payload
+        $members = @(Get-ChildItem -LiteralPath $payload -Filter 'pixi.exe' -Recurse -File |
+            Where-Object { -not (Test-ReparsePath $_.FullName) })
+        if ($members.Count -ne 1) { Stop-Deployment 'the pixi archive did not contain exactly one pixi.exe member' }
+        return $members[0].FullName
+    }
+    Stop-Deployment "unknown managed release component: $Component"
+}
+# Publish one verified file beside its destination, then publish the receipt.
+# A failed probe or receipt write restores the previous runnable file, so an
+# interrupted upgrade never leaves the device without its manager. The
+# rollback removes only what this transaction displaced or published: a
+# failure before that point (a refused stage copy, a bad staged digest) must
+# leave the live file exactly where it was.
+function Publish-ManagedRelease([string]$Component, [string]$Staged, [string]$Leaf, [string]$LeafDigest, $Record) {
+    $script:Step = "install-managers.$Component.publish"
+    $directory = [IO.Path]::GetDirectoryName($Leaf)
+    $name = [IO.Path]::GetFileName($Leaf)
+    Assert-SafePath $directory
+    Assert-SafePath $Leaf
+    [IO.Directory]::CreateDirectory($directory) | Out-Null
+    $stagedBeside = Join-Path $directory ('.' + $name + '.stage-' + [Guid]::NewGuid().ToString('N'))
+    $previous = ''
+    $displaced = $false
+    $published = $false
+    try {
+        [IO.File]::Copy($Staged, $stagedBeside, $false)
+        if ((Get-ReleaseFileDigest $stagedBeside) -cne $LeafDigest) {
+            Stop-Deployment "the staged $Component bytes did not copy intact"
+        }
+        if ([IO.File]::Exists($Leaf)) {
+            $previous = Join-Path $directory ('.' + $name + '.previous-' + [Guid]::NewGuid().ToString('N'))
+            [IO.File]::Move($Leaf, $previous)
+            $displaced = $true
+        }
+        [IO.File]::Move($stagedBeside, $Leaf)
+        $published = $true
+        if ((Get-ReleaseFileDigest $Leaf) -cne $LeafDigest) {
+            Stop-Deployment "the published $Component bytes do not match the verified candidate"
+        }
+        Write-ReleaseRecord $TargetHome $Record
+    } catch {
+        if ($published -and [IO.File]::Exists($Leaf)) { Remove-Item -LiteralPath $Leaf -Force }
+        if ($displaced -and [IO.File]::Exists($previous)) { [IO.File]::Move($previous, $Leaf) }
+        if ([IO.File]::Exists($stagedBeside)) { Remove-Item -LiteralPath $stagedBeside -Force }
+        throw
+    }
+    if ($previous -and [IO.File]::Exists($previous)) { Remove-Item -LiteralPath $previous -Force }
+}
+# The lifecycle of one release-policy component. A healthy accepted
+# installation is reused with no request at all; a broken one is repaired
+# from the bytes its receipt names; a cold install and an explicit update
+# resolve the provider's stable channel once and verify the candidate before
+# anything is published.
+function Install-ReleaseManager([string]$Component, $Rows, $AdoptionRows) {
+    $script:Step = "install-managers.$Component"
+    $target = Get-ReleaseTarget
+    $row = Get-ReleaseRow $Rows $Component $target
+    if ($null -eq $row) { Stop-Deployment "the release policy has no $target row for $Component" }
+    $leaf = Join-Path $TargetHome (Get-ManagedReleaseEntry $Component)
+    Assert-SafePath $leaf
+    if ([IO.Directory]::Exists($leaf)) {
+        Stop-Deployment "a directory occupies the managed $Component path; the deployment preserves it: $leaf"
+    }
+    $occupied = ([IO.File]::Exists($leaf) -or (Test-ReparsePath $leaf))
+    $acceptedRecord = Read-ReleaseRecord $TargetHome $Component $target
+    $adoptionRow = $null
+    if ($null -eq $acceptedRecord) { $adoptionRow = Get-ReleaseAdoption $AdoptionRows $Component $target }
+    $proven = $false
+    $observed = ''
+    if ($occupied -and [IO.File]::Exists($leaf)) {
+        $leafDigest = Get-ReleaseFileDigest $leaf
+        if ($null -ne $acceptedRecord -and $acceptedRecord.leaf -and $leafDigest -ceq $acceptedRecord.leaf) {
+            # The accepted receipt proves these bytes. Only now does the probe
+            # run, and its answer is a live observation, not the proof.
+            $proven = $true
+            $observed = Get-ManagedReleaseObservedVersion $Component $leaf
+        } elseif ($null -eq $acceptedRecord -and $null -ne $adoptionRow -and $leafDigest -ceq $adoptionRow.member) {
+            # The historical member digest proves the installation. The probe
+            # must still report the historical version, so a file that only
+            # copied the bytes cannot be adopted as another release.
+            $observed = Get-ManagedReleaseObservedVersion $Component $leaf
+            if ($observed -ceq $adoptionRow.version) { $proven = $true } else { $observed = '' }
+        }
+    }
+    $decision = Get-ReleaseDecision $row $acceptedRecord $target $occupied $proven $observed $script:ReleaseUpdateScope $adoptionRow
+    if ($decision.status -ceq 'reuse') {
+        [Console]::Out.WriteLine("dotfiles: ${Component}: reusing the accepted installation $($decision.version)")
+        if ($decision.reason) { [Console]::Out.WriteLine("dotfiles: ${Component}: $($decision.reason)") }
+        return
+    }
+    if ($decision.status -ceq 'adopt') {
+        # The proven bytes stay where they are; only the device record is
+        # published, so adopting a legacy installation writes no binary.
+        $adoptedRecord = [pscustomobject]@{
+            component = $Component; provider = 'adopted'; target = $target
+            version = $decision.version; artifact = $decision.artifact
+            evidence = $decision.evidence; probe = $decision.probe
+            accepted = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            leaf = $decision.leaf
+        }
+        Write-ReleaseRecord $TargetHome $adoptedRecord
+        [Console]::Out.WriteLine("dotfiles: ${Component}: adopted the proven managed installation $($decision.version)")
+        if ($decision.reason) { [Console]::Out.WriteLine("dotfiles: ${Component}: $($decision.reason)") }
+        return
+    }
+    if ($decision.status -cne 'repair' -and $decision.status -cne 'cold' -and $decision.status -cne 'update') {
+        Stop-Deployment ($Component + ': ' + $decision.reason)
+    }
+    # Everything below handles publisher bytes. The artifact is downloaded to
+    # a scratch directory and proven before any executable is run from it.
+    $scratch = Get-Scratch "release-$Component"
+    try {
+        $archive = Join-Path $scratch 'artifact'
+        $script:Step = "install-managers.$Component.download"
+        Save-ReleaseDownload $decision.artifact $archive
+        if ((Get-ReleaseFileDigest $archive) -cne $decision.digest) {
+            Stop-Deployment "SHA-256 mismatch for $Component; the payload was not executed"
+        }
+        $script:Step = "install-managers.$Component.verify"
+        $staged = Expand-ReleaseStagedLeaf $Component $archive $scratch
+        $stagedDigest = Get-ReleaseFileDigest $staged
+        if ($decision.status -ceq 'repair' -and $acceptedRecord.leaf -and $stagedDigest -cne $acceptedRecord.leaf) {
+            Stop-Deployment "the accepted $Component artifact did not reproduce the accepted member; run an explicit release update"
+        }
+        $diagnostic = Invoke-ReleaseProbe $staged @('--version')
+        if (-not (Test-ReleaseProbeReport $diagnostic $decision.version $row.probe)) {
+            Stop-Deployment "the $Component candidate did not report $($decision.version); the previous installation is preserved"
+        }
+        $record = [pscustomobject]@{
+            component = $Component; provider = $row.provider; target = $target
+            version = $decision.version; artifact = $decision.artifact
+            evidence = $decision.evidence; probe = $decision.probe
+            accepted = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            leaf = $stagedDigest
+        }
+        Publish-ManagedRelease $Component $staged $leaf $stagedDigest $record
+    } finally { Remove-ReplacedTree $scratch }
+    switch ($decision.status) {
+        'repair' { [Console]::Out.WriteLine("dotfiles: ${Component}: repaired the accepted installation $($decision.version)") }
+        'update' { [Console]::Out.WriteLine("dotfiles: ${Component}: updated to $($decision.version) ($($row.provider))") }
+        default { [Console]::Out.WriteLine("dotfiles: ${Component}: accepted $($decision.version) ($($row.provider))") }
+    }
+}
 function Install-Managers {
+    $script:Step = 'install-managers'
+    $rows = Read-ReleasePolicy (Join-Path $Source 'deployment/releases.tsv')
+    Assert-ManagedReleaseTarget $rows
+    $adoptionRows = Read-ReleaseAdoption (Join-Path $Source $script:ReleaseAdoptionCatalog)
+    if ($script:ReleaseUpdateScope) {
+        # An explicit release update advances only the named components. It
+        # never repairs, applies, or prunes anything else.
+        foreach ($component in $script:ManagedReleaseComponents) {
+            if (Test-ReleaseUpdateScoped $component $script:ReleaseUpdateScope) {
+                Install-ReleaseManager $component $rows $adoptionRows
+            }
+        }
+        return
+    }
     $script:Step = 'install-managers.chezmoi'
     $script:Chezmoi = Get-Input 'DOTFILES_CHEZMOI_BIN'
     if ($script:Chezmoi) {
+        # A device-owned binary is this run's input only. It is never recorded
+        # as the managed installation, so a later run cannot adopt it.
         if (-not [IO.Path]::IsPathRooted($script:Chezmoi) -or -not [IO.File]::Exists($script:Chezmoi)) { Stop-Deployment 'Chezmoi override must be an absolute executable file' }
+        $diagnostic = Invoke-ReleaseProbe $script:Chezmoi @('--version')
+        if ($diagnostic -cnotmatch 'chezmoi version v[0-9A-Za-z]') { Stop-Deployment 'Chezmoi override did not report a Chezmoi version' }
     } else {
-        Install-Asset 'chezmoi'
+        Install-ReleaseManager 'chezmoi' $rows $adoptionRows
         $script:Chezmoi = Join-Path $TargetHome '.local/bin/chezmoi.exe'
     }
     if (-not $ApplyOnly -and -not $AgentsOnly) {
         $script:Pixi = Get-Input 'DOTFILES_PIXI_BIN'
         if ($script:Pixi) {
-            $version = Invoke-Tool $script:Pixi @('--version') -Quiet
-            if ($version.Trim() -ne ('pixi ' + (Get-Asset 'pixi').version)) { Stop-Deployment 'Pixi override must match the pinned version' }
+            if (-not [IO.Path]::IsPathRooted($script:Pixi) -or -not [IO.File]::Exists($script:Pixi)) { Stop-Deployment 'Pixi override must be an absolute executable file' }
+            $diagnostic = Invoke-ReleaseProbe $script:Pixi @('--version')
+            if ($diagnostic -cnotmatch 'pixi [0-9A-Za-z]') { Stop-Deployment 'Pixi override did not report a Pixi version' }
         } else {
-            Install-Asset 'pixi'
+            Install-ReleaseManager 'pixi' $rows $adoptionRows
             $script:Pixi = Join-Path $roots.pixi 'bin/pixi.exe'
         }
     }

@@ -88,6 +88,21 @@ device that predates the record is adopted only when the bytes prove it.
 Nothing there is an install source, and a device that already has a record
 never reads it.
 
+The native Windows adapter keeps a cold seam of its own until the managed
+runtime exists: `deployment/windows-releases.ps1` reads the same policy rows
+for Pixi and Chezmoi, resolves the stable `github-tag` redirect once, verifies
+the publisher's sidecar or checksum catalog, and records the same nine-column
+receipt. The record separates the archive digest from the installed member
+digest: a Zip member is proven by the archive digest before extraction and the
+installed executable by its member digest before the probe runs. `-Plan`
+reports each accepted identity read-only, and `-ReleaseUpdate LIST` resolves
+and advances only the named components in the manager stage. A file without a
+receipt or historical proof is reported and preserved. Its historical Windows
+evidence lives in `deployment/windows-adoption.tsv` in the shared six-column
+schema; consolidating with the shared table moves those rows unchanged and
+changes the one catalog value in the native seam. The remaining Windows assets
+stay on their repository records until the shared engine is available there.
+
 
 ## The stage contract
 
