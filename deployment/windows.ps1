@@ -999,13 +999,23 @@ function Merge-ClientSettings {
         foreach ($name in @('FORMAT', 'POLICY', 'SOURCE', 'TARGET', 'BASELINE', 'OUTPUT', 'KEEP_PLAIN_OPUS', 'MAGPIE')) { [Environment]::SetEnvironmentVariable("DOTFILES_SETTINGS_$name", $null, 'Process') }
     }
 }
-function Get-WindowsTerminalSettingsPath {
-    $storeRoot = Join-Path $roots.localAppData 'Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe'
-    $storeSettings = Join-Path $storeRoot 'LocalState/settings.json'
-    $unpackagedSettings = Join-Path $roots.localAppData 'Microsoft/Windows Terminal/settings.json'
-    if ([IO.File]::Exists($unpackagedSettings)) { return $unpackagedSettings }
-    if ([IO.Directory]::Exists($storeRoot)) { return $storeSettings }
-    return $storeSettings
+function Get-WindowsTerminalSettingsPaths {
+    # The terminal ships as a stable and a preview app, each with its own
+    # settings file. Every installed app is managed, so the preview app does
+    # not keep a profile that starts an unmanaged Nushell.
+    $paths = @()
+    $unpackaged = Join-Path $roots.localAppData 'Microsoft/Windows Terminal/settings.json'
+    if ([IO.File]::Exists($unpackaged)) { $paths += $unpackaged }
+    foreach ($package in @('Microsoft.WindowsTerminal_8wekyb3d8bbwe', 'Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe')) {
+        $settings = Join-Path $roots.localAppData "Packages/$package/LocalState/settings.json"
+        if ([IO.File]::Exists($settings)) { $paths += $settings }
+    }
+    if (-not $paths.Count) {
+        # No terminal app is present yet: the stable path is created so the
+        # first deployment leaves a managed file behind.
+        $paths += (Join-Path $roots.localAppData 'Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json')
+    }
+    return $paths
 }
 function Add-WindowsTerminalNamedEntry($Entries, [string]$Name, $Value) {
     $result = @()
@@ -1021,11 +1031,11 @@ function Set-WindowsTerminalProperty($Object, [string]$Name, $Value) {
     if ($null -ne $Object.PSObject.Properties[$Name]) { $Object.$Name = $Value }
     else { $Object | Add-Member -MemberType NoteProperty -Name $Name -Value $Value }
 }
-function Update-WindowsTerminalSettings([scriptblock]$Transform) {
+function Update-WindowsTerminalSettings([string]$Target, [scriptblock]$Transform) {
     # The terminal owns its settings file. The deployment merges its own values
     # into it, keeps a backup of the bytes it replaces, and leaves the file
     # untouched when the merge changes nothing.
-    $target = Get-WindowsTerminalSettingsPath
+    $target = $Target
     Assert-SafePath $target
     $stage = Get-Scratch 'windows-terminal-settings'
     try {
@@ -1062,24 +1072,26 @@ function Update-WindowsTerminalSettings([scriptblock]$Transform) {
 }
 function Merge-WindowsTerminalSettings {
     $script:Step = 'apply-source.windows-terminal-theme'
-    Update-WindowsTerminalSettings {
-        param($settings)
-        $scheme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mocha.json')) | ConvertFrom-Json
-        $theme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mochaTheme.json')) | ConvertFrom-Json
-        Set-WindowsTerminalProperty $settings 'schemes' (Add-WindowsTerminalNamedEntry $settings.schemes 'Catppuccin Mocha' $scheme)
-        Set-WindowsTerminalProperty $settings 'themes' (Add-WindowsTerminalNamedEntry $settings.themes 'Catppuccin Mocha' $theme)
-        Set-WindowsTerminalProperty $settings 'theme' 'Catppuccin Mocha'
-        $profilesProperty = $settings.PSObject.Properties['profiles']
-        if ($null -eq $profilesProperty) {
-            Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json)
+    foreach ($target in (Get-WindowsTerminalSettingsPaths)) {
+        Update-WindowsTerminalSettings $target {
+            param($settings)
+            $scheme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mocha.json')) | ConvertFrom-Json
+            $theme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mochaTheme.json')) | ConvertFrom-Json
+            Set-WindowsTerminalProperty $settings 'schemes' (Add-WindowsTerminalNamedEntry $settings.schemes 'Catppuccin Mocha' $scheme)
+            Set-WindowsTerminalProperty $settings 'themes' (Add-WindowsTerminalNamedEntry $settings.themes 'Catppuccin Mocha' $theme)
+            Set-WindowsTerminalProperty $settings 'theme' 'Catppuccin Mocha'
             $profilesProperty = $settings.PSObject.Properties['profiles']
+            if ($null -eq $profilesProperty) {
+                Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json)
+                $profilesProperty = $settings.PSObject.Properties['profiles']
+            }
+            $profilesObject = $profilesProperty.Value
+            $defaultsProperty = $profilesObject.PSObject.Properties['defaults']
+            if ($null -eq $defaultsProperty) {
+                Set-WindowsTerminalProperty $profilesObject 'defaults' ('{}' | ConvertFrom-Json)
+            }
+            Set-WindowsTerminalProperty $profilesObject.PSObject.Properties['defaults'].Value 'colorScheme' 'Catppuccin Mocha'
         }
-        $profilesObject = $profilesProperty.Value
-        $defaultsProperty = $profilesObject.PSObject.Properties['defaults']
-        if ($null -eq $defaultsProperty) {
-            Set-WindowsTerminalProperty $profilesObject 'defaults' ('{}' | ConvertFrom-Json)
-        }
-        Set-WindowsTerminalProperty $profilesObject.PSObject.Properties['defaults'].Value 'colorScheme' 'Catppuccin Mocha'
     }
 }
 function Set-WindowsTerminalManagedShell {
@@ -1090,34 +1102,36 @@ function Set-WindowsTerminalManagedShell {
     # which runs the pinned Nushell with the managed environment.
     $launcher = Join-Path $TargetHome '.local/bin/dotfiles-shell.cmd'
     if (-not [IO.File]::Exists($launcher)) { return }
-    Update-WindowsTerminalSettings {
-        param($settings)
-        $profilesProperty = $settings.PSObject.Properties['profiles']
-        if ($null -eq $profilesProperty) {
-            Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json)
+    foreach ($target in (Get-WindowsTerminalSettingsPaths)) {
+        Update-WindowsTerminalSettings $target {
+            param($settings)
             $profilesProperty = $settings.PSObject.Properties['profiles']
-        }
-        $listProperty = $profilesProperty.Value.PSObject.Properties['list']
-        # The list is collected into an array first: a single profile would
-        # otherwise arrive as one object, and an empty one as nothing at all.
-        $profiles = @()
-        if ($null -ne $listProperty) { $profiles = @($listProperty.Value) }
-        if (-not $profiles.Count) { return }
-        $updated = @()
-        foreach ($profile in $profiles) {
-            $sourceProperty = $profile.PSObject.Properties['source']
-            $source = if ($null -eq $sourceProperty) { '' } else { [string]$sourceProperty.Value }
-            if ($source -ne 'nu') { $updated += $profile; continue }
-            # The profile keeps its identity so the terminal resolves the same
-            # entry, and only the command it starts changes.
-            $copy = [pscustomobject]@{}
-            foreach ($property in $profile.PSObject.Properties) {
-                $copy | Add-Member -MemberType NoteProperty -Name $property.Name -Value $property.Value
+            if ($null -eq $profilesProperty) {
+                Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json)
+                $profilesProperty = $settings.PSObject.Properties['profiles']
             }
-            Set-WindowsTerminalProperty $copy 'commandline' ('"' + $launcher + '"')
-            $updated += $copy
+            $listProperty = $profilesProperty.Value.PSObject.Properties['list']
+            # The list is collected into an array first: a single profile would
+            # otherwise arrive as one object, and an empty one as nothing at all.
+            $profiles = @()
+            if ($null -ne $listProperty) { $profiles = @($listProperty.Value) }
+            if (-not $profiles.Count) { return }
+            $updated = @()
+            foreach ($profile in $profiles) {
+                $sourceProperty = $profile.PSObject.Properties['source']
+                $source = if ($null -eq $sourceProperty) { '' } else { [string]$sourceProperty.Value }
+                if ($source -ne 'nu') { $updated += $profile; continue }
+                # The profile keeps its identity so the terminal resolves the same
+                # entry, and only the command it starts changes.
+                $copy = [pscustomobject]@{}
+                foreach ($property in $profile.PSObject.Properties) {
+                    $copy | Add-Member -MemberType NoteProperty -Name $property.Name -Value $property.Value
+                }
+                Set-WindowsTerminalProperty $copy 'commandline' ('"' + $launcher + '"')
+                $updated += $copy
+            }
+            Set-WindowsTerminalProperty $profilesProperty.Value 'list' $updated
         }
-        Set-WindowsTerminalProperty $settings.profiles 'list' $updated
     }
 }
 function Copy-NativeConfiguration {
