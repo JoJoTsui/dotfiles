@@ -159,37 +159,6 @@ DEPLOY_PROXY_PORT=""
 DEPLOY_PROXY_PORTS="${DEPLOY_PROXY_PORTS:-7890 7891 7892 7893 7894}"
 DEPLOY_PROXY_CONTROLLER_PORTS="${DEPLOY_PROXY_CONTROLLER_PORTS:-9091 9092 9093 9094 9095}"
 
-# Whether a deployment section reaches the internet through the proxy. The
-# rules live in deployment/proxy-policy.tsv so the choice is reviewed.
-deploy_step_uses_proxy() {
-    local section=$1 name proxy reason
-    local policy="$DEPLOY_SOURCE/deployment/proxy-policy.tsv"
-    [ -f "$policy" ] || return 1
-    while IFS=$'|\r' read -r name proxy reason; do
-        case "$name" in ''|\#*) continue ;; esac
-        [ "$name" = "$section" ] || continue
-        [ "$proxy" = yes ] && return 0
-        return 1
-    done < "$policy"
-    return 1
-}
-
-# The policy must cover every step the bootstrap runs, so a new step cannot
-# silently inherit or lose the proxy.
-deploy_proxy_policy_complete() {
-    local policy="$DEPLOY_SOURCE/deployment/proxy-policy.tsv" name proxy reason
-    local missing=''
-    [ -f "$policy" ] || fail 'proxy policy is missing'
-    while IFS=$'|\r' read -r name proxy reason; do
-        case "$name" in ''|\#*) continue ;; esac
-        case "$proxy" in yes|no) ;; *) fail "invalid proxy policy for $name: $proxy" ;; esac
-    done < "$policy"
-    for name in $(grep -o 'run_step [a-z0-9.-]*' "$DEPLOY_SOURCE/bootstrap.sh" | awk '{print $2}' | sort -u); do
-        grep -q "^$name|" "$policy" || missing="$missing $name"
-    done
-    [ -z "$missing" ] || fail "proxy policy does not cover: $missing"
-}
-
 # A port is free when nothing answers on it.
 deploy_proxy_port_free() {
     ! (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1

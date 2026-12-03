@@ -191,36 +191,6 @@ class ProxyTests(unittest.TestCase):
         return subprocess.run(["/bin/bash", str(script)], env=environment,
                               capture_output=True, text=True, timeout=120)
 
-    def test_the_policy_covers_every_deployment_step(self):
-        policy = (SOURCE / "deployment/proxy-policy.tsv").read_text(encoding="utf-8")
-        names = set()
-        for line in policy.splitlines():
-            if not line or line.startswith("#"):
-                continue
-            names.add(line.split("|")[0])
-        steps = set()
-        for line in (SOURCE / "bootstrap.sh").read_text(encoding="utf-8").splitlines():
-            if "run_step " in line:
-                steps.add(line.split("run_step ", 1)[1].split()[0])
-        self.assertTrue(steps)
-        self.assertEqual(steps - names, set())
-
-    def test_a_section_needs_the_proxy_only_when_the_policy_says_so(self):
-        result = self.run_proxy_script(
-            'for step in install-managers apply-source.skills install-agents install-common '
-            'apply-source prepare-shell; do\n'
-            '  if deploy_step_uses_proxy "$step"; then printf "%s yes\\n" "$step"; '
-            'else printf "%s no\\n" "$step"; fi\n'
-            'done')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        rules = dict(line.split() for line in result.stdout.splitlines() if line.split())
-        self.assertEqual(rules["install-managers"], "yes")
-        self.assertEqual(rules["apply-source.skills"], "yes")
-        self.assertEqual(rules["install-agents"], "yes")
-        self.assertEqual(rules["install-common"], "no")
-        self.assertEqual(rules["apply-source"], "no")
-        self.assertEqual(rules["prepare-shell"], "no")
-
     def test_the_deployment_proxy_takes_a_free_port_when_one_is_busy(self):
         import socket
         busy = socket.socket()

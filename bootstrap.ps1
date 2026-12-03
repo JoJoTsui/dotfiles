@@ -21,6 +21,20 @@ $ErrorActionPreference = 'Stop'
 $script:Step = 'selection'
 $script:FailureCode = 1
 
+# The stage contract owns the stage identifiers, their common order, and the
+# network class of every stage. This adapter keeps the handler of every stage
+# it runs; the Bash adapter keeps its own.
+$script:StageFactNames = @('source', 'agents', 'full', 'update', 'gateway', 'proxy', 'system', 'login')
+$script:StageHandlers = [ordered]@{
+    'install-managers' = 'Install-Managers'
+    'prepare-agent-update' = 'Prepare-AgentUpdate'
+    'apply-source' = 'Apply-Source'
+    'install-common' = 'Install-Common'
+    'install-agents' = 'Install-Agents'
+    'install-magpie-cli' = 'Install-MagpieCli'
+    'prepare-shell' = 'Prepare-Shell'
+}
+
 function Stop-Deployment([string]$Message) { throw $Message }
 function Get-Input([string]$Name, [string]$Fallback = '') {
     $value = [Environment]::GetEnvironmentVariable($Name, 'Process')
@@ -31,6 +45,137 @@ function Read-Catalog([string]$RelativePath) {
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $Source $RelativePath))) {
         if ($line.Length -and -not $line.StartsWith('#')) {
             [pscustomobject]@{ columns = [string[]]($line.Split('|')) }
+        }
+    }
+}
+function Get-StageContract {
+    # The shared stage contract. Both public adapters read the same table, so
+    # the Bash and the PowerShell adapter resolve the same ordered stages.
+    $rows = @()
+    $path = Join-Path $Source 'deployment/stages.tsv'
+    if (-not [IO.File]::Exists($path)) { Stop-Deployment 'the stage contract is missing' }
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        $fields = $line.Split('|')
+        if ($fields.Count -ne 6) { Stop-Deployment "invalid stage contract record (expected 6 columns): $line" }
+        $rows += [pscustomobject]@{
+            stage = $fields[0]; order = $fields[1]; platforms = $fields[2]
+            requires = $fields[3]; network = $fields[4]; reason = $fields[5]
+        }
+    }
+    return $rows
+}
+function Test-StageContract($Rows) {
+    # The contract must be complete and finite before the deployment writes
+    # anything: every record names a known stage, platform, fact, and network
+    # class with the shared canonical spelling, the order increases, every
+    # stage this adapter can run has a handler here, and every handler here is
+    # declared as a stage this adapter owns.
+    $previousOrder = 0
+    $seen = @{}
+    # A reader that found no record returns an empty array, which PowerShell
+    # unwraps to null. The shared shape keeps the checks below uniform.
+    $records = @()
+    if ($null -ne $Rows) { $records = @($Rows) }
+    if ($records.Count -eq 0) { Stop-Deployment 'the stage contract declares no stage' }
+    foreach ($row in $records) {
+        if ($row.stage -cnotmatch '^[a-z0-9][a-z0-9.-]*$') {
+            Stop-Deployment "invalid stage contract record (stage name): $($row.stage)"
+        }
+        if ($row.order -cnotmatch '^[1-9][0-9]*$') {
+            Stop-Deployment "invalid stage contract record (order '$($row.order)'): $($row.stage)"
+        }
+        $order = 0
+        if (-not [int]::TryParse($row.order, [ref]$order)) {
+            Stop-Deployment "invalid stage contract record (order '$($row.order)'): $($row.stage)"
+        }
+        if ($order -le $previousOrder) {
+            Stop-Deployment "invalid stage contract record (the order must increase): $($row.stage)"
+        }
+        $previousOrder = $order
+        if ($seen.ContainsKey($row.stage)) {
+            Stop-Deployment "duplicate stage contract record: $($row.stage)"
+        }
+        $seen[$row.stage] = $true
+        if ($row.platforms -cnotin @('all', 'unix', 'windows')) {
+            Stop-Deployment "invalid stage contract record (platform '$($row.platforms)'): $($row.stage)"
+        }
+        if ($row.network -cnotin @('proxy', 'direct', 'local')) {
+            Stop-Deployment "invalid stage contract record (network '$($row.network)'): $($row.stage)"
+        }
+        if (-not $row.reason) { Stop-Deployment "invalid stage contract record (reason): $($row.stage)" }
+        if ($row.requires) {
+            # The split keeps empty elements, so a trailing, leading, or
+            # doubled comma is an unknown fact instead of a silent omission.
+            foreach ($fact in $row.requires.Split(',')) {
+                if ($fact -cnotin $script:StageFactNames) {
+                    Stop-Deployment "invalid stage contract record (an unknown fact '$fact'): $($row.stage)"
+                }
+            }
+        }
+        # A stage this adapter can run needs a handler here. A stage another
+        # adapter owns stays with that adapter.
+        if ($row.platforms -cin @('all', 'windows')) {
+            if (-not $script:StageHandlers.Contains($row.stage)) {
+                Stop-Deployment "the stage contract names a stage without a Windows handler: $($row.stage)"
+            }
+        }
+    }
+    # A handler without a record is a stage this adapter would silently stop
+    # running, so the adapter's own set must be covered as well.
+    foreach ($name in $script:StageHandlers.Keys) {
+        $declared = @($records | Where-Object { $_.stage -ceq $name })
+        if ($declared.Count -eq 0) {
+            Stop-Deployment "the stage contract omits a stage the Windows adapter runs: $name"
+        }
+        if ($declared[0].platforms -cnotin @('all', 'windows')) {
+            Stop-Deployment "the stage contract does not give the Windows adapter a stage it runs: $name"
+        }
+    }
+}
+function Get-StageFacts([bool]$GatewayEnabled) {
+    # The facts this run offers. The names are the shared vocabulary; the
+    # Bash adapter maps its own mode onto the same names.
+    $facts = @()
+    if (-not $script:TargetedAgent) { $facts += 'source' }
+    if (-not $ApplyOnly) { $facts += 'agents' }
+    if (-not $ApplyOnly -and -not $AgentsOnly) { $facts += 'full' }
+    if ($script:TargetedAgent) { $facts += 'update' }
+    if ($GatewayEnabled) { $facts += 'gateway' }
+    return $facts
+}
+function Get-StageSelection($Rows, $Facts) {
+    # The stages this run dispatches, in the order the contract declares.
+    $selection = @()
+    foreach ($row in $Rows) {
+        if ($row.platforms -cnotin @('all', 'windows')) { continue }
+        $selected = $true
+        if ($row.requires) {
+            foreach ($fact in $row.requires.Split(',')) {
+                if ($fact -cnotin $Facts) { $selected = $false; break }
+            }
+        }
+        if ($selected) { $selection += $row }
+    }
+    return $selection
+}
+function Test-StagePlan($Stages, $Facts) {
+    # A contract row can stay valid and still be filtered out by facts this
+    # run does not offer. The resolved plan keeps the stages the selected mode
+    # depends on, while every other stage stays customizable through its own
+    # required facts. The check runs before anything is written, so a filtered
+    # mandatory stage stops the deployment instead of letting it claim
+    # success without that stage.
+    $planned = @()
+    if ($null -ne $Stages) { $planned = @($Stages) }
+    $offered = @()
+    if ($null -ne $Facts) { $offered = @($Facts) }
+    $required = @('install-managers')
+    if ($script:TargetedAgent) { $required += 'prepare-agent-update' } else { $required += 'apply-source' }
+    if ($offered -ccontains 'agents') { $required += 'install-agents' }
+    foreach ($stage in $required) {
+        if ($stage -cnotin $planned) {
+            Stop-Deployment "the stage contract filters out a stage this run requires: $stage"
         }
     }
 }
@@ -368,15 +513,18 @@ try {
         }
         $agentPackages += $entry
     }
-    $steps = [ordered]@{
-        'install-managers' = 'Install-Managers'
+    # The stage contract owns the order and the selection of the stages; this
+    # adapter owns the handler of every stage it runs. The resolved plan and
+    # its required stages are checked before the plan is printed and before
+    # the first write.
+    $stageContract = Get-StageContract
+    Test-StageContract $stageContract
+    $stageFacts = @(Get-StageFacts $magpie.enabled)
+    $steps = [ordered]@{}
+    foreach ($row in (Get-StageSelection $stageContract $stageFacts)) {
+        $steps[$row.stage] = $script:StageHandlers[$row.stage]
     }
-    if ($script:TargetedAgent) { $steps['prepare-agent-update'] = 'Prepare-AgentUpdate' }
-    else { $steps['apply-source'] = 'Apply-Source' }
-    if (-not $ApplyOnly -and -not $AgentsOnly) { $steps['install-common'] = 'Install-Common' }
-    if (-not $ApplyOnly) { $steps['install-agents'] = 'Install-Agents' }
-    if ($magpie.enabled) { $steps['install-magpie-cli'] = 'Install-MagpieCli' }
-    if (-not $ApplyOnly -and -not $AgentsOnly) { $steps['prepare-shell'] = 'Prepare-Shell' }
+    Test-StagePlan @($steps.Keys) $stageFacts
     # Keep the legacy summary for restricted modes, which omitted managers
     # even though the bootstrap still resolves Chezmoi there.
     $actions = @($steps.Keys)

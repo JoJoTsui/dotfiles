@@ -27,6 +27,15 @@ the Bash adapter for Linux, macOS, and WSL, or the PowerShell adapter for
 native Windows. A platform's plan is read from the adapter that owns it.
 _Avoid_: Platform adapter, Plan renderer
 
+**Stage contract**:
+The shared table that names every deployment stage, its common order, the
+platform that owns it, the run facts it requires, and its network class.
+Both public adapters resolve their ordered stages from it, each adapter keeps
+the handler of the stages it runs, and the two sets must cover each other.
+The network class is the Unix adapter's routing decision; native Windows does
+not run the temporary deployment proxy.
+_Avoid_: Step list, Proxy policy
+
 **Manager pin**:
 The version and per-target release digests of one bootstrap manager, treated as
 a single value. A version without matching digests is not a pin.
