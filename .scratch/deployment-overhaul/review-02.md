@@ -111,3 +111,10 @@ decision fixture also selected `9.9.9.0`, and selected an unorderable
 `9.9.9` when the candidate was the plainly older `9.9.8`.
 Require a strictly newer qualifying release before replacing accepted bytes.
 Test older, equivalent, unorderable, newer and exact-version repair cases.
+
+After the ordering fixes, the Unix public Pixi update preserved 9.9.9 when
+its provider offered the equivalent 9.9.9.0. The Windows decision fixture
+preserved 9.9.9 for all three rejected forms and selected 9.9.10. The updated
+Unix and Windows draft suites passed 65 cases on Bash 3.2.57 and 38 cases on
+PowerShell 7.5.13 on Linux, respectively. Review the next exact commits before
+integrating either draft.
