@@ -59,3 +59,18 @@ staged bin directory to a second temporary Cargo home. This supports staging
 before publication on Linux. The deployer's ownership checks and rollback
 still need public-command coverage so unrelated Cargo tools and existing Rust
 toolchains are preserved. [Rustup installation guide](https://rust-lang.github.io/rustup/installation/index.html)
+
+## Bash 3.2 compatibility check
+
+GNU Bash 3.2.57 was built on Linux from a tarball verified against GNU's
+release keyring. The bundled generated parser was older than its grammar.
+The scratch build used the call signature and helper from the signed grammar
+to make the generated source compile.
+
+With this Bash and the exact `28a2cf7` source, Linux, WSL and macOS offline
+plans passed for x86-64 and AArch64 and left all six target homes absent. The
+public Linux Pixi cold install, offline warm reuse and exact accepted repair
+passed with disposable provider fixtures. A later working snapshot also
+passed historical adoption, exact repair and offline reuse. These tests
+exercise Bash 3.2 on Linux and leave the native macOS and WSL gates open.
+[GNU Bash source and signature](https://ftp.gnu.org/gnu/bash/)
