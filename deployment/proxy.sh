@@ -1,7 +1,13 @@
-# Proxy provisioning for headless hosts. Mihomo is installed from a pinned
-# release, the profile comes from the host's subscription secret, and the
-# managed scripts under ~/.local/share/dotfiles/proxy own routing and supervision.
+# Proxy provisioning for headless hosts. Mihomo comes from the verified
+# release policy and the device installation record, the profile comes from
+# the host's subscription secret, and the managed scripts under
+# ~/.local/share/dotfiles/proxy own routing and supervision.
+#
+# The temporary deployment instance installs this binary before managed Python
+# or Pixi exists, so the path below uses only the cold release primitives and
+# Bash 3.2. It is not a second release engine.
 # Bash 3.2-compatible.
+# shellcheck disable=SC2034 # The release decision globals belong to the caller.
 
 proxy_root() {
     printf '%s' "$HOME/.local/share/mihomo"
@@ -9,6 +15,70 @@ proxy_root() {
 
 proxy_script_root() {
     printf '%s' "$HOME/.local/share/dotfiles/proxy"
+}
+
+# A managed write is confined to the selected home and to a path whose every
+# component below it is not an alias. A scoped update does not run the
+# ordinary proxy preflight, so the writer checks its own destination
+# immediately before it stages, creates, or renames anything. Reading an
+# already-running external proxy stays read-only and never reaches this check.
+proxy_assert_managed_path() {
+    local path=$1 home=${HOME:-} cursor
+    [ -n "$home" ] || fail 'the managed proxy path needs a selected home'
+    [ ! -L "$home" ] || fail "the managed proxy home is a symlink: $home"
+    case "$path" in
+        "$home"/*) ;;
+        *) fail "the managed proxy path is outside the selected home: $path" ;;
+    esac
+    cursor=$path
+    while [ "$cursor" != "$home" ]; do
+        [ ! -L "$cursor" ] || fail "the managed proxy path is a symlink: $cursor"
+        cursor=${cursor%/*}
+        [ -n "$cursor" ] || fail "the managed proxy path left the selected home: $path"
+    done
+}
+
+# The non-failing form of the same check, for cleanup. Teardown must not turn
+# a foreign path into an error after the work is done; it simply declines to
+# remove anything that is not the private stage this process created.
+proxy_managed_path_ok() {
+    local path=$1 home=${HOME:-} cursor
+    [ -n "$home" ] || return 1
+    [ ! -L "$home" ] || return 1
+    case "$path" in
+        "$home"/*) ;;
+        *) return 1 ;;
+    esac
+    cursor=$path
+    while [ "$cursor" != "$home" ]; do
+        [ ! -L "$cursor" ] || return 1
+        cursor=${cursor%/*}
+        [ -n "$cursor" ] || return 1
+    done
+    return 0
+}
+
+# Remove only the private stage this process created. The confinement check
+# is repeated at teardown, so a path replaced by a symlink is preserved.
+proxy_discard_stage() {
+    if [ -n "${DEPLOY_PROXY_STAGE:-}" ]; then
+        if proxy_managed_path_ok "$DEPLOY_PROXY_STAGE" &&
+            [ -d "$DEPLOY_PROXY_STAGE" ] && [ ! -L "$DEPLOY_PROXY_STAGE" ]; then
+            rm -rf "$DEPLOY_PROXY_STAGE"
+        fi
+        DEPLOY_PROXY_STAGE=""
+    fi
+}
+
+# A managed path that already exists is data until its type is proven. A
+# directory or a link at a managed file path is preserved and reported, never
+# written through.
+proxy_require_regular_file() {
+    local path=$1
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        [ -f "$path" ] && [ ! -L "$path" ] ||
+            fail "the managed proxy path is not a regular file: $path"
+    fi
 }
 
 # Proxy helpers and Mihomo also write runtime files whose names come from the
@@ -39,48 +109,11 @@ validate_proxy_destinations() {
     done
 }
 
-proxy_pin() {
-    local target=$1 name=$2 version=$3 wanted=$4 url=$5 sha=$6
-    [ "$target" = "$wanted" ] || return 1
-    [ -n "$version" ] && [ -n "$url" ] && [ -n "$sha" ] || return 1
-    printf '%s|%s|%s' "$version" "$url" "$sha"
-}
-
-# The platform and architecture the deployment runs on, as the catalog keys it.
+# The canonical release target of this run. The release policy keys the
+# component, and the operating system names the platform, so the same target
+# selects the policy row, the receipt, and the historical evidence.
 proxy_target() {
-    local platform arch
-    case "$DEPLOY_PLATFORM" in
-        linux|wsl) platform=linux ;;
-        macos) platform=darwin ;;
-        *) fail "unsupported proxy platform: $DEPLOY_PLATFORM" ;;
-    esac
-    case "$(uname -m)" in
-        x86_64|amd64) arch=amd64 ;;
-        aarch64|arm64) arch=arm64 ;;
-        *) fail "unsupported proxy architecture: $(uname -m)" ;;
-    esac
-    printf '%s-%s' "$platform" "$arch"
-}
-
-validate_proxy_catalog() {
-    local name version target url sha seen=' '
-    local catalog="$DEPLOY_SOURCE/deployment/proxy/mihomo.tsv"
-    [ -f "$catalog" ] || fail 'proxy catalog is missing'
-    [ ! -L "$catalog" ] || fail 'proxy catalog is a symlink'
-    while IFS=$'|\r' read -r name version target url sha; do
-        case "$name" in ''|\#*) continue ;; esac
-        [ "$name" = mihomo ] || fail "unknown proxy package: $name"
-        case "$version" in ''|*[!0-9.]*) fail "invalid proxy version: $version" ;; esac
-        case "$target" in
-            linux-amd64|linux-arm64|darwin-amd64|darwin-arm64) ;;
-            *) fail "invalid proxy target: $target" ;;
-        esac
-        case " $seen " in *" $target "*) fail "duplicate proxy target: $target" ;; esac
-        seen="$seen$target "
-        case "$url" in https://*) ;; *) fail "proxy URL must use HTTPS: $target" ;; esac
-        case "$sha" in *[!0-9a-f]*|'') fail "proxy digest must be lowercase SHA-256: $target" ;; esac
-        [ "${#sha}" -eq 64 ] || fail "proxy digest must be 64 hex characters: $target"
-    done < "$catalog"
+    release_target
 }
 
 proxy_sha256() {
@@ -91,61 +124,423 @@ proxy_sha256() {
     fi
 }
 
-install_proxy_binary() {
-    local arch target pin version url sha root cache archive binary
-    local catalog="$DEPLOY_SOURCE/deployment/proxy/mihomo.tsv"
-    target=$(proxy_target)
-    arch=${target#*-}
-    # Bash 3.2 cannot parse a `case` inside a command substitution, so the
-    # catalog row is selected with `if`.
-    pin=$(while IFS=$'|\r' read -r _ version row_target url sha; do
-        if [ "$row_target" = "$target" ]; then
-            printf '%s|%s|%s' "$version" "$url" "$sha"
-            break
-        fi
-    done < "$catalog")
-    [ -n "$pin" ] || fail "proxy catalog has no row for $target"
-    version=${pin%%|*}
-    pin=${pin#*|}
-    url=${pin%%|*}
-    sha=${pin#*|}
-    root=$(proxy_root)
-    cache="$XDG_CACHE_HOME/dotfiles/mihomo"
-    archive="$cache/mihomo-$version-$target.gz"
-    binary="$root/bin/mihomo"
-    if [ -x "$binary" ] && "$binary" -v 2>/dev/null | grep -q "v$version"; then
+# One row of the shared historical evidence table. The table is read here
+# rather than through release_adoption_read because a Mihomo reason also
+# carries the exact publisher archive URL that a legacy repair may fetch; the
+# common reader exposes only the two digests.
+proxy_adoption_row() {
+    local catalog="${DEPLOY_SOURCE:-}/deployment/release-adoption.tsv" line
+    PROXY_ADOPTION_FOUND=false
+    PROXY_ADOPTION_VERSION=''
+    PROXY_ADOPTION_ARCHIVE=''
+    PROXY_ADOPTION_MEMBER=''
+    PROXY_ADOPTION_REASON=''
+    [ -f "$catalog" ] || return 0
+    [ ! -L "$catalog" ] || fail "the historical evidence table is a symlink: $catalog"
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        release_split "$line"
+        [ "$RELEASE_FIELD_COUNT" -eq 6 ] || continue
+        [ "${RELEASE_FIELDS[0]}" = "$1" ] || continue
+        [ "${RELEASE_FIELDS[1]}" = "$2" ] || continue
+        PROXY_ADOPTION_FOUND=true
+        PROXY_ADOPTION_VERSION=${RELEASE_FIELDS[2]}
+        PROXY_ADOPTION_ARCHIVE=${RELEASE_FIELDS[3]}
+        PROXY_ADOPTION_MEMBER=${RELEASE_FIELDS[4]}
+        PROXY_ADOPTION_REASON=${RELEASE_FIELDS[5]}
+        return 0
+    done < "$catalog"
+}
+
+# The exact historical publisher URL of one adopted identity. The URL is
+# rebuilt from the target and version and must equal the last token of the
+# row's reason; a device receipt can never supply its own download location.
+# The Linux x86-64 file is the `compatible` build. The newer `-v1` asset is a
+# different archive with a different digest, so it never proves or repairs the
+# historical installation.
+proxy_adoption_url() {
+    local target=$1 version=$2 reason=$3 url expected
+    url=${reason##* }
+    case "$target" in
+        linux-x86_64) expected="mihomo-linux-amd64-compatible-v$version.gz" ;;
+        linux-aarch64) expected="mihomo-linux-arm64-v$version.gz" ;;
+        macos-x86_64) expected="mihomo-darwin-amd64-v$version.gz" ;;
+        macos-aarch64) expected="mihomo-darwin-arm64-v$version.gz" ;;
+        *) return 1 ;;
+    esac
+    [ "$url" = "https://github.com/MetaCubeX/mihomo/releases/download/v$version/$expected" ] || return 1
+    printf '%s' "$url"
+}
+
+proxy_record_leaf() {
+    local target
+    target=$(proxy_target 2>/dev/null) || return 1
+    release_record_read mihomo "$target" || return 1
+    $RELEASE_RECORD_FOUND || return 1
+    [ -n "$RELEASE_RECORD_LEAF" ] || return 1
+    printf '%s' "$RELEASE_RECORD_LEAF"
+}
+
+# A replacement moves the previous executable aside before it publishes the
+# new one. An interrupted run can leave that previous file behind with the
+# managed path empty. Restore it only when its bytes are the accepted leaf: an
+# unknown file in the backup namespace is preserved instead of promoted.
+proxy_recover_previous() {
+    local binary=$1 dir=${1%/*} candidate leaf
+    if [ -e "$binary" ] || [ -L "$binary" ]; then
         return 0
     fi
-    mkdir -p "$cache" "$root/bin" "$root/profiles"
-    chmod 750 "$root" "$root/bin" "$root/profiles" 2>/dev/null || true
-    if [ ! -s "$archive" ] || [ "$(proxy_sha256 "$archive")" != "$sha" ]; then
-        rm -f "$archive.part"
-        command -v curl >/dev/null 2>&1 || fail 'proxy installation requires curl'
-        curl -fsSL --retry 2 --connect-timeout 10 --max-time 300 -o "$archive.part" "$url" ||
-            fail "cannot download mihomo $version ($arch)"
-        [ "$(proxy_sha256 "$archive.part")" = "$sha" ] || fail "mihomo digest mismatch: $arch"
-        mv "$archive.part" "$archive"
+    leaf=$(proxy_record_leaf) || return 0
+    for candidate in "$dir"/.mihomo-previous.*; do
+        [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
+        [ "$(release_sha256 "$candidate" 2>/dev/null)" = "$leaf" ] || continue
+        mv "$candidate" "$binary" || return 1
+        return 0
+    done
+    return 0
+}
+
+# The version a proven executable reports. It is called only after the file's
+# digest proved what it is, never on an unknown device file.
+proxy_probe_version() {
+    local binary=$1 output version
+    output=$("$binary" -v 2>/dev/null) || return 1
+    version=$(printf '%s\n' "$output" | awk '
+        { for (i = 1; i <= NF; i++) if ($i ~ /^v[0-9]+(\.[0-9]+)*$/) { sub(/^v/, "", $i); print $i; exit } }')
+    [ -n "$version" ] || return 1
+    case "$version" in *[!0-9.]*) return 1 ;; esac
+    printf '%s' "$version"
+}
+
+proxy_cache_path() {
+    local target=$1 version=$2
+    printf '%s/dotfiles/mihomo/mihomo-%s-%s.gz' "${XDG_CACHE_HOME:-$HOME/.cache}" "$version" "$target"
+}
+
+# The local archive that carries exactly the expected publisher digest. A
+# cached archive is reused without a request, so an accepted repair is offline
+# when the bytes are still present; otherwise the exact artifact is fetched
+# and proven before it is retained.
+proxy_archive() {
+    local target=$1 version=$2 artifact=$3 digest=$4 cache part
+    [ "${#digest}" -eq 64 ] || return 1
+    case "$digest" in *[!0-9a-f]*) return 1 ;; esac
+    cache=$(proxy_cache_path "$target" "$version")
+    if [ -s "$cache" ] && [ ! -L "$cache" ] &&
+        [ "$(release_sha256 "$cache" 2>/dev/null)" = "$digest" ]; then
+        printf '%s' "$cache"
+        return 0
     fi
-    gzip -dc "$archive" > "$binary.part" || fail 'cannot decompress mihomo'
-    chmod 750 "$binary.part"
-    mv "$binary.part" "$binary"
-    "$binary" -v || fail 'installed mihomo does not run'
+    proxy_assert_managed_path "$cache"
+    [ ! -L "$cache" ] || fail "the managed proxy cache is a symlink: $cache"
+    [ ! -d "$cache" ] || fail "the managed proxy cache is a directory: $cache"
+    mkdir -p "${cache%/*}" || return 1
+    proxy_assert_managed_path "$cache"
+    part="$cache.part"
+    rm -f "$part" || return 1
+    release_download "$artifact" "$part" || { rm -f "$part"; return 1; }
+    if [ "$(release_sha256 "$part" 2>/dev/null)" != "$digest" ]; then
+        rm -f "$part"
+        fail "mihomo digest mismatch: $target"
+    fi
+    mv "$part" "$cache" || { rm -f "$part"; return 1; }
+    printf '%s' "$cache"
+}
+
+proxy_extract_binary() {
+    local archive=$1 destination=$2
+    gzip -dc "$archive" > "$destination" || return 1
+    chmod 750 "$destination" || return 1
+}
+
+# Stage and probe beside the destination. The destination is not touched until
+# the staged bytes answer the release policy's probe. The same-directory staging
+# is what lets the publication below be one rename on one filesystem.
+proxy_stage_binary() {
+    local source=$1 version=$2 dir staged probe
+    [ -f "$source" ] && [ ! -L "$source" ] || return 1
+    dir=$(proxy_root)/bin
+    proxy_assert_managed_path "$dir/mihomo"
+    mkdir -p "$dir" || return 1
+    proxy_assert_managed_path "$dir"
+    staged=$(mktemp "$dir/.mihomo-new.XXXXXX") || return 1
+    if ! cp "$source" "$staged" || ! chmod 750 "$staged"; then
+        rm -f "$staged"
+        return 1
+    fi
+    probe=$("$staged" -v 2>/dev/null) || { rm -f "$staged"; return 1; }
+    if ! release_probe_matches "$version" "$probe" 'v{version}'; then
+        rm -f "$staged"
+        return 1
+    fi
+    printf '%s' "$staged"
+}
+
+# The publication seam. Unix publishes one regular executable with a staged
+# copy in the destination directory and a rename; the previous executable is
+# kept until the receipt is written and is restored when publication or the
+# record fails. A native adapter publishes its own executable bytes with the
+# same backup/receipt shape and its own atomic move.
+proxy_publish_binary() {
+    local staged=$1 binary=$2 version=$3 provider=$4 artifact=$5 evidence=$6 probe=$7 leaf=$8
+    local dir=${2%/*} previous=''
+    [ -f "$staged" ] && [ ! -L "$staged" ] || return 1
+    proxy_assert_managed_path "$binary"
+    release_require_regular_destination "$binary" "$HOME"
+    if [ -e "$binary" ] || [ -L "$binary" ]; then
+        [ -f "$binary" ] && [ ! -L "$binary" ] || return 1
+        previous="$dir/.mihomo-previous.$$"
+        [ ! -e "$previous" ] || return 1
+        mv "$binary" "$previous" || return 1
+    fi
+    if ! mv "$staged" "$binary"; then
+        [ -z "$previous" ] || mv "$previous" "$binary"
+        return 1
+    fi
+    if ! ( release_accept mihomo "$provider" "$(release_target)" "$version" \
+        "$artifact" "$evidence" "$probe" "$leaf" ); then
+        rm -f "$binary"
+        [ -z "$previous" ] || mv "$previous" "$binary"
+        return 1
+    fi
+    [ -z "$previous" ] || rm -f "$previous"
+    return 0
+}
+
+# A pre-record installation keeps its historical artifact. The common repair
+# refuses an artifact the current policy no longer names, so this finite
+# trusted exception restores the exact URL the historical row records, and
+# only when the target, version, archive digest, member digest, and receipt
+# all agree. A device receipt never names an arbitrary URL.
+proxy_plan_legacy_repair() {
+    local target=$1 url
+    [ "$RELEASE_STATUS" = unavailable ] || return 0
+    [ "${RELEASE_RECORD_FOUND:-false}" = true ] || return 0
+    [ "${RELEASE_RECORD_PROVIDER:-}" = adopted ] || return 0
+    proxy_adoption_row mihomo "$target"
+    $PROXY_ADOPTION_FOUND || return 0
+    [ "$PROXY_ADOPTION_VERSION" = "$RELEASE_RECORD_VERSION" ] || return 0
+    [ -n "$RELEASE_RECORD_LEAF" ] || return 0
+    [ "$RELEASE_RECORD_LEAF" = "$PROXY_ADOPTION_MEMBER" ] || return 0
+    url=$(proxy_adoption_url "$target" "$PROXY_ADOPTION_VERSION" "$PROXY_ADOPTION_REASON") || return 0
+    case "$RELEASE_RECORD_EVIDENCE" in
+        "sha256:$PROXY_ADOPTION_ARCHIVE@$url") ;;
+        *) return 0 ;;
+    esac
+    RELEASE_STATUS=repair
+    RELEASE_VERSION=$RELEASE_RECORD_VERSION
+    RELEASE_ARTIFACT=$url
+    RELEASE_EVIDENCE="sha256:$PROXY_ADOPTION_ARCHIVE@$url"
+    RELEASE_PROBE="v$RELEASE_RECORD_VERSION"
+    RELEASE_REASON='the accepted installation keeps its historical artifact'
+    return 0
+}
+
+proxy_accepted_member() {
+    local target=$1 version=$2
+    release_record_read mihomo "$target"
+    if $RELEASE_RECORD_FOUND && [ "$RELEASE_RECORD_VERSION" = "$version" ] &&
+        [ -n "$RELEASE_RECORD_LEAF" ]; then
+        printf '%s' "$RELEASE_RECORD_LEAF"
+        return 0
+    fi
+    proxy_adoption_row mihomo "$target"
+    if $PROXY_ADOPTION_FOUND && [ "$PROXY_ADOPTION_VERSION" = "$version" ]; then
+        printf '%s' "$PROXY_ADOPTION_MEMBER"
+    fi
+    return 0
+}
+
+install_proxy_binary() {
+    local root target binary occupied=0 live_ok=0 live_proven=0 observed='' digest=''
+    local scratch archive member staged version_asset
+    PROXY_INSTALL_ERROR=''
+    root=$(proxy_root)
+    target=$(proxy_target) || {
+        PROXY_INSTALL_ERROR="no release target for ${DEPLOY_PLATFORM:-this platform}"
+        return 1
+    }
+    binary="$root/bin/mihomo"
+    proxy_assert_managed_path "$binary"
+    release_require_regular_destination "$binary" "$HOME"
+    if ! proxy_recover_previous "$binary"; then
+        PROXY_INSTALL_ERROR="cannot restore the previous mihomo installation at $binary"
+        return 1
+    fi
+    # The file is hashed before it runs. A device file at the managed path is
+    # data until its bytes prove the recorded or historical installation.
+    if [ -e "$binary" ] || [ -L "$binary" ]; then
+        occupied=1
+        if [ -x "$binary" ] && [ ! -L "$binary" ]; then
+            digest=$(release_sha256 "$binary" 2>/dev/null) || digest=''
+            release_record_read mihomo "$target"
+            if $RELEASE_RECORD_FOUND; then
+                if [ -n "$RELEASE_RECORD_LEAF" ] && [ "$digest" = "$RELEASE_RECORD_LEAF" ]; then
+                    live_proven=1
+                fi
+            else
+                release_adoption_read mihomo "$target"
+                if $RELEASE_ADOPTION_FOUND && [ "$digest" = "$RELEASE_ADOPTION_DIGEST" ]; then
+                    live_proven=1
+                fi
+            fi
+            if [ "$live_proven" = 1 ]; then
+                observed=$(proxy_probe_version "$binary" 2>/dev/null) || observed=''
+                [ -z "$observed" ] || live_ok=1
+            fi
+        fi
+    fi
+    release_plan mihomo "$live_ok" "$observed" "$live_proven" "$occupied"
+    proxy_plan_legacy_repair "$target"
+    case "$RELEASE_STATUS" in
+        reuse)
+            printf 'dotfiles: mihomo: reusing the accepted installation %s\n' "$RELEASE_VERSION"
+            [ -z "$RELEASE_REASON" ] || printf 'dotfiles: mihomo: %s\n' "$RELEASE_REASON"
+            return 0
+            ;;
+        adopt)
+            proxy_adoption_row mihomo "$target"
+            $PROXY_ADOPTION_FOUND ||
+                fail "the historical evidence table does not prove the managed mihomo $RELEASE_VERSION"
+            [ "$PROXY_ADOPTION_VERSION" = "$RELEASE_VERSION" ] ||
+                fail "the historical evidence does not prove the managed mihomo $RELEASE_VERSION"
+            [ "$(release_sha256 "$binary" 2>/dev/null)" = "$PROXY_ADOPTION_MEMBER" ] ||
+                fail 'the managed mihomo bytes do not match their historical installation'
+            archive=$(proxy_adoption_url "$target" "$RELEASE_VERSION" "$PROXY_ADOPTION_REASON") ||
+                fail 'the historical evidence names no constrained Mihomo archive URL'
+            release_accept mihomo adopted "$target" "$RELEASE_VERSION" "$archive" \
+                "$(release_evidence_label sha256 "$PROXY_ADOPTION_ARCHIVE" "$archive")" \
+                "v$RELEASE_VERSION" "$PROXY_ADOPTION_MEMBER" ||
+                fail 'cannot record the adopted mihomo installation'
+            printf 'dotfiles: mihomo: adopted the proven managed installation %s\n' "$RELEASE_VERSION"
+            return 0
+            ;;
+        repair)
+            digest=$(release_record_digest "$RELEASE_EVIDENCE") ||
+                fail 'the accepted Mihomo evidence is not a SHA-256 digest'
+            member=$(proxy_accepted_member "$target" "$RELEASE_VERSION")
+            scratch=$(mktemp -d "${TMPDIR:-/tmp}/mihomo.XXXXXX") || {
+                PROXY_INSTALL_ERROR='cannot create a Mihomo scratch directory'
+                return 1
+            }
+            archive=$(proxy_archive "$target" "$RELEASE_VERSION" "$RELEASE_ARTIFACT" "$digest") || {
+                rm -rf "$scratch"
+                PROXY_INSTALL_ERROR="the accepted mihomo $RELEASE_VERSION bytes are unavailable; run --release-update mihomo"
+                return 1
+            }
+            proxy_extract_binary "$archive" "$scratch/mihomo" || {
+                rm -rf "$scratch"
+                PROXY_INSTALL_ERROR="cannot decompress mihomo $RELEASE_VERSION"
+                return 1
+            }
+            if [ -n "$member" ] && [ "$(release_sha256 "$scratch/mihomo")" != "$member" ]; then
+                rm -rf "$scratch"
+                fail "the mihomo $RELEASE_VERSION member does not match the accepted installation"
+            fi
+            staged=$(proxy_stage_binary "$scratch/mihomo" "$RELEASE_VERSION") || {
+                rm -rf "$scratch"
+                PROXY_INSTALL_ERROR="cannot stage the accepted mihomo $RELEASE_VERSION binary"
+                return 1
+            }
+            member=$(release_sha256 "$scratch/mihomo")
+            rm -rf "$scratch"
+            proxy_publish_binary "$staged" "$binary" "$RELEASE_VERSION" "$RELEASE_RECORD_PROVIDER" \
+                "$RELEASE_ARTIFACT" "$RELEASE_EVIDENCE" "v$RELEASE_VERSION" "$member" ||
+                fail "cannot repair mihomo $RELEASE_VERSION; the previous installation is preserved"
+            printf 'dotfiles: mihomo: repaired the accepted installation %s\n' "$RELEASE_VERSION"
+            return 0
+            ;;
+        cold|update)
+            scratch=$(mktemp -d "${TMPDIR:-/tmp}/mihomo.XXXXXX") || {
+                PROXY_INSTALL_ERROR='cannot create a Mihomo scratch directory'
+                return 1
+            }
+            # The release decision resolves the provider inside a command
+            # substitution, so the tag that binds the publisher listing does
+            # not survive into this shell. Resolve it once more here, in the
+            # parent, and require the channel to still name the selected
+            # version before any listing digest is trusted. A common resolver
+            # that keeps its tag would remove this second lookup.
+            if [ "$RELEASE_PROVIDER" = github-listing ]; then
+                if ! release_resolve_github_tag "$RELEASE_ROW_CHANNEL_URL" > "$scratch/tag"; then
+                    rm -rf "$scratch"
+                    PROXY_INSTALL_ERROR="cannot bind mihomo $RELEASE_VERSION to its publisher listing"
+                    return 1
+                fi
+                tag_version=$(cat "$scratch/tag")
+                if [ "$tag_version" != "$RELEASE_VERSION" ]; then
+                    rm -rf "$scratch"
+                    PROXY_INSTALL_ERROR="the mihomo channel moved from $RELEASE_VERSION to $tag_version; the accepted installation is preserved"
+                    return 1
+                fi
+            fi
+            version_asset=$(release_asset_version "$RELEASE_VERSION")
+            digest=$(release_evidence_digest "$RELEASE_EVIDENCE_TEMPLATE" "$version_asset" \
+                "$RELEASE_VERSION" "$RELEASE_TOKEN" "$RELEASE_ARTIFACT") || {
+                rm -rf "$scratch"
+                PROXY_INSTALL_ERROR="cannot verify a mihomo $RELEASE_VERSION release"
+                return 1
+            }
+            archive=$(proxy_archive "$target" "$RELEASE_VERSION" "$RELEASE_ARTIFACT" "$digest") || {
+                rm -rf "$scratch"
+                PROXY_INSTALL_ERROR="cannot fetch a verified mihomo $RELEASE_VERSION archive"
+                return 1
+            }
+            proxy_extract_binary "$archive" "$scratch/mihomo" || {
+                rm -rf "$scratch"
+                PROXY_INSTALL_ERROR="cannot decompress mihomo $RELEASE_VERSION"
+                return 1
+            }
+            staged=$(proxy_stage_binary "$scratch/mihomo" "$RELEASE_VERSION") || {
+                rm -rf "$scratch"
+                PROXY_INSTALL_ERROR="cannot stage the verified mihomo $RELEASE_VERSION binary; it did not report that version"
+                return 1
+            }
+            member=$(release_sha256 "$scratch/mihomo") || {
+                rm -rf "$scratch"
+                PROXY_INSTALL_ERROR='cannot read the extracted Mihomo member'
+                return 1
+            }
+            rm -rf "$scratch"
+            proxy_publish_binary "$staged" "$binary" "$RELEASE_VERSION" "$RELEASE_PROVIDER" \
+                "$RELEASE_ARTIFACT" \
+                "$(release_evidence_label sha256 "$digest" "$RELEASE_ARTIFACT")" \
+                "v$RELEASE_VERSION" "$member" ||
+                fail "cannot install mihomo $RELEASE_VERSION; the previous installation is preserved"
+            printf 'dotfiles: mihomo: accepted %s (%s)\n' "$RELEASE_VERSION" "$RELEASE_PROVIDER"
+            return 0
+            ;;
+        *)
+            PROXY_INSTALL_ERROR=${RELEASE_REASON:-no qualifying Mihomo release}
+            return 1
+            ;;
+    esac
 }
 
 refresh_proxy_profile() {
-    local root secret script
+    local root secret script profile
     root=$(proxy_root)
     secret="$root/subscription-url"
     script="$(proxy_script_root)/scripts/refresh-profile.sh"
+    profile="$root/profiles/config.yaml"
     [ -x "$script" ] || fail "proxy refresh script is missing: $script"
+    # The refresh stages beside the active profile and renames it into place.
+    # Both the secret and the profile are managed paths of this home, so they
+    # are checked here as well as by the ordinary preflight: this handler can
+    # also run from a scoped release update that skips that preflight.
+    proxy_assert_managed_path "$secret"
+    proxy_require_regular_file "$secret"
     [ -r "$secret" ] || fail "proxy subscription URL is missing: $secret (set MIHOMO_SUBSCRIPTION_URL at init)"
     case "$(head -c 32 "$secret" 2>/dev/null)" in
         REPLACE_ME*) fail "proxy subscription URL is still REPLACE_ME: $secret" ;;
     esac
+    proxy_assert_managed_path "$profile"
+    proxy_require_regular_file "$profile"
     # The managed Mihomo binary validates the staged profile before the
     # refresh publishes it. The same binary serves the deployment instance,
     # whose profile is built in a separate install root.
-    INSTALL_ROOT="$root" PROFILE_PATH="$root/profiles/config.yaml" \
+    INSTALL_ROOT="$root" PROFILE_PATH="$profile" \
         SUBSCRIPTION_URL_FILE="$secret" \
         MIHOMO_VALIDATOR="$root/bin/mihomo" "$script"
 }
@@ -155,6 +550,9 @@ refresh_proxy_profile() {
 # service and any proxy client the user already runs are left alone.
 DEPLOY_PROXY_URL=""
 DEPLOY_PROXY_PID=""
+DEPLOY_PROXY_STAGE=""
+DEPLOY_PROXY_SCRIPTS=""
+DEPLOY_PROXY_SCRIPTS_RESOLVED=false
 DEPLOY_PROXY_PORT=""
 DEPLOY_PROXY_PORTS="${DEPLOY_PROXY_PORTS:-7890 7891 7892 7893 7894}"
 DEPLOY_PROXY_CONTROLLER_PORTS="${DEPLOY_PROXY_CONTROLLER_PORTS:-9091 9092 9093 9094 9095}"
@@ -217,6 +615,7 @@ deploy_proxy_choose_port() {
 # The instance configures itself through its own controller port, so it never
 # talks to a proxy client or the long-standing service.
 deploy_proxy_choose_controller() {
+    # shellcheck disable=SC2086 # The port list is split into words on purpose.
     deploy_proxy_first_free $DEPLOY_PROXY_CONTROLLER_PORTS
 }
 
@@ -228,16 +627,32 @@ deploy_proxy_report() {
 }
 
 # The subscription is template data, never a file in git. It is materialised
-# with the mode the source application gives it.
+# with the mode the source application gives it. The destination is checked
+# immediately before the write, because a scoped update can reach this router
+# without the ordinary proxy preflight.
 deploy_proxy_subscription() {
-    local root secret
+    local root secret staged
     root=$(proxy_root)
     secret="$root/subscription-url"
-    if [ ! -s "$secret" ] && [ -n "${MIHOMO_SUBSCRIPTION_URL:-}" ]; then
-        mkdir -p "$root"
-        chmod 750 "$root" 2>/dev/null || true
-        printf '%s\n' "$MIHOMO_SUBSCRIPTION_URL" > "$secret"
-        chmod 600 "$secret"
+    if [ -e "$secret" ] || [ -L "$secret" ]; then
+        proxy_assert_managed_path "$secret"
+        proxy_require_regular_file "$secret"
+    elif [ -n "${MIHOMO_SUBSCRIPTION_URL:-}" ]; then
+        staged="$secret.part"
+        proxy_assert_managed_path "$staged"
+        proxy_require_regular_file "$staged"
+        mkdir -p "$root" || fail "cannot create the managed proxy root: $root"
+        proxy_assert_managed_path "$secret"
+        [ -d "$root" ] && [ ! -L "$root" ] || fail "the managed proxy root is not a directory: $root"
+        printf '%s\n' "$MIHOMO_SUBSCRIPTION_URL" > "$staged" || {
+            rm -f "$staged"
+            fail "cannot write the proxy subscription URL: $secret"
+        }
+        chmod 600 "$staged"
+        mv "$staged" "$secret" || {
+            rm -f "$staged"
+            fail "cannot publish the proxy subscription URL: $secret"
+        }
     fi
     [ -s "$secret" ] || return 1
     case "$(head -c 32 "$secret" 2>/dev/null)" in
@@ -250,13 +665,38 @@ deploy_proxy_subscription() {
 # applied, the repository copy before that.
 deploy_proxy_scripts() {
     local managed="$HOME/.local/share/dotfiles/proxy/scripts"
-    local repo="$DEPLOY_SOURCE/dot_local/share/dotfiles/proxy" stage source name
+    local repo="$DEPLOY_SOURCE/dot_local/share/dotfiles/proxy" cache stage source name
+    # Resolve the chosen directory once per process. The caller that starts
+    # the instance and the profile builder then share one private stage, so
+    # teardown cannot orphan the first one.
+    if [ "$DEPLOY_PROXY_SCRIPTS_RESOLVED" = true ]; then
+        printf '%s' "$DEPLOY_PROXY_SCRIPTS"
+        return 0
+    fi
     if [ -x "$managed/refresh-profile.sh" ]; then
-        printf '%s' "$managed"
+        # An executable is selected only after it is proven to be a regular
+        # file of this home. A managed path replaced by an alias outside the
+        # home is refused before this process executes anything from it.
+        proxy_assert_managed_path "$managed/refresh-profile.sh"
+        proxy_require_regular_file "$managed/refresh-profile.sh"
+        DEPLOY_PROXY_SCRIPTS=$managed
+        DEPLOY_PROXY_SCRIPTS_RESOLVED=true
+        printf '%s' "$DEPLOY_PROXY_SCRIPTS"
         return 0
     fi
     [ -f "$repo/scripts/executable_refresh-profile.sh" ] || return 1
-    stage="$XDG_CACHE_HOME/dotfiles/proxy-scripts/$$"
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+    # A previous attempt in this process may have left a partial stage. It is
+    # discarded before a new exclusive one is made, so only one can exist.
+    proxy_discard_stage
+    proxy_assert_managed_path "$cache/dotfiles/proxy-scripts.stage"
+    mkdir -p "$cache/dotfiles" || return 1
+    stage=$(mktemp -d "$cache/dotfiles/proxy-scripts.XXXXXX") || return 1
+    if ! proxy_managed_path_ok "$stage"; then
+        DEPLOY_PROXY_STAGE=""
+        return 1
+    fi
+    DEPLOY_PROXY_STAGE=$stage
     proxy_validate_destination_tree "$stage"
     mkdir -p "$stage/scripts" "$stage/config"
     for source in "$repo/scripts"/executable_*; do
@@ -268,7 +708,9 @@ deploy_proxy_scripts() {
     done
     [ -f "$repo/config/startup.env" ] && [ ! -L "$repo/config/startup.env" ] || return 1
     cp "$repo/config/startup.env" "$stage/config/startup.env" || return 1
-    printf '%s' "$stage/scripts"
+    DEPLOY_PROXY_SCRIPTS="$stage/scripts"
+    DEPLOY_PROXY_SCRIPTS_RESOLVED=true
+    printf '%s' "$DEPLOY_PROXY_SCRIPTS"
 }
 
 # The profile the deployment instance runs with. It is its own profile: the
@@ -276,25 +718,45 @@ deploy_proxy_scripts() {
 # and the routing policy is applied, so the instance leaves the country the
 # service chooses, and it listens on the ports this run owns.
 deploy_proxy_profile() {
-    local root scripts source target subscription
+    local root scripts source target generated subscription name
     root=$(proxy_root)
-    scripts=$(deploy_proxy_scripts) || return 1
-    source="$root/profiles/config.yaml"
     target="$root/profiles/deployment-config.yaml"
+    generated="$root/deployment/profiles/config.yaml"
     subscription="$root/subscription-url"
+    # Every path this handler reads or writes is checked before the first
+    # write. The refresh converter writes the generated profile; this handler
+    # writes the deployment profile beside it.
+    proxy_assert_managed_path "$subscription"
+    proxy_require_regular_file "$subscription"
     [ -s "$subscription" ] || return 1
+    # The caller may already have resolved the scripts; the memoized choice
+    # is reused, so this handler never creates a second private stage.
+    deploy_proxy_scripts || return 1
+    scripts=$DEPLOY_PROXY_SCRIPTS
+    proxy_assert_managed_path "$scripts/refresh-profile.sh"
+    [ -f "$scripts/refresh-profile.sh" ] && [ ! -L "$scripts/refresh-profile.sh" ] &&
+        [ -x "$scripts/refresh-profile.sh" ] || return 1
     command -v python3 >/dev/null 2>&1 || return 1
-    [ -x "$scripts/restrict-proxy-groups.py" ] || return 1
-    [ -x "$scripts/apply-us-routing-policy.py" ] || return 1
+    for name in restrict-proxy-groups.py apply-us-routing-policy.py; do
+        proxy_assert_managed_path "$scripts/$name"
+        [ -f "$scripts/$name" ] && [ ! -L "$scripts/$name" ] && [ -x "$scripts/$name" ] ||
+            return 1
+    done
+    proxy_assert_managed_path "$generated"
+    proxy_require_regular_file "$generated"
+    proxy_assert_managed_path "$target"
+    proxy_require_regular_file "$target"
     # Build the deployment profile in its own root, so the service profile is
     # left exactly as it is.
     mkdir -p "$root/profiles" "$root/deployment/profiles"
-    INSTALL_ROOT="$root/deployment" PROFILE_PATH="$root/deployment/profiles/config.yaml" \
+    proxy_assert_managed_path "$generated"
+    proxy_assert_managed_path "$target"
+    INSTALL_ROOT="$root/deployment" PROFILE_PATH="$generated" \
         SUBSCRIPTION_URL_FILE="$subscription" \
         MIHOMO_VALIDATOR="$root/bin/mihomo" \
         "$scripts/refresh-profile.sh" >/dev/null 2>&1 || return 1
-    source="$root/deployment/profiles/config.yaml"
-    [ -s "$source" ] || return 1
+    source="$generated"
+    [ -f "$source" ] && [ ! -L "$source" ] && [ -s "$source" ] || return 1
     {
         printf 'external-controller: 127.0.0.1:%s\n' "$DEPLOY_PROXY_CONTROLLER_PORT"
         printf 'secret: ""\n'
@@ -350,17 +812,31 @@ deploy_proxy_ensure() {
     if deploy_proxy_client_running; then
         deploy_proxy_report "a proxy client is running; the deployment proxy uses 127.0.0.1:$DEPLOY_PROXY_PORT"
     fi
-    install_proxy_binary
+    # The temporary instance and the persistent service resolve the same
+    # binary and the same receipt. A candidate that cannot be verified leaves
+    # the accepted installation untouched and this run downloads directly.
+    if ! install_proxy_binary; then
+        deploy_proxy_report "the managed Mihomo binary is unavailable (${PROXY_INSTALL_ERROR:-no verified release}); the deployment downloads directly"
+        return 0
+    fi
     binary="$root/bin/mihomo"
-    scripts=$(deploy_proxy_scripts) || {
+    deploy_proxy_scripts || {
         deploy_proxy_report 'the proxy scripts are missing; the deployment downloads directly'
         return 0
     }
+    scripts=$DEPLOY_PROXY_SCRIPTS
     profile=$(deploy_proxy_profile) || {
         deploy_proxy_report 'cannot build a deployment profile; the deployment downloads directly'
         return 0
     }
+    # The instance writes its own runtime files under this root. The tree is
+    # checked again immediately before it starts, so a scoped run that skipped
+    # the ordinary preflight cannot hand it an aliased directory.
+    proxy_validate_destination_tree "$root"
+    proxy_assert_managed_path "$root/run/deployment.log"
+    proxy_require_regular_file "$root/run/deployment.log"
     mkdir -p "$root/run"
+    proxy_assert_managed_path "$root/run/deployment.log"
     "$binary" -d "$root" -f "$profile" > "$root/run/deployment.log" 2>&1 &
     DEPLOY_PROXY_PID=$!
     attempt=0
@@ -392,9 +868,9 @@ stop_deployment_proxy() {
         DEPLOY_PROXY_PID=""
         DEPLOY_PROXY_URL=""
     fi
-    if [ -n "${XDG_CACHE_HOME:-}" ]; then
-        rm -rf "$XDG_CACHE_HOME/dotfiles/proxy-scripts/$$"
-    fi
+    # Remove only the private stage this process created. An external proxy
+    # reuse has no stage, and a path that is no longer confined is preserved.
+    proxy_discard_stage
 }
 
 # The proxy environment for a section that needs one. Loopback never goes
@@ -414,22 +890,13 @@ install_proxy() {
     case "$DEPLOY_PLATFORM" in
         linux|wsl) ;;
         *)
-            fail 'the pinned Mihomo release is a Linux build; the proxy is not provisioned on this platform' ;;
+            fail 'the managed Mihomo service is Linux and WSL only; this platform keeps its own proxy client' ;;
     esac
-    validate_proxy_catalog
-    install_proxy_binary
+    install_proxy_binary || fail "mihomo: ${PROXY_INSTALL_ERROR:-no verified release}"
     refresh_proxy_profile
-    case "$DEPLOY_PLATFORM" in
-        linux|wsl)
-            printf 'dotfiles: proxy installed; start it with %s\n' \
-                "$(proxy_script_root)/scripts/run-mihomo-supervised.sh"
-            if command -v systemctl >/dev/null 2>&1 && systemctl --user is-system-running >/dev/null 2>&1; then
-                printf 'dotfiles: user systemd is available; enable %s\n' 'systemctl --user enable --now mihomo.service'
-            fi
-            ;;
-        *)
-            printf 'dotfiles: proxy installed; run %s under a supervisor\n' \
-                "$(proxy_script_root)/scripts/run-mihomo-supervised.sh"
-            ;;
-    esac
+    printf 'dotfiles: proxy installed; start it with %s\n' \
+        "$(proxy_script_root)/scripts/run-mihomo-supervised.sh"
+    if command -v systemctl >/dev/null 2>&1 && systemctl --user is-system-running >/dev/null 2>&1; then
+        printf 'dotfiles: user systemd is available; enable %s\n' 'systemctl --user enable --now mihomo.service'
+    fi
 }

@@ -1,4 +1,7 @@
 """First-use proxy preparation runs before Chezmoi or managed Python exists."""
+import gzip
+import hashlib
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -22,7 +25,11 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         script = ("set -euo pipefail\n"
                   f"DEPLOY_SOURCE={shlex.quote(str(SOURCE))}\n"
                   f"DEPLOY_HOME={shlex.quote(str(self.home))}\n"
+                  "DEPLOY_PLATFORM=linux\nDEPLOY_ARCH=x86_64\n"
                   "fail() { echo \"$*\" >&2; exit 1; }\n"
+                  f"source {shlex.quote(str(SOURCE / 'deployment/installer.sh'))}\n"
+                  f"source {shlex.quote(str(SOURCE / 'deployment/managers.sh'))}\n"
+                  f"source {shlex.quote(str(SOURCE / 'deployment/releases.sh'))}\n"
                   f"source {shlex.quote(str(SOURCE / 'deployment/payload.sh'))}\n"
                   f"source {shlex.quote(str(SOURCE / 'deployment/proxy.sh'))}\n" + body)
         return subprocess.run(["/bin/bash", "-c", script], env=self.env,
@@ -30,7 +37,8 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
 
     def test_fresh_helpers_are_regular_executable_copies_and_clean_up_without_proxy(self):
         result = self.run_proxy(
-            'scripts=$(deploy_proxy_scripts)\n'
+            'deploy_proxy_scripts\n'
+            'scripts=$DEPLOY_PROXY_SCRIPTS\n'
             'test -x "$scripts/refresh-profile.sh"\n'
             'test -x "$scripts/configure-mihomo.py"\n'
             'test -f "$scripts/../config/startup.env"\n'
@@ -91,7 +99,7 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
             'deploy_proxy_answers() { return 0; }\n'
             'deploy_proxy_subscription() { printf fixture; }\n'
             'install_proxy_binary() { :; }\n'
-            'deploy_proxy_scripts() { printf fixture; }\n'
+            'deploy_proxy_scripts() { DEPLOY_PROXY_SCRIPTS=fixture; }\n'
             'deploy_proxy_profile() { touch "$HOME/profile-built"; printf fixture.yaml; }\n'
             'deploy_proxy_select_us_node() { touch "$HOME/us-node-selected"; }\n'
             'sleep() { touch "$HOME/listening"; }\n'
@@ -114,6 +122,166 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / "selection-env").read_text().splitlines(),
                          ["http://127.0.0.1:7891", "http://127.0.0.1:9092"])
+
+    def listing(self, tag, name, digest):
+        path = f"MetaCubeX/mihomo/releases/download/{tag}/{name}"
+        return ("<html><body><ul><li data-view-component=\"true\" class=\"Box-row\">"
+                f'<a href="/{path}"><span>{name}</span></a>'
+                f'<span>sha256:{digest}</span>'
+                f'<clipboard-copy value="sha256:{digest}" '
+                f'aria-label="Copy to clipboard digest for {name}"></clipboard-copy>'
+                "</li></ul></body></html>")
+
+    def write_release_fixture(self, version="9.9.9"):
+        fixture = self.home / "fixture"
+        fixture.mkdir()
+        member = (f'#!/bin/sh\n[ "$1" = -v ] && '
+                  f'printf "Mihomo Meta v{version} linux amd64 with go1.24.6\\n"\nexit 0\n').encode()
+        archive = gzip.compress(member)
+        digest = hashlib.sha256(archive).hexdigest()
+        name = f"mihomo-linux-amd64-compatible-v{version}.gz"
+        tag = f"v{version}"
+        (fixture / "redirect").write_text(
+            f"https://github.com/MetaCubeX/mihomo/releases/tag/{tag}")
+        (fixture / "expanded").write_text(self.listing(tag, name, digest))
+        (fixture / "asset").write_bytes(archive)
+        (self.home / "releases.tsv").write_text(
+            "# component|provider|target|token|channel|version|channel-url|asset|evidence|probe\n"
+            "mihomo|github-listing|linux-x86_64|linux-amd64|stable|latest|"
+            "https://github.com/MetaCubeX/mihomo/releases/latest|"
+            "https://github.com/MetaCubeX/mihomo/releases/download/v{version}/"
+            "mihomo-linux-amd64-compatible-v{version}.gz|github-listing|v{version}\n")
+        return member, digest
+
+    def release_body(self):
+        return (
+            'release_fetch_redirect() { cat "$HOME/fixture/redirect"; }\n'
+            'release_fetch_text() { case "$1" in *expanded_assets*) cat "$HOME/fixture/expanded";; '
+            '*) cat "$HOME/fixture/redirect";; esac; }\n'
+            'release_download() { cp "$HOME/fixture/asset" "$2"; }\n'
+            'RELEASE_CATALOG="$HOME/releases.tsv"\n')
+
+    def test_temporary_start_installs_the_verified_binary_before_managed_python(self):
+        self.write_release_fixture()
+        self.env["MIHOMO_SUBSCRIPTION_URL"] = "https://example.invalid/subscription"
+        # A curated PATH has every utility the cold installer needs and no
+        # Python at all, which is the first Unix manager stage's condition.
+        tools = self.home / "no-python-bin"
+        tools.mkdir()
+        for entry in Path("/usr/bin").iterdir():
+            if entry.name.startswith("python"):
+                continue
+            (tools / entry.name).symlink_to(entry)
+        self.env["PATH"] = str(tools)
+        result = self.run_proxy(
+            self.release_body() +
+            'DEPLOY_PROXY_PORTS="7890"\nDEPLOY_PROXY_CONTROLLER_PORTS="9091"\n'
+            "deploy_proxy_client_running() { return 1; }\n"
+            "deploy_proxy_port_free() { return 0; }\n"
+            "deploy_proxy_ensure\n"
+            'command -v python3 >/dev/null 2>&1 && { echo python-present; exit 1; }\n'
+            'test -x "$HOME/.local/share/mihomo/bin/mihomo"\n'
+            'grep -q "^mihomo|github-listing|linux-x86_64|9.9.9|" "$HOME/.local/state/dotfiles/installations.tsv"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cannot build a deployment profile; the deployment downloads directly",
+                      result.stdout)
+        receipt = self.home / ".local/state/dotfiles/installations.tsv"
+        self.assertIn("mihomo|github-listing|linux-x86_64|9.9.9|", receipt.read_text())
+
+    def test_temporary_start_uses_a_mock_converter_and_listener(self):
+        self.write_release_fixture()
+        self.env["MIHOMO_SUBSCRIPTION_URL"] = "https://example.invalid/subscription"
+        scripts = self.home / "fixture/scripts"
+        scripts.mkdir()
+        (self.home / "fixture/profile.yaml").write_text(
+            "mixed-port: 7890\nport: 7891\nsocks-port: 7892\n"
+            "external-controller: 127.0.0.1:9090\n"
+            "proxies:\n  - {name: US-1, type: socks5, server: us.invalid, port: 1234}\n"
+            "proxy-groups:\n  - {name: GLOBAL, type: select, proxies: [US-1]}\n"
+            "rules:\n  - MATCH,GLOBAL\n")
+        refresh = scripts / "refresh-profile.sh"
+        refresh.write_text(
+            "#!/bin/sh\nmkdir -p \"$INSTALL_ROOT/profiles\"\n"
+            "cp \"$HOME/fixture/profile.yaml\" \"$INSTALL_ROOT/profiles/config.yaml\"\n")
+        refresh.chmod(0o755)
+        for name in ("restrict-proxy-groups.py", "apply-us-routing-policy.py"):
+            policy = scripts / name
+            policy.write_text("#!/bin/sh\nexit 0\n")
+            policy.chmod(0o755)
+        result = self.run_proxy(
+            self.release_body() +
+            'DEPLOY_PROXY_PORTS="7890"\nDEPLOY_PROXY_CONTROLLER_PORTS="9091"\n'
+            "deploy_proxy_client_running() { return 1; }\n"
+            "deploy_proxy_scripts() { DEPLOY_PROXY_SCRIPTS=\"$HOME/fixture/scripts\"; }\n"
+            "deploy_proxy_select_us_node() { touch \"$HOME/us-node-selected\"; }\n"
+            'deploy_proxy_port_free() { [ ! -e "$HOME/listening" ]; }\n'
+            'sleep() { touch "$HOME/listening"; }\n'
+            "deploy_proxy_ensure\n"
+            'printf "selected=%s\\n" "$DEPLOY_PROXY_URL"\n'
+            'stop_deployment_proxy\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("selected=http://127.0.0.1:7890", result.stdout)
+        self.assertTrue((self.home / "us-node-selected").exists())
+        profile = self.home / ".local/share/mihomo/profiles/deployment-config.yaml"
+        self.assertTrue(profile.is_file())
+        self.assertIn("mixed-port: 7890", profile.read_text())
+        self.assertFalse((self.home / ".local/share/mihomo/profiles/config.yaml").exists())
+
+    def test_the_script_stage_is_resolved_once_and_removed_once(self):
+        result = self.run_proxy(
+            'deploy_proxy_scripts >/dev/null\n'
+            'first=$DEPLOY_PROXY_STAGE\n'
+            'deploy_proxy_scripts >/dev/null\n'
+            'second=$DEPLOY_PROXY_STAGE\n'
+            'test -n "$first"\n'
+            'test "$first" = "$second"\n'
+            'count=$(find "$HOME/.cache/dotfiles" -maxdepth 1 -type d -name "proxy-scripts.*" | wc -l)\n'
+            'test "$count" -eq 1\n'
+            'stop_deployment_proxy\n'
+            'test ! -e "$first"\n'
+            'test -z "$DEPLOY_PROXY_STAGE"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_profile_never_executes_a_managed_script_reached_through_an_alias(self):
+        victim = self.home / "victim"
+        (victim / "scripts").mkdir(parents=True)
+        refresh = victim / "scripts/refresh-profile.sh"
+        marker = self.home / "fake-refresh-ran"
+        refresh.write_text(f'#!/bin/sh\n: > {marker}\n')
+        refresh.chmod(0o755)
+        (self.home / ".local/share/dotfiles").mkdir(parents=True)
+        (self.home / ".local/share/dotfiles/proxy").symlink_to(victim)
+        root = self.home / ".local/share/mihomo"
+        root.mkdir(parents=True)
+        (root / "subscription-url").write_text("https://example.invalid/subscription\n")
+        result = self.run_proxy("deploy_proxy_profile\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the managed proxy path is a symlink", result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_cleanup_never_deletes_a_pre_existing_aliased_cache_stage(self):
+        # The scoped router trap runs even when an external proxy was reused
+        # and this process created no stage. It must not compute a deletion
+        # path from an aliased cache root.
+        result = self.run_proxy(
+            'cache="$HOME/../${HOME##*/}-outside-cache"\n'
+            'mkdir -p "$cache/dotfiles/proxy-scripts/$$"\n'
+            ': > "$cache/dotfiles/proxy-scripts/$$/personal-marker"\n'
+            'XDG_CACHE_HOME="$cache"\n'
+            'stop_deployment_proxy\n'
+            'test -f "$cache/dotfiles/proxy-scripts/$$/personal-marker"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cleanup_preserves_a_private_stage_replaced_by_a_symlink(self):
+        result = self.run_proxy(
+            'victim="$HOME/../${HOME##*/}-victim"\n'
+            'mkdir -p "$victim"\n'
+            ': > "$victim/personal-marker"\n'
+            'ln -s "$victim" "$HOME/replaced-stage"\n'
+            'DEPLOY_PROXY_STAGE="$HOME/replaced-stage"\n'
+            'stop_deployment_proxy\n'
+            'test -f "$victim/personal-marker"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_direct_section_clears_every_supported_proxy_variable(self):
         variables = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",

@@ -7,7 +7,7 @@ similar hosts. Nothing routes through it unless a command opts in.
 
 | Path | Owner |
 | --- | --- |
-| `~/.local/share/mihomo/bin/mihomo` | bootstrap, pinned release |
+| `~/.local/share/mihomo/bin/mihomo` | bootstrap, verified release policy and device record |
 | `~/.local/share/mihomo/subscription-url` | chezmoi, mode 0600, from `MIHOMO_SUBSCRIPTION_URL` |
 | `~/.local/share/mihomo/profiles/config.yaml` | `refresh-profile.sh` |
 | `~/.local/share/dotfiles/proxy/scripts/` | chezmoi, executable |
@@ -23,22 +23,67 @@ export MIHOMO_SUBSCRIPTION_URL='https://...'
 bash bootstrap.sh --proxy
 ```
 
-`--proxy` installs the pinned binary for x86-64 or ARM64, verifies its SHA-256,
-and refreshes the profile. It requires a full deployment; it conflicts with
-`--apply-only` and `--agents-only`. `DOTFILES_PROXY=true` is the environment
-equivalent.
+`--proxy` resolves the target's stable Mihomo release from
+`deployment/releases.tsv`, verifies the publisher's expanded-asset digest for
+the exact file, decompresses it, proves the version it reports, and publishes
+it. It then refreshes the profile and records the accepted identity in
+`~/.local/state/dotfiles/installations.tsv`. It requires a full deployment; it
+conflicts with `--apply-only` and `--agents-only`. `DOTFILES_PROXY=true` is
+the environment equivalent.
 
-The pinned release is a Linux build, so the long-standing service belongs to
-Linux and WSL. macOS applies none of the managed proxy payload and `--proxy`
-fails there with that reason instead of installing a Linux binary. The Codex
-launcher still asks `with-proxy --if-available`, which uses whatever proxy the
-device runs (Clash Verge on macOS) and otherwise starts direct.
+The managed service belongs to Linux and WSL: its payload, systemd unit, and
+supervisor assume that environment. macOS applies none of that payload and
+`--proxy` fails there with that reason. The temporary deployment instance can
+use a native build on macOS when the source scripts and a `python3` are
+available; otherwise it downloads directly. The Codex launcher still asks
+`with-proxy --if-available`, which uses whatever proxy the device runs (Clash
+Verge on macOS) and otherwise starts direct.
 
 Destination validation refuses symlinks in every proxy path the deployment
 writes. The device-owned `~/.local/share/mihomo/releases/` tree is the one
 exception: legacy installers keep versioned virtualenvs there, whose Python
 entry points are normally symlinks. The `releases` directory itself must still
 be a real directory inside the selected home.
+
+## Accepted release and repair
+
+`deployment/releases.tsv` is the only install description. It names the
+GitHub release listing as the evidence source, so the bytes are bound to the
+exact asset the publisher lists for the selected tag. The policy does not pin
+a moving version: the device record does.
+
+An ordinary apply reuses healthy accepted bytes without a request. A missing
+or modified managed binary is repaired from the accepted archive, from the
+device's cached copy when its digest still matches, otherwise from the exact
+artifact the receipt names. An accepted release is never advanced by an
+ordinary apply, even when the provider publishes a newer one.
+
+`--release-update mihomo` is the explicit path. It resolves the stable
+channel once and advances only to a strictly newer release; an equal, older,
+or unorderable candidate preserves the accepted installation. A failed
+candidate, a missing digest, or a failed record write leaves the previous
+binary in place and reports the finding.
+
+A device that predates the record is adopted only when
+`deployment/release-adoption.tsv` proves the installed executable's digest.
+The same row records the release archive's digest, and its reason ends with
+the exact publisher archive URL. A legacy repair uses that URL, not a URL
+copied from device state: the Linux x86-64 historical file is the
+`compatible` build, and the newer `-v1` asset is a different archive with a
+different digest. A receipt that names an arbitrary URL, or a file at the
+managed path whose bytes no record or historical row proves, is preserved and
+reported instead of run or replaced.
+
+The publication stages beside the destination, keeps the previous executable
+until the receipt is written, and restores it when publication or the record
+fails. A failed candidate never replaces the accepted one.
+
+The managed destination and every parent below the selected home are checked
+immediately before a subscription, profile, cache, or binary write. A scoped
+update does not take the ordinary proxy preflight, so the writer itself
+refuses an aliased path. Cleanup removes only the private script stage this
+process created, and rechecks its confinement first; reusing an
+already-running external proxy writes nothing.
 
 ## Refresh
 
@@ -97,10 +142,18 @@ column orders the Unix stages, while the native single source-apply stage
 fetches skill archives directly when it needs them.
 
 The deployment reuses a proxy that is already answering on the usual port. If
-none is, it starts its own instance with the pinned binary and a profile
-whose ports it owns. A proxy client the user already runs — Clash Verge is
-the common one — is detected and left alone: the deployment instance takes
-another port rather than competing for the usual one.
+none is, it starts its own instance with the same managed binary and receipt
+as the service and a profile whose ports it owns. A proxy client the user
+already runs — Clash Verge is the common one — is detected and left alone:
+the deployment instance takes another port rather than competing for the
+usual one.
+
+The temporary instance installs that binary before managed Python or Pixi
+exists, so the cold path is Bash 3.2 and the release policy primitive. A
+candidate that cannot be resolved or verified installs nothing and the run
+downloads directly; the accepted installation is preserved. Building the
+deployment profile still needs the converter scripts and a `python3`, so a
+host without them reaches the installer and then downloads directly.
 
 Without a subscription there is nothing to route through, and the deployment
 downloads directly.
@@ -122,8 +175,9 @@ selector to another group would measure that group's choice rather than a node.
 The instance builds **its own** profile. The long-standing service keeps its
 own profile untouched, and the deployment never overwrites it.
 
-The pin lives in `deployment/proxy/mihomo.tsv` with per-architecture URLs and
-digests. Update all three together.
+The service and the temporary instance share one binary and one accepted
+receipt under the selected home. The instance never takes over the service's
+profile or its controller.
 
 ## Run
 
