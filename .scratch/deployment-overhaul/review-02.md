@@ -118,3 +118,22 @@ preserved 9.9.9 for all three rejected forms and selected 9.9.10. The updated
 Unix and Windows draft suites passed 65 cases on Bash 3.2.57 and 38 cases on
 PowerShell 7.5.13 on Linux, respectively. Review the next exact commits before
 integrating either draft.
+
+## Exact Windows review and interrupted publication
+
+Commit `d398d1d` passed 38 release fixtures and seven existing deployment
+regressions under PowerShell 7.5.13 on Linux. Review found that the native
+Chezmoi probe runs an extensionless staged executable and needs a real
+Windows PowerShell 5.1 check with an executable suffix. A Pixi-only plan
+still depends on unrelated Magpie metadata, and broad preflight rejects an
+unrelated agent path alias. Plan also accepted duplicate or unknown-provider
+receipts and followed a symlink above the selected home.
+
+Interrupting the exact Windows fixture immediately after the live Chezmoi
+file moved to its backup left the old receipt and backup intact and removed
+the live executable. An isolated Unix public Pixi update reproduced the
+same failure when its process was killed after moving the existing Pixi.
+Both offline retries failed with the accepted manager still absent. The
+release transaction must keep the executable available or recover the
+verified accepted backup before resolving an external artifact. Test the
+interruption boundary through the public entry point.
