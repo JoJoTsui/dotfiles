@@ -49,6 +49,32 @@ cache roots, Atuin directories, and agent config directories under the selected
 home. Required command failures propagate with their step and nonzero status.
 No adapter may silently turn a required failure into a completion message.
 
+## The stage contract
+
+`deployment/stages.tsv` is the stage contract. Each record names a stage, its
+common order, the platform that owns it, the run facts it requires, and its
+network class. Both public adapters resolve their ordered stages from that
+table, so the plan and the dispatch consume the same sequence, and each
+adapter keeps the handler of the stages it runs.
+
+The required facts are a finite vocabulary: `source` (the run applies the
+managed source rather than a targeted repair), `agents` (the run installs
+agents), `full` (a full deployment with managers, common tools, and shell
+preparation), `update` (a targeted agent repair), `gateway` (the Magpie
+gateway or CLI is selected), `proxy` (the deployment proxy is requested),
+`system` (the managed system Bash configuration is requested), and `login`
+(the managed account login shell is requested). The network class is `proxy`
+(the stage's traffic goes through the deployment proxy), `direct` (the stage's
+traffic goes out without it), or `local` (no network). The native adapter
+keeps its own phases: it applies the source in one stage where the Unix
+adapter separates the skill, payload, settings, and discovery stages.
+
+Both adapters validate the contract before the plan is printed and before
+anything is written. A record with an unknown platform, fact, or network class,
+a duplicate stage, an order that does not increase, or a stage without a
+handler in that adapter stops the deployment. The contract data is read as
+data: no adapter evaluates a record as shell or PowerShell.
+
 `--apply-only` still provisions or uses chezmoi, applies the working source, and
 bypasses common-tool/agent/startup installation. `--plan` does neither and emits
 JSON with profile selectors, source/home, tools/actions, state roots, and target

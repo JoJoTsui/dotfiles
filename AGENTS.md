@@ -271,6 +271,18 @@ explains every changed pair.
   bootstrap), `dot_vscode-server/data/Machine/settings.json.tmpl`,
   `docs/vscode-win-settings.jsonc` — validate as JSON-with-comments, not shell
   (historical `.sh` naming retired).
+- **The stage contract owns the ordered stages of both public adapters**:
+  `deployment/stages.tsv` names every stage, its common order, the platform
+  that owns it, the run facts it requires, and its network class. Both
+  adapters resolve their ordered stages from that table, so the plan and the
+  dispatch consume the same sequence; each adapter keeps the handler of the
+  stages it runs, and a stage without a handler in its adapter stops the
+  deployment before anything is written. The facts are a finite vocabulary
+  (`source`, `agents`, `full`, `update`, `gateway`, `proxy`, `system`,
+  `login`), so an unknown fact is a contract error instead of a stage that
+  silently never runs. The native adapter keeps its own phases: it applies
+  the source in one stage where the Unix adapter has several. Read
+  `docs/DEPLOYMENT_BOUNDARY.md` before changing the stage selection.
 - **Every platform plan is read from its own public adapter**: the portable
   check calls `bootstrap.sh` for Linux, macOS, and WSL and `bootstrap.ps1` for
   native Windows, compares the fields the two adapters share, and asserts the
@@ -348,13 +360,15 @@ explains every changed pair.
   `docs/adr/0016-shared-proxy-launcher-interface.md` before changing the
   decision itself.
 - **The deployment proxy is a process, not a service**:
-  `deployment/proxy-policy.tsv` says which sections need a proxy and which do
-  not, and the bootstrap validates that every step has a rule. The instance
-  starts with the first section that needs it and stops with the deployment.
-  A proxy client the user already runs is detected and left alone: the
-  deployment takes another port rather than competing for the usual one. The
-  instance routes through US nodes on its own ports and its own profile, so
-  the long-standing service keeps its profile and its controller.
+  `deployment/stages.tsv` is the stage contract, and its network column says
+  which stages need a proxy and which do not; the contract validation
+  rejects a stage without a known network class before anything is written.
+  The instance starts with the first stage that needs it and stops with the
+  deployment. A proxy client the user already runs is detected and left
+  alone: the deployment takes another port rather than competing for the
+  usual one. The instance routes through US nodes on its own ports and its
+  own profile, so the long-standing service keeps its profile and its
+  controller.
 - **The desktop Clash Verge policy owns the final catch-all**: the rule editor
   (`clash/rules-enhancement.yaml`) appends after the subscription's own rules
   and deletes by exact string, so a catch-all added there sits behind the

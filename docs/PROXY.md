@@ -79,14 +79,15 @@ credentials.
 ## The deployment proxy
 
 The deployment has network needs of its own: manager releases, the skill
-catalog and the agent packages. `deployment/proxy-policy.tsv` says which
-sections reach the internet through a proxy and which do not, so the choice is
-reviewed rather than implied by the order of the steps.
+catalog and the agent packages. `deployment/stages.tsv` is the stage
+contract, and its network column says which stages reach the internet through
+a proxy and which do not, so the choice is reviewed rather than implied by the
+order of the stages.
 
-A section marked `yes` runs with the proxy environment set. A section marked
-`no` runs without one, because its traffic is local or because the regional
-mirror is the fast path. Loopback never goes through the proxy, so the local
-agent daemons stay reachable.
+A stage marked `proxy` runs with the proxy environment set. A stage marked
+`direct` or `local` runs without one, because its traffic is local or
+because the regional mirror is the fast path. Loopback never goes through
+the proxy, so the local agent daemons stay reachable.
 
 The proxy that serves those sections is a **process, not a service**. It
 starts with the first section that needs it and stops when the deployment

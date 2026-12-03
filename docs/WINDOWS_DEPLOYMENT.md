@@ -31,8 +31,12 @@ whose protected DACL grants anything else still needs an elevated run.
 `-Plan` retains the legacy `actions` summary and reports the actual dispatch
 order in `steps`. The manager stage still resolves Chezmoi in apply-only and
 agents-only modes. A full run lists the selected Magpie CLI installation
-before shell preparation. Set `DOTFILES_STEP_TRACE=1` to observe started steps
-on stderr during execution. [Deployment boundary](DEPLOYMENT_BOUNDARY.md)
+before shell preparation. The native adapter resolves those stages from the
+shared stage contract (`deployment/stages.tsv`), which the Bash adapter reads
+too, so both adapters agree on the stage identifiers and their order while
+each keeps the handler of the stages it runs. Set `DOTFILES_STEP_TRACE=1` to
+observe started steps on stderr during execution.
+[Deployment boundary](DEPLOYMENT_BOUNDARY.md)
 
 `TargetHome` designates HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG roots,
 Pixi/Bun/Cargo/Rustup caches and registries, Python configuration/cache roots,

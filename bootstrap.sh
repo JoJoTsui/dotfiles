@@ -59,7 +59,7 @@ report_failure() {
     exit "$exit_status"
 }
 # A step runs with the proxy when the policy says it needs one, and without
-# it otherwise. The rules live in deployment/proxy-policy.tsv.
+# it otherwise. The stage contract owns the network class of every stage.
 run_step() {
     if "$DEPLOY_PLAN"; then
         DEPLOY_STEPS+=("$1")
@@ -70,7 +70,7 @@ run_step() {
     if [ "${DOTFILES_STEP_TRACE:-0}" = 1 ]; then
         printf 'dotfiles: step %s started\n' "$DEPLOY_STEP" >&2
     fi
-    if deploy_step_uses_proxy "$DEPLOY_STEP"; then
+    if deploy_stage_uses_proxy "$DEPLOY_STEP"; then
         deploy_proxy_ensure
         deploy_proxy_env_on
         "$@"
@@ -135,39 +135,20 @@ prepare_agent_update() {
 }
 
 deploy_steps() {
-    if "$DEPLOY_MAGPIE_SELECTED"; then
-        run_step magpie-snapshot snapshot_magpie_clients
-    fi
-    run_step install-managers install_managers
-    if [ -n "$DEPLOY_TARGET_AGENT" ]; then
-        run_step prepare-agent-update prepare_agent_update
-        run_step install-agents install_agents
-        return 0
-    fi
-    run_step apply-source apply_source
-    run_step apply-source.skills prepare_skill_library
-    run_step apply-source.agent-payload deploy_agent_payload
-    run_step apply-source.skills-prune prune_managed_skills
-    if ! "$DEPLOY_PLAN"; then cleanup_skill_library; fi
-    run_step apply-source.client-settings deploy_client_settings
-    run_step apply-source.macos-discovery deploy_macos_config
-    if "$DEPLOY_AGENTS_ONLY"; then
-        run_step install-agents install_agents
-    elif ! "$DEPLOY_APPLY_ONLY"; then
-        run_step install-installer-tools install_installer_tools
-        run_step install-common install_common
-        run_step install-agents install_agents
-        if "$DEPLOY_PROXY"; then run_step install-proxy install_proxy; fi
-        if "$DEPLOY_MAGPIE_SELECTED"; then run_step magpie-apply magpie_apply; fi
-    fi
+    # The stage contract owns the order and the selection of the stages; this
+    # adapter owns the handler of every stage it runs.
+    local stage handler
+    for stage in $(deploy_stage_ids); do
+        handler=$(deploy_stage_handler "$stage") || fail "no Unix handler for stage $stage"
+        run_step "$stage" "$handler"
+        # The staged skill library is released once the prune has read it.
+        if [ "$stage" = apply-source.skills-prune ] && ! "$DEPLOY_PLAN"; then
+            cleanup_skill_library
+        fi
+    done
     if ! "$DEPLOY_MAGPIE_SELECTED" && ! "$DEPLOY_PLAN"; then
         printf 'dotfiles: magpie: skipped; %s\n' "$DEPLOY_MAGPIE_REASON"
     fi
-    if ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"; then
-        run_step prepare-shell prepare_shell
-    fi
-    if "$DEPLOY_SYSTEM_CONFIG"; then run_step configure-system configure_system; fi
-    if "$DEPLOY_LOGIN_SHELL"; then run_step set-login-shell set_login_shell; fi
 }
 
 while [ "$#" -gt 0 ]; do
@@ -314,6 +295,13 @@ fi
 if "$DEPLOY_PROXY"; then DEPLOY_ACTIONS+=(install-proxy); fi
 if "$DEPLOY_SYSTEM_CONFIG"; then DEPLOY_ACTIONS+=(configure-system); fi
 if "$DEPLOY_LOGIN_SHELL"; then DEPLOY_ACTIONS+=(set-login-shell); fi
+# The stage contract resolves the ordered stages of this run. The facts below
+# are what the run offers, and the contract names the facts each stage
+# requires. The contract is validated before the plan is printed and before
+# anything is written, so malformed data cannot reach a stage.
+DEPLOY_STEP=stage-contract
+deploy_stage_facts
+deploy_stage_contract_validate
 if "$DEPLOY_PLAN"; then
     # An invalid device override is rejected before the plan is printed.
     validate_version_overrides
@@ -414,8 +402,7 @@ else
         [ ! -L "$DEPLOY_HOME/$relative" ] || fail "target history state path is a symlink: $DEPLOY_HOME/$relative"
     done
 fi
-DEPLOY_STEP=apply-source.proxy-policy
-deploy_proxy_policy_complete
+DEPLOY_STEP=apply-source.proxy-destinations
 validate_proxy_destinations
 # A designated home also designates every package-manager and XDG state root.
 # Inherited roots cannot route a simulated deployment into the actual host.

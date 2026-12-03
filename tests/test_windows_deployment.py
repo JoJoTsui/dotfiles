@@ -2467,6 +2467,7 @@ Install-MagpieCli
             "deployment/bundle-tools.tsv",        # Get-BundlePackages
             "deployment/common-tools.tsv",        # Get-Packages
             "deployment/windows-assets.json",     # exception records
+            "deployment/stages.tsv",              # the shared stage contract
             "deployment/agents/providers.tsv",    # agent provider catalog
             "deployment/agents/herdr-kinds.tsv",  # Herdr kind catalog
         ]

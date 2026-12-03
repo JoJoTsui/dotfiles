@@ -1,0 +1,39 @@
+# Stage contract: stage|order|platforms|requires|network|reason
+#
+# Both public adapters read this table, so the Bash and the PowerShell
+# adapter resolve the same ordered stages from the same data. The stage
+# identifiers, their common order, and the network class of every stage live
+# here. Each adapter keeps its own handler for a stage it owns.
+#
+# platforms: all, unix (Linux, macOS, and WSL), windows
+# requires: the run facts a stage needs; empty means every run offers it
+#   source  the run applies the managed source, not a targeted repair
+#   agents  the run installs agents (every mode except apply-only)
+#   full    a full deployment: managers, common tools, and shell preparation
+#   update  a targeted agent repair
+#   gateway the Magpie gateway or CLI is selected
+#   proxy   the deployment proxy is requested
+#   system  the managed system Bash configuration is requested
+#   login   the managed account login shell is requested
+# network: proxy (the stage's traffic goes through the deployment proxy),
+#   direct (the stage's traffic goes out without it), local (no network)
+#
+# The rows are ordered by the order column, and the file order is that order.
+magpie-snapshot|10|unix|gateway|local|the client settings backup is local
+install-managers|20|all||proxy|manager releases are fetched from GitHub
+prepare-agent-update|25|all|update|local|the selected agent's local configuration prerequisites
+apply-source|30|all|source|local|the source application only reads and writes local files
+apply-source.skills|31|unix|source|proxy|skill clones and archive downloads
+apply-source.agent-payload|32|unix|source|local|the payload copy is local
+apply-source.skills-prune|33|unix|source|local|the skill prune only reads and writes local files
+apply-source.client-settings|34|unix|source|local|the settings merge is local
+apply-source.macos-discovery|35|unix|source|local|the configuration check is local
+install-installer-tools|40|unix|full|proxy|Homebrew packages are fetched from the Homebrew CDN
+install-common|50|all|full|direct|the regional conda mirror is the fast path
+install-agents|60|all|agents|proxy|agent packages are fetched from the npm registry
+install-proxy|65|unix|full,proxy|proxy|the proxy release itself is fetched from GitHub
+install-magpie-cli|66|windows|gateway|direct|the native adapter installs the release without a deployment proxy
+magpie-apply|70|unix|gateway|proxy|provider requests leave through the device proxy
+prepare-shell|80|all|full|local|the startup resources are generated locally
+configure-system|90|unix|system|local|the system configuration is local
+set-login-shell|100|unix|login|local|the account configuration is local
