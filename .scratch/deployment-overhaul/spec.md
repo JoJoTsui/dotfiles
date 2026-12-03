@@ -40,6 +40,7 @@ Use one deployment plan to select and order independently owned stages and nativ
 26. As a Herdr user, I want the same durable session in its saved workspace so that I can continue with the saved provider, model, and reasoning effort where supported.
 27. As a Herdr user, I want retried or interrupted recovery to preserve snapshots and avoid duplicate agents.
 28. As a maintainer, I want native results tied to the tested revision and scenario so that a simulated result and a host restart each support the right claim.
+29. As a Herdr user, I want to select a managed Herdr install or use my existing one so that I can inspect its CLI, running server, and integration status through the same lifecycle.
 
 ## Implementation Decisions
 
