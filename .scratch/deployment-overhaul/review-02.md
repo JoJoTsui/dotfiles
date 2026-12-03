@@ -92,3 +92,11 @@ its only stage was the release update. The release update path also called
 its handler directly instead of dispatching through the common stage network
 policy, bypassing the configured proxy prerequisite. Cover these cases
 without suppressing Magpie or transport selection in the test fixture.
+
+A later Unix draft passed execution with default settings. The public update
+no longer hit the unselected Magpie guard. An isolated configured-route
+fixture observed the shared manager proxy stage, route setup, then the chosen
+proxy on the release metadata request. The offline plan never called route
+setup. The plan's top-level Magpie flag still showed the configured preference
+while the update omitted the gateway. Repeat these checks on the committed
+revision and verify that the plan represents effective scope.
