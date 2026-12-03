@@ -88,7 +88,10 @@ Bash reader would reject.
 with each accepted identity. `-ReleaseUpdate LIST` (or `all`) validates the
 scope before the plan, rejects components the native path does not manage,
 and runs only `install-managers`; it is refused with `-ApplyOnly`,
-`-AgentsOnly`, and `-AgentUpdate`. Apply-only still resolves Chezmoi and never
+`-AgentsOnly`, and `-AgentUpdate`. A scoped update plans and preflights only
+the selected managers and the receipt: the optional agent, bundle, asset, and
+Magpie catalogs are not read, no agent or CLI is advertised, and an unrelated
+device alias cannot block the run. Apply-only still resolves Chezmoi and never
 installs Pixi. The remaining Windows assets (Bun, Atuin, PortableGit, Helix,
 jq, Rustup) and the Magpie CLI keep their existing repository records;
 `deployment/windows-assets.json` and `deployment/update_versions.py` are

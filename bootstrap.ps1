@@ -411,6 +411,7 @@ function Get-MagpieSelection {
     if ($selector -eq 'false' -or $NoMagpie) { $enabled = $false; $reason = 'the Magpie step is disabled' }
     if ($ApplyOnly) { $enabled = $false; $reason = 'apply-only applies files without the Magpie CLI' }
     elseif ($AgentsOnly) { $enabled = $false; $reason = 'agents-only installs agents without the Magpie CLI' }
+    elseif ($script:ReleaseUpdateScope) { $enabled = $false; $reason = 'a release update selects only the named manager components' }
     return [ordered]@{ enabled = $enabled; reason = $reason }
 }
 function Get-Packages {
@@ -481,34 +482,49 @@ try {
         if ($ApplyOnly) { Stop-Deployment 'ReleaseUpdate requires a run that installs managers (drop ApplyOnly)' }
         if ($AgentsOnly) { Stop-Deployment 'ReleaseUpdate cannot be combined with AgentsOnly or AgentUpdate' }
     }
-    Test-AgentCatalog
+    $releaseOnly = [bool]$script:ReleaseUpdateScope
+    # A manager-scoped update selects only its components. The optional
+    # catalogs belong to stages this run does not dispatch, so they are read
+    # only when those stages are selected: an unrelated missing or malformed
+    # catalog cannot fail a manager update, and the plan cannot advertise
+    # work the run does not do.
+    if (-not $releaseOnly) { Test-AgentCatalog }
     $magpie = Get-MagpieSelection
     # An opted-out or restricted run never installs the CLI, so it must not
     # need the release catalog either. A full run still reads the one pin the
     # native adapter owns.
     $magpiePin = $null
     if ($magpie.enabled) { $magpiePin = Get-MagpiePin }
-    $selectedAgents = @(Get-Agents)
-    if ($AgentUpdate -and $selectedAgents.Count -eq 1) {
-        $script:TargetedAgent = $selectedAgents[0]
-        $script:TargetedPolicies = @(Read-Catalog 'deployment/client-settings/agent-policies.tsv' |
-            Where-Object { $_.columns[0] -eq $script:TargetedAgent } |
-            ForEach-Object { $_.columns[1].Split(' ') })
+    $selectedAgents = @()
+    if (-not $releaseOnly) {
+        $selectedAgents = @(Get-Agents)
+        if ($AgentUpdate -and $selectedAgents.Count -eq 1) {
+            $script:TargetedAgent = $selectedAgents[0]
+            $script:TargetedPolicies = @(Read-Catalog 'deployment/client-settings/agent-policies.tsv' |
+                Where-Object { $_.columns[0] -eq $script:TargetedAgent } |
+                ForEach-Object { $_.columns[1].Split(' ') })
+        }
     }
-    $selectedBundles = @(Get-Bundles)
-    $packages = @(Get-Packages)
-    $bundlePackages = @(Get-BundlePackages)
-    $rawExceptions = @([IO.File]::ReadAllText((Join-Path $Source 'deployment/windows-assets.json')) | ConvertFrom-Json)
-    $exceptionRecords = New-Object System.Collections.ArrayList
-    $pendingAssetRecords = New-Object System.Collections.Stack
-    $pendingAssetRecords.Push($rawExceptions)
-    while ($pendingAssetRecords.Count -gt 0) {
-        $candidate = $pendingAssetRecords.Pop()
-        if ($candidate -is [Array]) {
-            foreach ($item in $candidate) { $pendingAssetRecords.Push($item) }
-        } else { [void]$exceptionRecords.Add($candidate) }
+    $selectedBundles = @(); $packages = @(); $bundlePackages = @()
+    if (-not $releaseOnly) {
+        $selectedBundles = @(Get-Bundles)
+        $packages = @(Get-Packages)
+        $bundlePackages = @(Get-BundlePackages)
     }
-    $exceptions = @($exceptionRecords.ToArray())
+    $exceptions = @()
+    if (-not $releaseOnly) {
+        $rawExceptions = @([IO.File]::ReadAllText((Join-Path $Source 'deployment/windows-assets.json')) | ConvertFrom-Json)
+        $exceptionRecords = New-Object System.Collections.ArrayList
+        $pendingAssetRecords = New-Object System.Collections.Stack
+        $pendingAssetRecords.Push($rawExceptions)
+        while ($pendingAssetRecords.Count -gt 0) {
+            $candidate = $pendingAssetRecords.Pop()
+            if ($candidate -is [Array]) {
+                foreach ($item in $candidate) { $pendingAssetRecords.Push($item) }
+            } else { [void]$exceptionRecords.Add($candidate) }
+        }
+        $exceptions = @($exceptionRecords.ToArray())
+    }
     $roots = [ordered]@{
         config = Join-Path $TargetHome '.config'; data = Join-Path $TargetHome '.local/share'
         state = Join-Path $TargetHome '.local/state'; cache = Join-Path $TargetHome '.cache'
@@ -519,7 +535,8 @@ try {
     $agentPackages = @(); $tools = @('pixi', 'chezmoi', 'rustup', 'bun', 'bunx', 'atuin', 'hx', 'jq', 'bash', 'sh')
     foreach ($package in $packages) { $tools += @($package.exposed.Keys) }
     foreach ($package in $bundlePackages) { $tools += @($package.exposed.Keys) }
-    $agentCatalog = @(Get-AgentCatalog)
+    $agentCatalog = @()
+    if (-not $releaseOnly) { $agentCatalog = @(Get-AgentCatalog) }
     foreach ($agent in @($agentCatalog | ForEach-Object { $_.agent } | Select-Object -Unique)) {
         $records = @($agentCatalog | Where-Object { $_.agent -eq $agent })
         if (-not (Test-AgentSelected $records[0])) { continue }
@@ -585,13 +602,15 @@ try {
     }
     $acceptedReleases = @{}
     foreach ($entry in $releaseEntries) { $acceptedReleases[$entry['component']] = $entry['accepted'] }
+    $rustupVersion = $null
+    foreach ($entry in $exceptions) { if ($entry.name -eq 'rustup') { $rustupVersion = $entry.version } }
     $result = [ordered]@{
         platform = $selection.platform; role = $selection.role; arch = $selection.arch; profile = $selection.profile
         mirror = $selection.mirror
         source = $Source; home = $TargetHome; roots = $roots; agents = $selectedAgents; bundles = $selectedBundles
         tools = @($tools | Select-Object -Unique); packages = $packages; bundlePackages = $bundlePackages; agentPackages = $agentPackages
         actions = $actions; steps = @($steps.Keys); exceptions = $exceptions
-        managers = [ordered]@{ pixi = $acceptedReleases['pixi']; chezmoi = $acceptedReleases['chezmoi']; rustup = ($exceptions | Where-Object { $_.name -eq 'rustup' }).version }
+        managers = [ordered]@{ pixi = $acceptedReleases['pixi']; chezmoi = $acceptedReleases['chezmoi']; rustup = $rustupVersion }
         releases = [ordered]@{
             target = (Get-ReleaseTarget)
             update = $(if ($script:ReleaseUpdateScope) { $script:ReleaseUpdateScope } else { $null })
@@ -616,7 +635,14 @@ try {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and -not $EntryParameters.ContainsKey('TargetHome')) { Stop-Deployment 'foreign rendering requires an explicitly isolated TargetHome' }
     $script:InitialPath = $env:PATH
     $script:Step = 'validate-state'
-    Assert-OwnedState -MagpieEnabled $magpie.enabled
+    if ($script:ReleaseUpdateScope) {
+        # A manager-scoped update validates only the manager and receipt paths
+        # it can write. Unrelated device state is not this run's guard, so an
+        # alias another stage owns cannot block a manager that never touches it.
+        Assert-ReleaseUpdateState $script:ReleaseUpdateScope $releaseRows
+    } else {
+        Assert-OwnedState -MagpieEnabled $magpie.enabled
+    }
     Set-EnvironmentRoots
     $script:Step = 'prepare-state'
     foreach ($relative in @('.local/bin', '.config/chezmoi', '.cache/tmp', '.local/run')) { [IO.Directory]::CreateDirectory((Join-Path $TargetHome $relative)) | Out-Null }

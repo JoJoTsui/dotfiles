@@ -491,6 +491,18 @@ function Get-ReleaseRecordPath([string]$TargetRoot) {
     return (Join-Path (Get-ReleaseStatePath $TargetRoot) 'installations.tsv')
 }
 
+# The selected home and every ancestor must be real directories. A state
+# preflight and the receipt read share this guard, so an alias above the home
+# cannot make one view of the record differ from the other.
+function Assert-ReleaseHome([string]$TargetRoot) {
+    Assert-SafePath $TargetRoot
+    $ancestor = [IO.Path]::GetDirectoryName($TargetRoot)
+    while ($ancestor) {
+        if (Test-ReparsePath $ancestor) { Stop-Deployment 'TargetHome parent is a symlink or reparse point' }
+        $ancestor = [IO.Path]::GetDirectoryName($ancestor)
+    }
+}
+
 # The digest half of a recorded evidence label. A receipt is device state, so
 # only a lowercase SHA-256 is used to verify anything.
 function Get-ReleaseRecordDigest([string]$Evidence) {
@@ -600,6 +612,33 @@ function Write-ReleaseRecord([string]$TargetRoot, $Record) {
 
 function Get-ReleaseFileDigest([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+# The preflight of a manager-scoped update. It validates only what the run can
+# write: the home ancestry, the installation record, and the managed leaf of
+# every selected component. Paths another stage owns are not asserted, so an
+# unrelated device alias cannot block an update that never touches it; the
+# selected manager's own paths stay strict.
+function Assert-ReleaseUpdateState([string]$Scope, $Rows) {
+    Assert-ReleaseHome $TargetHome
+    $state = Get-ReleaseStatePath $TargetHome
+    Assert-SafePath $state
+    $record = Get-ReleaseRecordPath $TargetHome
+    Assert-SafePath $record
+    if ([IO.Directory]::Exists($record)) {
+        Stop-Deployment "the installation record is not a regular file: $record"
+    }
+    if ([IO.File]::Exists($record) -and (Test-ReparsePath $record)) {
+        Stop-Deployment "the installation record is a symlink or reparse point: $record"
+    }
+    $target = Get-ReleaseTarget
+    foreach ($component in $script:ManagedReleaseComponents) {
+        if (-not (Test-ReleaseUpdateScoped $component $Scope)) { continue }
+        if ($null -eq (Get-ReleaseRow $Rows $component $target)) {
+            Stop-Deployment "the release policy has no $target row for $component"
+        }
+        Assert-SafePath (Join-Path $TargetHome (Get-ManagedReleaseEntry $component))
+    }
 }
 
 # The probe is the only place an installed executable runs. The handler calls

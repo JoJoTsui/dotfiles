@@ -145,6 +145,9 @@ switch ($env:DOTFILES_FIXTURE_ACTION) {
         function Write-ReleaseRecord([string]$TargetRoot, $Record) { throw 'fixture: the installation record was refused' }
         Publish-ManagedRelease 'chezmoi' $env:DOTFILES_FIXTURE_STAGED $leafPath $stagedDigest (New-FixtureRecord '2.73.3')
     }
+    'assert-update-state' {
+        Assert-ReleaseUpdateState $env:DOTFILES_FIXTURE_UPDATE $rows
+    }
     '' { }
     default { throw ('unknown fixture action: ' + $env:DOTFILES_FIXTURE_ACTION) }
 }
@@ -304,6 +307,58 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), payload)
         leftovers = [entry.name for entry in path.parent.iterdir() if entry.name != path.name]
         self.assertEqual(leftovers, [])
+
+    # ------------------------------------------------------------------
+    # Manager-scoped preflight
+    # ------------------------------------------------------------------
+
+    def test_a_manager_update_preflight_ignores_unrelated_device_aliases(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "device.exe").write_bytes(b"device binary\n")
+        outside_directory = self.root / "outside-directory"
+        outside_directory.mkdir()
+        try:
+            (self.home / ".codex").symlink_to(outside_directory, target_is_directory=True)
+            bun = self.home / ".bun/bin/bun.exe"
+            bun.parent.mkdir(parents=True)
+            bun.symlink_to(outside / "device.exe")
+            chezmoi = self.home / ".local/bin/chezmoi.exe"
+            chezmoi.parent.mkdir(parents=True)
+            chezmoi.symlink_to(outside / "device.exe")
+        except OSError:
+            self.skipTest("OS policy prohibits creating the test symlink")
+        result = self.invoke(action="assert-update-state", update="pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_manager_update_preflight_keeps_the_selected_manager_strict(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "device.exe").write_bytes(b"device binary\n")
+        try:
+            pixi = self.home / ".pixi/bin/pixi.exe"
+            pixi.parent.mkdir(parents=True)
+            pixi.symlink_to(outside / "device.exe")
+        except OSError:
+            self.skipTest("OS policy prohibits creating the test symlink")
+        result = self.invoke(action="assert-update-state", update="pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink or reparse", result.stderr)
+        # The unselected manager's own path is outside this run's guard.
+        self.assertEqual(self.invoke(action="assert-update-state", update="chezmoi").returncode, 0)
+
+    def test_a_manager_update_preflight_rejects_the_receipt_alias(self):
+        outside = self.root / "outside-receipt.tsv"
+        outside.write_text("# header\n", encoding="utf-8")
+        state = self.home / ".local/state/dotfiles"
+        state.mkdir(parents=True)
+        try:
+            (state / "installations.tsv").symlink_to(outside)
+        except OSError:
+            self.skipTest("OS policy prohibits creating the test symlink")
+        result = self.invoke(action="assert-update-state", update="pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink or reparse", result.stderr)
 
     # ------------------------------------------------------------------
     # Cold install, warm reuse, and record shape
@@ -803,9 +858,9 @@ class PublicPlanTests(unittest.TestCase):
                         LOCALAPPDATA=str(self.runtime / "local"),
                         DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library"))
 
-    def deploy(self, *arguments, env=None):
+    def deploy(self, *arguments, env=None, home=None):
         return subprocess.run([POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
-                               str(SOURCE / "bootstrap.ps1"), "-TargetHome", str(self.home), *arguments],
+                               str(SOURCE / "bootstrap.ps1"), "-TargetHome", str(home or self.home), *arguments],
                               cwd=SOURCE, env=env or self.env, capture_output=True,
                               text=True, timeout=120)
 
@@ -890,6 +945,47 @@ class PublicPlanTests(unittest.TestCase):
         plan = self.plan("-ReleaseUpdate", "pixi,chezmoi")
         self.assertEqual(plan["steps"], ["install-managers"])
         self.assertEqual(plan["releases"]["update"], "pixi,chezmoi")
+
+    def test_a_release_update_plan_selects_only_its_managers(self):
+        plan = self.plan("-ReleaseUpdate", "pixi")
+        self.assertEqual(plan["steps"], ["install-managers"])
+        self.assertFalse(plan["magpie"]["cli"])
+        self.assertIn("release update", plan["magpie"]["reason"])
+        self.assertIsNone(plan["magpie"]["version"])
+        self.assertEqual(plan["agents"], [])
+        self.assertEqual(plan["bundles"], [])
+        self.assertEqual(plan["packages"], [])
+        self.assertEqual(plan["exceptions"], [])
+        self.assertFalse(self.home.exists())
+        # The legacy flags keep their existing meaning outside the update.
+        full = self.plan()
+        self.assertTrue(full["magpie"]["cli"])
+        self.assertTrue(full["agents"])
+        opt_out = self.plan("-NoMagpie")
+        self.assertFalse(opt_out["magpie"]["cli"])
+
+    def manager_only_source(self):
+        """A source tree with the manager catalogs and nothing optional."""
+        source = self.root / "manager-only source"
+        (source / "deployment").mkdir(parents=True)
+        shutil.copy2(SOURCE / ".chezmoi.toml.tmpl", source / ".chezmoi.toml.tmpl")
+        for name in ("windows.ps1", "windows-releases.ps1", "releases.tsv",
+                     "stages.tsv", "windows-adoption.tsv"):
+            shutil.copy2(SOURCE / "deployment" / name, source / "deployment" / name)
+        return source
+
+    def test_a_release_update_plan_needs_no_optional_catalog(self):
+        source = self.manager_only_source()
+        result = self.deploy("-Plan", "-ReleaseUpdate", "pixi", "-Source", str(source))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["steps"], ["install-managers"])
+        self.assertFalse(plan["magpie"]["cli"])
+        self.assertEqual(plan["agents"], [])
+        # The same source cannot satisfy an ordinary full plan: those stages
+        # still need their own catalogs.
+        result = self.deploy("-Plan", "-Source", str(source))
+        self.assertNotEqual(result.returncode, 0)
 
     def test_invalid_release_update_scopes_are_rejected_before_any_write(self):
         cases = (

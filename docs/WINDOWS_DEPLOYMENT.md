@@ -62,7 +62,10 @@ apply reuses a proven installation or repairs it from the bytes its receipt
 names; it never advances a release. `-ReleaseUpdate LIST` (or `all`) advances
 only the named components (Pixi and Chezmoi today) to a strictly newer release
 and runs only the manager stage, without applying source, skills, agents, or
-shell preparation. A candidate that is older, an equal numeric release spelled
+shell preparation. Its plan and its state preflight select only those managers
+and the installation receipt: an unrelated agent, Magpie, or asset catalog is
+neither read nor required, and a device alias on a path the update never writes
+cannot block it. A candidate that is older, an equal numeric release spelled
 differently, and a version the native comparator cannot order all preserve the
 accepted installation at its exact accepted version. The
 record carries the archive digest and the installed member digest separately,
