@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -148,19 +149,19 @@ release_download() {
         (guard / "curl").chmod(0o755)
         self.env["PATH"] = f"{guard}:{self.env['PATH']}"
 
-    def deploy(self, *arguments):
+    def deploy(self, *arguments, env=None):
         command = ["bash", str(self.source / "bootstrap.sh"), "--home", str(self.home),
                    "--source", str(self.source), "--platform", "linux", "--arch", "x86_64",
                    "--no-magpie", *arguments]
-        return subprocess.run(command, env=self.env, cwd=self.source,
+        return subprocess.run(command, env=env or self.env, cwd=self.source,
                               capture_output=True, text=True, timeout=180)
 
-    def deploy_defaults(self, *arguments):
+    def deploy_defaults(self, *arguments, env=None):
         """The same command without an opt-out of unrelated default steps."""
         command = ["bash", str(self.source / "bootstrap.sh"), "--home", str(self.home),
                    "--source", str(self.source), "--platform", "linux", "--arch", "x86_64",
                    *arguments]
-        return subprocess.run(command, env=self.env, cwd=self.source,
+        return subprocess.run(command, env=env or self.env, cwd=self.source,
                               capture_output=True, text=True, timeout=180)
 
     def plan(self, *arguments):
@@ -342,7 +343,7 @@ release_download() {
         self.fixture.log.unlink()
         plan = self.plan("--release-update", "pixi")
         self.assertEqual(plan["actions"], ["release-update"])
-        self.assertEqual(plan["steps"], ["release-update"])
+        self.assertEqual(plan["steps"], ["install-managers"])
         self.assertEqual(plan["releases"], ["pixi"])
         self.assertEqual(plan["managers"]["pixi"], "9.9.9")
         result = self.deploy("--release-update", "pixi")
@@ -430,12 +431,63 @@ release_download() {
         self.fixture.release("9.9.9")
         plan = self.plan("--release-update", "pixi")
         self.assertEqual(plan["actions"], ["release-update"])
-        self.assertEqual(plan["steps"], ["release-update"])
+        self.assertEqual(plan["steps"], ["install-managers"])
         self.assertEqual(plan["releases"], ["pixi"])
         self.assertEqual(plan["managers"]["pixi"], "latest")
         self.assertFalse(self.home.exists())
         self.assertEqual(self.fixture.requests(), [])
         self.assertEqual(self.route_setups(), [])
+
+    def test_the_scoped_plan_and_the_step_trace_describe_the_same_run(self):
+        self.seeded_update()
+        plan = self.plan_defaults("--release-update", "pixi")
+        result = self.deploy_defaults("--release-update", "pixi",
+                                      env=dict(self.env, DOTFILES_STEP_TRACE="1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        observed = re.findall(r"^dotfiles: step ([a-z.-]+) started$", result.stderr, re.MULTILINE)
+        self.assertEqual(observed, plan["steps"])
+        self.assertEqual(self.installed_version(), "9.9.10")
+
+    def test_a_scoped_update_ignores_an_unrelated_state_root_alias(self):
+        self.seeded_update()
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (self.home / ".codex").symlink_to(elsewhere)
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.10")
+        # An ordinary deployment still refuses the same unrelated alias.
+        refused = self.deploy()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("target state root is a symlink", refused.stderr)
+
+    def test_a_scoped_update_still_refuses_its_own_state_root_alias(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        binary = self.home / ".pixi/bin"
+        real = self.home / ".pixi/bin-real"
+        binary.rename(real)
+        binary.symlink_to(real)
+        self.fixture.release("9.9.10")
+        result = self.deploy("--release-update", "pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("target state root is a symlink", result.stderr)
+        self.assertEqual(self.record(), before)
+
+    def test_a_scoped_update_does_not_read_the_tool_override_file(self):
+        self.seeded_update()
+        path = self.home / ".config/dotfiles/versions.tsv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("tool|hx|not-a-version|extra\n")
+        plan = self.plan_defaults("--release-update", "pixi")
+        self.assertEqual(plan["releases"], ["pixi"])
+        result = self.deploy_defaults("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.10")
+        refused = self.deploy_defaults("--plan")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("invalid version override", refused.stderr)
 
     def test_a_scoped_update_takes_the_shared_route_setup(self):
         self.seeded_update()

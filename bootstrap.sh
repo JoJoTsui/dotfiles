@@ -345,7 +345,6 @@ print_plan_json() {
     # scoped release update does not read the override file, so it validates
     # only the inputs its own stage reads.
     if [ -z "$DEPLOY_RELEASE_UPDATE" ]; then validate_version_overrides; fi
-    validate_version_overrides
     # The accepted installation is read, and its record validated, before any
     # plan field is printed: a malformed or aliased record fails the plan
     # instead of appearing as an empty manager version.
@@ -422,7 +421,9 @@ if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
 fi
 if "$DEPLOY_PLAN"; then
     if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
-        DEPLOY_STEPS=(release-update)
+        # The plan names the stages the scoped update dispatches, so the plan
+        # and the step trace describe the same run.
+        DEPLOY_STEPS=(${DEPLOY_RELEASE_STAGES[@]+"${DEPLOY_RELEASE_STAGES[@]}"})
         DEPLOY_PLAN_RELEASES=(${DEPLOY_RELEASE_SELECTED[@]+"${DEPLOY_RELEASE_SELECTED[@]}"})
     else
         DEPLOY_STEPS=()
@@ -452,6 +453,12 @@ fi
 # Refuse pre-existing state directory symlinks before mkdir or installers can
 # follow them. This check covers every parent used during state preparation.
 [ ! -L "$DEPLOY_HOME" ] || fail "target home is a symlink: $DEPLOY_HOME"
+if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
+    # A scoped release update dispatches only its selected stage, so only the
+    # roots that stage and the shared route setup write are this run's state.
+    # A source, settings, or agent root another step owns stays unrelated.
+    state_roots=(.local .local/share .local/state .cache .pixi .pixi/bin)
+else
 state_roots=(.local .local/bin .local/bin/chezmoi .local/run .local/share .local/state .config
     .config/chezmoi .config/dotfiles .cache .cache/tmp .pixi .pixi/bin .bun .bun/bin .bun/managed .bun/install .bun/install/global)
 case "$DEPLOY_TARGET_AGENT" in
@@ -460,6 +467,7 @@ case "$DEPLOY_TARGET_AGENT" in
     qoder) state_roots+=(.qoder) ;;
     minimax) state_roots+=(.minimax .minimax-code .minimax-code-install-logs) ;;
 esac
+fi
 for relative in "${state_roots[@]}"; do
     [ ! -L "$DEPLOY_HOME/$relative" ] || fail "target state root is a symlink: $DEPLOY_HOME/$relative"
 done
