@@ -20,3 +20,20 @@ A disposable local-channel probe with Pixi 0.83.0 found that an unconstrained gl
 In the managed repair test, remove the launcher and the installed executable in separate scenarios with a newer compatible artifact available. One exact package proved the local-resolution mechanism in the probe. An environment with transitive dependencies needs proof that it repairs from its accepted closure and preserves unrelated device registry entries. Treat a missing receipt or a healthy warm sync as separate cases. [Pixi global sync](https://pixi.prefix.dev/latest/reference/cli/pixi/global/sync/), [Pixi global update](https://pixi.prefix.dev/latest/reference/cli/pixi/global/update/)
 
 For the isolated Python stacks, uv can prefer installed versions on ordinary resolution and compile an exact requirements output at a device-owned path. Rebuilding an empty environment from broad requirements can still resolve differently. Verify the accepted environment against its recorded resolution while preserving actual interpreter and backend compatibility. [uv resolution preferences](https://docs.astral.sh/uv/concepts/resolution/#dependency-preferences), [uv environment locking](https://docs.astral.sh/uv/pip/compile/)
+
+## Accepted dependency closure
+
+A real Pixi 0.83.0 fixture used a temporary local Conda channel and a package
+with one transitive dependency. Removing the prefix and retaining only the
+direct package's exact version kept that package at 1.0.0 but advanced its
+dependency from 1.0.0 to 1.1.0. Rebuilding from device-generated constraints
+for the complete installed package set restored each original version,
+build, SHA-256 and the expected dependency payload. Adding the recorded
+SHA-256 to the constraints also made Pixi refuse changed bytes republished
+under the same dependency version and build.
+
+Use installed artifact metadata to retain enough device state for accepted
+repair. Keep repository declarations free of the resulting concrete versions
+and hashes. Retain device-owned manifest entries, and stage and verify the
+whole accepted package set before switching launchers.
+[Pixi package specifications](https://pixi.prefix.dev/v0.77.1/concepts/package_specifications/)
