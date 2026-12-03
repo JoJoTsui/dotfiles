@@ -78,3 +78,17 @@ can expose the target directory's receipt even though apply rejects that
 home. A nine-field receipt with an invalid version string is reported as an
 accepted installation. Check the selected home before reading its receipt,
 and validate selected receipt fields before reporting accepted identity.
+
+## Scoped Unix update draft review
+
+The latest draft rejected both an aliased selected home and an invalid
+receipt version without emitting plan JSON. A guarded Pixi-only update
+advanced the fixture from 9.9.9 to 9.9.10 and called none of the unrelated
+source, settings, skill, shell or other manager handlers.
+
+Under normal defaults, an independent Pixi-only run still triggered the
+unselected Magpie account-home guard. The plan advertised the gateway while
+its only stage was the release update. The release update path also called
+its handler directly instead of dispatching through the common stage network
+policy, bypassing the configured proxy prerequisite. Cover these cases
+without suppressing Magpie or transport selection in the test fixture.
