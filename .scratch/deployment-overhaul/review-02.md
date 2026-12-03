@@ -220,3 +220,26 @@ path computed from the shell PID. In an isolated fixture with an empty proxy
 PID and an aliased cache parent, the cleanup removed a pre-existing marker
 outside the selected home. Only cleanup of a privately created and confined
 stage is authorized. An external proxy reuse needs no stage cleanup.
+
+Unix `e2b6194` passed 73 fixtures and `373060e` passed 79 fixtures on
+Bash 3.2.57. The latter proves regular backup staging and source
+preservation. Its historical recovery authority needs separate review when
+the live file has no receipt or the accepted record has no member digest.
+The public scoped Unix plan now reports the same stage as execution and
+keeps the destination absent. Independent plans still show unrelated Unix
+agent and tool entries, and Windows `bb5f376` shows unrelated tools.
+
+Windows `47f4416` passed 58 release fixtures on PowerShell 7.5.13 on
+Linux, including the gated two-process overlap under the per-home lease.
+The earlier `cf6ae45` existing Windows deployment suite ran 98 cases
+with 95 passes and three skips. Native Windows, PowerShell 5.1, and
+native Nu startup remain separate checks. An interrupted first Windows
+publication that places verified bytes before writing a receipt still
+requires manual disposition of the unreceipted file.
+
+While reviewing the revised Mihomo stage tracking, a no-network fixture
+found that the normal staged script lookup and the profile lookup create
+separate temporary directories. The stop handler can clean only the first.
+A second fixture used a symlinked managed script parent and confirmed the
+profile function ran a synthetic script outside the home. Select one
+confined script directory and use that selection throughout profile setup.
