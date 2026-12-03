@@ -243,3 +243,18 @@ separate temporary directories. The stop handler can clean only the first.
 A second fixture used a symlinked managed script parent and confirmed the
 profile function ran a synthetic script outside the home. Select one
 confined script directory and use that selection throughout profile setup.
+
+An independent exact Bash 3.2.57 review confirmed all three Unix authority
+failures at `373060e`. A matching historical backup overwrote an unrecorded
+device executable. A legacy receipt with no member digest allowed historical
+9.9.9 to displace working accepted 9.9.10. An aliased receipt-state directory
+was reported invalid after the live file was already replaced.
+
+An exact `47f4416` PowerShell 7 review held the actual lease during publication.
+The public plan returned the old accepted identity with identical home files
+and modification times. Public apply waited before state preparation and
+continued after the lease holder was killed. The offline manager-handler
+fixture restored the prior identity with no network requests. A separate
+fixture verified that malformed unselected Chezmoi value fields reject a
+Pixi-only public plan while the scoped manager preflight and leased Pixi
+handler succeed. Native Windows mutation still requires a native runner.
