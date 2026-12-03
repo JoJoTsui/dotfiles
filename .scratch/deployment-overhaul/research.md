@@ -153,3 +153,15 @@ installed Pixi 0.85.0. The executable's SHA-256 matched the recorded installed
 member digest. A follow-up plan reported 0.85.0 as accepted, and the target
 had no Chezmoi executable. Only the Pixi release was under this live test.
 [Pixi release](https://github.com/prefix-dev/pixi/releases/tag/v0.85.0)
+
+## PortableGit publisher metadata
+
+The official Stable marker and GitHub asset listing agreed on
+`v2.56.1.windows.2`. The shared release-listing parser found one SHA-256
+for the exact x86-64 self-extractor named `PortableGit-2.56.1.2-64-bit.7z.exe`.
+The equivalent historical listing for `v2.56.0.windows.2` matched the old
+Windows archive checksum. A request for the corresponding nonexistent
+32-bit asset was rejected. This probe used metadata only. It did not
+execute the self-extractor or exercise the native Authenticode path.
+[Git for Windows Stable marker](https://gitforwindows.org/latest-tag.txt)
+[Git for Windows release assets](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)
