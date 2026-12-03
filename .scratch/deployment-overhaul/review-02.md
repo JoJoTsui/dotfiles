@@ -100,3 +100,14 @@ proxy on the release metadata request. The offline plan never called route
 setup. The plan's top-level Magpie flag still showed the configured preference
 while the update omitted the gateway. Repeat these checks on the committed
 revision and verify that the plan represents effective scope.
+
+## Strict release ordering
+
+The full Unix draft release suite passed 63 tests under Bash 3.2.57. An
+additional public update fixture then showed that Unix accepted
+`9.9.9.0` over the numerically equivalent accepted `9.9.9`. The Windows
+decision fixture also selected `9.9.9.0`, and selected an unorderable
+`9.9.8-rc.1` over accepted `9.9.9`. Both drafts correctly retained
+`9.9.9` when the candidate was the plainly older `9.9.8`.
+Require a strictly newer qualifying release before replacing accepted bytes.
+Test older, equivalent, unorderable, newer and exact-version repair cases.
