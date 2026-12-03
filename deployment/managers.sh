@@ -58,6 +58,11 @@ install_pixi() {
     # The managed path is checked before a receipt is believed or a directory
     # is renamed: a record never authorizes replacing a non-regular entry.
     release_require_regular_destination "$DEPLOY_PIXI" "$HOME"
+    # The accepted record is read in this shell before recovery can act on it:
+    # a state path this run cannot trust stops the run here instead of being
+    # swallowed by a guarded call, and recovery and the decision below read one
+    # record instead of two.
+    release_record_read pixi "$(release_target)"
     # A publication a killed run interrupted is completed or rolled back from
     # local, digest-checked bytes before this run decides anything.
     recover_pixi_publication ||
@@ -69,7 +74,6 @@ install_pixi() {
             # path is data until its bytes prove what they are, so an unproven
             # device file is never executed.
             digest=$(release_sha256 "$DEPLOY_PIXI" 2>/dev/null || printf '')
-            release_record_read pixi "$(release_target)"
             if $RELEASE_RECORD_FOUND; then
                 record_leaf=$RELEASE_RECORD_LEAF
                 if [ -n "$record_leaf" ] && [ "$digest" = "$record_leaf" ]; then
@@ -249,26 +253,30 @@ pixi_link_previous() {
 }
 
 # Finish a publication a killed run interrupted, before this run decides
-# anything. The receipt names the accepted version and the digest of its
-# executable; that digest is authority to restore those bytes and never
-# authority to remove the file that carries them, because a backup name may
-# hold a device copy. Recovery therefore copies proven bytes beside the
-# destination, verifies the copy, and renames the copy into place, so every
-# entry it found stays where it is. Bytes that do not match are device data,
-# including a stale copy of an older release, and are neither restored nor
-# removed.
+# anything. The caller has read the accepted record in this shell, so a state
+# path this run cannot trust has already stopped it. Only an accepted receipt
+# names bytes this deployment published: without one, the live name may be a
+# device file and recovery never touches it. A receipt that predates the leaf
+# column takes the digest from the historical table, and only for the version
+# that receipt names; a hidden copy matching any other historical digest proves
+# nothing about the live name.
+#
+# The accepted digest is authority to restore those bytes and never authority
+# to remove the file that carries them, because a backup name may hold a device
+# copy. Recovery therefore copies proven bytes beside the destination, verifies
+# the copy, and renames the copy into place, so every entry it found stays
+# where it is. Bytes that do not match are device data, including a stale copy
+# of an older release, and are neither restored nor removed.
 recover_pixi_publication() {
     local trusted='' label='' digest candidate staged
-    release_record_read pixi "$(release_target)"
-    if $RELEASE_RECORD_FOUND && [ -n "$RELEASE_RECORD_LEAF" ]; then
-        trusted=$RELEASE_RECORD_LEAF
+    if $RELEASE_RECORD_FOUND; then
         label=$RELEASE_RECORD_VERSION
-    else
-        # A pre-record installation proves itself with the historical leaf.
-        release_adoption_read pixi "$(release_target)"
-        if $RELEASE_ADOPTION_FOUND && [ -n "$RELEASE_ADOPTION_DIGEST" ]; then
-            trusted=$RELEASE_ADOPTION_DIGEST
-            label=$RELEASE_ADOPTION_VERSION
+        trusted=$RELEASE_RECORD_LEAF
+        if [ -z "$trusted" ]; then
+            release_adoption_read pixi "$(release_target)"
+            if $RELEASE_ADOPTION_FOUND && [ "$RELEASE_ADOPTION_VERSION" = "$label" ]; then
+                trusted=$RELEASE_ADOPTION_DIGEST
+            fi
         fi
     fi
     [ -n "$trusted" ] || return 0

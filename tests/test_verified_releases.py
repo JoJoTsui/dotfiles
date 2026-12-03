@@ -940,6 +940,82 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         if self.fixture.log.exists():
             self.fixture.log.unlink()
 
+    def historical_member(self, version="9.9.9"):
+        """The bytes the historical table says were installed once."""
+        archive = pixi_archive(version)
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as package:
+            member = package.extractfile("pixi").read()
+        self.adoption_row(hashlib.sha256(archive).hexdigest(),
+                          hashlib.sha256(member).hexdigest(), version)
+        return member
+
+    def test_historical_evidence_never_claims_a_live_file_without_a_receipt(self):
+        # No accepted receipt exists, so the deployment published nothing here:
+        # the live file is the device's, even when a hidden copy matches the
+        # historical installation table.
+        historical = self.historical_member("9.9.9")
+        live = self.write_pixi("9.9.10")
+        original = live.read_bytes()
+        backup = self.home / ".pixi/bin/.pixi-previous.4242"
+        backup.write_bytes(historical)
+        backup.chmod(0o755)
+        self.go_offline()
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("an installation the deployment cannot prove occupies the managed path",
+                      result.stderr)
+        self.assertEqual(live.read_bytes(), original)
+        self.assertEqual(backup.read_bytes(), historical)
+        self.assertIsNone(self.record())
+
+    def test_a_receipt_without_a_leaf_keeps_a_different_accepted_live_release(self):
+        # The eight-column receipt names 9.9.10. The historical table names
+        # 9.9.9, and a hidden copy matches it, but the recorded version is what
+        # the fallback digest has to prove.
+        historical = self.historical_member("9.9.9")
+        live = self.write_pixi("9.9.10")
+        original = live.read_bytes()
+        asset = (f"https://github.com/prefix-dev/pixi/releases/download/v9.9.10/"
+                 f"pixi-{PIXI_TARGET}.tar.gz")
+        self.write_receipt(self.home / ".local/state/dotfiles/installations.tsv",
+                           "|".join(["pixi", "github-tag", "linux-x86_64", "9.9.10", asset,
+                                     f"sha256:{'a' * 64}@{asset}", "pixi 9.9.10",
+                                     "2026-01-01T00:00:00Z"]))
+        backup = self.home / ".pixi/bin/.pixi-accepted"
+        backup.write_bytes(historical)
+        backup.chmod(0o755)
+        self.go_offline()
+        result = self.deploy()
+        # The record proves no leaf, so the deployment cannot call the live
+        # file healthy; it asks for its own bytes offline and keeps them both.
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the accepted pixi bytes are unavailable", result.stderr)
+        self.assertEqual(live.read_bytes(), original)
+        self.assertEqual(backup.read_bytes(), historical)
+
+    def test_recovery_refuses_an_unreadable_record_before_it_writes(self):
+        # The receipt path is an alias, so this run cannot read what it
+        # recorded. It must stop before recovery can act on a half-read record:
+        # the personal live file and the hidden copy both stay as they are.
+        historical = self.historical_member("9.9.9")
+        live = self.write_pixi("9.9.10")
+        original = live.read_bytes()
+        backup = self.home / ".pixi/bin/.pixi-previous.4242"
+        backup.write_bytes(historical)
+        backup.chmod(0o755)
+        state = self.home / ".local/state/dotfiles"
+        state.mkdir(parents=True)
+        (state / "installations.tsv").write_text("# header\n", encoding="utf-8")
+        state.rename(self.home / ".local/state/dotfiles.real")
+        state.symlink_to(self.home / ".local/state/dotfiles.real")
+        self.go_offline()
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("installation state path is a symlink", result.stderr)
+        self.assertEqual(live.read_bytes(), original,
+                         "recovery wrote the live name before the record was read")
+        self.assertEqual(backup.read_bytes(), historical)
+
     def test_a_publication_that_lost_its_live_name_is_restored_offline(self):
         self.fixture.release("9.9.9")
         self.assertEqual(self.deploy().returncode, 0)
