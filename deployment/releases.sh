@@ -567,6 +567,10 @@ release_state_dir() {
     # path into another tree, never the selected home's own record.
     local home=${DEPLOY_HOME:-$HOME} path
     [ -n "$home" ] || fail 'the installation record needs a target home'
+    # The same guard the apply path uses: a symlinked target home is another
+    # device's account, never this run's state. It is checked before the plan
+    # reads anything, not only before the first write.
+    [ ! -L "$home" ] || fail "the installation record home is a symlink: $home"
     for path in "$home/.local" "$home/.local/state" "$home/.local/state/dotfiles"; do
         [ ! -L "$path" ] || fail "the installation state path is a symlink: $path"
     done
@@ -609,6 +613,73 @@ release_require_regular_destination() {
 # repair re-fetches; the evidence is what proves it. The leaf is the digest
 # of the installed executable: it is compared before the file is ever run,
 # so a device file at a managed path is data until its bytes prove it.
+# One receipt row is device state that a decision trusts. The column count is
+# checked first; the selected row then has to carry a stable version, a known
+# provider, the requested target, an HTTPS artifact, a SHA-256 evidence label,
+# a probe, a UTC acceptance stamp, and a leaf that is empty (the earlier
+# eight-column record) or a SHA-256 digest. Anything else stops the read
+# instead of being reported as an accepted installation.
+release_record_row_valid() {
+    local component=$1 target=$2 provider version artifact evidence probe accepted leaf digest origin
+    provider=${RELEASE_FIELDS[1]}
+    version=${RELEASE_FIELDS[3]}
+    artifact=${RELEASE_FIELDS[4]}
+    evidence=${RELEASE_FIELDS[5]}
+    probe=${RELEASE_FIELDS[6]}
+    accepted=${RELEASE_FIELDS[7]}
+    leaf=${RELEASE_FIELDS[8]:-}
+    release_in_list "$provider" "$RELEASE_PROVIDERS adopted" ||
+        fail "invalid installation record provider for $component: $provider"
+    [ "${RELEASE_FIELDS[2]}" = "$target" ] ||
+        fail "invalid installation record target for $component: ${RELEASE_FIELDS[2]}"
+    release_version_valid "$version" ||
+        fail "invalid installation record version for $component: $version"
+    case "$artifact" in
+        https://*) ;;
+        *) fail "invalid installation record artifact for $component: $artifact" ;;
+    esac
+    case "$artifact" in
+        *[[:space:]]*) fail "invalid installation record artifact for $component" ;;
+    esac
+    case "$evidence" in
+        sha256:*)
+            digest=${evidence#sha256:}
+            origin=${digest#*@}
+            digest=${digest%%@*}
+            [ "${#digest}" -eq 64 ] ||
+                fail "invalid installation record digest for $component"
+            case "$digest" in
+                *[!0-9a-f]*) fail "invalid installation record digest for $component" ;;
+            esac
+            [ "$origin" != "$digest" ] ||
+                fail "the installation record evidence for $component names no origin"
+            ;;
+        adopted:*)
+            # The engine's adoption label: the proved version, then the
+            # managed path it was proved at.
+            case "${evidence#adopted:}" in
+                *'@'*) ;;
+                *) fail "invalid installation record evidence for $component: $evidence" ;;
+            esac
+            ;;
+        *)
+            fail "invalid installation record evidence for $component: $evidence"
+            ;;
+    esac
+    [ -n "$probe" ] || fail "missing installation record probe for $component"
+    case "$accepted" in
+        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;;
+        *) fail "invalid installation record acceptance time for $component: $accepted" ;;
+    esac
+    if [ -n "$leaf" ]; then
+        [ "${#leaf}" -eq 64 ] || fail "invalid installation record leaf for $component"
+        case "$leaf" in
+            *[!0-9a-f]*) fail "invalid installation record leaf for $component" ;;
+        esac
+    fi
+    return 0
+}
+
 release_record_read() {
     local component=$1 target=$2 line
     RELEASE_RECORD_FOUND=false
@@ -641,6 +712,7 @@ release_record_read() {
         esac
         [ "${RELEASE_FIELDS[0]}" = "$component" ] || continue
         [ "${RELEASE_FIELDS[2]}" = "$target" ] || continue
+        release_record_row_valid "$component" "$target" || return 1
         RELEASE_RECORD_FOUND=true
         RELEASE_RECORD_COMPONENT=${RELEASE_FIELDS[0]}
         RELEASE_RECORD_PROVIDER=${RELEASE_FIELDS[1]}
@@ -759,26 +831,35 @@ release_version_matches() {
     esac
 }
 
-# Whether a candidate release is older than the accepted one. Only numeric
-# releases compare; a version this deployment cannot order is not older.
-release_version_older() {
-    local candidate=$1 accepted=$2
-    [ -n "$candidate" ] && [ -n "$accepted" ] || return 1
-    case "$candidate" in *[!0-9.]*) return 1 ;; esac
-    case "$accepted" in *[!0-9.]*) return 1 ;; esac
-    installer_version_at_least "$candidate" "$accepted" && return 1
-    return 0
+# Strict release ordering. Both sides are dotted numeric versions, compared
+# component by component with an implicit trailing zero, so two spellings of
+# the same numeric release (9.9.9 and 9.9.9.0) are equal and neither one
+# advances the other. Exits 0 when equal, 1 when the left side is newer, 3
+# when it is older, and 2 when a side is not a dotted numeric version: an
+# unorderable pair never counts as an advance.
+release_version_compare() {
+    awk -v left="$1" -v right="$2" 'BEGIN {
+        if (left !~ /^[0-9]+(\.[0-9]+)*$/ || right !~ /^[0-9]+(\.[0-9]+)*$/) exit 2
+        n = split(left, l, "."); m = split(right, r, ".")
+        count = (n > m ? n : m)
+        for (i = 1; i <= count; i++) {
+            have = (i <= n ? l[i] + 0 : 0)
+            want = (i <= m ? r[i] + 0 : 0)
+            if (have > want) exit 1
+            if (have < want) exit 3
+        }
+        exit 0
+    }'
 }
 
-# Whether a candidate release advances the accepted one. Only numeric
-# releases compare, and the accepted version itself is not an advance.
+# Whether a candidate release advances the accepted one: it must be strictly
+# newer. An equal numeric release spelled differently, and a version this
+# deployment cannot order, is not an advance.
 release_version_advances() {
-    local candidate=$1 accepted=$2
+    local candidate=$1 accepted=$2 status=0
     [ -n "$candidate" ] && [ -n "$accepted" ] || return 1
-    [ "$candidate" != "$accepted" ] || return 1
-    case "$candidate" in *[!0-9.]*) return 1 ;; esac
-    case "$accepted" in *[!0-9.]*) return 1 ;; esac
-    installer_version_at_least "$candidate" "$accepted"
+    release_version_compare "$candidate" "$accepted" || status=$?
+    [ "$status" -eq 1 ]
 }
 
 # Decide what this run does with one component.

@@ -20,8 +20,10 @@ DEPLOY_MAGPIE=false
 CLI_PLATFORM='' CLI_ROLE='' CLI_PROFILE='' CLI_CLASS='' CLI_ARCH=''
 CLI_BUNDLES='' CLI_BUNDLES_SET=false
 CLI_RELEASE_UPDATE=''
+CLI_RELEASE_UPDATE_SET=false
 CLI_AGENTS='' CLI_AGENTS_SET=false
 CLI_NO_MAGPIE=false
+DEPLOY_PLAN_RELEASES=()
 
 fail() {
     printf 'dotfiles: %s\n' "$*" >&2
@@ -208,7 +210,7 @@ HELP
         --no-magpie) CLI_NO_MAGPIE=true; shift ;;
         --release-update)
             [ "$#" -ge 2 ] || fail '--release-update requires a component list'
-            CLI_RELEASE_UPDATE="$2"; shift 2 ;;
+            CLI_RELEASE_UPDATE="$2"; CLI_RELEASE_UPDATE_SET=true; shift 2 ;;
         --home|--platform|--role|--profile|--class|--arch|--source|--agents|--bundles)
             [ "$#" -ge 2 ] || fail "$1 requires a value"
             case "$1" in
@@ -258,7 +260,8 @@ DEPLOY_STEP=release-policy
 validate_release_catalog
 validate_release_adoption_catalog
 DEPLOY_RELEASE_UPDATE=''
-if [ -n "$CLI_RELEASE_UPDATE" ]; then
+if "$CLI_RELEASE_UPDATE_SET"; then
+    [ -n "$CLI_RELEASE_UPDATE" ] || fail '--release-update requires at least one component'
     case "$CLI_RELEASE_UPDATE" in
         all) DEPLOY_RELEASE_UPDATE=all ;;
         *',,'*|,*|*,) fail "invalid --release-update list: $CLI_RELEASE_UPDATE" ;;
@@ -334,23 +337,20 @@ fi
 if "$DEPLOY_PROXY"; then DEPLOY_ACTIONS+=(install-proxy); fi
 if "$DEPLOY_SYSTEM_CONFIG"; then DEPLOY_ACTIONS+=(configure-system); fi
 if "$DEPLOY_LOGIN_SHELL"; then DEPLOY_ACTIONS+=(set-login-shell); fi
-# The stage contract resolves the ordered stages of this run. The facts below
-# are what the run offers, and the contract names the facts each stage
-# requires. The contract is validated and the plan resolved before the plan is
-# printed and before anything is written, so malformed data and a stage this
-# adapter cannot run stop the deployment here.
-DEPLOY_STEP=stage-contract
-deploy_stage_facts
-deploy_stage_resolve
-if "$DEPLOY_PLAN"; then
-    # An invalid device override is rejected before the plan is printed.
+# The plan JSON. Both the ordinary deployment and a scoped release update
+# read the accepted installation through this one printer, so a malformed or
+# aliased receipt fails the plan before any field is written.
+print_plan_json() {
+    # An invalid device override is rejected before the plan is printed. A
+    # scoped release update does not read the override file, so it validates
+    # only the inputs its own stage reads.
+    if [ -z "$DEPLOY_RELEASE_UPDATE" ]; then validate_version_overrides; fi
     validate_version_overrides
     # The accepted installation is read, and its record validated, before any
     # plan field is printed: a malformed or aliased record fails the plan
     # instead of appearing as an empty manager version.
+    local plan_pixi_version
     plan_pixi_version=$(release_accepted_version pixi)
-    DEPLOY_STEPS=()
-    deploy_steps
     printf '{"platform":'; json_string "$DEPLOY_PLATFORM"
     printf ',"role":'; json_string "$DEPLOY_ROLE"
     printf ',"arch":'; json_string "$DEPLOY_ARCH"
@@ -373,9 +373,15 @@ printf ',"installerTools":'; if "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else pr
     printf ',"chezmoi":'; json_string "$CHEZMOI_VERSION"
     printf ',"rustup":'; json_string "$RUSTUP_VERSION"; printf '}'
     printf ',"proxy":'; if "$DEPLOY_PROXY"; then printf 'true'; else printf 'false'; fi
-    printf ',"magpie":'; if "$DEPLOY_MAGPIE"; then printf 'true'; else printf 'false'; fi
+    # The gateway step is part of this run only when the plan selects it: a
+    # scoped release update that selects another component runs no gateway
+    # step, and neither does a run that applies only files.
+    printf ',"magpie":'; if "$DEPLOY_MAGPIE_SELECTED"; then printf 'true'; else printf 'false'; fi
     printf ',"actions":'; json_array "${DEPLOY_ACTIONS[@]}"
     printf ',"steps":'; json_array "${DEPLOY_STEPS[@]}"
+    if [ "${#DEPLOY_PLAN_RELEASES[@]}" -gt 0 ]; then
+        printf ',"releases":'; json_array "${DEPLOY_PLAN_RELEASES[@]}"
+    fi
     printf ',"roots":{"config":'; json_string "$DEPLOY_HOME/.config"
     printf ',"data":'; json_string "$DEPLOY_HOME/.local/share"
     printf ',"state":'; json_string "$DEPLOY_HOME/.local/state"
@@ -387,9 +393,44 @@ printf ',"installerTools":'; if "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else pr
     printf ',"loginShellChanges":'
     if "$DEPLOY_LOGIN_SHELL"; then printf 'true'; else printf 'false'; fi
     printf '}}\n'
+}
+
+# The stage contract resolves the ordered stages of this run. The facts below
+# are what the run offers, and the contract names the facts each stage
+# requires. The contract is validated and the plan resolved before the plan is
+# printed and before anything is written, so malformed data and a stage this
+# adapter cannot run stop the deployment here.
+DEPLOY_STEP=stage-contract
+deploy_stage_facts
+deploy_stage_resolve
+if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
+    # A scoped release update resolves only its own components. The stage
+    # contract still validated the adapter, but the ordinary stages are not
+    # this run's plan.
+    DEPLOY_STEP=release-update
+    validate_release_update_catalog
+    release_update_resolve
+    DEPLOY_ACTIONS=(release-update)
+    # A scoped release update runs only its selected components, so a step it
+    # does not select is not this run's prerequisite. The Magpie gateway's
+    # real-account probe belongs to a run that selects it, and the user need
+    # not opt out of an unrelated step to update a manager.
+    if ! release_update_selected magpie; then
+        DEPLOY_MAGPIE_SELECTED=false
+        DEPLOY_MAGPIE_REASON='a scoped release update runs only its selected components'
+    fi
+fi
+if "$DEPLOY_PLAN"; then
+    if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
+        DEPLOY_STEPS=(release-update)
+        DEPLOY_PLAN_RELEASES=(${DEPLOY_RELEASE_SELECTED[@]+"${DEPLOY_RELEASE_SELECTED[@]}"})
+    else
+        DEPLOY_STEPS=()
+        deploy_steps
+    fi
+    print_plan_json
     exit 0
 fi
-
 # Account and system actions are unavailable to simulated-home applies, even
 # when their explicit switches are present. Resolve the passwd home separately
 # from HOME so an isolated test environment cannot impersonate the real account.
@@ -422,6 +463,10 @@ esac
 for relative in "${state_roots[@]}"; do
     [ ! -L "$DEPLOY_HOME/$relative" ] || fail "target state root is a symlink: $DEPLOY_HOME/$relative"
 done
+if [ -z "$DEPLOY_RELEASE_UPDATE" ]; then
+# An ordinary deployment validates the device inputs of the stages it runs. A
+# scoped release update runs one stage, so these inputs belong to a run that
+# reads them.
 DEPLOY_STEP=apply-source.overrides
 validate_version_overrides
 if [ -n "$DEPLOY_TARGET_AGENT" ]; then
@@ -448,6 +493,7 @@ else
 fi
 DEPLOY_STEP=apply-source.proxy-destinations
 validate_proxy_destinations
+fi
 # A designated home also designates every package-manager and XDG state root.
 # Inherited roots cannot route a simulated deployment into the actual host.
 export HOME="$DEPLOY_HOME"
@@ -484,14 +530,26 @@ unset DOTFILES_CLASS DOTFILES_PROFILE
 DEPLOY_STEP=prepare-state
 trap report_failure ERR
 set -E
-mkdir -p "$HOME/.local/bin" "$XDG_CONFIG_HOME/chezmoi" "$TMPDIR" "$XDG_RUNTIME_DIR"
-chmod 700 "$XDG_RUNTIME_DIR"
+if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
+    # A scoped update prepares only the scratch root its stage uses. Source,
+    # settings, and agent roots belong to an ordinary deployment.
+    mkdir -p "$TMPDIR"
+else
+    mkdir -p "$HOME/.local/bin" "$XDG_CONFIG_HOME/chezmoi" "$TMPDIR" "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR"
+fi
 DEPLOY_CHEZMOI_CONFIG="$XDG_CONFIG_HOME/chezmoi/chezmoi.toml"
 DEPLOY_CHEZMOI_STATE="$XDG_CONFIG_HOME/chezmoi/chezmoistate.boltdb"
 DEPLOY_MAGPIE_BACKUP_SOURCE=''
 trap 'cleanup_skill_library; stop_deployment_proxy; if [ -n "$DEPLOY_MAGPIE_BACKUP_SOURCE" ]; then rm -rf "$DEPLOY_MAGPIE_BACKUP_SOURCE"; fi; if [ -n "$DEPLOY_AGENT_RENDER_DIR" ]; then rm -rf "$DEPLOY_AGENT_RENDER_DIR"; fi' EXIT
-deploy_steps
-if [ -n "$DEPLOY_TARGET_AGENT" ]; then
+if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
+    release_update_execute
+else
+    deploy_steps
+fi
+if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
+    printf 'dotfiles: updated %s\n' "${DEPLOY_RELEASE_SELECTED[*]}"
+elif [ -n "$DEPLOY_TARGET_AGENT" ]; then
     printf 'dotfiles: reconciled %s and its deployment dependencies; skipped shared source, skills and unselected client settings\n' "$DEPLOY_TARGET_AGENT"
 elif "$DEPLOY_AGENTS_ONLY"; then
     printf 'dotfiles: applied agent files and selected packages for %s to %s (copy mode)\n' "$DEPLOY_PROFILE" "$HOME"

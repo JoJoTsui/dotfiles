@@ -1,0 +1,37 @@
+# Scoped release updates: which release components this Unix adapter can
+# advance on this device, what each update needs from the run, and how it is
+# executed. An ordinary deployment never reads this table; only an explicit
+# `--release-update` does.
+#
+# A selected update runs its handler and nothing else: it does not apply the
+# source, prune skills, merge client settings, install agents, or prepare the
+# shell. The `requires` column names the run facts the update needs, so an
+# incompatible run is refused before anything is written instead of falling
+# back to a full deployment.
+#
+# component|platforms|requires|stage|handler|state|reason
+#
+# component   one component of deployment/releases.tsv
+# platforms   comma-separated linux, macos, and wsl; the native Windows
+#             adapter owns its own scope
+# requires    empty, or comma-separated full, proxy, and gateway
+#   full      a full deployment (not --apply-only and not --agents-only)
+#   proxy     the deployment proxy is selected and the run is full
+#   gateway   the Magpie gateway step is selected
+# stage       the stage of deployment/stages.tsv whose network class and
+#             routing a scoped update borrows; the stage contract owns that
+#             decision, so this table never declares a second one. A row that
+#             is not scoped has no routing yet and names none, so a migration
+#             adds the stage, the handler, and the state together.
+# handler     the shell function that advances the component, `-` when the
+#             component has no scoped handler yet
+# state       scoped   the handler advances this release now
+#             pending  the handler is not migrated yet; update is refused
+#             manager  a package environment owns the bytes; update is refused
+# reason      free text explaining the state; it must not be empty
+pixi|linux,macos,wsl|full|install-managers|install_pixi|scoped|the first verified manager
+chezmoi|linux,macos,wsl|full|-|-|pending|the scoped Chezmoi release update is not part of this adapter yet
+rustup|linux,macos,wsl|full|-|-|pending|the scoped Rustup release update is not part of this adapter yet
+mihomo|linux,macos,wsl|proxy|-|-|pending|the scoped Mihomo release update is not part of this adapter yet
+magpie|linux,macos,wsl|gateway|-|-|pending|the scoped Magpie release update is not part of this adapter yet
+atuin|linux,macos,wsl|full|-|-|manager|the Pixi environment owns this command; update it with the Pixi manifest

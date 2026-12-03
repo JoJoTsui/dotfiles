@@ -157,6 +157,27 @@ deploy_stage_handler() {
     return 1
 }
 
+# One contract record, read as data after the contract was validated in the
+# resolve pass. A scoped release update borrows the routing of the stage that
+# advances its component, and the stage's own row owns the platform, the
+# required facts, and the network class of that update.
+deploy_stage_contract_read() {
+    local line
+    DEPLOY_STAGE_ROW_FOUND=false
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        deploy_stage_split "$line"
+        [ "${DEPLOY_STAGE_FIELDS[0]}" = "$1" ] || continue
+        DEPLOY_STAGE_ROW_FOUND=true
+        DEPLOY_STAGE_ROW_PLATFORMS=${DEPLOY_STAGE_FIELDS[2]}
+        DEPLOY_STAGE_ROW_REQUIRES=${DEPLOY_STAGE_FIELDS[3]}
+        DEPLOY_STAGE_ROW_NETWORK=${DEPLOY_STAGE_FIELDS[4]}
+        return 0
+    done < "$DEPLOY_STAGE_CONTRACT"
+    return 1
+}
+
 # Whether the resolved plan runs a stage. The selected identifiers have
 # already passed the stage-name grammar, so membership is compared exactly.
 deploy_stage_plan_has() {

@@ -77,23 +77,27 @@ class ReleaseHarness:
         shutil.copytree(SOURCE, self.source,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".scratch"))
         # The public adapter keeps its stage handlers; only the stages that
-        # are not under test are replaced, as the dispatcher fixture does.
+        # are not under test are replaced, as the dispatcher fixture does. A
+        # replaced handler records its call, so a test can prove a step did
+        # not run, and the route setup is recorded for the same reason.
         with (self.source / "deployment/installers.sh").open("a") as adapter:
             adapter.write("""
-apply_source() { :; }
-prepare_skill_library() { :; }
-deploy_agent_payload() { :; }
-prune_managed_skills() { :; }
-deploy_client_settings() { :; }
-deploy_macos_config() { :; }
-install_installer_tools() { :; }
-install_common() { :; }
-install_agents() { :; }
-prepare_shell() { :; }
-validate_client_settings() { :; }
-validate_agent_payload() { :; }
-validate_macos_config() { :; }
-validate_proxy_destinations() { :; }
+unrelated() { printf '%s\\n' "$1" >> "$DOTFILES_FIXTURE_STAGE_LOG"; }
+apply_source() { unrelated apply_source; }
+prepare_skill_library() { unrelated prepare_skill_library; }
+deploy_agent_payload() { unrelated deploy_agent_payload; }
+prune_managed_skills() { unrelated prune_managed_skills; }
+deploy_client_settings() { unrelated deploy_client_settings; }
+deploy_macos_config() { unrelated deploy_macos_config; }
+install_installer_tools() { unrelated install_installer_tools; }
+install_common() { unrelated install_common; }
+install_agents() { unrelated install_agents; }
+prepare_shell() { unrelated prepare_shell; }
+validate_client_settings() { unrelated validate_client_settings; }
+validate_agent_payload() { unrelated validate_agent_payload; }
+validate_macos_config() { unrelated validate_macos_config; }
+validate_proxy_destinations() { unrelated validate_proxy_destinations; }
+deploy_proxy_ensure() { printf '%s\\n' "$DEPLOY_STEP" >> "$DOTFILES_FIXTURE_ROUTE_LOG"; }
 """)
         fixture = self.root / "fixture"
         self.fixture = ReleaseFixture(fixture)
@@ -129,6 +133,8 @@ release_download() {
             DOTFILES_FIXTURE_LOG=str(self.fixture.log),
             DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library"),
             DOTFILES_CHEZMOI_BIN="/bin/true",
+            DOTFILES_FIXTURE_STAGE_LOG=str(self.root / "unrelated.log"),
+            DOTFILES_FIXTURE_ROUTE_LOG=str(self.root / "route.log"),
             TMPDIR=str(self.root / "tmp"),
         )
         (self.root / "caller").mkdir()
@@ -149,10 +155,35 @@ release_download() {
         return subprocess.run(command, env=self.env, cwd=self.source,
                               capture_output=True, text=True, timeout=180)
 
+    def deploy_defaults(self, *arguments):
+        """The same command without an opt-out of unrelated default steps."""
+        command = ["bash", str(self.source / "bootstrap.sh"), "--home", str(self.home),
+                   "--source", str(self.source), "--platform", "linux", "--arch", "x86_64",
+                   *arguments]
+        return subprocess.run(command, env=self.env, cwd=self.source,
+                              capture_output=True, text=True, timeout=180)
+
     def plan(self, *arguments):
         result = self.deploy("--plan", *arguments)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def plan_defaults(self, *arguments):
+        result = self.deploy_defaults("--plan", *arguments)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def fixture_log(self, name):
+        path = self.root / name
+        if not path.exists():
+            return []
+        return path.read_text().splitlines()
+
+    def route_setups(self):
+        return self.fixture_log("route.log")
+
+    def unrelated_steps(self):
+        return self.fixture_log("unrelated.log")
 
     def record(self):
         path = self.home / ".local/state/dotfiles/installations.tsv"
@@ -309,8 +340,16 @@ release_download() {
         self.assertEqual(self.deploy().returncode, 0)
         asset, digest = self.fixture.release("9.9.10")
         self.fixture.log.unlink()
+        plan = self.plan("--release-update", "pixi")
+        self.assertEqual(plan["actions"], ["release-update"])
+        self.assertEqual(plan["steps"], ["release-update"])
+        self.assertEqual(plan["releases"], ["pixi"])
+        self.assertEqual(plan["managers"]["pixi"], "9.9.9")
         result = self.deploy("--release-update", "pixi")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dotfiles: release-update: pixi", result.stdout)
+        self.assertNotIn("applied linux-workstation", result.stdout)
+        self.assertIn("dotfiles: updated pixi", result.stdout)
         self.assertIn("pixi: accepted 9.9.10", result.stdout)
         self.assertEqual(self.installed_version(), "9.9.10")
         row = self.record()
@@ -345,6 +384,118 @@ release_download() {
         self.assertIn("the accepted installation 9.9.9 is preserved", result.stdout)
         self.assertEqual(self.installed_version(), "9.9.9")
         self.assertEqual(self.record(), before)
+
+    def test_an_equal_release_with_another_spelling_does_not_advance(self):
+        # 9.9.9.0 is the same numeric release as 9.9.9, so the provider's
+        # pointer is not an advance and the accepted installation stays.
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        self.fixture.release("9.9.9.0")
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("the provider points at 9.9.9.0; the accepted installation 9.9.9 is preserved",
+                      result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.record(), before)
+
+    def test_an_empty_update_scope_is_refused(self):
+        result = self.deploy("--release-update", "")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--release-update requires at least one component", result.stderr)
+        self.assertFalse(self.home.exists())
+
+    # ------------------------------------------------------------------
+    # The scoped update is its own plan and execution path
+    # ------------------------------------------------------------------
+
+    def seeded_update(self, version="9.9.10"):
+        """An accepted installation, and the release that should advance it."""
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        self.fixture.release(version)
+
+    def test_a_scoped_update_needs_no_opt_out_of_unrelated_defaults(self):
+        self.seeded_update()
+        plan = self.plan_defaults("--release-update", "pixi")
+        self.assertEqual(plan["releases"], ["pixi"])
+        self.assertFalse(plan["magpie"], plan)
+        result = self.deploy_defaults("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dotfiles: release-update: pixi", result.stdout)
+        self.assertIn("dotfiles: updated pixi", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.10")
+
+    def test_a_scoped_update_plan_writes_nothing_and_starts_no_route(self):
+        self.fixture.release("9.9.9")
+        plan = self.plan("--release-update", "pixi")
+        self.assertEqual(plan["actions"], ["release-update"])
+        self.assertEqual(plan["steps"], ["release-update"])
+        self.assertEqual(plan["releases"], ["pixi"])
+        self.assertEqual(plan["managers"]["pixi"], "latest")
+        self.assertFalse(self.home.exists())
+        self.assertEqual(self.fixture.requests(), [])
+        self.assertEqual(self.route_setups(), [])
+
+    def test_a_scoped_update_takes_the_shared_route_setup(self):
+        self.seeded_update()
+        routes = len(self.route_setups())
+        unrelated = self.unrelated_steps()
+        self.fixture.log.unlink()
+        self.plan("--release-update", "pixi")
+        self.assertEqual(self.fixture.requests(), [])
+        self.assertEqual(len(self.route_setups()), routes)
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The manager stage's network class is the shared routing decision: the
+        # scoped update consults the same seam the ordinary install-managers
+        # stage does, exactly once, and no unrelated handler runs.
+        self.assertEqual(self.route_setups()[routes:], ["install-managers"])
+        self.assertEqual(self.unrelated_steps(), unrelated)
+        self.assertEqual(self.installed_version(), "9.9.10")
+
+    def test_all_resolves_only_the_components_this_adapter_can_advance(self):
+        self.fixture.release("9.9.9")
+        plan = self.plan_defaults("--release-update", "all")
+        self.assertEqual(plan["releases"], ["pixi"])
+        self.assertFalse(plan["magpie"], plan)
+        result = self.deploy_defaults("--release-update", "all")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dotfiles: updated pixi", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+
+    def test_the_gateway_step_is_a_prerequisite_only_when_selected(self):
+        # Selecting the gateway component names its own state, and never the
+        # guard of a step this run does not reach.
+        result = self.deploy_defaults("--release-update", "magpie")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("magpie: the scoped Magpie release update is not part of this adapter yet",
+                      result.stderr)
+        self.assertNotIn("simulated or foreign home", result.stderr)
+        self.assertFalse(self.home.exists())
+
+    def test_agents_only_cannot_update_the_pixi_manager(self):
+        self.fixture.release("9.9.9")
+        for mode in ("--agents-only", "--agent-update"):
+            with self.subTest(mode=mode):
+                argument = [mode] + (["--agents", "kimi"] if mode == "--agent-update" else [])
+                result = self.deploy(*argument, "--release-update", "pixi")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("the release update for pixi needs a full run", result.stderr)
+                self.assertFalse(self.home.exists())
+
+    def test_a_pending_release_update_names_its_own_reason(self):
+        result = self.deploy("--release-update", "chezmoi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("chezmoi: the scoped Chezmoi release update is not part of this adapter yet",
+                      result.stderr)
+        self.assertFalse(self.home.exists())
+
+    def test_a_component_without_this_platform_release_is_refused(self):
+        result = self.deploy("--release-update", "bun")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the release update for bun is not available on linux", result.stderr)
+        self.assertFalse(self.home.exists())
 
     def test_an_explicit_update_needs_a_named_component(self):
         result = self.deploy("--release-update", "not-a-release")
@@ -651,6 +802,54 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         self.assertEqual((binary / "device-file").read_text(), "user data\n")
         self.assertEqual(self.record(), before)
 
+    def receipt_row(self, overrides=None):
+        asset = "https://github.com/prefix-dev/pixi/releases/download/v9.9.9/pixi.tar.gz"
+        fields = ["pixi", "github-tag", "linux-x86_64", "9.9.9", asset,
+                  f"sha256:{'a' * 64}@{asset}", "pixi 9.9.9",
+                  "2026-01-01T00:00:00Z", "b" * 64]
+        for index, value in (overrides or {}).items():
+            fields[index] = value
+        return "|".join(fields)
+
+    def write_receipt(self, path, row):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# header\n" + row + "\n", encoding="utf-8")
+
+    def test_the_plan_refuses_a_symlinked_target_home(self):
+        real = self.root / "real-home"
+        self.write_receipt(real / ".local/state/dotfiles/installations.tsv", self.receipt_row())
+        self.home.symlink_to(real)
+        result = self.deploy("--plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("the installation record home is a symlink", result.stderr)
+
+    def test_the_plan_refuses_a_receipt_row_with_an_invalid_field(self):
+        cases = {
+            "version": {3: "wrong version"},
+            "evidence": {5: "not-a-digest"},
+            "artifact": {4: "http://example.invalid/pixi.tar.gz"},
+            "leaf": {8: "not-a-digest"},
+            "accepted": {7: "yesterday"},
+        }
+        for label, overrides in cases.items():
+            with self.subTest(case=label):
+                path = self.home / ".local/state/dotfiles/installations.tsv"
+                self.write_receipt(path, self.receipt_row(overrides))
+                result = self.deploy("--plan")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("invalid installation record", result.stderr)
+                path.unlink()
+
+    def test_an_eight_column_receipt_still_reports_its_version(self):
+        path = self.home / ".local/state/dotfiles/installations.tsv"
+        row = self.receipt_row()
+        self.write_receipt(path, "|".join(row.split("|")[:8]))
+        result = self.deploy("--plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["managers"]["pixi"], "9.9.9")
+
     def test_a_symlinked_receipt_parent_preserves_the_previous_installation(self):
         self.fixture.release("9.9.9")
         self.assertEqual(self.deploy().returncode, 0)
@@ -694,7 +893,7 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         (self.home / ".pixi/bin/pixi").unlink()
         result = self.deploy()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("no verifiable digest", result.stderr)
+        self.assertIn("invalid installation record digest", result.stderr)
 
     def test_a_plaintext_artifact_url_is_rejected_by_the_policy(self):
         catalog = self.source / "deployment/releases.tsv"
