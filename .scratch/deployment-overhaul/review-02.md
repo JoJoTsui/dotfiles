@@ -42,3 +42,18 @@ current Rustup present. Scoped dispatch and the remaining providers are open.
 Follow-up `e8e16d8` restored the existing Rustup pin name. The same healthy
 Rustup fixture that had exited on an undefined variable passed under strict
 GNU Bash 3.2.57. Receipt confinement and destination type checks remain open.
+
+## Windows draft review
+
+The draft PowerShell adapter produced ordinary and scoped Pixi and Chezmoi
+plans under PowerShell 7.5.13 on Linux. Each scoped plan contained only the
+manager stage. Empty scope, a conflict with the agents-only mode, and a
+component still on the previous installer were rejected. None of the six
+plans created its target home.
+
+An injected stage-copy failure reproduced deletion of the previous Windows
+Pixi executable before it could be backed up. The rollback handler must
+distinguish files it successfully moved or published from pre-existing files.
+Verify both a failure before replacement and a failed receipt write after
+replacement. The executable-publish and native PowerShell 5.1 gates remain
+open.
