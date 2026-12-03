@@ -438,6 +438,29 @@ release_download() {
         self.assertEqual(self.fixture.requests(), [])
         self.assertEqual(self.route_setups(), [])
 
+    def test_a_scoped_plan_reports_only_the_selection_its_run_makes(self):
+        self.fixture.release("9.9.9")
+        plan = self.plan("--release-update", "pixi")
+        # The plan describes the run it announces: one command, and no
+        # section the update's stage never reads.
+        self.assertEqual(plan["tools"], ["pixi"])
+        self.assertEqual(plan["agents"], [])
+        self.assertEqual(plan["agentPackages"], [])
+        self.assertEqual(plan["packages"], [])
+        self.assertEqual(plan["bundles"], [])
+        self.assertEqual(plan["bundlePackages"], [])
+        self.assertEqual(plan["installerTools"], [])
+        self.assertEqual(plan["bundlePrerequisites"], {})
+        self.assertEqual(plan["overrides"], [])
+        self.assertFalse(self.home.exists())
+
+    def test_the_ordinary_plan_still_reports_its_whole_selection(self):
+        plan = self.plan()
+        self.assertIn("pixi", plan["tools"])
+        self.assertIn("rtk", plan["tools"])
+        self.assertTrue(plan["agents"])
+        self.assertTrue(plan["packages"])
+
     def test_the_scoped_plan_and_the_step_trace_describe_the_same_run(self):
         self.seeded_update()
         plan = self.plan_defaults("--release-update", "pixi")

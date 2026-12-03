@@ -337,10 +337,29 @@ fi
 if "$DEPLOY_PROXY"; then DEPLOY_ACTIONS+=(install-proxy); fi
 if "$DEPLOY_SYSTEM_CONFIG"; then DEPLOY_ACTIONS+=(configure-system); fi
 if "$DEPLOY_LOGIN_SHELL"; then DEPLOY_ACTIONS+=(set-login-shell); fi
+# The commands a scoped release update actually selects: a component of the
+# release policy may also be a tool this deployment installs, and no other
+# tool is part of that run.
+print_selected_tools() {
+    local component tool selected separator=''
+    printf '['
+    for component in ${DEPLOY_RELEASE_SELECTED[@]+"${DEPLOY_RELEASE_SELECTED[@]}"}; do
+        selected=false
+        for tool in ${DEPLOY_TOOLS[@]+"${DEPLOY_TOOLS[@]}"}; do
+            [ "$tool" != "$component" ] || selected=true
+        done
+        $selected || continue
+        printf '%s' "$separator"; json_string "$component"; separator=,
+    done
+    printf ']'
+}
+
 # The plan JSON. Both the ordinary deployment and a scoped release update
 # read the accepted installation through this one printer, so a malformed or
 # aliased receipt fails the plan before any field is written.
 print_plan_json() {
+    local scoped=false plan_pixi_version
+    [ -z "$DEPLOY_RELEASE_UPDATE" ] || scoped=true
     # An invalid device override is rejected before the plan is printed. A
     # scoped release update does not read the override file, so it validates
     # only the inputs its own stage reads.
@@ -348,7 +367,6 @@ print_plan_json() {
     # The accepted installation is read, and its record validated, before any
     # plan field is printed: a malformed or aliased record fails the plan
     # instead of appearing as an empty manager version.
-    local plan_pixi_version
     plan_pixi_version=$(release_accepted_version pixi)
     printf '{"platform":'; json_string "$DEPLOY_PLATFORM"
     printf ',"role":'; json_string "$DEPLOY_ROLE"
@@ -359,15 +377,28 @@ print_plan_json() {
     printf ',"t9kJobs":'; if [ "$DEPLOY_T9K_JOBS" = 1 ]; then printf 'true'; else printf 'false'; fi
     printf ',"home":'; json_string "$DEPLOY_HOME"
     printf ',"source":'; json_string "$DEPLOY_SOURCE"
-    printf ',"tools":'; json_array "${DEPLOY_TOOLS[@]}"
-    printf ',"packages":'; if "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_common_packages; fi
-    printf ',"bundles":'; json_array ${DEPLOY_BUNDLES[@]+"${DEPLOY_BUNDLES[@]}"}
-    printf ',"bundlePackages":'; if "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_bundle_packages; fi
-printf ',"installerTools":'; if "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_installer_tools; fi
-    printf ',"bundlePrerequisites":'; print_bundle_prerequisites
-    printf ',"agents":'; json_array ${DEPLOY_AGENTS[@]+"${DEPLOY_AGENTS[@]}"}
-    printf ',"agentPackages":'; print_agent_packages
-    printf ',"overrides":'; print_version_overrides
+    # A scoped release update selects only its own components, so its plan
+    # reports that selection: the selected commands, and no package, bundle,
+    # installer, agent, or override selection, because its stage reads none of
+    # them. An ordinary plan keeps reporting the full selection.
+    printf ',"tools":'
+    if $scoped; then print_selected_tools; else json_array "${DEPLOY_TOOLS[@]}"; fi
+    printf ',"packages":'
+    if $scoped || "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_common_packages; fi
+    printf ',"bundles":'
+    if $scoped; then printf '[]'; else json_array ${DEPLOY_BUNDLES[@]+"${DEPLOY_BUNDLES[@]}"}; fi
+    printf ',"bundlePackages":'
+    if $scoped || "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_bundle_packages; fi
+    printf ',"installerTools":'
+    if $scoped || "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_installer_tools; fi
+    printf ',"bundlePrerequisites":'
+    if $scoped; then printf '{}'; else print_bundle_prerequisites; fi
+    printf ',"agents":'
+    if $scoped; then printf '[]'; else json_array ${DEPLOY_AGENTS[@]+"${DEPLOY_AGENTS[@]}"}; fi
+    printf ',"agentPackages":'
+    if $scoped; then printf '[]'; else print_agent_packages; fi
+    printf ',"overrides":'
+    if $scoped; then printf '[]'; else print_version_overrides; fi
     printf ',"managers":{"pixi":'; json_string "$plan_pixi_version"
     printf ',"chezmoi":'; json_string "$CHEZMOI_VERSION"
     printf ',"rustup":'; json_string "$RUSTUP_VERSION"; printf '}'
