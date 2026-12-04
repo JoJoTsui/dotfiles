@@ -204,6 +204,17 @@ release_update_selected() {
     return 1
 }
 
+# Whether a selected stage of this run borrows the proxy network class. The
+# stage contract owns that class, and the scoped preflight uses it to validate
+# the same managed proxy destinations an ordinary run validates.
+release_update_routes_through_proxy() {
+    local network
+    for network in ${DEPLOY_RELEASE_NETWORKS[@]+"${DEPLOY_RELEASE_NETWORKS[@]}"}; do
+        [ "$network" != proxy ] || return 0
+    done
+    return 1
+}
+
 # Refuse one requested component before the table-wide selection pass. The
 # refusal names the row's own reason, so a component this adapter cannot
 # advance never silently becomes a full deployment.

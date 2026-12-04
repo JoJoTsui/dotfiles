@@ -607,6 +607,67 @@ release_require_regular_destination() {
     done
 }
 
+# ---------------------------------------------------------------------------
+# Publication exclusion
+# ---------------------------------------------------------------------------
+
+# One run at a time decides and publishes one managed destination. A run that
+# reads a decision before another run publishes and writes it back afterwards
+# replaces the bytes that run recorded, so the two have to serialize. The
+# claim belongs to the destination, not to the deployment, so unrelated
+# destinations still progress.
+#
+# The claim is a link to a complete owner record: a contender never reads a
+# half-written owner, and no run inherits another run's claim. It is a name and
+# not an inherited descriptor, so a daemon a later stage starts cannot keep it.
+# A record whose process is gone is retired by a rename, which two contenders
+# cannot both perform, so a killed run cannot block the next publication. A
+# record this run cannot attribute to a pid is never stolen: the caller fails
+# with the claim named instead.
+release_lock_acquire() {
+    local lock=$1 seconds=${2:-5} owner pid waited=0 retired
+    owner=$lock.owner.$$
+    printf '%s\n' "$$" > "$owner" || return 1
+    while :; do
+        if ln "$owner" "$lock" 2>/dev/null; then
+            rm -f "$owner"
+            return 0
+        fi
+        pid=$(cat "$lock" 2>/dev/null || printf '')
+        case "$pid" in
+            '') ;;
+            *[!0-9]*) ;;
+            *)
+                if ! kill -0 "$pid" 2>/dev/null; then
+                    retired=$lock.retired.$$
+                    if mv "$lock" "$retired" 2>/dev/null; then rm -f "$retired"; fi
+                    continue
+                fi
+                ;;
+        esac
+        if [ "$waited" -ge "$seconds" ]; then
+            rm -f "$owner"
+            printf 'dotfiles: %s is still claimed by %s\n' "$lock" \
+                "${pid:-an owner this run cannot read}" >&2
+            return 1
+        fi
+        if [ "$waited" -eq 0 ]; then
+            printf 'dotfiles: waiting for another run to finish publishing\n' >&2
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
+# Release the claim this run holds. Only the process the record names releases
+# it, so a stale takeover never deletes its successor's claim.
+release_lock_release() {
+    local lock=$1 pid
+    pid=$(cat "$lock" 2>/dev/null || printf '')
+    [ "$pid" = "$$" ] || return 0
+    rm -f "$lock"
+}
+
 # component|provider|target|version|artifact|evidence|probe|accepted|leaf
 # evidence is `<kind>:<digest>@<metadata URL>` for a digest, or
 # `authenticode:<subject>@<artifact>` for a signer. The artifact URL is what a

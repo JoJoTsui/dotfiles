@@ -42,19 +42,41 @@ download_verified() {
 # publisher's checksum metadata proves it, and the device record keeps the
 # accepted identity. An ordinary apply reuses or repairs that identity; only
 # an explicit --release-update pixi resolves a newer one.
+#
+# A decision and its publication belong to one run, so this entry point holds
+# the destination's publication claim. A second run that would reuse, repair,
+# or update waits for it instead of reading a half-published state and writing
+# that state back over the published bytes.
 install_pixi() {
-    local observed='' live_ok=0 live_proven=0 occupied=0 scratch staged digest record_leaf=''
-    local adopted_artifact member_digest expected_member
-    DEPLOY_PIXI="$PIXI_HOME/bin/pixi"
+    local observed='' status
     if [ -n "${DOTFILES_PIXI_BIN:-}" ]; then
         # A device-owned binary is this run's input only. It is never recorded
-        # as the managed installation, so a later run cannot adopt it.
+        # as the managed installation, so a later run cannot adopt it, and this
+        # run writes nothing that another run could interleave with.
         [ -x "$DOTFILES_PIXI_BIN" ] || fail 'DOTFILES_PIXI_BIN is not executable'
         DEPLOY_PIXI=$DOTFILES_PIXI_BIN
         observed=$("$DEPLOY_PIXI" --version 2>/dev/null) || fail 'DOTFILES_PIXI_BIN does not run'
         case "$observed" in 'pixi '*) ;; *) fail 'DOTFILES_PIXI_BIN does not report a Pixi version' ;; esac
         return 0
     fi
+    DEPLOY_PIXI="$PIXI_HOME/bin/pixi"
+    # The claim lives beside the destination it guards. A cold publication
+    # creates the directory the claim is written into.
+    mkdir -p "$PIXI_HOME/bin" || fail 'cannot create the managed pixi directory'
+    release_lock_acquire "$PIXI_HOME/bin/.pixi-publish" ||
+        fail 'cannot take the managed pixi publication claim; another run is publishing it'
+    install_pixi_accepted
+    status=$?
+    release_lock_release "$PIXI_HOME/bin/.pixi-publish"
+    return "$status"
+}
+
+# The managed installation itself. The caller holds the publication claim, so
+# every read of the accepted record and every write of the live name belongs to
+# one run at a time.
+install_pixi_accepted() {
+    local observed='' live_ok=0 live_proven=0 occupied=0 scratch staged digest record_leaf=''
+    local adopted_artifact member_digest expected_member
     # The managed path is checked before a receipt is believed or a directory
     # is renamed: a record never authorizes replacing a non-regular entry.
     release_require_regular_destination "$DEPLOY_PIXI" "$HOME"

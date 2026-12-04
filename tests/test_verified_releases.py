@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -122,6 +123,14 @@ release_download() {
     [ -f "$(release_fixture_path "$1")" ] || return 22
     cp "$(release_fixture_path "$1")" "$2"
 }
+# The publication window sits between the live rename and the accepted
+# receipt, so the fixture can hold the publisher inside the one state an
+# ordinary run could read as half-published.
+eval "$(declare -f release_accept | sed '1s/^[^ ]* ()/release_accept_fixture_original ()/')"
+release_accept() {
+    [ -z "${DOTFILES_FIXTURE_ACCEPT_DELAY:-}" ] || sleep "$DOTFILES_FIXTURE_ACCEPT_DELAY"
+    release_accept_fixture_original "$@"
+}
 """)
         self.home = self.root / "home"
         self.env = os.environ.copy()
@@ -196,6 +205,15 @@ release_download() {
         self.assertEqual(len(rows[0]), 9, rows[0])
         return dict(zip(("component", "provider", "target", "version", "artifact",
                          "evidence", "probe", "accepted", "leaf"), rows[0]))
+
+    def accepted_version(self):
+        """The recorded version, without asserting the record's shape."""
+        path = self.home / ".local/state/dotfiles/installations.tsv"
+        if not path.exists():
+            return None
+        rows = [line.split("|") for line in path.read_text().splitlines()
+                if line and not line.startswith("#")]
+        return rows[0][3] if rows else None
 
     def installed_version(self):
         binary = self.home / ".pixi/bin/pixi"
@@ -1015,6 +1033,81 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         self.assertEqual(live.read_bytes(), original,
                          "recovery wrote the live name before the record was read")
         self.assertEqual(backup.read_bytes(), historical)
+
+    # ------------------------------------------------------------------
+    # One publication at a time
+    # ------------------------------------------------------------------
+
+    def claim_path(self):
+        return self.home / ".pixi/bin/.pixi-publish"
+
+    def test_a_publication_and_an_ordinary_run_cannot_overlap(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        self.fixture.release("9.9.10")
+        # The fixture holds the publisher between the replacement and its
+        # receipt: the window in which a second run could read a half-published
+        # installation and write the older bytes back over it.
+        publisher = subprocess.Popen(
+            ["bash", str(self.source / "bootstrap.sh"), "--home", str(self.home),
+             "--source", str(self.source), "--platform", "linux", "--arch", "x86_64",
+             "--no-magpie", "--release-update", "pixi"],
+            env=dict(self.env, DOTFILES_FIXTURE_ACCEPT_DELAY="3"),
+            cwd=self.source, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if self.installed_version() == "9.9.10" and self.accepted_version() == "9.9.9":
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("the publisher never reached the publication window")
+            result = self.deploy()
+        finally:
+            output, errors = publisher.communicate(timeout=180)
+        self.assertEqual(publisher.returncode, 0, errors)
+        self.assertIn("pixi: accepted 9.9.10", output)
+        # Both runs report success only when the state they leave agrees.
+        self.assertEqual(self.installed_version(), "9.9.10")
+        self.assertEqual(self.accepted_version(), "9.9.10")
+        row = self.record()
+        self.assertEqual(hashlib.sha256(self.accepted_binary().read_bytes()).hexdigest(),
+                         row["leaf"])
+        # The ordinary run waited for the claim and then reused what the
+        # publisher recorded, instead of writing the older bytes back.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("waiting for another run to finish publishing", result.stderr)
+        self.assertIn("pixi: reusing the accepted installation 9.9.10", result.stdout)
+        leftovers = [path.name for path in (self.home / ".pixi/bin").iterdir()
+                     if path.name.startswith(".pixi-")]
+        self.assertEqual(leftovers, [])
+
+    def test_a_claim_held_by_a_live_run_refuses_the_second_run(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        before = self.record()
+        self.claim_path().write_text(f"{os.getpid()}\n")
+        self.fixture.release("9.9.10")
+        result = self.deploy("--release-update", "pixi")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("waiting for another run to finish publishing", result.stderr)
+        self.assertIn("cannot take the managed pixi publication claim", result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.record(), before)
+        self.assertTrue(self.claim_path().exists(), "a live claim was stolen")
+
+    def test_a_claim_left_by_a_killed_run_does_not_block_the_next_publication(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        # Pids are allocated below pid_max, so this one is never a live process.
+        pid_max = Path("/proc/sys/kernel/pid_max")
+        unreachable = int(pid_max.read_text()) if pid_max.exists() else 4194304
+        self.claim_path().write_text(f"{unreachable}\n")
+        self.fixture.release("9.9.10")
+        result = self.deploy("--release-update", "pixi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_version(), "9.9.10")
+        self.assertFalse(self.claim_path().exists())
 
     def test_a_publication_that_lost_its_live_name_is_restored_offline(self):
         self.fixture.release("9.9.9")
