@@ -49,6 +49,46 @@ cache roots, Atuin directories, and agent config directories under the selected
 home. Required command failures propagate with their step and nonzero status.
 No adapter may silently turn a required failure into a completion message.
 
+## Verified releases and the installation record
+
+`deployment/releases.tsv` is the release policy. Each record names one
+component on one target, the provider that supplies it, the provider's own
+name for that target, the version policy, the metadata the version is read
+from, the asset, and the evidence that proves the bytes. The policy is finite
+data: both adapters read it as a table, and a malformed record stops the
+deployment before the plan is printed or anything is written.
+
+The version is resolved from the provider's stable channel when a component
+is installed, not from a repository pin. The evidence kinds are the ones the
+publisher supports: a per-artifact SHA-256 file, a release checksum catalog,
+the Rustup manifest's per-target digest, the digest the publisher's expanded
+asset listing binds to one exact asset, and Magpie's signed `SHA256SUMS`. A
+component whose publisher publishes no verifiable digest is not installed
+from an unverified source; the run reports the unavailable provider and
+preserves the installation it already has.
+
+`~/.local/state/dotfiles/installations.tsv` is the device's record of what it
+accepted: the component, the provider, the target, the resolved version, the
+artifact, the integrity evidence, the probe that ran, and the time. The
+record is device state. The deployment writes it only after the artifact
+passed its probe, and it publishes the artifact and the record as one
+transaction: a failed record write restores the previous runnable version.
+
+An ordinary apply reuses the accepted installation, repairs a missing one
+from the bytes its receipt names, and never advances a version. Only
+`--release-update LIST` advances the named components, and it never moves an
+accepted installation backward: a channel that points at an older release
+leaves the accepted installation in place, and a deliberate rollback stays a
+separate operation. A device-owned binary (`DOTFILES_PIXI_BIN`) is this run's
+input and is never recorded as the managed installation.
+
+`deployment/release-adoption.tsv` is one-time historical evidence. It proves
+a pre-record installation by the digest of the installed executable, so a
+device that predates the record is adopted only when the bytes prove it.
+Nothing there is an install source, and a device that already has a record
+never reads it.
+
+
 ## The stage contract
 
 `deployment/stages.tsv` is the stage contract. Each record names a stage, its

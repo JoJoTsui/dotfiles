@@ -34,11 +34,9 @@ AGENT_PROVIDERS = ("bun", "native", "homebrew")
 # matching digests cannot be verified. Each entry names where upstream
 # publishes the digest for one target of that manager.
 MANAGER_DIGEST_SOURCES = {
-    "pixi": {
-        "targets": ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
-                    "x86_64-apple-darwin", "aarch64-apple-darwin"),
-        "url": "https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{target}.tar.gz.sha256",
-    },
+    # Pixi is not here: its release is resolved and verified from the
+    # publisher's metadata at install time, so there is no inline digest to
+    # refresh. The remaining managers still carry one until they migrate.
     "chezmoi": {
         "targets": ("linux-musl_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"),
         "url": "https://github.com/twpayne/chezmoi/releases/download/v{version}/chezmoi_{version}_checksums.txt",
@@ -175,6 +173,8 @@ def rewrite_manager_digests(path: Path, versions: dict[str, str]) -> list[str]:
     changed: list[str] = []
     pinned = manager_digest_rows("".join(lines))
     for manager, version in versions.items():
+        if manager not in MANAGER_DIGEST_SOURCES:
+            continue
         digests = manager_digests(manager, version)
         for target, (number, line) in pinned.get(manager, {}).items():
             if target not in digests:

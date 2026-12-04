@@ -1,0 +1,21 @@
+# Historical managed installations, read only to adopt a device that predates
+# the installation record. A row is proof of ownership: the digest of the
+# installed executable must match before the deployment records the
+# installation as its own, and the file is never executed before that proof.
+#
+# The two digests are different things and stay different:
+#
+#   archive  the digest of the release archive the pre-record installer
+#            verified, so a repair can fetch that archive again
+#   member   the digest of the executable extracted from that archive, which
+#            is what the pre-record installer placed at the managed path
+#
+# Nothing here is an install source: the digests are one-time historical
+# evidence, independent of the current release policy and of any network
+# fetch. A device that already has a record never reads this table.
+#
+# component|target|version|archive|member|reason
+pixi|linux-x86_64|0.83.0|064f371e692aaa3400ac581c89da2843c91437f20c2d9155395a5d0037f33551|50571451e96f4a82cf675cd83baaf66fff9b718f0aaf153900b9faf4c29bd401|the pre-record Pixi installation
+pixi|linux-aarch64|0.83.0|d08403d8f048626ec93ba7b7c56e3b747a5f3a95c4e6e0c815ceb264f5f0b9ce|5fbcbb3feff294da4d285d72efeb76eb598fd8fc94a1d9283d44c62dab9d640b|the pre-record Pixi installation
+pixi|macos-x86_64|0.83.0|145e26ba860b5a08a2904ca4354cdfdcec1332a8f1d09ea08f1ec663c08e3ac8|b378db73ac2b2a35de52fe4ee8885aaea5812d0b232aab9154af4d006339f122|the pre-record Pixi installation
+pixi|macos-aarch64|0.83.0|b46066fbaf931284a3f4a61d68e0eb352295f4b3ce4330315a3de3dc5da5736c|5346cc3465b634c1a901fbe51b2ecbf6a644420316e941ac0ee6032c5e48c191|the pre-record Pixi installation
