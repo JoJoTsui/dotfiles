@@ -619,14 +619,14 @@ try {
         }
         $acceptedReleases = @{}
         foreach ($entry in $releaseEntries) { $acceptedReleases[$entry['component']] = $entry['accepted'] }
-        # A scoped update publishes exactly the commands of its selected
-        # managers, so that is what its plan lists. An ordinary plan keeps the
-        # full managed command set.
+        # A scoped release update publishes exactly the commands of its
+        # selected components, so that is what its plan lists. An ordinary
+        # plan keeps the full managed command set.
         $reportedTools = $tools
         if ($script:ReleaseUpdateScope) {
             $reportedTools = @()
             foreach ($entry in $releaseEntries) {
-                $reportedTools += [IO.Path]::GetFileNameWithoutExtension([string]$entry['entry'])
+                $reportedTools += @(Get-ManagedReleaseCommands ([string]$entry['component']))
             }
         }
         $rustupVersion = $null
@@ -637,7 +637,7 @@ try {
             source = $Source; home = $TargetHome; roots = $roots; agents = $selectedAgents; bundles = $selectedBundles
             tools = @($reportedTools | Select-Object -Unique); packages = $packages; bundlePackages = $bundlePackages; agentPackages = $agentPackages
             actions = $actions; steps = @($steps.Keys); exceptions = $exceptions
-            managers = [ordered]@{ pixi = $acceptedReleases['pixi']; chezmoi = $acceptedReleases['chezmoi']; rustup = $rustupVersion }
+            managers = [ordered]@{ pixi = $acceptedReleases['pixi']; chezmoi = $acceptedReleases['chezmoi']; 'git-bash' = $acceptedReleases['git-bash']; rustup = $rustupVersion }
             releases = [ordered]@{
                 target = (Get-ReleaseTarget)
                 update = $(if ($script:ReleaseUpdateScope) { $script:ReleaseUpdateScope } else { $null })

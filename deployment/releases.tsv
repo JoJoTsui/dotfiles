@@ -26,6 +26,8 @@
 #   sha256-sidecar;<url>                 a per-artifact SHA-256 file
 #   sha256-catalog;<url>;<name>          "<digest>  <name>" lines
 #   sha256-file;<url>                    one digest, nothing else
+#   github-listing                       the digest the provider's expanded
+#                                        asset listing binds to this exact asset
 #   ed25519-magpie;<sums>;<sig>;<key>;<name>
 #                                        Magpie's signed SHA256SUMS
 #   authenticode;<subject>               a valid signer with that subject
@@ -34,7 +36,9 @@
 # probe       the --version diagnostic, with {version}
 #
 # The asset version of Git for Windows drops the ".windows" segment:
-# v2.56.1.windows.2 publishes PortableGit-2.56.1.2-64-bit.7z.exe.
+# v2.56.1.windows.2 publishes PortableGit-2.56.1.2-64-bit.7z.exe. The tag is
+# published as text, and the expanded-asset listing of that release is the
+# only digest Git for Windows publishes for the self-extractor.
 pixi|github-tag|linux-x86_64|x86_64-unknown-linux-musl|stable|latest|https://github.com/prefix-dev/pixi/releases/latest|https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz|sha256-sidecar;{asset}.sha256|pixi {version}
 pixi|github-tag|linux-aarch64|aarch64-unknown-linux-musl|stable|latest|https://github.com/prefix-dev/pixi/releases/latest|https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz|sha256-sidecar;{asset}.sha256|pixi {version}
 pixi|github-tag|macos-x86_64|x86_64-apple-darwin|stable|latest|https://github.com/prefix-dev/pixi/releases/latest|https://github.com/prefix-dev/pixi/releases/download/v{version}/pixi-{token}.tar.gz|sha256-sidecar;{asset}.sha256|pixi {version}
@@ -58,7 +62,7 @@ atuin|pixi|macos-aarch64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
 atuin|github-tag|windows-x86_64|x86_64-pc-windows-msvc|stable|latest|https://github.com/atuinsh/atuin/releases/latest|https://github.com/atuinsh/atuin/releases/download/v{version}/atuin-{token}.zip|sha256-sidecar;{asset}.sha256|atuin {version}
 jq|github-tag|windows-x86_64|windows-amd64.exe|stable|latest|https://github.com/jqlang/jq/releases/latest|https://github.com/jqlang/jq/releases/download/jq-{version}/jq-{token}|sha256-catalog;https://github.com/jqlang/jq/releases/download/jq-{version}/sha256sum.txt;jq-{token}|jq-{version}
 helix|github-listing|windows-x86_64|-|stable|latest|https://github.com/helix-editor/helix/releases/latest|https://github.com/helix-editor/helix/releases/download/{version}/helix-{version}-x86_64-windows.zip|github-listing|helix {version}
-git-bash|gitforwindows-tag|windows-x86_64|64|stable|latest|https://gitforwindows.org/latest-tag.txt|https://github.com/git-for-windows/git/releases/download/v{version}/PortableGit-{version_asset}-{token}-bit.7z.exe|authenticode;Johannes Schindelin|git version {version}
+git-bash|gitforwindows-tag|windows-x86_64|64|stable|latest|https://gitforwindows.org/latest-tag.txt|https://github.com/git-for-windows/git/releases/download/v{version}/PortableGit-{version_asset}-{token}-bit.7z.exe|github-listing|git version {version}
 magpie|magpie-signed|linux-x86_64|linux-amd64|stable|latest|https://raw.githubusercontent.com/yetone/magpie/channels/stable.json|https://github.com/yetone/magpie-releases/releases/download/v{version}/magpie-cli-{token}|ed25519-magpie;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS.sig;deployment/magpie/publisher.ed25519.pem;magpie-cli-{token}|{version}
 magpie|magpie-signed|linux-aarch64|linux-arm64|stable|latest|https://raw.githubusercontent.com/yetone/magpie/channels/stable.json|https://github.com/yetone/magpie-releases/releases/download/v{version}/magpie-cli-{token}|ed25519-magpie;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS.sig;deployment/magpie/publisher.ed25519.pem;magpie-cli-{token}|{version}
 magpie|magpie-signed|macos-x86_64|darwin-amd64|stable|latest|https://raw.githubusercontent.com/yetone/magpie/channels/stable.json|https://github.com/yetone/magpie-releases/releases/download/v{version}/magpie-cli-{token}|ed25519-magpie;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS;https://github.com/yetone/magpie-releases/releases/download/v{version}/SHA256SUMS.sig;deployment/magpie/publisher.ed25519.pem;magpie-cli-{token}|{version}

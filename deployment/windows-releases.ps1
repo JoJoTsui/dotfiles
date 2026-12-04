@@ -8,13 +8,13 @@
 # `.local/state/dotfiles/installations.tsv`. The shared engine owns the full
 # decision table after bootstrap; this file carries only the manager stage's
 # decision, receipt, and verification so a machine without any managed
-# runtime can install its first manager.
+# runtime can install its first manager and its PortableGit runtime.
 #
 # PowerShell 5.1 compatible: no ternary, null-coalescing, or PS7 parameter
 # binding. The three network functions and the probe are the only seams that
 # touch the outside world, so a fixture can replace them.
 #
-# An accepted artifact is data until its installed leaf's digest matches the
+# An accepted artifact is data until its installed member's digest matches the
 # record; only then does the probe run. A device entry at the managed path
 # without that proof is preserved and reported, never executed or replaced.
 
@@ -35,8 +35,11 @@ $script:ReleaseEvidenceKinds = @(
 $script:ReleaseRecordProviders = $script:ReleaseProviders + @('adopted')
 # The components the native manager stage resolves from the release policy.
 # Everything else stays on its repository pin until the shared engine's
-# migration reaches it.
-$script:ManagedReleaseComponents = @('pixi', 'chezmoi')
+# migration reaches it. PortableGit is a vendor tree rather than a single
+# executable: its provider is the official Git for Windows stable tag and its
+# evidence is the digest the publisher's release listing binds to the exact
+# `.7z.exe` self-extractor.
+$script:ManagedReleaseComponents = @('pixi', 'chezmoi', 'git-bash')
 # The historical adoption evidence this adapter reads. Consolidating with the
 # shared table after 957bdb7 means moving these rows unchanged into the
 # six-column `release-adoption.tsv` and changing this one value; the reader
@@ -193,7 +196,10 @@ function Get-ReleaseAdoption($Rows, [string]$Component, [string]$Target) {
 # The rows this adapter resolves must use an implemented provider and
 # evidence on the native target. The policy stays the owner of the target
 # token and the asset name; this check refuses a row this seam could not
-# verify instead of trusting it.
+# verify instead of trusting it. A manager is verified from a digest the
+# publisher publishes beside the release; PortableGit is verified from the
+# digest its expanded-asset listing binds to the exact self-extractor, which
+# is the only digest Git for Windows publishes for that asset.
 function Assert-ManagedReleaseTarget($Rows) {
     $target = Get-ReleaseTarget
     foreach ($component in $script:ManagedReleaseComponents) {
@@ -201,15 +207,33 @@ function Assert-ManagedReleaseTarget($Rows) {
         if ($null -eq $row) {
             Stop-Deployment "the release policy has no $target row for $component"
         }
-        if ($row.provider -cne 'github-tag') {
-            Stop-Deployment "the native Windows release path supports the github-tag provider only: $component"
-        }
         $kind = ($row.evidence -split ';')[0]
-        if (@('sha256-sidecar', 'sha256-catalog') -cnotcontains $kind) {
-            Stop-Deployment "the native Windows release path cannot verify the $component evidence: $kind"
-        }
-        if ($row.channel_url -cnotmatch '/releases/latest$') {
-            Stop-Deployment "the native Windows release path needs the stable release page for ${component}: $($row.channel_url)"
+        if ((Get-ManagedReleaseKind $component) -ceq 'vendor-tree') {
+            if ($row.provider -cne 'gitforwindows-tag') {
+                Stop-Deployment "the native Windows PortableGit provider must be the official Git for Windows tag: $component"
+            }
+            if ($kind -cne 'github-listing') {
+                Stop-Deployment "the native Windows PortableGit evidence must be the publisher's asset listing: $($row.evidence)"
+            }
+            if ($row.channel_url -cnotmatch '/latest-tag\.txt$') {
+                Stop-Deployment "the native Windows PortableGit channel must be the official stable tag: $($row.channel_url)"
+            }
+            if (-not $row.asset.EndsWith('.7z.exe', [StringComparison]::Ordinal)) {
+                Stop-Deployment "the native Windows PortableGit asset must be the publisher's self-extractor: $($row.asset)"
+            }
+            if (-not $row.asset.Contains('{version}') -or -not $row.asset.Contains('{version_asset}')) {
+                Stop-Deployment "the PortableGit asset must name the resolved release and its asset version: $component"
+            }
+        } else {
+            if ($row.provider -cne 'github-tag') {
+                Stop-Deployment "the native Windows release path supports the github-tag provider only: $component"
+            }
+            if (@('sha256-sidecar', 'sha256-catalog') -cnotcontains $kind) {
+                Stop-Deployment "the native Windows release path cannot verify the $component evidence: $kind"
+            }
+            if ($row.channel_url -cnotmatch '/releases/latest$') {
+                Stop-Deployment "the native Windows release path needs the stable release page for ${component}: $($row.channel_url)"
+            }
         }
         if (-not $row.probe.Contains('{version}')) {
             Stop-Deployment "the release probe of $component must name the version"
@@ -243,8 +267,12 @@ function Test-ReleaseVersionText([string]$Value) {
 }
 
 # The numeric parts of a dotted release, or $null when the value cannot be
-# ordered.
+# ordered. Git for Windows appends its Windows build to the numeric version,
+# so `2.56.1.windows.2` orders as `2.56.1.2`: the provider's own asset spelling
+# is the comparable one, and both spellings of one build compare equal.
 function ConvertTo-ReleaseVersionParts([string]$Value) {
+    if (-not $Value) { return $null }
+    $Value = $Value.Replace('.windows.', '.')
     if ($Value -cnotmatch '^[0-9]+(\.[0-9]+)*$') { return $null }
     $parts = New-Object System.Collections.ArrayList
     foreach ($part in $Value.Split('.')) {
@@ -380,6 +408,13 @@ function Get-ReleaseEvidenceDigest($Row, [string]$Version, [string]$Asset) {
             try { $text = Get-ReleaseText $url } catch { return $null }
             return (Get-ReleaseCatalogDigest $text $name)
         }
+        'github-listing' {
+            if ($parts.Count -ne 1) { return $null }
+            $url = Get-ReleaseListingUrl $Row $Version
+            if (-not $url) { return $null }
+            try { $html = Get-ReleaseText $url } catch { return $null }
+            return (Get-ReleaseListingDigest $html $Asset)
+        }
         default { return $null }
     }
 }
@@ -422,11 +457,70 @@ function Get-ReleaseCatalogDigest([string]$Text, [string]$Name) {
     return $digests[0]
 }
 
+# The publisher's expanded-asset listing for the resolved release. The
+# listing belongs to the repository that publishes the asset, so its address
+# is derived from the asset the policy selected rather than from the channel
+# metadata: Git for Windows announces its tag as text, not as a release page.
+function Get-ReleaseListingUrl($Row, [string]$Version) {
+    if ($Version -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+_~-]*$') { return $null }
+    $versionAsset = Get-ReleaseAssetVersion $Version
+    $asset = Expand-ReleaseTemplate $Row.asset $versionAsset $Version $Row.token ''
+    $marker = '/releases/download/'
+    $index = $asset.IndexOf($marker, [StringComparison]::Ordinal)
+    if ($index -lt 0) { return $null }
+    return $asset.Substring(0, $index) + '/releases/expanded_assets/v' + $Version
+}
+
+# The one digest the publisher's listing binds to exactly this asset. The row
+# must carry the canonical download href of this repository, release, and
+# file, and exactly one clipboard-digest label naming that same file. Missing,
+# repeated, or contradictory metadata fails closed, so a digest published for
+# another asset never verifies this one.
+function Get-ReleaseListingDigest([string]$Html, [string]$Asset) {
+    $origin = 'https://github.com/'
+    if (-not $Asset.StartsWith($origin, [StringComparison]::Ordinal)) { return $null }
+    $path = $Asset.Substring($origin.Length)
+    if ($path -cnotmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._+-]+$') { return $null }
+    $name = $path.Substring($path.LastIndexOf('/') + 1)
+    $label = 'aria-label="Copy to clipboard digest for ' + $name + '"'
+    $rows = @()
+    foreach ($row in ($Html -replace "`r", '' -split '</li>')) {
+        if (-not $row.Contains('href="/' + $path + '"')) { continue }
+        if (-not $row.Contains($label)) { continue }
+        $rows += $row
+    }
+    # One row carries the canonical href and the bound label; two identical
+    # rows are two claims, not one.
+    if ($rows.Count -ne 1) { return $null }
+    $tags = @()
+    foreach ($tag in ($rows[0] -split '<')) {
+        if ($tag.Contains($label)) { $tags += $tag }
+    }
+    if ($tags.Count -ne 1) { return $null }
+    $digests = @()
+    foreach ($match in [regex]::Matches($tags[0], 'value="sha256:([0-9a-f]{64})"')) {
+        $digests += $match.Groups[1].Value
+    }
+    if ($digests.Count -ne 1) { return $null }
+    return $digests[0]
+}
+
 # The stable tag of the provider, resolved once per decision. Failure is an
 # unavailable provider, not a policy error. The final redirect must stay on
 # the row's own release page, so a mirrored redirect cannot select another
 # repository's tag.
 function Get-ReleaseProviderVersion($Row) {
+    if ($Row.provider -ceq 'gitforwindows-tag') {
+        # Git for Windows publishes its stable tag as text. The answer is one
+        # version token; anything else is an unusable channel.
+        if (-not $Row.channel_url.EndsWith('/latest-tag.txt', [StringComparison]::Ordinal)) { return $null }
+        try { $text = Get-ReleaseText $Row.channel_url } catch { return $null }
+        $tag = ($text -replace '\s', '')
+        if (-not $tag) { return $null }
+        if ($tag.StartsWith('v', [StringComparison]::Ordinal)) { $tag = $tag.Substring(1) }
+        if (-not (Test-ReleaseVersionText $tag)) { return $null }
+        return $tag
+    }
     if ($Row.provider -cne 'github-tag') { return $null }
     $channelUrl = $Row.channel_url
     if (-not $channelUrl.EndsWith('/releases/latest', [StringComparison]::Ordinal)) { return $null }
@@ -722,7 +816,9 @@ function Assert-ReleaseUpdateState([string]$Scope, $Rows) {
         if ($null -eq (Get-ReleaseRow $Rows $component $target)) {
             Stop-Deployment "the release policy has no $target row for $component"
         }
-        Assert-SafePath (Join-Path $TargetHome (Get-ManagedReleaseEntry $component))
+        $entry = Join-Path $TargetHome (Get-ManagedReleaseEntry $component)
+        Assert-SafePath $entry
+        Assert-SafePath (Get-ManagedReleaseMember $component $entry)
     }
 }
 

@@ -23,7 +23,10 @@ import zipfile
 
 SOURCE = Path(__file__).resolve().parents[1]
 POWERSHELL = os.environ.get("DOTFILES_TEST_POWERSHELL") or shutil.which("pwsh") or shutil.which("powershell")
-MANAGED = ("pixi", "chezmoi")
+MANAGERS = ("pixi", "chezmoi")
+# The components the native seam resolves: the two managers the first stage
+# installs plus the PortableGit vendor tree.
+MANAGED = MANAGERS + ("git-bash",)
 ADOPTION_HEADER = "# component|target|version|archive|member|reason\n"
 
 
@@ -43,14 +46,40 @@ def row_text():
     return "".join("|".join(row) + "\n" for row in policy_rows().values())
 
 
+def asset_version(version):
+    """Git for Windows publishes the numeric version without `.windows`."""
+    return version.replace(".windows.", ".")
+
+
 def asset(component, version):
     fields = policy_rows()[component]
-    return (fields[7].replace("{version_asset}", version).replace("{version}", version)
+    return (fields[7].replace("{version_asset}", asset_version(version)).replace("{version}", version)
             .replace("{token}", fields[3]))
+
+
+def listing_url(component, version):
+    """The expanded-asset listing of the release the asset belongs to."""
+    url = asset(component, version)
+    base = url.split("/releases/download/")[0]
+    return f"{base}/releases/expanded_assets/v{version}"
+
+
+def listing_html(component, version, digest, name=None):
+    """A release listing row that binds one digest to one exact asset."""
+    path = asset(component, version)[len("https://github.com/"):]
+    name = name or path.rsplit("/", 1)[-1]
+    return ("<div class=\"Box\"><ul>"
+            f"<li class=\"Box-row\"><a href=\"/{path}\">{name}</a>"
+            f"<clipboard-copy role=\"button\" aria-label=\"Copy to clipboard digest for {name}\" "
+            f"value=\"sha256:{digest}\">sha256:{digest}</clipboard-copy></li>"
+            "</ul></div>")
 
 
 def evidence_url(component, version):
     fields = policy_rows()[component]
+    if ";" not in fields[8]:
+        # The listing evidence names no URL: it is derived from the asset.
+        return listing_url(component, version)
     kind, rest = fields[8].split(";", 1)
     if kind == "sha256-sidecar":
         return rest.replace("{version}", version).replace("{token}", fields[3]).replace("{asset}", asset(component, version))
@@ -64,6 +93,10 @@ def latest_url(component):
 
 def chezmoi_bytes(version):
     return f"chezmoi-fixture:{version}".encode()
+
+
+def git_bash_bytes(version):
+    return f"git-fixture:{version}".encode()
 
 
 def pixi_archive(version):
@@ -114,7 +147,23 @@ function Invoke-ReleaseProbe([string]$Executable, [string[]]$Arguments) {
         return ('chezmoi version v' + $matches[1] + ', commit fixture, built by tests')
     }
     if ($text -match '^pixi-fixture:([0-9][0-9A-Za-z.+_~-]*)') { return ('pixi ' + $matches[1]) }
+    if ($text -match '^git-fixture:([0-9][0-9A-Za-z.+_~-]*)') { return ('git version ' + $matches[1]) }
     throw 'probe payload is not a verified fixture'
+}
+# The published vendor tree reports the version through the same process
+# boundary, so the publication's own version check uses the fixture probe.
+function Invoke-Tool([string]$Executable, [string[]]$Arguments, [switch]$Quiet) {
+    return (Invoke-ReleaseProbe $Executable $Arguments)
+}
+# The 7-Zip self-extractor is a process boundary. The fixture replaces it
+# with a synthetic staged tree, so the deployment's staging, verification,
+# publication, and recovery run unchanged.
+function Expand-PortableGitArchive([string]$Archive, [string]$Destination) {
+    [IO.Directory]::CreateDirectory((Join-Path $Destination 'bin')) | Out-Null
+    foreach ($launcher in @('bin/git.exe', 'bin/bash.exe', 'git-bash.exe')) {
+        if ($launcher -eq $env:DOTFILES_FIXTURE_MISSING_LAUNCHER) { continue }
+        [IO.File]::Copy($env:DOTFILES_FIXTURE_GITBASH, (Join-Path $Destination $launcher))
+    }
 }
 $rows = Read-ReleasePolicy (Join-Path $Source 'deployment/releases.tsv')
 Assert-ManagedReleaseTarget $rows
@@ -130,6 +179,10 @@ if ($env:DOTFILES_FIXTURE_ROLE -eq 'hold') {
         while (-not [IO.File]::Exists($env:DOTFILES_FIXTURE_RESUME)) { Start-Sleep -Milliseconds 50 }
         & $script:FixtureWriteRecord $TargetRoot $Record
     }
+}
+# A publication that cannot write its record must restore what it displaced.
+if ($env:DOTFILES_FIXTURE_REFUSE_RECORD) {
+    function Write-ReleaseRecord([string]$TargetRoot, $Record) { throw 'fixture: the installation record was refused' }
 }
 if (-not $env:DOTFILES_FIXTURE_ACTION) { Install-ReleaseManager $env:DOTFILES_FIXTURE_COMPONENT $rows $adoptionRows }
 
@@ -170,6 +223,9 @@ switch ($env:DOTFILES_FIXTURE_ACTION) {
     }
     'assert-update-state' {
         Assert-ReleaseUpdateState $env:DOTFILES_FIXTURE_UPDATE $rows
+    }
+    'mark-recovery' {
+        Set-PortableGitRecovery $env:DOTFILES_FIXTURE_RECOVERY
     }
     'prepare-release-state' {
         Initialize-DeploymentState -ReleaseOnly $true
@@ -259,6 +315,45 @@ class ReleaseFixtureTests(unittest.TestCase):
             f"pixi {version}|2026-01-01T00:00:00Z|{sha(member)}\n")
         return member
 
+    def git_bash_entry(self):
+        return self.home / ".local/share/dotfiles/git-bash"
+
+    def git_bash_recovery(self):
+        return self.home / ".local/share/dotfiles/.git-bash.previous"
+
+    def git_bash_member(self, version):
+        """The staged member fixture the deployment publishes on a cold install."""
+        path = self.fixture / f"git-member-{version}"
+        path.write_bytes(git_bash_bytes(version))
+        return path
+
+    def serve_git_bash(self, version, digest=None, listing_name=None, listing=None):
+        """The official tag text, the release listing, and the self-extractor."""
+        archive = f"portablegit-fixture:{version}".encode()
+        artifact = asset("git-bash", version)
+        digest = digest or sha(archive)
+        self.texts[latest_url("git-bash")] = f"v{version}\n"
+        self.texts[listing_url("git-bash", version)] = (
+            listing if listing is not None else listing_html("git-bash", version, digest, listing_name))
+        path = self.fixture / f"PortableGit-{version}.7z.exe"
+        path.write_bytes(archive)
+        self.downloads[artifact] = str(path)
+        return archive
+
+    def accept_git_bash(self, version):
+        """Seed the accepted runtime tree and receipt a device would already have."""
+        member = git_bash_bytes(version)
+        for launcher in ("bin/git.exe", "bin/bash.exe", "git-bash.exe"):
+            path = self.git_bash_entry() / launcher
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(member)
+        archive = f"portablegit-fixture:{version}".encode()
+        artifact = asset("git-bash", version)
+        self.write_record(
+            f"git-bash|gitforwindows-tag|windows-x86_64|{version}|{artifact}|"
+            f"sha256:{sha(archive)}@{artifact}|git version {version}|2026-01-01T00:00:00Z|{sha(member)}\n")
+        return member
+
     def config(self):
         path = self.root / "config.json"
         path.write_text(json.dumps({"redirects": self.redirects, "texts": self.texts,
@@ -271,7 +366,8 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.downloads.clear()
 
     def fixture_environment(self, component="chezmoi", update="", action="", staged=None,
-                            role="", paused=None, resume=None):
+                            role="", paused=None, resume=None, gitbash=None,
+                            missing_launcher="", refuse_record=False, recovery=None):
         environment = dict(self.env,
                            DOTFILES_FIXTURE_SOURCE=str(self.source),
                            DOTFILES_FIXTURE_HOME=str(self.home),
@@ -280,13 +376,20 @@ class ReleaseFixtureTests(unittest.TestCase):
                            DOTFILES_FIXTURE_LOG=str(self.log),
                            DOTFILES_FIXTURE_COMPONENT=component,
                            DOTFILES_FIXTURE_ACTION=action,
-                           DOTFILES_FIXTURE_ROLE=role)
+                           DOTFILES_FIXTURE_ROLE=role,
+                           DOTFILES_FIXTURE_MISSING_LAUNCHER=missing_launcher)
         if staged is not None:
             environment["DOTFILES_FIXTURE_STAGED"] = str(staged)
         if paused is not None:
             environment["DOTFILES_FIXTURE_PAUSED"] = str(paused)
         if resume is not None:
             environment["DOTFILES_FIXTURE_RESUME"] = str(resume)
+        if gitbash is not None:
+            environment["DOTFILES_FIXTURE_GITBASH"] = str(gitbash)
+        if recovery is not None:
+            environment["DOTFILES_FIXTURE_RECOVERY"] = str(recovery)
+        if refuse_record:
+            environment["DOTFILES_FIXTURE_REFUSE_RECORD"] = "1"
         return environment
 
     def start(self, **kwargs):
@@ -295,13 +398,18 @@ class ReleaseFixtureTests(unittest.TestCase):
                                 env=self.fixture_environment(**kwargs), cwd=self.root,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    def invoke(self, component="chezmoi", update="", action="", staged=None, role=""):
+    def invoke(self, component="chezmoi", update="", action="", staged=None, role="",
+               gitbash=None, missing_launcher="", refuse_record=False, recovery=None):
         if self.log.exists():
             self.log.unlink()
         result = subprocess.run([POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive",
                                  "-File", str(self.harness)],
                                 env=self.fixture_environment(component=component, update=update,
-                                                             action=action, staged=staged, role=role),
+                                                             action=action, staged=staged, role=role,
+                                                             gitbash=gitbash,
+                                                             missing_launcher=missing_launcher,
+                                                             refuse_record=refuse_record,
+                                                             recovery=recovery),
                                 cwd=self.root, capture_output=True,
                                 text=True, timeout=120)
         return result
@@ -1099,6 +1207,245 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), accepted)
 
 
+    # ------------------------------------------------------------------
+    # PortableGit provider slice
+    # ------------------------------------------------------------------
+
+    def test_portablegit_cold_install_publishes_the_exact_self_extractor(self):
+        version = "2.56.1.windows.2"
+        archive = self.serve_git_bash(version)
+        result = self.invoke("git-bash", gitbash=self.git_bash_member(version))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entry = self.git_bash_entry()
+        for launcher in ("bin/git.exe", "bin/bash.exe", "git-bash.exe"):
+            self.assertEqual((entry / launcher).read_bytes(), git_bash_bytes(version))
+        self.assertEqual(self.staged(), ["artifact.7z.exe"])
+        row = self.record("git-bash")
+        self.assertEqual(row["component"], "git-bash")
+        self.assertEqual(row["provider"], "gitforwindows-tag")
+        self.assertEqual(row["version"], version)
+        self.assertEqual(row["artifact"], asset("git-bash", version))
+        self.assertEqual(row["evidence"], f"sha256:{sha(archive)}@{asset('git-bash', version)}")
+        self.assertEqual(row["probe"], f"git version {version}")
+        self.assertEqual(row["leaf"], sha(git_bash_bytes(version)))
+        self.assertEqual(self.requests(), [latest_url("git-bash"),
+                                          listing_url("git-bash", version),
+                                          asset("git-bash", version)])
+        # The staged member is proven before publication, and the publication
+        # proves the published member again under its own rollback scope.
+        self.assertEqual(len(self.probes()), 2)
+        self.assertTrue(self.probes()[0].replace("\\", "/").endswith("bin/git.exe"), self.probes()[0])
+        self.assertTrue(self.probes()[1].replace("\\", "/").endswith("git-bash/bin/git.exe"), self.probes()[1])
+        self.assertFalse(self.git_bash_recovery().exists())
+
+    def test_portablegit_requires_the_listing_digest_of_the_exact_asset(self):
+        version = "2.56.1.windows.2"
+        digest = "b" * 64
+        cases = {
+            "another asset": listing_html("git-bash", version, digest, "PortableGit-2.56.1.2-32-bit.7z.exe"),
+            "repeated row": (listing_html("git-bash", version, digest)
+                             + listing_html("git-bash", version, digest)),
+            "no digest": ("<ul><li><a href=\"/git-for-windows/git/releases/download/"
+                          f"v{version}/PortableGit-2.56.1.2-64-bit.7z.exe\">asset</a></li></ul>"),
+        }
+        for name, listing in cases.items():
+            with self.subTest(case=name):
+                self.serve_git_bash(version, digest=digest, listing=listing)
+                result = self.invoke("git-bash", gitbash=self.git_bash_member(version))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("no digest", result.stderr)
+                self.assertEqual(self.staged(), [])
+                self.assertEqual(self.probes(), [])
+                self.assertIsNone(self.record("git-bash"))
+                self.assertFalse(self.git_bash_entry().exists())
+
+    def test_portablegit_needs_the_publisher_listing_not_a_signature_claim(self):
+        catalog = (self.source / "deployment/releases.tsv").read_text(encoding="utf-8")
+        row = "|".join(policy_rows()["git-bash"])
+        self.assertIn(row, catalog)
+        (self.source / "deployment/releases.tsv").write_text(
+            catalog.replace(row, row.replace("|github-listing|", "|authenticode;Johannes Schindelin|")),
+            encoding="utf-8")
+        result = self.invoke("git-bash", gitbash=self.git_bash_member("2.56.1.windows.2"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PortableGit evidence", result.stderr)
+        self.assertEqual(self.requests(), [])
+        self.assertFalse(self.git_bash_entry().exists())
+
+    def test_portablegit_warm_apply_reuses_the_runtime_without_a_request(self):
+        version = "2.56.1.windows.2"
+        member = self.accept_git_bash(version)
+        self.clear_network()
+        result = self.invoke("git-bash")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"reusing the accepted installation {version}", result.stdout)
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(len(self.probes()), 1)
+        self.assertEqual((self.git_bash_entry() / "bin/git.exe").read_bytes(), member)
+
+    def test_portablegit_repairs_the_member_from_the_recorded_self_extractor(self):
+        version = "2.56.1.windows.2"
+        member = self.accept_git_bash(version)
+        (self.git_bash_entry() / "bin/git.exe").write_bytes(b"tampered\n")
+        self.clear_network()
+        archive = f"portablegit-fixture:{version}".encode()
+        path = self.fixture / f"PortableGit-{version}.7z.exe"
+        path.write_bytes(archive)
+        self.downloads[asset("git-bash", version)] = str(path)
+        result = self.invoke("git-bash", gitbash=self.git_bash_member(version))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("repaired the accepted installation", result.stdout)
+        # A repair fetches the accepted artifact, never the channel or listing.
+        self.assertEqual(self.requests(), [asset("git-bash", version)])
+        self.assertEqual((self.git_bash_entry() / "bin/git.exe").read_bytes(), member)
+        self.assertEqual(self.record("git-bash")["leaf"], sha(member))
+
+    def test_portablegit_preserves_an_unproven_device_tree(self):
+        version = "2.56.1.windows.2"
+        self.serve_git_bash(version)
+        entry = self.git_bash_entry()
+        (entry / "bin").mkdir(parents=True)
+        (entry / "bin/git.exe").write_bytes(git_bash_bytes("9.9.9"))
+        (entry / "device-note.txt").write_bytes(b"device tree\n")
+        for update in ("", "git-bash"):
+            with self.subTest(update=update):
+                result = self.invoke("git-bash", update=update, gitbash=self.git_bash_member(version))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot prove", result.stderr)
+                self.assertEqual(self.staged(), [])
+                self.assertEqual(self.probes(), [])
+                self.assertIsNone(self.record("git-bash"))
+                self.assertEqual((entry / "bin/git.exe").read_bytes(), git_bash_bytes("9.9.9"))
+                self.assertEqual((entry / "device-note.txt").read_bytes(), b"device tree\n")
+                self.assertEqual(sorted(path.name for path in entry.iterdir()), ["bin", "device-note.txt"])
+
+    def test_portablegit_preserves_a_file_at_the_managed_tree(self):
+        version = "2.56.1.windows.2"
+        self.serve_git_bash(version)
+        entry = self.git_bash_entry()
+        entry.parent.mkdir(parents=True)
+        entry.write_bytes(b"device file\n")
+        result = self.invoke("git-bash", update="git-bash", gitbash=self.git_bash_member(version))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("a file occupies", result.stderr)
+        self.assertEqual(entry.read_bytes(), b"device file\n")
+        self.assertEqual(self.staged(), [])
+
+    def test_portablegit_update_replaces_the_tree_and_keeps_the_link_target(self):
+        old, new = "2.56.1.windows.2", "2.56.2.windows.1"
+        self.accept_git_bash(old)
+        outside = self.root / "vendor/Atlassian.Bitbucket.dll"
+        outside.parent.mkdir(parents=True)
+        outside.write_bytes(b"fixture DLL")
+        link = self.git_bash_entry() / "ucrt64/bin/Atlassian.Bitbucket.dll"
+        link.parent.mkdir(parents=True)
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            self.skipTest("OS policy prohibits creating the test symlink")
+        self.serve_git_bash(new)
+        result = self.invoke("git-bash", update="git-bash", gitbash=self.git_bash_member(new))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"updated to {new}", result.stdout)
+        self.assertEqual((self.git_bash_entry() / "bin/git.exe").read_bytes(), git_bash_bytes(new))
+        # The vendor link is removed as a link; the device file behind it stays.
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(outside.read_bytes(), b"fixture DLL")
+        self.assertFalse(self.git_bash_recovery().exists())
+        self.assertEqual(self.record("git-bash")["version"], new)
+        self.assertEqual(self.requests(), [latest_url("git-bash"),
+                                          listing_url("git-bash", new),
+                                          asset("git-bash", new)])
+
+    def test_portablegit_refused_record_write_restores_the_previous_runtime(self):
+        old, new = "2.56.1.windows.2", "2.56.2.windows.1"
+        member = self.accept_git_bash(old)
+        receipt = (self.home / ".local/state/dotfiles/installations.tsv").read_text(encoding="utf-8")
+        self.serve_git_bash(new)
+        result = self.invoke("git-bash", update="git-bash", gitbash=self.git_bash_member(new),
+                             refuse_record=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("record was refused", result.stderr)
+        self.assertEqual((self.git_bash_entry() / "bin/git.exe").read_bytes(), member)
+        self.assertFalse(self.git_bash_recovery().exists())
+        self.assertEqual((self.home / ".local/state/dotfiles/installations.tsv").read_text(encoding="utf-8"),
+                         receipt)
+
+    def test_portablegit_staged_tree_without_a_launcher_preserves_the_runtime(self):
+        old, new = "2.56.1.windows.2", "2.56.2.windows.1"
+        member = self.accept_git_bash(old)
+        self.serve_git_bash(new)
+        result = self.invoke("git-bash", update="git-bash", gitbash=self.git_bash_member(new),
+                             missing_launcher="git-bash.exe")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing its launcher", result.stderr)
+        # Only the accepted runtime was probed; the staged tree never was.
+        self.assertEqual(len(self.probes()), 1)
+        self.assertTrue(self.probes()[0].replace("\\", "/").endswith("git-bash/bin/git.exe"))
+        self.assertEqual((self.git_bash_entry() / "bin/git.exe").read_bytes(), member)
+        self.assertEqual(self.record("git-bash")["version"], old)
+
+    def test_portablegit_restores_the_accepted_runtime_after_an_interrupted_publication(self):
+        old, new = "2.56.1.windows.2", "2.56.2.windows.1"
+        member = self.accept_git_bash(old)
+        entry = self.git_bash_entry()
+        # The interrupted state: the accepted runtime in the owned recovery,
+        # an unverified candidate at the managed path, the receipt unchanged.
+        for launcher in ("bin/git.exe", "bin/bash.exe", "git-bash.exe"):
+            (entry / launcher).write_bytes(git_bash_bytes(new))
+        recovery = self.git_bash_recovery()
+        for launcher in ("bin/git.exe", "bin/bash.exe", "git-bash.exe"):
+            path = recovery / launcher
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(member)
+        marked = self.invoke(action="mark-recovery", recovery=recovery)
+        self.assertEqual(marked.returncode, 0, marked.stderr)
+        self.clear_network()
+        result = self.invoke("git-bash")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("restored the accepted installation from an interrupted publication", result.stdout)
+        self.assertIn(f"reusing the accepted installation {old}", result.stdout)
+        self.assertEqual(self.requests(), [])
+        self.assertEqual((entry / "bin/git.exe").read_bytes(), member)
+        self.assertFalse(recovery.exists())
+        self.assertEqual(self.record("git-bash")["version"], old)
+
+
+class PortableGitProviderTests(unittest.TestCase):
+    """The PortableGit policy row names its provider and its evidence."""
+
+    def test_the_policy_names_the_official_tag_and_the_listing_evidence(self):
+        row = policy_rows()["git-bash"]
+        self.assertEqual(len(row), 10)
+        self.assertEqual(row[0], "git-bash")
+        self.assertEqual(row[1], "gitforwindows-tag")
+        self.assertEqual(row[2], "windows-x86_64")
+        self.assertEqual(row[3], "64")
+        self.assertEqual(row[4], "stable")
+        self.assertEqual(row[5], "latest")
+        self.assertEqual(row[6], "https://gitforwindows.org/latest-tag.txt")
+        self.assertEqual(
+            row[7],
+            "https://github.com/git-for-windows/git/releases/download/v{version}/"
+            "PortableGit-{version_asset}-{token}-bit.7z.exe")
+        self.assertEqual(row[8], "github-listing")
+        self.assertEqual(row[9], "git version {version}")
+
+    def test_the_policy_carries_no_repository_digest_for_portablegit(self):
+        # The publisher's release listing is the only digest, and it moves with
+        # the release. A committed digest would be a rolling pin this
+        # repository cannot keep current.
+        row = policy_rows()["git-bash"]
+        self.assertNotRegex("|".join(row), r"[0-9a-f]{64}")
+
+    def test_the_listing_binding_names_one_exact_asset(self):
+        version = "2.56.1.windows.2"
+        digest = "c" * 64
+        listing = listing_html("git-bash", version, digest)
+        self.assertIn("value=\"sha256:" + digest + "\"", listing)
+        self.assertIn(f"v{version}/PortableGit-2.56.1.2-64-bit.7z.exe", listing)
+        self.assertNotEqual(listing_url("git-bash", version), latest_url("git-bash"))
+
 class AdoptionEvidenceTests(unittest.TestCase):
     """The repository's historical Windows evidence is the prior bootstrap's."""
 
@@ -1211,6 +1558,12 @@ class PublicPlanTests(unittest.TestCase):
         self.assertEqual(components["pixi"]["provider"], "github-tag")
         self.assertEqual(components["pixi"]["entry"], ".pixi/bin/pixi.exe")
         self.assertEqual(components["chezmoi"]["accepted"], "9.9.9")
+        # PortableGit is a managed component too; without a receipt its
+        # accepted identity is unresolved.
+        self.assertEqual(components["git-bash"]["accepted"], "latest")
+        self.assertEqual(components["git-bash"]["provider"], "gitforwindows-tag")
+        self.assertEqual(components["git-bash"]["entry"], ".local/share/dotfiles/git-bash")
+        self.assertEqual(plan["managers"]["git-bash"], "latest")
 
     def test_a_first_run_plan_creates_no_home_and_reports_no_accepted_release(self):
         plan = self.plan()
@@ -1220,6 +1573,7 @@ class PublicPlanTests(unittest.TestCase):
             self.assertEqual(components[component]["accepted"], "latest")
         self.assertEqual(plan["managers"]["pixi"], "latest")
         self.assertEqual(plan["managers"]["chezmoi"], "latest")
+        self.assertEqual(plan["managers"]["git-bash"], "latest")
 
     def test_a_malformed_receipt_fails_the_plan_before_it_reports(self):
         self.seed_receipt(["chezmoi|github-tag|windows-x86_64|9.9.9|https://x|sha256:abc|probe|now"])
@@ -1298,7 +1652,7 @@ class PublicPlanTests(unittest.TestCase):
         self.assertIn("$script:ReleaseLease.Dispose()", text)
 
     def test_an_explicit_release_update_plans_only_the_manager_stage(self):
-        for scope in ("pixi", "chezmoi", "all"):
+        for scope in ("pixi", "chezmoi", "git-bash", "all"):
             with self.subTest(scope=scope):
                 plan = self.plan("-ReleaseUpdate", scope)
                 self.assertEqual(plan["steps"], ["install-managers"])
@@ -1329,25 +1683,37 @@ class PublicPlanTests(unittest.TestCase):
 
     def test_a_scoped_plan_reports_only_its_selected_manager(self):
         artifact = "https://github.com/twpayne/chezmoi/releases/download/v9.9.9/chezmoi-windows-amd64.exe"
+        git_bash = "2.56.1.windows.2"
         self.seed_receipt([
             f"pixi|github-tag|windows-x86_64|9.9.8|{asset('pixi', '9.9.8')}|sha256:{'a' * 64}@{asset('pixi', '9.9.8')}|pixi 9.9.8|2026-01-01T00:00:00Z|{'b' * 64}",
             f"chezmoi|github-tag|windows-x86_64|9.9.9|{artifact}|sha256:{'c' * 64}@{artifact}|chezmoi version v9.9.9|2026-01-01T00:00:00Z|{'d' * 64}",
+            f"git-bash|gitforwindows-tag|windows-x86_64|{git_bash}|{asset('git-bash', git_bash)}|"
+            f"sha256:{'e' * 64}@{asset('git-bash', git_bash)}|git version {git_bash}|"
+            f"2026-01-01T00:00:00Z|{'f' * 64}",
         ])
         before = sorted(path.relative_to(self.home).as_posix() for path in self.home.rglob("*"))
+        accepted = {"pixi": "9.9.8", "chezmoi": "9.9.9", "git-bash": git_bash}
+        commands = {"pixi": ["pixi"], "chezmoi": ["chezmoi"], "git-bash": ["git", "bash"]}
         cases = {
-            "pixi": (["pixi"], "9.9.8", None),
-            "chezmoi": (["chezmoi"], None, "9.9.9"),
-            "pixi,chezmoi": (["pixi", "chezmoi"], "9.9.8", "9.9.9"),
-            "all": (["pixi", "chezmoi"], "9.9.8", "9.9.9"),
+            "pixi": ["pixi"],
+            "chezmoi": ["chezmoi"],
+            "git-bash": ["git-bash"],
+            "pixi,chezmoi": ["pixi", "chezmoi"],
+            "all": ["pixi", "chezmoi", "git-bash"],
         }
-        for scope, (tools, pixi, chezmoi) in cases.items():
+        for scope, components in cases.items():
             with self.subTest(scope=scope):
                 plan = self.plan("-ReleaseUpdate", scope)
+                tools = []
+                for component in components:
+                    tools += commands[component]
                 self.assertEqual(plan["tools"], tools)
-                self.assertEqual(plan["managers"]["pixi"], pixi)
-                self.assertEqual(plan["managers"]["chezmoi"], chezmoi)
+                for component in ("pixi", "chezmoi", "git-bash"):
+                    expected = accepted[component] if component in components else None
+                    self.assertEqual(plan["managers"][component], expected)
                 self.assertEqual(plan["releases"]["update"], scope)
-                self.assertEqual([entry["component"] for entry in plan["releases"]["components"]], tools)
+                self.assertEqual([entry["component"] for entry in plan["releases"]["components"]],
+                                 components)
         after = sorted(path.relative_to(self.home).as_posix() for path in self.home.rglob("*"))
         self.assertEqual(before, after)
 
