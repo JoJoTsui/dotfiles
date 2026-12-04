@@ -2076,9 +2076,25 @@ magpie_role_models() {
     printf '%s' "${matched%,}"
 }
 
+# Whether one model role may resolve to nothing. An optional role
+# (models.tsv required=no) is skipped where it is a group member; a
+# required role still makes the group incomplete.
+magpie_role_optional() {
+    local role=$1 index
+    for (( index=0; index<${#MAGPIE_MODEL_ROLE[@]}; index++ )); do
+        if [ "${MAGPIE_MODEL_ROLE[index]}" = "$role" ]; then
+            [ "${MAGPIE_MODEL_REQUIRED[index]}" = no ]
+            return $?
+        fi
+    done
+    return 1
+}
+
 # The models one group holds, in order. A member is a model role, a model
 # role with a pinned reasoning effort, or another group. A group with an
-# unresolved member is incomplete.
+# unresolved required member is incomplete; an unresolved optional member is
+# skipped, so one unavailable optional model cannot keep the rest of a
+# group's order from being written.
 magpie_group_models_for() {
     local id=$1 depth=${2:-0} members member part models='' status
     local member_role member_effort
@@ -2094,13 +2110,23 @@ magpie_group_models_for() {
             group/*)
                 # Keep the reference: Magpie treats the group as one member
                 # with its own routing and listed setting. Resolve it first so
-                # a reference to a group whose members are unavailable fails.
-                magpie_group_models_for "${member_role#group/}" $((depth + 1)) >/dev/null || return 1
+                # a reference to a group whose members are unavailable fails,
+                # and so does a reference to a group that keeps no member at
+                # all once its optional ones are skipped.
+                nested=$(magpie_group_models_for "${member_role#group/}" $((depth + 1))) || return 1
+                [ -n "$nested" ] || return 1
                 part=$member_role
                 ;;
             *)
                 status=$(magpie_list_value "$MAGPIE_ROLE_STATUS" "$member_role") || return 1
-                [ "$status" = resolved ] || return 1
+                if [ "$status" != resolved ]; then
+                    if magpie_role_optional "$member_role"; then
+                        printf 'dotfiles: magpie: the optional member %s of %s is not served; skipped\n' \
+                            "$member_role" "$id" >&2
+                        continue
+                    fi
+                    return 1
+                fi
                 part=$(magpie_list_value "$MAGPIE_ROLE_MODELS" "$member_role") || return 1
                 if [ -n "$member_effort" ]; then
                     part=$(printf '%s' "$part" | tr ',' '\n' |

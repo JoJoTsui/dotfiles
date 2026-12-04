@@ -10,6 +10,9 @@
 #           the order the gateway tries them. A role may end in :<effort>
 #           (none|minimal|low|medium|high|xhigh|max) to fix that member's
 #           reasoning; without one the group's default effort=agent applies.
+#           A member whose role is optional and resolves to nothing is skipped
+#           and the rest of the order is written; a required role that resolves
+#           to nothing makes the group incomplete and leaves it untouched.
 # routing   the routing mode. drain spends a member's accounts until they are
 #           used up, moves to the next member, and never returns to an earlier
 #           one. It is Magpie's "Until used up".
@@ -19,6 +22,6 @@
 # purpose   what the group is for.
 chatgpt|chatgpt.sol:medium,chatgpt.terra:high|drain|auto|yes|weekly ChatGPT quota
 openai-stack|group/chatgpt,openai.sol:medium,openai.terra:high,conductor.kimi:max|drain|auto|yes|manual OpenAI stack with Terra
-conductor|conductor.codex-sol:medium,conductor.openai-sol:medium,conductor.kimi:max|drain|auto|yes|Claude Code, Sol only
-workhorse|workhorse.minimax:max,conductor.deepseek:max|drain|auto|yes|Pi and dsh, both at max
+conductor|conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max,conductor.openai-sol:medium|drain|auto|yes|Claude Code: subscription Sol, then M4, K3.1 Pro, API Sol
+workhorse|conductor.deepseek:max,workhorse.zed,workhorse.minimax:max|drain|auto|yes|Pi and dsh: deepseek flash, then zed luna, minimax flash
 auto-gpt-6-astra|chatgpt.astra,openai.astra|drain|auto|yes|GPT-6 Astra: codex, openai

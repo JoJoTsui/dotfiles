@@ -9,7 +9,11 @@
 #               marks a candidate optional: it is reported and skipped when the
 #               gateway does not serve it.
 # required      yes when at least one candidate must match a live model, no
-#               when every candidate may be skipped.
+#               when every candidate may be skipped. An optional role that
+#               resolves to nothing is skipped where it is a group member, so
+#               one unavailable optional model cannot keep a group from being
+#               written; a required role that resolves to nothing still fails
+#               the apply.
 #
 # A model id is "provider/model", where the provider is a Magpie provider
 # declared in providers.tsv. A group member appends its own :<effort>.
@@ -23,5 +27,7 @@ openai.terra|openai/gpt-6.1-terra|yes
 openai.astra|openai/gpt-6.2-astra,openai/gpt-6-astra?|yes
 zed.sol|zed/gpt-6.1-sol|yes
 conductor.kimi|kimi-code-cn/k3.1-pro|yes
+conductor.minimax|minimax-cn/MiniMax-M4|yes
 conductor.deepseek|opencode-go/deepseek-v4.1-flash|yes
+workhorse.zed|zed/gpt-6-luna?|no
 workhorse.minimax|minimax-cn/MiniMax-M3.1-Flash|yes
