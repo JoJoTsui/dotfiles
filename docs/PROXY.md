@@ -58,11 +58,15 @@ device's cached copy when its digest still matches, otherwise from the exact
 artifact the receipt names. An accepted release is never advanced by an
 ordinary apply, even when the provider publishes a newer one.
 
-`--release-update mihomo` is the explicit path. It resolves the stable
-channel once and advances only to a strictly newer release; an equal, older,
-or unorderable candidate preserves the accepted installation. A failed
-candidate, a missing digest, or a failed record write leaves the previous
-binary in place and reports the finding.
+`--release-update mihomo` is the explicit path. Only the named install stage
+may advance the release; the temporary deployment route always resolves the
+accepted identity, so a selected Mihomo transaction never installs itself
+through the proxy stage it is about to need. That route reuses a healthy
+external endpoint or downloads directly, and the named stage is the one
+owner that resolves the stable channel, once, and advances only to a strictly
+newer release. An equal, older, or unorderable candidate preserves the
+accepted installation. A failed candidate, a missing digest, or a failed
+record write leaves the previous binary in place and reports the finding.
 
 A device that predates the record is adopted only when
 `deployment/release-adoption.tsv` proves the installed executable's digest.
@@ -74,16 +78,33 @@ different digest. A receipt that names an arbitrary URL, or a file at the
 managed path whose bytes no record or historical row proves, is preserved and
 reported instead of run or replaced.
 
-The publication stages beside the destination, keeps the previous executable
-until the receipt is written, and restores it when publication or the record
-fails. A failed candidate never replaces the accepted one.
+The publication hardlinks the accepted executable beside the destination,
+renames the staged candidate over the managed path, and writes the receipt
+last. A failed record write restores the accepted bytes. A small journal
+names the previous bytes, the candidate bytes, and the one backup the
+transaction created, so an interrupted replacement is resolved on the next
+run: if the receipt names the candidate, only those private leftovers are
+removed; otherwise the journaled and digest-proven previous bytes are
+restored even when an unaccepted candidate occupies the managed path. A
+backup-like device file without the deployment's own journal and receipt is
+never consumed.
 
 The managed destination and every parent below the selected home are checked
-immediately before a subscription, profile, cache, or binary write. A scoped
-update does not take the ordinary proxy preflight, so the writer itself
-refuses an aliased path. Cleanup removes only the private script stage this
-process created, and rechecks its confinement first; reusing an
-already-running external proxy writes nothing.
+immediately before a subscription, profile, cache, or binary read or write. A
+scoped update does not take the ordinary proxy preflight, so each writer
+refuses an aliased path itself. The cache path is proven before its bytes are
+hashed. The subscription is staged in an exclusive `mktemp` file born 0600,
+so a predictable `.part` cannot collide with a device file and the URL is
+private before its first byte is written.
+
+The refresh, its two transforms, the node selector, and the profile validator
+are each proven to be regular executables of this home before they run; a
+named script replaced by an alias is refused while unrelated files in the
+directory are left alone. The script directory is resolved once per process,
+and cleanup removes only the private stage that process created, after
+rechecking its confinement. Reusing an already-running external proxy writes
+nothing, and a temporary start without a profile converter installs the
+verified binary and then downloads directly.
 
 ## Refresh
 

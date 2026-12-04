@@ -115,13 +115,34 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         python = self.tools / "python3"
         python.write_text('#!/bin/sh\nprintf "%s\\n%s\\n" "$PROXY_HTTP" "$MIHOMO_CONTROLLER" > "$HOME/selection-env"\n')
         python.chmod(0o755)
+        scripts = self.home / "fixture"
+        scripts.mkdir()
+        configure = scripts / "configure-mihomo.py"
+        configure.write_text("#!/bin/sh\nexit 0\n")
+        configure.chmod(0o755)
         self.env["PROXY_HTTP"] = "http://127.0.0.1:19999"
         result = self.run_proxy(
             'DEPLOY_PROXY_PORT=7891\nDEPLOY_PROXY_CONTROLLER_PORT=9092\n'
-            'deploy_proxy_select_us_node fixture\n')
+            'deploy_proxy_select_us_node "$HOME/fixture"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / "selection-env").read_text().splitlines(),
                          ["http://127.0.0.1:7891", "http://127.0.0.1:9092"])
+
+    def test_node_selection_refuses_a_symlinked_configure_script(self):
+        scripts = self.home / "fixture"
+        scripts.mkdir()
+        fake = self.home / "fake-configure"
+        fake.write_text(f'#!/bin/sh\n: > "{self.home}/configure-ran"\n')
+        fake.chmod(0o755)
+        (scripts / "configure-mihomo.py").symlink_to(fake)
+        result = self.run_proxy(
+            'DEPLOY_PROXY_PORT=7891\nDEPLOY_PROXY_CONTROLLER_PORT=9092\n'
+            'if deploy_proxy_select_us_node "$HOME/fixture"; then echo selected; else echo refused; fi\n'
+            'printf "done\\n"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("refused", result.stdout)
+        self.assertIn("done", result.stdout)
+        self.assertFalse((self.home / "configure-ran").exists())
 
     def listing(self, tag, name, digest):
         path = f"MetaCubeX/mihomo/releases/download/{tag}/{name}"
@@ -241,6 +262,128 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
             'test ! -e "$first"\n'
             'test -z "$DEPLOY_PROXY_STAGE"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def write_persistent_root(self):
+        root = self.home / ".local/share/mihomo"
+        (root / "bin").mkdir(parents=True)
+        (root / "profiles").mkdir()
+        (root / "subscription-url").write_text("https://example.invalid/subscription\n")
+        (root / "bin/mihomo").write_text("#!/bin/sh\nexit 0\n")
+        (root / "bin/mihomo").chmod(0o755)
+        return root
+
+    def write_persistent_scripts(self):
+        scripts = self.home / ".local/share/dotfiles/proxy/scripts"
+        scripts.mkdir(parents=True)
+        for name in ("refresh-profile.sh", "restrict-proxy-groups.py",
+                     "apply-us-routing-policy.py"):
+            path = scripts / name
+            path.write_text("#!/bin/sh\nexit 0\n")
+            path.chmod(0o755)
+        return scripts
+
+    def write_persistent_proxy(self):
+        return self.write_persistent_root(), self.write_persistent_scripts()
+
+    def test_persistent_refresh_refuses_a_managed_script_reached_through_an_alias(self):
+        victim = self.home / "victim"
+        (victim / "scripts").mkdir(parents=True)
+        marker = self.home / "persistent-refresh-ran"
+        refresh = victim / "scripts/refresh-profile.sh"
+        refresh.write_text(f'#!/bin/sh\n: > {marker}\n')
+        refresh.chmod(0o755)
+        (self.home / ".local/share/dotfiles").mkdir(parents=True)
+        (self.home / ".local/share/dotfiles/proxy").symlink_to(victim)
+        self.write_persistent_root()
+        result = self.run_proxy("refresh_proxy_profile\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the managed proxy path is a symlink", result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_persistent_refresh_refuses_an_aliased_validator_before_running_scripts(self):
+        root, scripts = self.write_persistent_proxy()
+        script_marker = self.home / "refresh-ran"
+        validator_marker = self.home / "validator-ran"
+        refresh = scripts / "refresh-profile.sh"
+        refresh.write_text(f'#!/bin/sh\n: > {script_marker}\n')
+        refresh.chmod(0o755)
+        fake = self.home / "fake-mihomo"
+        fake.write_text(f'#!/bin/sh\n: > {validator_marker}\n')
+        fake.chmod(0o755)
+        (root / "bin/mihomo").unlink()
+        (root / "bin/mihomo").symlink_to(fake)
+        result = self.run_proxy("refresh_proxy_profile\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the managed proxy path is a symlink", result.stderr)
+        self.assertFalse(script_marker.exists())
+        self.assertFalse(validator_marker.exists())
+
+    def test_persistent_refresh_refuses_an_aliased_transform(self):
+        root, scripts = self.write_persistent_proxy()
+        script_marker = self.home / "refresh-ran"
+        transform_marker = self.home / "transform-ran"
+        refresh = scripts / "refresh-profile.sh"
+        refresh.write_text(f'#!/bin/sh\n: > {script_marker}\n')
+        refresh.chmod(0o755)
+        fake = self.home / "fake-transform"
+        fake.write_text(f'#!/bin/sh\n: > {transform_marker}\n')
+        fake.chmod(0o755)
+        (scripts / "restrict-proxy-groups.py").unlink()
+        (scripts / "restrict-proxy-groups.py").symlink_to(fake)
+        result = self.run_proxy("refresh_proxy_profile\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the managed proxy path is a symlink", result.stderr)
+        self.assertFalse(script_marker.exists())
+        self.assertFalse(transform_marker.exists())
+
+    def test_subscription_is_staged_in_a_private_exclusive_file(self):
+        root = self.home / ".local/share/mihomo"
+        root.mkdir(parents=True)
+        personal = root / "subscription-url.part"
+        personal.write_text("device data\n")
+        personal.chmod(0o644)
+        self.env["MIHOMO_SUBSCRIPTION_URL"] = "https://example.invalid/secret"
+        result = self.run_proxy("deploy_proxy_subscription >/dev/null\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        secret = root / "subscription-url"
+        self.assertEqual(secret.read_text(), "https://example.invalid/secret\n")
+        self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(personal.read_text(), "device data\n")
+        self.assertEqual(sorted(path.name for path in root.glob(".subscription-url.*")), [])
+
+    def test_the_temporary_route_does_not_preinstall_a_selected_mihomo_update(self):
+        self.write_release_fixture()
+        self.env["MIHOMO_SUBSCRIPTION_URL"] = "https://example.invalid/subscription"
+        result = self.run_proxy(
+            self.release_body() +
+            'RELEASE_UPDATE=mihomo\n'
+            'DEPLOY_PROXY_PORTS="7890"\nDEPLOY_PROXY_CONTROLLER_PORTS="9091"\n'
+            "deploy_proxy_client_running() { return 1; }\n"
+            "deploy_proxy_port_free() { return 0; }\n"
+            "deploy_proxy_ensure\n"
+            'test ! -e "$HOME/.local/share/mihomo/bin/mihomo"\n'
+            'test ! -e "$HOME/.local/state/dotfiles/installations.tsv"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("the selected Mihomo update owns this step; the deployment downloads directly",
+                      result.stdout)
+        self.assertFalse((self.home / "fixture/requests.log").exists())
+
+    def test_a_selected_mihomo_update_still_reuses_a_healthy_external_route(self):
+        self.write_release_fixture()
+        self.env["MIHOMO_SUBSCRIPTION_URL"] = "https://example.invalid/subscription"
+        result = self.run_proxy(
+            self.release_body() +
+            'RELEASE_UPDATE=mihomo\n'
+            'DEPLOY_PROXY_PORTS="7890"\n'
+            "deploy_proxy_client_running() { return 1; }\n"
+            'deploy_proxy_port_free() { [ "$1" != 7890 ]; }\n'
+            "deploy_proxy_answers() { return 0; }\n"
+            "deploy_proxy_ensure\n"
+            'printf "selected=%s\\n" "$DEPLOY_PROXY_URL"\n'
+            'test ! -e "$HOME/.local/share/mihomo/bin/mihomo"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("selected=http://127.0.0.1:7890", result.stdout)
+        self.assertFalse((self.home / "fixture/requests.log").exists())
 
     def test_profile_never_executes_a_managed_script_reached_through_an_alias(self):
         victim = self.home / "victim"

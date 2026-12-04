@@ -124,9 +124,18 @@ class ProxyIsolationTests(unittest.TestCase):
     def test_refresh_binds_helper_writes_and_secret_to_the_selected_home(self):
         root = self.home / ".local/share/mihomo"
         (root / "profiles").mkdir(parents=True)
+        (root / "bin").mkdir()
         (root / "subscription-url").write_text("https://synthetic.invalid/subscription\n")
+        validator = root / "bin/mihomo"
+        validator.write_text("#!/bin/sh\nexit 0\n")
+        validator.chmod(0o755)
         scripts = self.home / ".local/share/dotfiles/proxy/scripts"
         scripts.mkdir(parents=True)
+        for name in ("restrict-proxy-groups.py", "apply-us-routing-policy.py",
+                     "configure-mihomo.py"):
+            helper = scripts / name
+            helper.write_text("#!/bin/sh\nexit 0\n")
+            helper.chmod(0o755)
         refresh = scripts / "refresh-profile.sh"
         refresh.write_text("#!/bin/sh\n"
                            "test \"$SUBSCRIPTION_URL_FILE\" = \"$INSTALL_ROOT/subscription-url\" || exit 92\n"
@@ -150,7 +159,8 @@ class ProxyIsolationTests(unittest.TestCase):
                            f"test \"$SUBSCRIPTION_URL_FILE\" = {shlex.quote(str(subscription))} || exit 92\n"
                            "printf 'mixed-port: 7890\\n' > \"$PROFILE_PATH\"\n")
         refresh.chmod(0o755)
-        for name in ("restrict-proxy-groups.py", "apply-us-routing-policy.py"):
+        for name in ("restrict-proxy-groups.py", "apply-us-routing-policy.py",
+                     "configure-mihomo.py"):
             policy = scripts / name
             policy.write_text("#!/bin/sh\nexit 0\n")
             policy.chmod(0o755)

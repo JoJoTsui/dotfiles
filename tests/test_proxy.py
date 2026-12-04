@@ -182,7 +182,8 @@ class ProxyTests(unittest.TestCase):
             "cp \"$HOME/.local/share/mihomo/profiles/fixture.yaml\" \"$INSTALL_ROOT/profiles/config.yaml\"\n",
             encoding="utf-8")
         refresh.chmod(0o755)
-        for name in ("restrict-proxy-groups.py", "apply-us-routing-policy.py"):
+        for name in ("restrict-proxy-groups.py", "apply-us-routing-policy.py",
+                     "configure-mihomo.py"):
             policy = scripts / name
             policy.write_text(
                 "#!/usr/bin/env python3\nimport sys\n"

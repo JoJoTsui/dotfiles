@@ -258,6 +258,17 @@ release_download() {
         self.fixture.serve(url, archive)
         return binary, archive_digest, member_digest, url
 
+    def write_publication_journal(self, previous, candidate, suffix="abc123"):
+        binary = self.home / ".local/share/mihomo/bin/mihomo"
+        backup = binary.parent / f".mihomo-previous.{suffix}"
+        journal = binary.parent / f".mihomo-publish.{suffix}"
+        os.link(binary, backup)
+        journal.write_text(
+            f"previous={previous}\n"
+            f"candidate={candidate}\n"
+            f"backup={backup}\n")
+        return backup, journal
+
     def use_v1_policy_asset(self):
         catalog = self.source / "deployment/releases.tsv"
         catalog.write_text(catalog.read_text().replace(
@@ -429,6 +440,29 @@ class RepairAndUpdateTests(ProxyReleaseHarness, unittest.TestCase):
         self.assertEqual(self.installed_version(), "9.9.9")
         self.assertEqual(self.record(), before)
 
+    def test_only_the_selected_handler_mode_advances_the_accepted_release(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        self.fixture.release("9.9.10")
+        self.fixture.log.unlink()
+        # The ordinary route consumer keeps the accepted identity even when
+        # the process carries a Mihomo update selection.
+        ordinary = self.run_proxy(
+            "RELEASE_UPDATE=mihomo\n"
+            "install_proxy_binary ordinary\n")
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        self.assertIn("reusing the accepted installation 9.9.9", ordinary.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.fixture.requests(), [])
+        # The named install stage is the one owner that may advance it.
+        selected = self.run_proxy(
+            "RELEASE_UPDATE=mihomo\n"
+            "install_proxy_binary selected\n")
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertIn("accepted 9.9.10", selected.stdout)
+        self.assertEqual(self.installed_version(), "9.9.10")
+        self.assertEqual(self.record()["version"], "9.9.10")
+
     def test_a_failed_receipt_write_restores_the_previous_binary(self):
         if os.geteuid() == 0:
             self.skipTest("root bypasses the read-only receipt directory")
@@ -446,19 +480,86 @@ class RepairAndUpdateTests(ProxyReleaseHarness, unittest.TestCase):
         self.assertEqual(self.installed_version(), "9.9.9")
         self.assertEqual(self.record(), before)
 
-    def test_an_interrupted_replacement_is_restored_from_its_accepted_digest_offline(self):
+    def test_an_interrupted_replacement_is_restored_from_its_journal_offline(self):
         self.fixture.release("9.9.9")
         self.assertEqual(self.deploy().returncode, 0)
+        row = self.record()
         binary = self.home / ".local/share/mihomo/bin/mihomo"
-        backup = binary.parent / ".mihomo-previous.4242"
-        binary.rename(backup)
+        backup, journal = self.write_publication_journal(row["leaf"], "c" * 64)
+        binary.unlink()
         self.remove_fixture()
         result = self.deploy()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("mihomo: reusing the accepted installation 9.9.9", result.stdout)
         self.assertEqual(self.installed_version(), "9.9.9")
         self.assertFalse(backup.exists())
+        self.assertFalse(journal.exists())
         self.assertEqual(self.fixture.requests(), [])
+
+    def test_an_unaccepted_candidate_is_replaced_by_its_journaled_previous_bytes(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        row = self.record()
+        binary = self.home / ".local/share/mihomo/bin/mihomo"
+        backup, journal = self.write_publication_journal(row["leaf"], "c" * 64)
+        # Replace the directory entry, not the inode: the backup is a hardlink
+        # to the accepted bytes and must keep them.
+        binary.unlink()
+        binary.write_bytes(mihomo_binary("9.9.8"))
+        binary.chmod(0o755)
+        self.remove_fixture()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mihomo: reusing the accepted installation 9.9.9", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertFalse(backup.exists())
+        self.assertFalse(journal.exists())
+
+    def test_a_journal_that_already_names_the_candidate_only_cleans_up(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        row = self.record()
+        binary = self.home / ".local/share/mihomo/bin/mihomo"
+        backup, journal = self.write_publication_journal("d" * 64, row["leaf"], "def456")
+        self.remove_fixture()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mihomo: reusing the accepted installation 9.9.9", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertFalse(backup.exists())
+        self.assertFalse(journal.exists())
+
+    def test_a_personal_backup_like_file_without_a_journal_is_not_consumed(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        row = self.record()
+        binary = self.home / ".local/share/mihomo/bin/mihomo"
+        personal = binary.parent / ".mihomo-previous.mine"
+        os.link(binary, personal)
+        binary.unlink()
+        self.remove_fixture()
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mihomo: repaired the accepted installation 9.9.9", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertTrue(personal.exists(), "a personal backup-like file was consumed")
+        self.assertEqual(hashlib.sha256(personal.read_bytes()).hexdigest(), row["leaf"])
+
+    def test_a_symlinked_cache_is_refused_before_it_is_read(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.deploy().returncode, 0)
+        cache = self.home / ".cache/dotfiles/mihomo/mihomo-9.9.9-linux-x86_64.gz"
+        victim = self.root / "personal-cache.gz"
+        victim.write_bytes(b"personal data")
+        cache.unlink()
+        cache.symlink_to(victim)
+        (self.home / ".local/share/mihomo/bin/mihomo").unlink()
+        self.remove_fixture()
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the managed proxy path is a symlink", result.stderr)
+        self.assertEqual(victim.read_bytes(), b"personal data")
+        self.assertIsNone(self.installed_version())
 
 
 class HistoricalMigrationTests(ProxyReleaseHarness, unittest.TestCase):

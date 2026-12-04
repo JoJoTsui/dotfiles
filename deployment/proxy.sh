@@ -173,30 +173,98 @@ proxy_adoption_url() {
     printf '%s' "$url"
 }
 
-proxy_record_leaf() {
-    local target
-    target=$(proxy_target 2>/dev/null) || return 1
-    release_record_read mihomo "$target" || return 1
-    $RELEASE_RECORD_FOUND || return 1
-    [ -n "$RELEASE_RECORD_LEAF" ] || return 1
-    printf '%s' "$RELEASE_RECORD_LEAF"
+# A publication writes a small journal before it links the accepted bytes and
+# renames the candidate into place. The journal names the previous bytes, the
+# candidate bytes, and the one backup path this transaction created. Recovery
+# consumes a backup only when that journal, the receipt (or the historical
+# adoption row), and the backup's own digest all agree: a matching digest
+# alone never proves that a backup-like device file belongs to the deployment.
+proxy_publication_leaf_valid() {
+    case "$1" in
+        ''|*[!0-9a-f]*) return 1 ;;
+    esac
+    [ "${#1}" -eq 64 ]
 }
 
-# A replacement moves the previous executable aside before it publishes the
-# new one. An interrupted run can leave that previous file behind with the
-# managed path empty. Restore it only when its bytes are the accepted leaf: an
-# unknown file in the backup namespace is preserved instead of promoted.
-proxy_recover_previous() {
-    local binary=$1 dir=${1%/*} candidate leaf
-    if [ -e "$binary" ] || [ -L "$binary" ]; then
+proxy_resolve_publication() {
+    local binary=$1 journal=$2 dir=${1%/*} key value previous='' candidate='' backup=''
+    local suffix expected_backup live_digest=''
+    while IFS='=' read -r key value; do
+        case "$key" in
+            previous)
+                [ -z "$previous" ] || fail "invalid Mihomo publication journal: $journal"
+                previous=$value ;;
+            candidate)
+                [ -z "$candidate" ] || fail "invalid Mihomo publication journal: $journal"
+                candidate=$value ;;
+            backup)
+                [ -z "$backup" ] || fail "invalid Mihomo publication journal: $journal"
+                backup=$value ;;
+            '') continue ;;
+            *) fail "invalid Mihomo publication journal: $journal" ;;
+        esac
+    done < "$journal"
+    proxy_publication_leaf_valid "$previous" ||
+        fail "invalid Mihomo publication journal: $journal"
+    proxy_publication_leaf_valid "$candidate" ||
+        fail "invalid Mihomo publication journal: $journal"
+    suffix=${journal##*.mihomo-publish.}
+    [ "$suffix" != "$journal" ] && [ -n "$suffix" ] ||
+        fail "invalid Mihomo publication journal name: $journal"
+    expected_backup="$dir/.mihomo-previous.$suffix"
+    [ "$backup" = "$expected_backup" ] ||
+        fail "the Mihomo publication journal names an unexpected backup: $journal"
+    proxy_managed_path_ok "$backup" ||
+        fail "the Mihomo publication backup is outside the selected home: $backup"
+    release_record_read mihomo "$(release_target)" || return 1
+    if $RELEASE_RECORD_FOUND && [ "$RELEASE_RECORD_LEAF" = "$candidate" ]; then
+        # The candidate was accepted before the interruption. The live path is
+        # the accepted generation; only the private leftovers remain.
+        rm -f "$backup" "$journal"
         return 0
     fi
-    leaf=$(proxy_record_leaf) || return 0
-    for candidate in "$dir"/.mihomo-previous.*; do
-        [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
-        [ "$(release_sha256 "$candidate" 2>/dev/null)" = "$leaf" ] || continue
-        mv "$candidate" "$binary" || return 1
+    if $RELEASE_RECORD_FOUND; then
+        [ "$RELEASE_RECORD_LEAF" = "$previous" ] ||
+            fail "an interrupted Mihomo publication does not match the accepted record: $journal"
+    else
+        proxy_adoption_row mihomo "$(release_target)"
+        $PROXY_ADOPTION_FOUND && [ "$PROXY_ADOPTION_MEMBER" = "$previous" ] ||
+            fail "an interrupted Mihomo publication has no proven previous generation: $journal"
+    fi
+    if [ -e "$backup" ] || [ -L "$backup" ]; then
+        [ -f "$backup" ] && [ ! -L "$backup" ] ||
+            fail "the Mihomo publication backup is not a regular file: $backup"
+        [ "$(release_sha256 "$backup" 2>/dev/null)" = "$previous" ] ||
+            fail "the Mihomo publication backup does not match its journal: $backup"
+        if [ -e "$binary" ] || [ -L "$binary" ]; then
+            [ -f "$binary" ] && [ ! -L "$binary" ] ||
+                fail "the managed Mihomo path is not a regular file: $binary"
+        fi
+        mv "$backup" "$binary" ||
+            fail "cannot restore the accepted Mihomo binary from $backup"
+        rm -f "$journal"
         return 0
+    fi
+    # The transaction may have stopped before the hardlink. If an unaccepted
+    # candidate occupies the managed path, there is nothing to restore from;
+    # preserve it and report instead of guessing.
+    if [ -e "$binary" ] || [ -L "$binary" ]; then
+        [ -f "$binary" ] && [ ! -L "$binary" ] &&
+            [ "$(release_sha256 "$binary" 2>/dev/null)" = "$previous" ] ||
+            fail "an interrupted Mihomo publication has no verified backup: $journal"
+    fi
+    rm -f "$journal"
+    return 0
+}
+
+# Recover every interrupted publication before the live bytes are believed.
+# This runs even when the managed path exists: that entry may be an unaccepted
+# candidate, and the journal's verified previous bytes are the fallback.
+proxy_recover_publication() {
+    local binary=$1 dir=${1%/*} journal
+    for journal in "$dir"/.mihomo-publish.*; do
+        [ -f "$journal" ] && [ ! -L "$journal" ] || continue
+        proxy_resolve_publication "$binary" "$journal" || return 1
     done
     return 0
 }
@@ -227,18 +295,19 @@ proxy_archive() {
     [ "${#digest}" -eq 64 ] || return 1
     case "$digest" in *[!0-9a-f]*) return 1 ;; esac
     cache=$(proxy_cache_path "$target" "$version")
-    if [ -s "$cache" ] && [ ! -L "$cache" ] &&
+    # The cache path is confined and proven to be a regular file before its
+    # bytes are read or hashed, not only before a write.
+    proxy_assert_managed_path "$cache"
+    [ ! -L "$cache" ] || fail "the managed proxy cache is a symlink: $cache"
+    [ ! -d "$cache" ] || fail "the managed proxy cache is a directory: $cache"
+    if [ -s "$cache" ] &&
         [ "$(release_sha256 "$cache" 2>/dev/null)" = "$digest" ]; then
         printf '%s' "$cache"
         return 0
     fi
-    proxy_assert_managed_path "$cache"
-    [ ! -L "$cache" ] || fail "the managed proxy cache is a symlink: $cache"
-    [ ! -d "$cache" ] || fail "the managed proxy cache is a directory: $cache"
     mkdir -p "${cache%/*}" || return 1
     proxy_assert_managed_path "$cache"
-    part="$cache.part"
-    rm -f "$part" || return 1
+    part=$(mktemp "${cache%/*}/.mihomo-archive.XXXXXX") || return 1
     release_download "$artifact" "$part" || { rm -f "$part"; return 1; }
     if [ "$(release_sha256 "$part" 2>/dev/null)" != "$digest" ]; then
         rm -f "$part"
@@ -284,30 +353,51 @@ proxy_stage_binary() {
 # same backup/receipt shape and its own atomic move.
 proxy_publish_binary() {
     local staged=$1 binary=$2 version=$3 provider=$4 artifact=$5 evidence=$6 probe=$7 leaf=$8
-    local dir=${2%/*} previous=''
+    local dir=${2%/*} previous_leaf='' journal='' backup=''
     [ -f "$staged" ] && [ ! -L "$staged" ] || return 1
     proxy_assert_managed_path "$binary"
     release_require_regular_destination "$binary" "$HOME"
     if [ -e "$binary" ] || [ -L "$binary" ]; then
         [ -f "$binary" ] && [ ! -L "$binary" ] || return 1
-        previous="$dir/.mihomo-previous.$$"
-        [ ! -e "$previous" ] || return 1
-        mv "$binary" "$previous" || return 1
+        previous_leaf=$(release_sha256 "$binary" 2>/dev/null) || return 1
+        # The accepted bytes are hardlinked, not moved: the live path keeps
+        # serving until the candidate is renamed over it, and the backup is a
+        # second name for the same inode. A rename then publishes atomically.
+        journal=$(mktemp "$dir/.mihomo-publish.XXXXXX") || return 1
+        backup="$dir/.mihomo-previous.${journal##*.mihomo-publish.}"
+        {
+            printf 'previous=%s\n' "$previous_leaf"
+            printf 'candidate=%s\n' "$leaf"
+            printf 'backup=%s\n' "$backup"
+        } > "$journal" || { rm -f "$staged" "$journal"; return 1; }
+        chmod 600 "$journal" 2>/dev/null || true
+        if ! ln "$binary" "$backup"; then
+            rm -f "$staged" "$journal"
+            return 1
+        fi
     fi
     if ! mv "$staged" "$binary"; then
-        [ -z "$previous" ] || mv "$previous" "$binary"
+        rm -f "$staged"
+        [ -z "$backup" ] || rm -f "$backup"
+        [ -z "$journal" ] || rm -f "$journal"
         return 1
     fi
     if ! ( release_accept mihomo "$provider" "$(release_target)" "$version" \
         "$artifact" "$evidence" "$probe" "$leaf" ); then
-        rm -f "$binary"
-        [ -z "$previous" ] || mv "$previous" "$binary"
+        if [ -n "$backup" ]; then
+            # Restore the accepted bytes. A failure here leaves the journal and
+            # backup for the next run's recovery instead of discarding them.
+            mv "$backup" "$binary" || return 1
+        else
+            rm -f "$binary"
+        fi
+        [ -z "$journal" ] || rm -f "$journal"
         return 1
     fi
-    [ -z "$previous" ] || rm -f "$previous"
+    [ -z "$backup" ] || rm -f "$backup"
+    [ -z "$journal" ] || rm -f "$journal"
     return 0
 }
-
 # A pre-record installation keeps its historical artifact. The common repair
 # refuses an artifact the current policy no longer names, so this finite
 # trusted exception restores the exact URL the historical row records, and
@@ -352,10 +442,22 @@ proxy_accepted_member() {
     return 0
 }
 
+# Resolve or repair the one managed Mihomo binary. `ordinary` is the route
+# and profile consumer: it reuses, repairs, or cold-installs the accepted
+# policy and never advances an accepted release. `selected` is the named
+# install stage, and only that stage may honor an explicit release update.
+# The temporary deployment route always calls the ordinary form, so a selected
+# Mihomo transaction never preinstalls itself through its own proxy stage.
 install_proxy_binary() {
+    local mode=${1:-ordinary}
+    local saved_update=${RELEASE_UPDATE:-}
     local root target binary occupied=0 live_ok=0 live_proven=0 observed='' digest=''
     local scratch archive member staged version_asset
     PROXY_INSTALL_ERROR=''
+    case "$mode" in
+        ordinary|selected) ;;
+        *) PROXY_INSTALL_ERROR="unknown Mihomo installation mode: $mode"; return 1 ;;
+    esac
     root=$(proxy_root)
     target=$(proxy_target) || {
         PROXY_INSTALL_ERROR="no release target for ${DEPLOY_PLATFORM:-this platform}"
@@ -364,8 +466,8 @@ install_proxy_binary() {
     binary="$root/bin/mihomo"
     proxy_assert_managed_path "$binary"
     release_require_regular_destination "$binary" "$HOME"
-    if ! proxy_recover_previous "$binary"; then
-        PROXY_INSTALL_ERROR="cannot restore the previous mihomo installation at $binary"
+    if ! proxy_recover_publication "$binary"; then
+        PROXY_INSTALL_ERROR="cannot resolve an interrupted mihomo publication at $binary"
         return 1
     fi
     # The file is hashed before it runs. A device file at the managed path is
@@ -391,7 +493,15 @@ install_proxy_binary() {
             fi
         fi
     fi
-    release_plan mihomo "$live_ok" "$observed" "$live_proven" "$occupied"
+    if [ "$mode" = selected ]; then
+        release_plan mihomo "$live_ok" "$observed" "$live_proven" "$occupied"
+    else
+        # The route consumer sees the accepted identity only. Restore the
+        # caller's flag immediately: no profile or route state reads it.
+        RELEASE_UPDATE=''
+        release_plan mihomo "$live_ok" "$observed" "$live_proven" "$occupied"
+        RELEASE_UPDATE=$saved_update
+    fi
     proxy_plan_legacy_repair "$target"
     case "$RELEASE_STATUS" in
         reuse)
@@ -519,12 +629,13 @@ install_proxy_binary() {
 }
 
 refresh_proxy_profile() {
-    local root secret script profile
+    local root secret script script_dir profile validator name
     root=$(proxy_root)
     secret="$root/subscription-url"
     script="$(proxy_script_root)/scripts/refresh-profile.sh"
+    script_dir=${script%/*}
     profile="$root/profiles/config.yaml"
-    [ -x "$script" ] || fail "proxy refresh script is missing: $script"
+    validator="$root/bin/mihomo"
     # The refresh stages beside the active profile and renames it into place.
     # Both the secret and the profile are managed paths of this home, so they
     # are checked here as well as by the ordinary preflight: this handler can
@@ -537,12 +648,23 @@ refresh_proxy_profile() {
     esac
     proxy_assert_managed_path "$profile"
     proxy_require_regular_file "$profile"
+    # The refresh and the transforms it runs are executed, so each is proven
+    # to be a regular executable of this home before the refresh starts.
+    for name in refresh-profile.sh restrict-proxy-groups.py apply-us-routing-policy.py; do
+        proxy_assert_managed_path "$script_dir/$name"
+        [ -f "$script_dir/$name" ] && [ ! -L "$script_dir/$name" ] &&
+            [ -x "$script_dir/$name" ] ||
+            fail "the managed proxy script is not a regular executable: $script_dir/$name"
+    done
     # The managed Mihomo binary validates the staged profile before the
     # refresh publishes it. The same binary serves the deployment instance,
     # whose profile is built in a separate install root.
+    proxy_assert_managed_path "$validator"
+    [ -f "$validator" ] && [ ! -L "$validator" ] && [ -x "$validator" ] ||
+        fail "the managed Mihomo validator is not a regular executable: $validator"
     INSTALL_ROOT="$root" PROFILE_PATH="$profile" \
         SUBSCRIPTION_URL_FILE="$secret" \
-        MIHOMO_VALIDATOR="$root/bin/mihomo" "$script"
+        MIHOMO_VALIDATOR="$validator" "$script"
 }
 
 # The deployment proxy is a process, not a service. It serves the downloads
@@ -638,12 +760,23 @@ deploy_proxy_subscription() {
         proxy_assert_managed_path "$secret"
         proxy_require_regular_file "$secret"
     elif [ -n "${MIHOMO_SUBSCRIPTION_URL:-}" ]; then
-        staged="$secret.part"
-        proxy_assert_managed_path "$staged"
-        proxy_require_regular_file "$staged"
+        proxy_assert_managed_path "$root/proxy-root"
         mkdir -p "$root" || fail "cannot create the managed proxy root: $root"
         proxy_assert_managed_path "$secret"
         [ -d "$root" ] && [ ! -L "$root" ] || fail "the managed proxy root is not a directory: $root"
+        # An exclusive, hidden staging file is born mode 0600. It never
+        # overwrites a device file with a predictable `.part` name and the
+        # subscription is private before its first byte is written.
+        staged=$(mktemp "$root/.subscription-url.XXXXXX") ||
+            fail "cannot stage the proxy subscription URL: $secret"
+        proxy_assert_managed_path "$staged"
+        [ -f "$staged" ] && [ ! -L "$staged" ] || {
+            fail "the staged proxy subscription URL is not a regular file: $staged"
+        }
+        chmod 600 "$staged" || {
+            rm -f "$staged"
+            fail "cannot protect the proxy subscription URL: $secret"
+        }
         printf '%s\n' "$MIHOMO_SUBSCRIPTION_URL" > "$staged" || {
             rm -f "$staged"
             fail "cannot write the proxy subscription URL: $secret"
@@ -677,8 +810,12 @@ deploy_proxy_scripts() {
         # An executable is selected only after it is proven to be a regular
         # file of this home. A managed path replaced by an alias outside the
         # home is refused before this process executes anything from it.
-        proxy_assert_managed_path "$managed/refresh-profile.sh"
-        proxy_require_regular_file "$managed/refresh-profile.sh"
+        for name in refresh-profile.sh restrict-proxy-groups.py \
+            apply-us-routing-policy.py configure-mihomo.py; do
+            proxy_assert_managed_path "$managed/$name"
+            [ -f "$managed/$name" ] && [ ! -L "$managed/$name" ] && [ -x "$managed/$name" ] ||
+                fail "the managed proxy script is not a regular executable: $managed/$name"
+        done
         DEPLOY_PROXY_SCRIPTS=$managed
         DEPLOY_PROXY_SCRIPTS_RESOLVED=true
         printf '%s' "$DEPLOY_PROXY_SCRIPTS"
@@ -708,6 +845,11 @@ deploy_proxy_scripts() {
     done
     [ -f "$repo/config/startup.env" ] && [ ! -L "$repo/config/startup.env" ] || return 1
     cp "$repo/config/startup.env" "$stage/config/startup.env" || return 1
+    for name in refresh-profile.sh restrict-proxy-groups.py \
+        apply-us-routing-policy.py configure-mihomo.py; do
+        [ -f "$stage/scripts/$name" ] && [ ! -L "$stage/scripts/$name" ] &&
+            [ -x "$stage/scripts/$name" ] || return 1
+    done
     DEPLOY_PROXY_SCRIPTS="$stage/scripts"
     DEPLOY_PROXY_SCRIPTS_RESOLVED=true
     printf '%s' "$DEPLOY_PROXY_SCRIPTS"
@@ -774,6 +916,11 @@ deploy_proxy_profile() {
 # does, so the deployment proxy leaves the country the service chooses.
 deploy_proxy_select_us_node() {
     local scripts=$1
+    # The one-time selection proves this file, and the execution point checks
+    # it again: a named script replaced by an alias is never run, while every
+    # unrelated file in the directory is left alone.
+    [ -f "$scripts/configure-mihomo.py" ] && [ ! -L "$scripts/configure-mihomo.py" ] &&
+        [ -x "$scripts/configure-mihomo.py" ] || return 1
     MIHOMO_CONTROLLER="http://127.0.0.1:$DEPLOY_PROXY_CONTROLLER_PORT" \
     PROXY_HTTP="http://127.0.0.1:$DEPLOY_PROXY_PORT" \
     MIHOMO_MODE=rule MIHOMO_PREFER_REGION=us MIHOMO_PREFER_SELECTOR=GLOBAL \
@@ -797,6 +944,14 @@ deploy_proxy_ensure() {
             fi
         done
     fi
+    # A selected Mihomo update is owned by its named install stage. The
+    # temporary route reuses a healthy external endpoint above or downloads
+    # directly; it never installs the binary that the update is about to
+    # publish.
+    if release_update_scoped mihomo; then
+        deploy_proxy_report 'the selected Mihomo update owns this step; the deployment downloads directly'
+        return 0
+    fi
     secret=$(deploy_proxy_subscription) || {
         deploy_proxy_report 'no proxy subscription; the deployment downloads directly'
         return 0
@@ -815,7 +970,7 @@ deploy_proxy_ensure() {
     # The temporary instance and the persistent service resolve the same
     # binary and the same receipt. A candidate that cannot be verified leaves
     # the accepted installation untouched and this run downloads directly.
-    if ! install_proxy_binary; then
+    if ! install_proxy_binary ordinary; then
         deploy_proxy_report "the managed Mihomo binary is unavailable (${PROXY_INSTALL_ERROR:-no verified release}); the deployment downloads directly"
         return 0
     fi
@@ -892,7 +1047,7 @@ install_proxy() {
         *)
             fail 'the managed Mihomo service is Linux and WSL only; this platform keeps its own proxy client' ;;
     esac
-    install_proxy_binary || fail "mihomo: ${PROXY_INSTALL_ERROR:-no verified release}"
+    install_proxy_binary selected || fail "mihomo: ${PROXY_INSTALL_ERROR:-no verified release}"
     refresh_proxy_profile
     printf 'dotfiles: proxy installed; start it with %s\n' \
         "$(proxy_script_root)/scripts/run-mihomo-supervised.sh"
