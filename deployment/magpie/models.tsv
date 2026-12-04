@@ -27,7 +27,7 @@ openai.terra|openai/gpt-6.1-terra|yes
 openai.astra|openai/gpt-6.2-astra,openai/gpt-6-astra?|yes
 zed.sol|zed/gpt-6.1-sol|yes
 conductor.kimi|kimi-code-cn/k3.1-pro|yes
-conductor.minimax|minimax-cn/MiniMax-M4|yes
+conductor.minimax|minimax-cn/MiniMax-M4?|no
 conductor.deepseek|opencode-go/deepseek-v4.1-flash|yes
 workhorse.zed|zed/gpt-6-luna?|no
 workhorse.minimax|minimax-cn/MiniMax-M3.1-Flash|yes
