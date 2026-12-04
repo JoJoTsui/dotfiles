@@ -1055,3 +1055,12 @@ install_proxy() {
         printf 'dotfiles: user systemd is available; enable %s\n' 'systemctl --user enable --now mihomo.service'
     fi
 }
+
+# The scoped Mihomo release update, as the release update table dispatches
+# it. Only the named install stage advances the accepted release, and a
+# scoped update runs this handler and nothing else: it never refreshes the
+# profile, starts the service, or reaches an unrelated step.
+proxy_release_update() {
+    install_proxy_binary selected ||
+        fail "mihomo: ${PROXY_INSTALL_ERROR:-no verified release}"
+}

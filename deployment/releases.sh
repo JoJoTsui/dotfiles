@@ -998,8 +998,12 @@ release_accepted_version() {
 # The decision
 # ---------------------------------------------------------------------------
 
-# Whether this run explicitly updates the component. An update advances only
-# the named components; everything else stays on its accepted identity.
+# Whether this run asked to update the component. An update advances only the
+# named components; everything else stays on its accepted identity. This is the
+# run's request, not a second policy: deployment/release-updates.tsv is the one
+# owner of which components this adapter can advance, of the stage whose routing
+# an update borrows, and of the handler that runs, so a component the table does
+# not scope never reaches this function through the public adapter.
 release_update_scoped() {
     case ",${RELEASE_UPDATE:-}," in
         *",all,"*|*",$1,"*) return 0 ;;

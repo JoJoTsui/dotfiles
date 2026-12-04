@@ -32,6 +32,6 @@
 pixi|linux,macos,wsl|full|install-managers|install_pixi|scoped|the first verified manager
 chezmoi|linux,macos,wsl|full|-|-|pending|the scoped Chezmoi release update is not part of this adapter yet
 rustup|linux,macos,wsl|full|-|-|pending|the scoped Rustup release update is not part of this adapter yet
-mihomo|linux,macos,wsl|proxy|-|-|pending|the scoped Mihomo release update is not part of this adapter yet
+mihomo|linux,macos,wsl|proxy|install-proxy|proxy_release_update|scoped|the proxy release the named install stage advances
 magpie|linux,macos,wsl|gateway|-|-|pending|the scoped Magpie release update is not part of this adapter yet
 atuin|linux,macos,wsl|full|-|-|manager|the Pixi environment owns this command; update it with the Pixi manifest

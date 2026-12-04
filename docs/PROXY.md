@@ -62,9 +62,12 @@ ordinary apply, even when the provider publishes a newer one.
 may advance the release; the temporary deployment route always resolves the
 accepted identity, so a selected Mihomo transaction never installs itself
 through the proxy stage it is about to need. That route reuses a healthy
-external endpoint or downloads directly, and the named stage is the one
-owner that resolves the stable channel, once, and advances only to a strictly
-newer release. An equal, older, or unorderable candidate preserves the
+external endpoint or downloads directly. `deployment/release-updates.tsv` is
+the one owner of that decision: its Mihomo row names the `install-proxy`
+stage whose network class the update borrows and the handler that advances
+the release, so a scoped update runs that handler and nothing else. The
+named stage resolves the stable channel, once, and advances only to a
+strictly newer release. An equal, older, or unorderable candidate preserves the
 accepted installation. A failed candidate, a missing digest, or a failed
 record write leaves the previous binary in place and reports the finding.
 

@@ -463,6 +463,24 @@ class RepairAndUpdateTests(ProxyReleaseHarness, unittest.TestCase):
         self.assertEqual(self.installed_version(), "9.9.10")
         self.assertEqual(self.record()["version"], "9.9.10")
 
+    def test_the_release_update_table_dispatches_the_named_install_stage(self):
+        # The table is the one owner of which components this adapter can
+        # advance and of the routing an update borrows. A row that falls back
+        # to pending would shadow the implementation this branch carries.
+        rows = {}
+        for line in (self.source / "deployment/release-updates.tsv").read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split("|")
+            rows[fields[0]] = fields
+        row = rows["mihomo"]
+        self.assertEqual(row[1], "linux,macos,wsl")
+        self.assertEqual(row[2], "proxy")
+        self.assertEqual(row[3], "install-proxy")
+        self.assertEqual(row[4], "proxy_release_update")
+        self.assertEqual(row[5], "scoped")
+        self.assertTrue(row[6], "the row must explain itself")
+
     def test_a_failed_receipt_write_restores_the_previous_binary(self):
         if os.geteuid() == 0:
             self.skipTest("root bypasses the read-only receipt directory")
