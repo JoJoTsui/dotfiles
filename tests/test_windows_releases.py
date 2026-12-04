@@ -165,6 +165,11 @@ function Expand-PortableGitArchive([string]$Archive, [string]$Destination) {
         [IO.File]::Copy($env:DOTFILES_FIXTURE_GITBASH, (Join-Path $Destination $launcher))
     }
 }
+# The pinned path downloads through its own verified seam.
+function Download-Verified($Asset, [string]$Destination) {
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Destination)) | Out-Null
+    [IO.File]::Copy($env:DOTFILES_FIXTURE_PINNED_ARCHIVE, $Destination, $true)
+}
 $rows = Read-ReleasePolicy (Join-Path $Source 'deployment/releases.tsv')
 Assert-ManagedReleaseTarget $rows
 $adoptionRows = Read-ReleaseAdoption (Join-Path $Source $script:ReleaseAdoptionCatalog)
@@ -220,6 +225,14 @@ switch ($env:DOTFILES_FIXTURE_ACTION) {
         $stagedDigest = (Get-ReleaseFileDigest $env:DOTFILES_FIXTURE_STAGED)
         function Write-ReleaseRecord([string]$TargetRoot, $Record) { [Environment]::Exit(9) }
         Publish-ManagedRelease 'chezmoi' $env:DOTFILES_FIXTURE_STAGED $leafPath $stagedDigest (New-FixtureRecord '2.73.3')
+    }
+    'pinned' {
+        $asset = [pscustomobject]@{
+            name = 'git-bash'; version = $env:DOTFILES_FIXTURE_PIN
+            url = $env:DOTFILES_FIXTURE_PIN_URL; sha256 = $env:DOTFILES_FIXTURE_PIN_SHA256
+            kind = 'portable-git'; entry = 'PortableGit.exe'; target = '.local/share/dotfiles/git-bash'
+        }
+        Install-PortableGit $asset (Join-Path $TargetHome '.local/share/dotfiles/git-bash')
     }
     'assert-update-state' {
         Assert-ReleaseUpdateState $env:DOTFILES_FIXTURE_UPDATE $rows
@@ -1237,6 +1250,56 @@ class ReleaseFixtureTests(unittest.TestCase):
         self.assertTrue(self.probes()[0].replace("\\", "/").endswith("bin/git.exe"), self.probes()[0])
         self.assertTrue(self.probes()[1].replace("\\", "/").endswith("git-bash/bin/git.exe"), self.probes()[1])
         self.assertFalse(self.git_bash_recovery().exists())
+
+    def pinned_environment(self, version):
+        """The pinned asset record and archive the legacy path installs from."""
+        # An ordinary run has already applied the source, so the managed data
+        # directory the runtime is installed into exists.
+        self.git_bash_entry().parent.mkdir(parents=True, exist_ok=True)
+        archive = self.fixture / "pinned-portablegit.7z.exe"
+        archive.write_bytes(b"pinned-portablegit-archive")
+        self.env.update(DOTFILES_FIXTURE_PIN=version,
+                        DOTFILES_FIXTURE_PIN_URL=asset("git-bash", version),
+                        DOTFILES_FIXTURE_PIN_SHA256=sha(b"pinned-portablegit-archive"),
+                        DOTFILES_FIXTURE_PINNED_ARCHIVE=str(archive))
+
+    def test_the_pinned_path_records_the_runtime_it_publishes(self):
+        pin = "2.56.0.windows.2"
+        self.pinned_environment(pin)
+        result = self.invoke(action="pinned", gitbash=self.git_bash_member(pin))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = self.record("git-bash")
+        self.assertEqual(row["provider"], "adopted")
+        self.assertEqual(row["version"], pin)
+        self.assertEqual(row["artifact"], asset("git-bash", pin))
+        self.assertEqual(row["leaf"], sha(git_bash_bytes(pin)))
+        # The release path can prove the runtime the pinned path installed, so
+        # a later explicit update advances it instead of meeting a tree it
+        # cannot own.
+        result = self.invoke("git-bash")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"reusing the accepted installation {pin}", result.stdout)
+
+    def test_the_pinned_path_leaves_a_recorded_runtime_alone(self):
+        accepted = "2.56.1.windows.2"
+        member = self.accept_git_bash(accepted)
+        pin = "2.56.0.windows.2"
+        self.pinned_environment(pin)
+        result = self.invoke(action="pinned", gitbash=self.git_bash_member(pin))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("the installation record owns this runtime", result.stdout)
+        # An ordinary apply can no longer move an accepted release back to the
+        # repository pin: the runtime and its record are untouched.
+        self.assertEqual((self.git_bash_entry() / "bin/git.exe").read_bytes(), member)
+        self.assertEqual(self.record("git-bash")["version"], accepted)
+        self.assertFalse(self.git_bash_recovery().exists())
+
+    def test_an_ordinary_run_hands_a_recorded_runtime_to_the_release_path(self):
+        text = (SOURCE / "deployment/windows.ps1").read_text(encoding="utf-8")
+        self.assertRegex(
+            text,
+            r"if \(\$null -ne \(Read-ReleaseRecord \$TargetHome 'git-bash' \(Get-ReleaseTarget\)\)\) \{\s*"
+            r"\$script:Step = 'install-managers\.git-bash'\s*Install-ReleaseManager 'git-bash' \$rows \$adoptionRows")
 
     def test_portablegit_requires_the_listing_digest_of_the_exact_asset(self):
         version = "2.56.1.windows.2"

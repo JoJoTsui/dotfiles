@@ -1467,14 +1467,37 @@ function Publish-PortableGit($Asset, [string]$Staging, [string]$Target, [string]
     }
     if ($rollback) { Remove-ReplacedTree $Previous }
 }
+# The record of a runtime the pinned path installed or reused. The pinned
+# archive's own digest is the evidence, so the release path can prove this
+# runtime later instead of meeting a tree it cannot own. `adopted` says the
+# deployment took the installation as its own rather than resolving a release
+# from the policy.
+function New-PinnedPortableGitRecord($Asset, [string]$Member) {
+    $url = Get-AssetString $Asset 'url'
+    $version = Get-AssetString $Asset 'version'
+    return [pscustomobject]@{
+        component = 'git-bash'; provider = 'adopted'; target = (Get-ReleaseTarget)
+        version = $version; artifact = $url
+        evidence = ('sha256:' + (Get-AssetString $Asset 'sha256') + '@' + $url)
+        probe = ('git version ' + $version)
+        accepted = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        leaf = (Get-ReleaseFileDigest $Member)
+    }
+}
 # The PortableGit lifecycle. The same pin reuses the verified installation.
 # Another pin is staged, verified, and published with a recovery to the
 # previous runtime. The vendor links inside the tree are the vendor's own
 # files, so they do not prevent the upgrade; a substituted destination or
-# parent path is still refused.
+# parent path is still refused. A runtime the installation record already
+# proves belongs to the release path and is never replaced here, so an
+# ordinary apply cannot move an accepted release back to the repository pin.
 function Install-PortableGit($Asset, [string]$Target) {
     $script:Step = 'install-managers.git-bash'
     Assert-PortableGitLauncherPaths $Target
+    if ($null -ne (Read-ReleaseRecord $TargetHome 'git-bash' (Get-ReleaseTarget))) {
+        [Console]::Out.WriteLine('dotfiles: git-bash: the installation record owns this runtime; the pinned path leaves it alone')
+        return
+    }
     if ([IO.File]::Exists($Target)) { Stop-Deployment 'a file occupies the PortableGit installation path' }
     # The marker belongs to a recovery directory. An active runtime that
     # still carries an owned one was interrupted before it moved aside; a
@@ -1486,6 +1509,7 @@ function Install-PortableGit($Asset, [string]$Target) {
         # directory is stale once the active one is verified, but only an
         # owned one is removed: an unknown sibling entry stays untouched.
         Remove-OwnedPortableGitRecovery $previous | Out-Null
+        Write-ReleaseRecord $TargetHome (New-PinnedPortableGitRecord $Asset (Join-Path $Target 'bin/git.exe'))
         return
     }
     # An interrupted publication left the recovery directory beside the
@@ -1496,6 +1520,7 @@ function Install-PortableGit($Asset, [string]$Target) {
     Recover-PortableGitRecovery $previous $Target | Out-Null
     if (Test-PortableGitRuntime $Asset $Target) {
         # The recovered runtime is the pinned one: it is reused as it is.
+        Write-ReleaseRecord $TargetHome (New-PinnedPortableGitRecord $Asset (Join-Path $Target 'bin/git.exe'))
         return
     }
     $scratch = Get-Scratch 'git-bash'
@@ -1512,7 +1537,10 @@ function Install-PortableGit($Asset, [string]$Target) {
         $version = Invoke-Tool (Join-Path $staging 'bin/git.exe') @('--version') -Quiet
         if (-not (Test-AssetVersion $Asset $version)) { Stop-Deployment 'installed git-bash did not report its pinned version' }
         $script:Step = 'install-managers.git-bash.publish'
-        Publish-PortableGit $Asset $staging $Target $previous
+        # The record is written inside the publication's own rollback scope, so
+        # a refused record restores the previous runtime.
+        $record = New-PinnedPortableGitRecord $Asset (Join-Path $staging 'bin/git.exe')
+        Publish-PortableGit $Asset $staging $Target $previous $record
     } finally { Remove-ReplacedTree $scratch }
 }
 function Install-Asset([string]$Name) {
@@ -1521,8 +1549,9 @@ function Install-Asset([string]$Name) {
     $target = Join-Path -Path $TargetHome -ChildPath $assetTarget
     Assert-SafePath $target
     if ($Name -eq 'git-bash') {
-        # PortableGit owns its own lifecycle: the same-pin reuse, the staged
-        # upgrade, and the recovery to the previous runtime.
+        # PortableGit owns its own lifecycle while no record proves it: the
+        # same-pin reuse, the staged upgrade, and the recovery to the previous
+        # runtime. A recorded runtime belongs to the release path.
         Install-PortableGit $asset $target
         return
     }
@@ -1991,6 +2020,13 @@ function Install-Managers {
         } else {
             Install-ReleaseManager 'pixi' $rows $adoptionRows
             $script:Pixi = Join-Path $roots.pixi 'bin/pixi.exe'
+        }
+        # A recorded PortableGit belongs to the release path: an ordinary run
+        # reuses or repairs the accepted runtime and never replaces it with the
+        # repository pin. A device without a record keeps the pinned lifecycle.
+        if ($null -ne (Read-ReleaseRecord $TargetHome 'git-bash' (Get-ReleaseTarget))) {
+            $script:Step = 'install-managers.git-bash'
+            Install-ReleaseManager 'git-bash' $rows $adoptionRows
         }
     }
 }
