@@ -2,6 +2,9 @@
 $script:TargetedAgent = ''
 $script:TargetedPolicies = @()
 $script:TargetedRenderDirectory = ''
+# An explicit release update runs only the manager stage for its scope. The
+# bootstrap adapter validates and sets it; an empty scope is an ordinary run.
+$script:ReleaseUpdateScope = ''
 # The tar flavor is resolved once and then reused for every archive call.
 $script:TarIsGnu = $null
 
@@ -1411,8 +1414,11 @@ function Test-PortableGitRuntime($Asset, [string]$Target) {
 }
 # Replace the active runtime with the verified staged one. The previous
 # runtime moves aside first, so a failed publication restores it instead of
-# leaving the device without a usable Git Bash.
-function Publish-PortableGit($Asset, [string]$Staging, [string]$Target, [string]$Previous) {
+# leaving the device without a usable Git Bash. A release-managed publication
+# passes the receipt it is publishing: the published member is proven and the
+# record is written inside the same rollback scope, so a refused record also
+# restores the previous runtime.
+function Publish-PortableGit($Asset, [string]$Staging, [string]$Target, [string]$Previous, $Record) {
     # The recovery path holds a runtime the deployment moved aside, or
     # nothing. A device entry there is never deleted and never restored.
     $owned = Test-PortableGitRecovery $Previous
@@ -1444,6 +1450,14 @@ function Publish-PortableGit($Asset, [string]$Staging, [string]$Target, [string]
         Assert-PortableGitLaunchers $Target
         $version = Invoke-Tool (Join-Path $Target 'bin/git.exe') @('--version') -Quiet
         if (-not (Test-AssetVersion $Asset $version)) { Stop-Deployment 'the published PortableGit runtime did not report its pinned version' }
+        if ($null -ne $Record) {
+            # The tree moved as one directory, but the receipt's identity is
+            # the member's bytes: check them before the record claims it.
+            if ((Get-ReleaseFileDigest (Join-Path $Target 'bin/git.exe')) -cne $Record.leaf) {
+                Stop-Deployment 'the published PortableGit member does not match the verified candidate'
+            }
+            Write-ReleaseRecord $TargetHome $Record
+        }
     } catch {
         # The previous runtime is restored, so the device keeps a usable Git
         # Bash and a retry starts from a known state.
@@ -1542,22 +1556,440 @@ function Install-Asset([string]$Name) {
         if (-not (Test-AssetVersion $asset $version)) { Stop-Deployment "installed $Name did not report its pinned version" }
     } finally { Remove-Item -LiteralPath $scratch -Recurse -Force }
 }
+# The managed location of a release component this adapter resolves. The
+# location is publication policy; the release policy owns the version and the
+# bytes.
+function Get-ManagedReleaseEntry([string]$Component) {
+    switch ($Component) {
+        'pixi' { return '.pixi/bin/pixi.exe' }
+        'chezmoi' { return '.local/bin/chezmoi.exe' }
+        'git-bash' { return '.local/share/dotfiles/git-bash' }
+    }
+    Stop-Deployment "unknown managed release component: $Component"
+}
+# The publication shape of a managed component. A manager is one executable at
+# its managed path; PortableGit is the vendor tree the established lifecycle
+# already owns, so its path is a directory and its commands are the launchers
+# inside it.
+function Get-ManagedReleaseKind([string]$Component) {
+    switch ($Component) {
+        'pixi' { return 'file' }
+        'chezmoi' { return 'file' }
+        'git-bash' { return 'vendor-tree' }
+    }
+    Stop-Deployment "unknown managed release component: $Component"
+}
+# The accepted member of a managed installation: the regular file whose digest
+# the receipt records and, once proven, the program the probe runs. For a
+# vendor tree it is the launcher that reports the release version.
+function Get-ManagedReleaseMember([string]$Component, [string]$Entry) {
+    if ((Get-ManagedReleaseKind $Component) -ceq 'vendor-tree') { return (Join-Path $Entry 'bin/git.exe') }
+    return $Entry
+}
+# The commands a managed component publishes. A scoped report lists these,
+# because they are what the run installs or advances.
+function Get-ManagedReleaseCommands([string]$Component) {
+    switch ($Component) {
+        'pixi' { return @('pixi') }
+        'chezmoi' { return @('chezmoi') }
+        'git-bash' { return @('git', 'bash') }
+    }
+    Stop-Deployment "unknown managed release component: $Component"
+}
+# The recovery path a vendor tree moves aside into. PortableGit owns this one
+# fixed sibling, and its marker is the deployment's evidence of ownership.
+function Get-ManagedReleaseRecoveryPath([string]$Component, [string]$Entry) {
+    if ((Get-ManagedReleaseKind $Component) -cne 'vendor-tree') {
+        Stop-Deployment "the managed component has no tree recovery path: $Component"
+    }
+    return (Join-Path ([IO.Path]::GetDirectoryName($Entry)) '.git-bash.previous')
+}
+# The installed command's own version. It is read only after the accepted
+# member digest proved the file, so an unproven device file is never executed.
+function Get-ManagedReleaseObservedVersion([string]$Component, [string]$Path) {
+    $savedFailureCode = $script:FailureCode
+    try { $diagnostic = Invoke-ReleaseProbe $Path @('--version') }
+    catch { return '' }
+    finally { $script:FailureCode = $savedFailureCode }
+    if ($Component -ceq 'pixi') {
+        if ($diagnostic -cmatch '(?m)^pixi\s+([0-9A-Za-z][0-9A-Za-z.+_~-]*)') { return $matches[1] }
+    }
+    if ($Component -ceq 'chezmoi') {
+        if ($diagnostic -cmatch 'chezmoi version v([0-9A-Za-z][0-9A-Za-z.+_~-]*)') { return $matches[1] }
+    }
+    if ($Component -ceq 'git-bash') {
+        if ($diagnostic -cmatch 'git version ([0-9A-Za-z][0-9A-Za-z.+_~-]*)') { return $matches[1] }
+    }
+    return ''
+}
+# The staged name of the downloaded artifact. A standalone executable is the
+# program the probe runs, so it keeps the `.exe` extension Windows PowerShell
+# uses to classify a process; an extensionless download is not a program. An
+# archive keeps its own kind, because only its verified member is executed.
+function Get-ReleaseStagedArtifact([string]$Component, [string]$Scratch) {
+    switch ($Component) {
+        'chezmoi' { return (Join-Path $Scratch 'artifact.exe') }
+        'pixi' { return (Join-Path $Scratch 'artifact.zip') }
+        'git-bash' { return (Join-Path $Scratch 'artifact.7z.exe') }
+    }
+    Stop-Deployment "unknown managed release component: $Component"
+}
+# The verified member of the downloaded artifact. Chezmoi publishes the
+# executable itself; Pixi publishes a ZIP whose pixi.exe is the installed
+# member; PortableGit publishes a self-extractor whose clean extraction is the
+# vendor tree. The archive digest and the member digest are recorded
+# separately, so the member is proven before anything runs from it.
+function Expand-ReleaseStagedLeaf([string]$Component, [string]$Archive, [string]$Scratch) {
+    if ($Component -ceq 'chezmoi') { return $Archive }
+    if ($Component -ceq 'pixi') {
+        $payload = Join-Path $Scratch 'payload'
+        Expand-VerifiedZip $Archive $payload
+        $members = @(Get-ChildItem -LiteralPath $payload -Filter 'pixi.exe' -Recurse -File |
+            Where-Object { -not (Test-ReparsePath $_.FullName) })
+        if ($members.Count -ne 1) { Stop-Deployment 'the pixi archive did not contain exactly one pixi.exe member' }
+        return $members[0].FullName
+    }
+    if ($Component -ceq 'git-bash') {
+        # The self-extractor writes a clean tree. Its launchers are checked by
+        # the caller, and its member is the git launcher the receipt records.
+        $payload = Join-Path $Scratch 'payload'
+        Expand-PortableGitArchive $Archive $payload
+        return $payload
+    }
+    Stop-Deployment "unknown managed release component: $Component"
+}
+# Publish one verified file beside its destination, then publish the receipt.
+# The live path is replaced in one filesystem operation when it already names
+# a manager, so it always holds either the accepted bytes or the verified
+# candidate; the displaced bytes stay at a transaction backup. A failed
+# receipt write restores the backup. A failed Replace is not assumed to have
+# left the original in place: if the backup exists, it is the accepted bytes
+# and is restored before the candidate is removed. A failure before either
+# operation (a refused stage copy, a bad staged digest) leaves the live file
+# exactly where it was.
+function Publish-ManagedRelease([string]$Component, [string]$Staged, [string]$Leaf, [string]$LeafDigest, $Record) {
+    $script:Step = "install-managers.$Component.publish"
+    $directory = [IO.Path]::GetDirectoryName($Leaf)
+    $name = [IO.Path]::GetFileName($Leaf)
+    Assert-SafePath $directory
+    Assert-SafePath $Leaf
+    [IO.Directory]::CreateDirectory($directory) | Out-Null
+    $stagedBeside = Join-Path $directory ('.' + $name + '.stage-' + [Guid]::NewGuid().ToString('N'))
+    $previous = ''
+    $published = $false
+    try {
+        [IO.File]::Copy($Staged, $stagedBeside, $false)
+        if ((Get-ReleaseFileDigest $stagedBeside) -cne $LeafDigest) {
+            Stop-Deployment "the staged $Component bytes did not copy intact"
+        }
+        if ([IO.File]::Exists($Leaf)) {
+            $previous = Join-Path $directory ('.' + $name + '.previous-' + [Guid]::NewGuid().ToString('N'))
+            [IO.File]::Replace($stagedBeside, $Leaf, $previous)
+        } else {
+            [IO.File]::Move($stagedBeside, $Leaf)
+        }
+        $published = $true
+        if ((Get-ReleaseFileDigest $Leaf) -cne $LeafDigest) {
+            Stop-Deployment "the published $Component bytes do not match the verified candidate"
+        }
+        Write-ReleaseRecord $TargetHome $Record
+    } catch {
+        # Restore what the backup proves was displaced. Only a candidate this
+        # transaction published over nothing is removed; an uncertain failed
+        # Replace leaves the live path untouched.
+        if ($previous -and [IO.File]::Exists($previous)) {
+            if ([IO.File]::Exists($Leaf)) {
+                [IO.File]::Replace($previous, $Leaf, [NullString]::Value)
+            } else {
+                [IO.File]::Move($previous, $Leaf)
+            }
+            $published = $false
+        }
+        if ($published -and [IO.File]::Exists($Leaf)) { Remove-Item -LiteralPath $Leaf -Force }
+        if ([IO.File]::Exists($stagedBeside)) { Remove-Item -LiteralPath $stagedBeside -Force }
+        throw
+    }
+    # Delete only the backup this transaction created at its own GUID path. A
+    # wildcard would also match a device file that merely shares the prefix.
+    if ($previous -and [IO.File]::Exists($previous) -and -not (Test-ReparsePath $previous)) {
+        Remove-Item -LiteralPath $previous -Force
+    }
+}
+# Recover the accepted bytes after an interrupted publication. The receipt is
+# written last, so a killed run can leave the verified candidate live while
+# the receipt still names the previous installation, or leave no live leaf at
+# all (an earlier non-atomic run or a partial Replace). A regular file beside
+# the leaf whose digest matches the receipt's leaf carries the accepted bytes.
+# Matching bytes prove the content, not ownership of the path: a device may
+# keep its own copy. So copy the source into a fresh sibling this call creates
+# exclusively, confirm that staged copy, publish from it atomically, and leave
+# the source path untouched. A link is device state and is never used.
+function Restore-ManagedReleaseBackup([string]$Leaf, [string]$Digest) {
+    if (-not $Digest) { return $false }
+    $directory = [IO.Path]::GetDirectoryName($Leaf)
+    $name = [IO.Path]::GetFileName($Leaf)
+    foreach ($backup in @(Get-ChildItem -LiteralPath $directory -Filter ('.' + $name + '.previous-*') -File -Force -ErrorAction SilentlyContinue)) {
+        if (Test-ReparsePath $backup.FullName) { continue }
+        if ((Get-ReleaseFileDigest $backup.FullName) -cne $Digest) { continue }
+        $stage = Join-Path $directory ('.' + $name + '.recover-' + [Guid]::NewGuid().ToString('N'))
+        try {
+            # CreateNew makes the stage path this call's own; a plain copy
+            # would follow a path that changed after the check.
+            $source = [IO.File]::OpenRead($backup.FullName)
+            try {
+                $target = [IO.File]::Open($stage, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try { $source.CopyTo($target) } finally { $target.Dispose() }
+            } finally { $source.Dispose() }
+            if ((Get-ReleaseFileDigest $stage) -cne $Digest) { continue }
+            if ([IO.File]::Exists($Leaf)) {
+                [IO.File]::Replace($stage, $Leaf, [NullString]::Value)
+            } else {
+                [IO.File]::Move($stage, $Leaf)
+            }
+            return $true
+        } finally {
+            if ([IO.File]::Exists($stage)) { Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    return $false
+}
+# Create the directories an ordinary deployment needs before its stages run.
+# A manager-scoped update creates none of them: its download scratch is made on
+# demand by Get-Scratch after the safe-path guard, and the selected manager's
+# leaf and receipt writers create their own parents. Eagerly creating the
+# ordinary set would follow an unrelated `.config`, `.cache`, or `.local`
+# entry that this run never uses.
+function Initialize-DeploymentState([bool]$ReleaseOnly) {
+    if ($ReleaseOnly) { return }
+    foreach ($relative in @('.local/bin', '.config/chezmoi', '.cache/tmp', '.local/run')) {
+        [IO.Directory]::CreateDirectory((Join-Path $TargetHome $relative)) | Out-Null
+    }
+}
+# The lifecycle of one release-policy component. A healthy accepted
+# installation is reused with no request at all; a broken one is repaired
+# from the bytes its receipt names; a cold install and an explicit update
+# resolve the provider's stable channel once and verify the candidate before
+# anything is published.
+function Install-ReleaseManager([string]$Component, $Rows, $AdoptionRows) {
+    $script:Step = "install-managers.$Component"
+    $target = Get-ReleaseTarget
+    $row = Get-ReleaseRow $Rows $Component $target
+    if ($null -eq $row) { Stop-Deployment "the release policy has no $target row for $Component" }
+    $kind = Get-ManagedReleaseKind $Component
+    $tree = ($kind -ceq 'vendor-tree')
+    $entry = Join-Path $TargetHome (Get-ManagedReleaseEntry $Component)
+    $member = Get-ManagedReleaseMember $Component $entry
+    Assert-SafePath $entry
+    Assert-SafePath $member
+    if ($tree) {
+        # PortableGit's managed path is the vendor tree itself. A device file
+        # at that path is preserved, and the decision below never replaces an
+        # entry the deployment cannot prove.
+        if ([IO.File]::Exists($entry)) {
+            Stop-Deployment "a file occupies the managed $Component path; the deployment preserves it: $entry"
+        }
+    } elseif ([IO.Directory]::Exists($entry)) {
+        Stop-Deployment "a directory occupies the managed $Component path; the deployment preserves it: $entry"
+    }
+    $occupied = ([IO.File]::Exists($entry) -or [IO.Directory]::Exists($entry) -or (Test-ReparsePath $entry))
+    $acceptedRecord = Read-ReleaseRecord $TargetHome $Component $target
+    $adoptionRow = $null
+    if ($null -eq $acceptedRecord) { $adoptionRow = Get-ReleaseAdoption $AdoptionRows $Component $target }
+    $proven = $false
+    $observed = ''
+    if ($tree) {
+        # An interrupted publication leaves the accepted runtime in the
+        # recovery directory the deployment marked as its own. It is put back
+        # when the managed path is free, or when the receipt proves the path
+        # is managed and its member no longer matches the record (the tree
+        # there is then an unverified candidate). A device entry the
+        # deployment cannot prove is never removed.
+        $previous = Get-ManagedReleaseRecoveryPath $Component $entry
+        if (Test-PortableGitRecovery $previous) {
+            $restore = $false
+            if (-not $occupied) {
+                $restore = $true
+            } elseif ($null -ne $acceptedRecord -and $acceptedRecord.leaf) {
+                $candidate = ''
+                if ([IO.Directory]::Exists($entry) -and (Test-PortableGitLaunchers $entry)) {
+                    $candidate = Get-ReleaseFileDigest $member
+                }
+                if ($candidate -cne $acceptedRecord.leaf) { $restore = $true }
+            }
+            if ($restore) {
+                if (Test-Path -LiteralPath $entry) { Remove-ReplacedTree $entry }
+                Restore-PortableGitRecovery $previous $entry | Out-Null
+                $occupied = $true
+                [Console]::Out.WriteLine("dotfiles: ${Component}: restored the accepted installation from an interrupted publication")
+            }
+        }
+    } elseif (-not [IO.File]::Exists($entry) -and $null -ne $acceptedRecord -and $acceptedRecord.leaf) {
+        # A missing live leaf with a receipt is the same interrupted state as a
+        # live leaf that disagrees with it: a partial Replace or an earlier
+        # non-atomic run can leave the accepted bytes only in the backup. The
+        # helper moves that regular, digest-checked file into place.
+        if (Restore-ManagedReleaseBackup $entry $acceptedRecord.leaf) {
+            $occupied = $true
+            [Console]::Out.WriteLine("dotfiles: ${Component}: restored the accepted installation from an interrupted publication")
+        }
+    }
+    if ($occupied) {
+        if ($tree) {
+            # A usable vendor tree exposes every launcher as a regular file.
+            # Only then is the member's digest comparable with the record.
+            if ([IO.Directory]::Exists($entry) -and (Test-PortableGitLaunchers $entry)) {
+                $memberDigest = Get-ReleaseFileDigest $member
+                if ($null -ne $acceptedRecord -and $acceptedRecord.leaf -and $memberDigest -ceq $acceptedRecord.leaf) {
+                    $proven = $true
+                    $observed = Get-ManagedReleaseObservedVersion $Component $member
+                } elseif ($null -eq $acceptedRecord -and $null -ne $adoptionRow -and $memberDigest -ceq $adoptionRow.member) {
+                    $observed = Get-ManagedReleaseObservedVersion $Component $member
+                    if ($observed -ceq $adoptionRow.version) { $proven = $true } else { $observed = '' }
+                }
+            }
+        } elseif ([IO.File]::Exists($entry)) {
+            $memberDigest = Get-ReleaseFileDigest $entry
+            if ($null -ne $acceptedRecord -and $acceptedRecord.leaf -and $memberDigest -cne $acceptedRecord.leaf) {
+                # A process killed between the atomic replacement and the receipt
+                # write leaves the verified candidate live while the receipt still
+                # names the accepted installation. The displaced accepted bytes
+                # are a backup beside the leaf; when their digest matches the
+                # receipt, restore them and continue offline.
+                if (Restore-ManagedReleaseBackup $entry $acceptedRecord.leaf) {
+                    $memberDigest = Get-ReleaseFileDigest $entry
+                    [Console]::Out.WriteLine("dotfiles: ${Component}: restored the accepted installation from an interrupted publication")
+                }
+            }
+            if ($null -ne $acceptedRecord -and $acceptedRecord.leaf -and $memberDigest -ceq $acceptedRecord.leaf) {
+                # The accepted receipt proves these bytes. Only now does the probe
+                # run, and its answer is a live observation, not the proof.
+                $proven = $true
+                $observed = Get-ManagedReleaseObservedVersion $Component $entry
+            } elseif ($null -eq $acceptedRecord -and $null -ne $adoptionRow -and $memberDigest -ceq $adoptionRow.member) {
+                # The historical member digest proves the installation. The probe
+                # must still report the historical version, so a file that only
+                # copied the bytes cannot be adopted as another release.
+                $observed = Get-ManagedReleaseObservedVersion $Component $entry
+                if ($observed -ceq $adoptionRow.version) { $proven = $true } else { $observed = '' }
+            }
+        }
+    }
+    $decision = Get-ReleaseDecision $row $acceptedRecord $target $occupied $proven $observed $script:ReleaseUpdateScope $adoptionRow
+    if ($decision.status -ceq 'reuse') {
+        if ($tree) {
+            # The retained recovery is stale once the accepted runtime at the
+            # managed path is verified. Only an owned one is removed.
+            Remove-OwnedPortableGitRecovery (Get-ManagedReleaseRecoveryPath $Component $entry) | Out-Null
+        }
+        [Console]::Out.WriteLine("dotfiles: ${Component}: reusing the accepted installation $($decision.version)")
+        if ($decision.reason) { [Console]::Out.WriteLine("dotfiles: ${Component}: $($decision.reason)") }
+        return
+    }
+    if ($decision.status -ceq 'adopt') {
+        # The proven bytes stay where they are; only the device record is
+        # published, so adopting a legacy installation writes no binary.
+        $adoptedRecord = [pscustomobject]@{
+            component = $Component; provider = 'adopted'; target = $target
+            version = $decision.version; artifact = $decision.artifact
+            evidence = $decision.evidence; probe = $decision.probe
+            accepted = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            leaf = $decision.leaf
+        }
+        Write-ReleaseRecord $TargetHome $adoptedRecord
+        [Console]::Out.WriteLine("dotfiles: ${Component}: adopted the proven managed installation $($decision.version)")
+        if ($decision.reason) { [Console]::Out.WriteLine("dotfiles: ${Component}: $($decision.reason)") }
+        return
+    }
+    if ($decision.status -cne 'repair' -and $decision.status -cne 'cold' -and $decision.status -cne 'update') {
+        Stop-Deployment ($Component + ': ' + $decision.reason)
+    }
+    # Everything below handles publisher bytes. The artifact is downloaded to
+    # a scratch directory and proven before any executable is run from it.
+    $scratch = Get-Scratch "release-$Component"
+    try {
+        $archive = Get-ReleaseStagedArtifact $Component $scratch
+        $script:Step = "install-managers.$Component.download"
+        Save-ReleaseDownload $decision.artifact $archive
+        if ((Get-ReleaseFileDigest $archive) -cne $decision.digest) {
+            Stop-Deployment "SHA-256 mismatch for $Component; the payload was not executed"
+        }
+        $script:Step = "install-managers.$Component.verify"
+        $staged = Expand-ReleaseStagedLeaf $Component $archive $scratch
+        if ($tree) {
+            # The staged tree must expose the same launchers as the installed
+            # runtime before anything replaces the active one.
+            Assert-PortableGitLaunchers $staged
+        }
+        $stagedMember = Get-ManagedReleaseMember $Component $staged
+        $stagedDigest = Get-ReleaseFileDigest $stagedMember
+        if ($decision.status -ceq 'repair' -and $acceptedRecord.leaf -and $stagedDigest -cne $acceptedRecord.leaf) {
+            Stop-Deployment "the accepted $Component artifact did not reproduce the accepted member; run an explicit release update"
+        }
+        $diagnostic = Invoke-ReleaseProbe $stagedMember @('--version')
+        if (-not (Test-ReleaseProbeReport $diagnostic $decision.version $row.probe)) {
+            Stop-Deployment "the $Component candidate did not report $($decision.version); the previous installation is preserved"
+        }
+        $record = [pscustomobject]@{
+            component = $Component; provider = $row.provider; target = $target
+            version = $decision.version; artifact = $decision.artifact
+            evidence = $decision.evidence; probe = $decision.probe
+            accepted = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            leaf = $stagedDigest
+        }
+        if ($tree) {
+            # The established vendor-tree publication owns the recovery and
+            # launcher protocol; the receipt is published inside the same
+            # rollback scope, so a refused record restores the previous tree.
+            $parent = [IO.Path]::GetDirectoryName($entry)
+            Assert-SafePath $parent
+            [IO.Directory]::CreateDirectory($parent) | Out-Null
+            $asset = [pscustomobject]@{ name = 'git-bash'; version = $decision.version }
+            Publish-PortableGit $asset $staged $entry (Get-ManagedReleaseRecoveryPath $Component $entry) $record
+        } else {
+            Publish-ManagedRelease $Component $staged $entry $stagedDigest $record
+        }
+    } finally { Remove-ReplacedTree $scratch }
+    switch ($decision.status) {
+        'repair' { [Console]::Out.WriteLine("dotfiles: ${Component}: repaired the accepted installation $($decision.version)") }
+        'update' { [Console]::Out.WriteLine("dotfiles: ${Component}: updated to $($decision.version) ($($row.provider))") }
+        default { [Console]::Out.WriteLine("dotfiles: ${Component}: accepted $($decision.version) ($($row.provider))") }
+    }
+}
 function Install-Managers {
+    $script:Step = 'install-managers'
+    $rows = Read-ReleasePolicy (Join-Path $Source 'deployment/releases.tsv')
+    Assert-ManagedReleaseTarget $rows
+    $adoptionRows = Read-ReleaseAdoption (Join-Path $Source $script:ReleaseAdoptionCatalog)
+    if ($script:ReleaseUpdateScope) {
+        # An explicit release update advances only the named components. It
+        # never repairs, applies, or prunes anything else.
+        foreach ($component in $script:ManagedReleaseComponents) {
+            if (Test-ReleaseUpdateScoped $component $script:ReleaseUpdateScope) {
+                Install-ReleaseManager $component $rows $adoptionRows
+            }
+        }
+        return
+    }
     $script:Step = 'install-managers.chezmoi'
     $script:Chezmoi = Get-Input 'DOTFILES_CHEZMOI_BIN'
     if ($script:Chezmoi) {
+        # A device-owned binary is this run's input only. It is never recorded
+        # as the managed installation, so a later run cannot adopt it.
         if (-not [IO.Path]::IsPathRooted($script:Chezmoi) -or -not [IO.File]::Exists($script:Chezmoi)) { Stop-Deployment 'Chezmoi override must be an absolute executable file' }
+        $diagnostic = Invoke-ReleaseProbe $script:Chezmoi @('--version')
+        if ($diagnostic -cnotmatch 'chezmoi version v[0-9A-Za-z]') { Stop-Deployment 'Chezmoi override did not report a Chezmoi version' }
     } else {
-        Install-Asset 'chezmoi'
+        Install-ReleaseManager 'chezmoi' $rows $adoptionRows
         $script:Chezmoi = Join-Path $TargetHome '.local/bin/chezmoi.exe'
     }
     if (-not $ApplyOnly -and -not $AgentsOnly) {
         $script:Pixi = Get-Input 'DOTFILES_PIXI_BIN'
         if ($script:Pixi) {
-            $version = Invoke-Tool $script:Pixi @('--version') -Quiet
-            if ($version.Trim() -ne ('pixi ' + (Get-Asset 'pixi').version)) { Stop-Deployment 'Pixi override must match the pinned version' }
+            if (-not [IO.Path]::IsPathRooted($script:Pixi) -or -not [IO.File]::Exists($script:Pixi)) { Stop-Deployment 'Pixi override must be an absolute executable file' }
+            $diagnostic = Invoke-ReleaseProbe $script:Pixi @('--version')
+            if ($diagnostic -cnotmatch 'pixi [0-9A-Za-z]') { Stop-Deployment 'Pixi override did not report a Pixi version' }
         } else {
-            Install-Asset 'pixi'
+            Install-ReleaseManager 'pixi' $rows $adoptionRows
             $script:Pixi = Join-Path $roots.pixi 'bin/pixi.exe'
         }
     }

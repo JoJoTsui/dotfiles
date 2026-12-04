@@ -1,0 +1,24 @@
+# Historical managed installations on native Windows, read only to adopt a
+# device that predates the installation record. A row is proof of ownership:
+# the normalized member digest must match the installed executable's bytes
+# before the deployment records the installation as its own. The probe runs
+# only after that byte proof, and a file that does not match is preserved.
+#
+# The record is the same six-column schema as `release-adoption.tsv` after
+# 957bdb7: component|target|version|archive|member|reason. The archive digest
+# is the publisher's release artifact this deployment verified before its
+# previous installer extracted or copied it; the member digest is the exact
+# installed executable. Both are one-time historical evidence, independent
+# of the current release policy and of any network fetch. Nothing here is an
+# install source, and a device that already has a receipt never reads it.
+#
+# These two rows are the prior Windows bootstrap's verified assets. Their
+# archive digests are the digests in `deployment/windows-assets.json`, and
+# the Pixi member digest was obtained by extracting the verified archive and
+# hashing its sole pixi.exe without executing it. When the shared
+# `release-adoption.tsv` gains the six-column schema in this branch, these
+# rows move there unchanged and this file is removed.
+#
+# component|target|version|archive|member|reason
+pixi|windows-x86_64|0.83.0|77bed9f9d2795c94f9ab5744353892eb82bd3b1eaa09ecbbe7573e22ef70a2f4|03923448b6dc5c98a23cbced34d0d88b0411354e68032b5c408aefa1732585ea|the prior Windows bootstrap's verified Pixi archive and its extracted pixi.exe
+chezmoi|windows-x86_64|2.73.3|5a6e259169ed0338d3863a336726d15782893c12a45d1cb0799193005007c58f|5a6e259169ed0338d3863a336726d15782893c12a45d1cb0799193005007c58f|the prior Windows bootstrap's verified Chezmoi executable

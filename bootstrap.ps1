@@ -14,6 +14,7 @@ param(
     [switch]$ApplyOnly,
     [switch]$AgentsOnly,
     [switch]$AgentUpdate,
+    [string]$ReleaseUpdate,
     [switch]$NoMagpie
 )
 Set-StrictMode -Version 2.0
@@ -171,8 +172,10 @@ function Test-StagePlan($Stages, $Facts) {
     $offered = @()
     if ($null -ne $Facts) { $offered = @($Facts) }
     $required = @('install-managers')
-    if ($script:TargetedAgent) { $required += 'prepare-agent-update' } else { $required += 'apply-source' }
-    if ($offered -ccontains 'agents') { $required += 'install-agents' }
+    if (-not $script:ReleaseUpdateScope) {
+        if ($script:TargetedAgent) { $required += 'prepare-agent-update' } else { $required += 'apply-source' }
+        if ($offered -ccontains 'agents') { $required += 'install-agents' }
+    }
     foreach ($stage in $required) {
         if ($stage -cnotin $planned) {
             Stop-Deployment "the stage contract filters out a stage this run requires: $stage"
@@ -408,6 +411,7 @@ function Get-MagpieSelection {
     if ($selector -eq 'false' -or $NoMagpie) { $enabled = $false; $reason = 'the Magpie step is disabled' }
     if ($ApplyOnly) { $enabled = $false; $reason = 'apply-only applies files without the Magpie CLI' }
     elseif ($AgentsOnly) { $enabled = $false; $reason = 'agents-only installs agents without the Magpie CLI' }
+    elseif ($script:ReleaseUpdateScope) { $enabled = $false; $reason = 'a release update selects only the named manager components' }
     return [ordered]@{ enabled = $enabled; reason = $reason }
 }
 function Get-Packages {
@@ -448,35 +452,79 @@ try {
     if (-not [IO.File]::Exists((Join-Path $Source '.chezmoi.toml.tmpl'))) { Stop-Deployment 'Source must be the dotfiles working tree' }
     # The native adapter owns the Magpie release pin, so its reader is
     # available before the plan reports it.
+    . (Join-Path $Source 'deployment/windows-releases.ps1')
     . (Join-Path $Source 'deployment/windows.ps1')
-    Test-AgentCatalog
+    # The release policy is finite data. It is validated before the plan is
+    # printed or anything is written, and the explicit update scope is
+    # resolved here so an invalid request leaves no state.
+    $releaseRows = Read-ReleasePolicy (Join-Path $Source 'deployment/releases.tsv')
+    Assert-ManagedReleaseTarget $releaseRows
+    # Historical adoption evidence is finite data too, and it is validated
+    # before the plan prints so a malformed table never reaches an apply.
+    $null = Read-ReleaseAdoption (Join-Path $Source $script:ReleaseAdoptionCatalog)
+    $script:ReleaseUpdateScope = ''
+    if ($script:EntryParameters.ContainsKey('ReleaseUpdate')) {
+        $requested = [string]$ReleaseUpdate
+        if (-not $requested) { Stop-Deployment 'ReleaseUpdate requires a component list' }
+        if ($requested -ceq 'all') {
+            $script:ReleaseUpdateScope = 'all'
+        } else {
+            if ($requested -cnotmatch '^[a-z0-9-]+(,[a-z0-9-]+)*$') {
+                Stop-Deployment "invalid ReleaseUpdate list: $requested"
+            }
+            foreach ($name in $requested.Split(',')) {
+                if (-not (Test-ManagedReleaseComponent $name)) {
+                    Stop-Deployment "unknown release component in ReleaseUpdate: $name"
+                }
+            }
+            $script:ReleaseUpdateScope = $requested
+        }
+        if ($ApplyOnly) { Stop-Deployment 'ReleaseUpdate requires a run that installs managers (drop ApplyOnly)' }
+        if ($AgentsOnly) { Stop-Deployment 'ReleaseUpdate cannot be combined with AgentsOnly or AgentUpdate' }
+    }
+    $releaseOnly = [bool]$script:ReleaseUpdateScope
+    # A manager-scoped update selects only its components. The optional
+    # catalogs belong to stages this run does not dispatch, so they are read
+    # only when those stages are selected: an unrelated missing or malformed
+    # catalog cannot fail a manager update, and the plan cannot advertise
+    # work the run does not do.
+    if (-not $releaseOnly) { Test-AgentCatalog }
     $magpie = Get-MagpieSelection
     # An opted-out or restricted run never installs the CLI, so it must not
     # need the release catalog either. A full run still reads the one pin the
     # native adapter owns.
     $magpiePin = $null
     if ($magpie.enabled) { $magpiePin = Get-MagpiePin }
-    $selectedAgents = @(Get-Agents)
-    if ($AgentUpdate -and $selectedAgents.Count -eq 1) {
-        $script:TargetedAgent = $selectedAgents[0]
-        $script:TargetedPolicies = @(Read-Catalog 'deployment/client-settings/agent-policies.tsv' |
-            Where-Object { $_.columns[0] -eq $script:TargetedAgent } |
-            ForEach-Object { $_.columns[1].Split(' ') })
+    $selectedAgents = @()
+    if (-not $releaseOnly) {
+        $selectedAgents = @(Get-Agents)
+        if ($AgentUpdate -and $selectedAgents.Count -eq 1) {
+            $script:TargetedAgent = $selectedAgents[0]
+            $script:TargetedPolicies = @(Read-Catalog 'deployment/client-settings/agent-policies.tsv' |
+                Where-Object { $_.columns[0] -eq $script:TargetedAgent } |
+                ForEach-Object { $_.columns[1].Split(' ') })
+        }
     }
-    $selectedBundles = @(Get-Bundles)
-    $packages = @(Get-Packages)
-    $bundlePackages = @(Get-BundlePackages)
-    $rawExceptions = @([IO.File]::ReadAllText((Join-Path $Source 'deployment/windows-assets.json')) | ConvertFrom-Json)
-    $exceptionRecords = New-Object System.Collections.ArrayList
-    $pendingAssetRecords = New-Object System.Collections.Stack
-    $pendingAssetRecords.Push($rawExceptions)
-    while ($pendingAssetRecords.Count -gt 0) {
-        $candidate = $pendingAssetRecords.Pop()
-        if ($candidate -is [Array]) {
-            foreach ($item in $candidate) { $pendingAssetRecords.Push($item) }
-        } else { [void]$exceptionRecords.Add($candidate) }
+    $selectedBundles = @(); $packages = @(); $bundlePackages = @()
+    if (-not $releaseOnly) {
+        $selectedBundles = @(Get-Bundles)
+        $packages = @(Get-Packages)
+        $bundlePackages = @(Get-BundlePackages)
     }
-    $exceptions = @($exceptionRecords.ToArray())
+    $exceptions = @()
+    if (-not $releaseOnly) {
+        $rawExceptions = @([IO.File]::ReadAllText((Join-Path $Source 'deployment/windows-assets.json')) | ConvertFrom-Json)
+        $exceptionRecords = New-Object System.Collections.ArrayList
+        $pendingAssetRecords = New-Object System.Collections.Stack
+        $pendingAssetRecords.Push($rawExceptions)
+        while ($pendingAssetRecords.Count -gt 0) {
+            $candidate = $pendingAssetRecords.Pop()
+            if ($candidate -is [Array]) {
+                foreach ($item in $candidate) { $pendingAssetRecords.Push($item) }
+            } else { [void]$exceptionRecords.Add($candidate) }
+        }
+        $exceptions = @($exceptionRecords.ToArray())
+    }
     $roots = [ordered]@{
         config = Join-Path $TargetHome '.config'; data = Join-Path $TargetHome '.local/share'
         state = Join-Path $TargetHome '.local/state'; cache = Join-Path $TargetHome '.cache'
@@ -487,7 +535,8 @@ try {
     $agentPackages = @(); $tools = @('pixi', 'chezmoi', 'rustup', 'bun', 'bunx', 'atuin', 'hx', 'jq', 'bash', 'sh')
     foreach ($package in $packages) { $tools += @($package.exposed.Keys) }
     foreach ($package in $bundlePackages) { $tools += @($package.exposed.Keys) }
-    $agentCatalog = @(Get-AgentCatalog)
+    $agentCatalog = @()
+    if (-not $releaseOnly) { $agentCatalog = @(Get-AgentCatalog) }
     foreach ($agent in @($agentCatalog | ForEach-Object { $_.agent } | Select-Object -Unique)) {
         $records = @($agentCatalog | Where-Object { $_.agent -eq $agent })
         if (-not (Test-AgentSelected $records[0])) { continue }
@@ -521,45 +570,114 @@ try {
     Test-StageContract $stageContract
     $stageFacts = @(Get-StageFacts $magpie.enabled)
     $steps = [ordered]@{}
-    foreach ($row in (Get-StageSelection $stageContract $stageFacts)) {
-        $steps[$row.stage] = $script:StageHandlers[$row.stage]
+    if ($script:ReleaseUpdateScope) {
+        # An explicit release update runs only the manager stage. It never
+        # revisits source, skills, agent installs, or shell preparation.
+        $steps['install-managers'] = $script:StageHandlers['install-managers']
+    } else {
+        foreach ($row in (Get-StageSelection $stageContract $stageFacts)) {
+            $steps[$row.stage] = $script:StageHandlers[$row.stage]
+        }
     }
     Test-StagePlan @($steps.Keys) $stageFacts
     # Keep the legacy summary for restricted modes, which omitted managers
     # even though the bootstrap still resolves Chezmoi there.
     $actions = @($steps.Keys)
-    if ($ApplyOnly) { $actions = @('apply-source') }
-    if ($AgentsOnly -and -not $script:TargetedAgent) { $actions = @('apply-source', 'install-agents') }
-    $result = [ordered]@{
-        platform = $selection.platform; role = $selection.role; arch = $selection.arch; profile = $selection.profile
-        mirror = $selection.mirror
-        source = $Source; home = $TargetHome; roots = $roots; agents = $selectedAgents; bundles = $selectedBundles
-        tools = @($tools | Select-Object -Unique); packages = $packages; bundlePackages = $bundlePackages; agentPackages = $agentPackages
-        actions = $actions; steps = @($steps.Keys); exceptions = $exceptions
-        managers = [ordered]@{ pixi = ($exceptions | Where-Object { $_.name -eq 'pixi' }).version; chezmoi = ($exceptions | Where-Object { $_.name -eq 'chezmoi' }).version; rustup = ($exceptions | Where-Object { $_.name -eq 'rustup' }).version }
-        magpie = [ordered]@{
-            cli = $magpie.enabled
-            version = $(if ($magpiePin) { $magpiePin.version } else { $null })
-            target = $(if ($magpiePin) { $magpiePin.target } else { $null })
-            url = $(if ($magpiePin) { $magpiePin.url } else { $null })
-            sha256 = $(if ($magpiePin) { $magpiePin.sha256 } else { $null })
-            path = '.local/share/dotfiles/magpie/bin/magpie.exe'
-            gateway = $false
-            gatewayReason = 'the Windows adapter installs the CLI; it does not wire the model gateway, the providers, or the clients'
-            reason = $magpie.reason
-        }
-        settings = [ordered]@{ mode = 'copy'; primaryShell = 'nu'; secondaryShells = @('git-bash'); systemChanges = $false; loginShellChanges = $false }
-    }
+    if ($script:ReleaseUpdateScope) {
+        $actions = @('install-managers')
+    } elseif ($ApplyOnly) { $actions = @('apply-source') }
+    elseif ($AgentsOnly -and -not $script:TargetedAgent) { $actions = @('apply-source', 'install-agents') }
     if (-not $TargetHome -or $TargetHome -eq [IO.Path]::GetPathRoot($TargetHome).TrimEnd([IO.Path]::DirectorySeparatorChar) -or $TargetHome -eq $Source) { Stop-Deployment 'TargetHome cannot be the filesystem root or Source' }
-    if ($Plan) { $result | ConvertTo-Json -Depth 12; exit 0 }
+    if ($Plan) {
+        # The plan reports the accepted identity of each migrated component and
+        # never resolves a provider. It builds its answer here because a plan
+        # is read-only: it must not create the manager lease or any state, and
+        # an apply resolves these receipt reads under the lease below.
+        #
+        # A manager-scoped update reports and reads only the managers it
+        # updates, because the handlers it dispatches read only those records.
+        # A receipt this run never uses cannot make it fail: a malformed
+        # unselected record would otherwise fail the plan while the apply
+        # that reads the same file succeeds.
+        $plannedComponents = @()
+        foreach ($component in $script:ManagedReleaseComponents) {
+            if ($script:ReleaseUpdateScope) {
+                if (-not (Test-ReleaseUpdateScoped $component $script:ReleaseUpdateScope)) { continue }
+            }
+            $plannedComponents += $component
+        }
+        $releaseEntries = @()
+        foreach ($component in $plannedComponents) {
+            $row = Get-ReleaseRow $releaseRows $component (Get-ReleaseTarget)
+            $record = Read-ReleaseRecord $TargetHome $component (Get-ReleaseTarget)
+            $accepted = 'latest'
+            if ($null -ne $record) { $accepted = $record.version }
+            $releaseEntries += [ordered]@{
+                component = $component; provider = $row.provider; policy = $row.version
+                accepted = $accepted; entry = (Get-ManagedReleaseEntry $component)
+            }
+        }
+        $acceptedReleases = @{}
+        foreach ($entry in $releaseEntries) { $acceptedReleases[$entry['component']] = $entry['accepted'] }
+        # A scoped release update publishes exactly the commands of its
+        # selected components, so that is what its plan lists. An ordinary
+        # plan keeps the full managed command set.
+        $reportedTools = $tools
+        if ($script:ReleaseUpdateScope) {
+            $reportedTools = @()
+            foreach ($entry in $releaseEntries) {
+                $reportedTools += @(Get-ManagedReleaseCommands ([string]$entry['component']))
+            }
+        }
+        $rustupVersion = $null
+        foreach ($entry in $exceptions) { if ($entry.name -eq 'rustup') { $rustupVersion = $entry.version } }
+        $result = [ordered]@{
+            platform = $selection.platform; role = $selection.role; arch = $selection.arch; profile = $selection.profile
+            mirror = $selection.mirror
+            source = $Source; home = $TargetHome; roots = $roots; agents = $selectedAgents; bundles = $selectedBundles
+            tools = @($reportedTools | Select-Object -Unique); packages = $packages; bundlePackages = $bundlePackages; agentPackages = $agentPackages
+            actions = $actions; steps = @($steps.Keys); exceptions = $exceptions
+            managers = [ordered]@{ pixi = $acceptedReleases['pixi']; chezmoi = $acceptedReleases['chezmoi']; 'git-bash' = $acceptedReleases['git-bash']; rustup = $rustupVersion }
+            releases = [ordered]@{
+                target = (Get-ReleaseTarget)
+                update = $(if ($script:ReleaseUpdateScope) { $script:ReleaseUpdateScope } else { $null })
+                components = $releaseEntries
+            }
+            magpie = [ordered]@{
+                cli = $magpie.enabled
+                version = $(if ($magpiePin) { $magpiePin.version } else { $null })
+                target = $(if ($magpiePin) { $magpiePin.target } else { $null })
+                url = $(if ($magpiePin) { $magpiePin.url } else { $null })
+                sha256 = $(if ($magpiePin) { $magpiePin.sha256 } else { $null })
+                path = '.local/share/dotfiles/magpie/bin/magpie.exe'
+                gateway = $false
+                gatewayReason = 'the Windows adapter installs the CLI; it does not wire the model gateway, the providers, or the clients'
+                reason = $magpie.reason
+            }
+            settings = [ordered]@{ mode = 'copy'; primaryShell = 'nu'; secondaryShells = @('git-bash'); systemChanges = $false; loginShellChanges = $false }
+        }
+        $result | ConvertTo-Json -Depth 12
+        exit 0
+    }
     if (-not $ApplyOnly -and [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { Stop-Deployment 'native installation requires Windows; Linux planning/rendering is separate evidence' }
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and -not $EntryParameters.ContainsKey('TargetHome')) { Stop-Deployment 'foreign rendering requires an explicitly isolated TargetHome' }
     $script:InitialPath = $env:PATH
     $script:Step = 'validate-state'
-    Assert-OwnedState -MagpieEnabled $magpie.enabled
+    if ($script:ReleaseUpdateScope) {
+        # A manager-scoped update validates only the manager and receipt paths
+        # it can write. Unrelated device state is not this run's guard, so an
+        # alias another stage owns cannot block a manager that never touches it.
+        Assert-ReleaseUpdateState $script:ReleaseUpdateScope $releaseRows
+    } else {
+        Assert-OwnedState -MagpieEnabled $magpie.enabled
+    }
+    # The preflight above only validated paths. The lease now covers every
+    # receipt read, recovery, and state write of this apply; the OS handle is
+    # released by the finally block and by process exit if the run is killed.
+    $script:ReleaseLease = Enter-ReleaseLease $TargetHome
     Set-EnvironmentRoots
     $script:Step = 'prepare-state'
-    foreach ($relative in @('.local/bin', '.config/chezmoi', '.cache/tmp', '.local/run')) { [IO.Directory]::CreateDirectory((Join-Path $TargetHome $relative)) | Out-Null }
+    Initialize-DeploymentState -ReleaseOnly:([bool]$script:ReleaseUpdateScope)
     foreach ($stepName in $steps.Keys) {
         $script:Step = $stepName
         if ($env:DOTFILES_STEP_TRACE -eq '1') { [Console]::Error.WriteLine("dotfiles: step $stepName started") }
@@ -567,6 +685,8 @@ try {
     }
     if ($script:TargetedAgent) {
         [Console]::Out.WriteLine("dotfiles: reconciled $script:TargetedAgent and its deployment dependencies; skipped shared source, skills and unselected client settings")
+    } elseif ($script:ReleaseUpdateScope) {
+        [Console]::Out.WriteLine("dotfiles: updated managed releases ($script:ReleaseUpdateScope); skipped unrelated stages")
     } else {
         if (-not $magpie.enabled) { [Console]::Out.WriteLine("dotfiles: magpie: skipped; $($magpie.reason)") }
         [Console]::Out.WriteLine("dotfiles: applied $($selection.profile) to $TargetHome (copy mode)")
@@ -579,6 +699,12 @@ try {
     [Console]::Error.WriteLine("dotfiles: step $script:Step failed (exit $script:FailureCode)")
     exit $script:FailureCode
 } finally {
+    if (Get-Variable -Name ReleaseLease -Scope Script -ErrorAction SilentlyContinue) {
+        if ($script:ReleaseLease) {
+            $script:ReleaseLease.Dispose()
+            $script:ReleaseLease = $null
+        }
+    }
     if (Get-Variable -Name TargetedRenderDirectory -Scope Script -ErrorAction SilentlyContinue) {
         if ($script:TargetedRenderDirectory) {
             Remove-Item -LiteralPath $script:TargetedRenderDirectory -Recurse -Force -ErrorAction SilentlyContinue

@@ -2463,6 +2463,9 @@ Install-MagpieCli
         required = [
             ".chezmoi.toml.tmpl",                 # source-tree validation
             "deployment/windows.ps1",             # dot-sourced plan helpers
+            "deployment/windows-releases.ps1",    # dot-sourced release resolver
+            "deployment/releases.tsv",            # the release policy
+            "deployment/windows-adoption.tsv",    # historical Windows evidence
             "deployment/bundles.tsv",             # Get-Bundles
             "deployment/bundle-tools.tsv",        # Get-BundlePackages
             "deployment/common-tools.tsv",        # Get-Packages

@@ -88,6 +88,35 @@ device that predates the record is adopted only when the bytes prove it.
 Nothing there is an install source, and a device that already has a record
 never reads it.
 
+The native Windows adapter keeps a cold seam of its own until the managed
+runtime exists: `deployment/windows-releases.ps1` reads the same policy rows
+for Pixi and Chezmoi, resolves the stable `github-tag` redirect once, verifies
+the publisher's sidecar or checksum catalog, and records the same nine-column
+receipt. The record separates the archive digest from the installed member
+digest: a Zip member is proven by the archive digest before extraction and the
+installed executable by its member digest before the probe runs. `-Plan`
+reports each accepted identity read-only, and `-ReleaseUpdate LIST` resolves
+and advances only the named components in the manager stage. The receipt is
+validated as finite data wherever it is read or rewritten: a duplicate
+component/target row and an unknown provider stop the run, and the plan and
+the apply share the same home-ancestry guard, so a receipt behind an alias
+above the selected home is refused in both. An apply holds a per-home manager
+lease across its receipt read, proof, recovery, publication, and record write;
+the lease is an OS handle, a second apply waits, and a plan takes none. The
+live manager is replaced in
+one filesystem operation and its displaced bytes are a digest-checked
+transaction backup, so a failed or interrupted publication never removes the
+runnable manager; an interrupted receipt is recovered offline from that
+backup. A backup that is a link is never hashed or published; recovery copies
+a matching regular file into a fresh sibling, confirms the copy, publishes
+from it, and preserves the source path. Cleanup removes only the transaction's
+own GUID-named backup. A file without a
+receipt or historical proof is reported and preserved. Its historical Windows
+evidence lives in `deployment/windows-adoption.tsv` in the shared six-column
+schema; consolidating with the shared table moves those rows unchanged and
+changes the one catalog value in the native seam. The remaining Windows assets
+stay on their repository records until the shared engine is available there.
+
 
 ## The stage contract
 

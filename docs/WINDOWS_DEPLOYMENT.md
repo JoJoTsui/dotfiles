@@ -29,15 +29,17 @@ hold, so the deployment adopts such a target without rewriting it. A target
 whose protected DACL grants anything else still needs an elevated run.
 
 `-Plan` retains the legacy `actions` summary and reports the actual dispatch
-order in `steps`. The manager stage still resolves Chezmoi in apply-only and
-agents-only modes. A full run lists the selected Magpie CLI installation
-before shell preparation. The native adapter resolves those stages from the
-shared stage contract (`deployment/stages.tsv`), which the Bash adapter reads
-too, so both adapters agree on the stage identifiers and their order while
-each keeps the handler of the stages it runs. The contract's network column
-routes the Unix stages through the temporary deployment proxy; the native
-adapter never starts that proxy, and its single `apply-source` stage fetches
-skill archives directly when the selected skills are not cached. Set
+order in `steps`. It also reports the release target and each migrated
+component's accepted identity (or `latest`); it resolves no provider and
+writes nothing, so a plan stays offline. The manager stage still resolves
+Chezmoi in apply-only and agents-only modes. A full run lists the selected
+Magpie CLI installation before shell preparation. The native adapter resolves
+those stages from the shared stage contract (`deployment/stages.tsv`), which
+the Bash adapter reads too, so both adapters agree on the stage identifiers and
+their order while each keeps the handler of the stages it runs. The contract's
+network column routes the Unix stages through the temporary deployment proxy;
+the native adapter never starts that proxy, and its single `apply-source` stage
+fetches skill archives directly when the selected skills are not cached. Set
 `DOTFILES_STEP_TRACE=1` to observe started steps on stderr during execution.
 [Deployment boundary](DEPLOYMENT_BOUNDARY.md)
 
@@ -52,15 +54,66 @@ Kimi and Claude receive supported Git Bash environment overrides. Pi receives
 a missing-default `shellPath`, preserving an explicit device choice.
 
 Pixi owns the supported common environments, including RTK, uv, Nushell,
-Tailspin, less, zoxide and Node. The exact upstream Windows exceptions are in
-[windows-assets.json](../deployment/windows-assets.json): Pixi/Chezmoi bootstrap,
-Bun baseline, Atuin, PortableGit, Helix with its runtime, jq and Rustup. Each
-download is SHA-256 verified before extraction or execution. Rustup installs its
-manager with no default compiler toolchain. Windows build SDKs and graphical
-session prerequisites remain explicit, on-use dependencies. Rclone is a common
-Pixi default; managed Nu and Git Bash receive the `pvc:` remote overlay and the
-`pvc-pull`, `pvc-push`, and `pvc-ls` shortcuts. Existing rclone configuration and
-T9K forwarding remain device-owned. See [managed rclone](RCLONE.md).
+Tailspin, less, zoxide and Node. Pixi and Chezmoi themselves are resolved from
+the shared release policy (`deployment/releases.tsv`): the deployment reads the
+provider's stable channel, verifies the publisher's digest, and records the
+accepted result in `~/.local/state/dotfiles/installations.tsv`. An ordinary
+apply reuses a proven installation or repairs it from the bytes its receipt
+names; it never advances a release. `-ReleaseUpdate LIST` (or `all`) advances
+only the named components (Pixi and Chezmoi today) to a strictly newer release
+and runs only the manager stage, without applying source, skills, agents, or
+shell preparation. Its plan and its state preflight select only those managers
+and the installation receipt: an unrelated agent, Magpie, or asset catalog is
+neither read nor required, and a device alias on a path the update never writes
+cannot block it. It also creates no state up front: download scratch is made
+on demand behind the safe-path guard, and the selected manager and receipt
+create their own parents, so an unrelated `.config` or `.cache` entry is never
+followed. An apply holds a per-home manager lease from the state preflight
+through the last receipt write, so a second apply waits instead of reading a
+receipt another run is about to replace; the lease is an OS file handle and is
+released by process exit. A plan takes no lease and stays read-only. A
+candidate that is older, an equal numeric release spelled
+differently, and a version the native comparator cannot order all preserve the
+accepted installation at its exact accepted version. The
+record carries the archive digest and the installed member digest separately,
+so a repaired Pixi zip is proven without executing it and the installed
+`pixi.exe` is proven before its probe runs. A standalone download is staged as
+`.exe` so Windows PowerShell classifies the verified bytes as a program for
+the probe; an archive keeps `.zip` and only its verified member is ever run.
+The live manager is replaced in one filesystem operation: a failed receipt
+write restores the displaced accepted bytes, and a run killed before the
+receipt is recovered on the next apply from the digest-checked transaction
+backup, offline, at the accepted version. A cold publication interrupted
+before its receipt keeps its verified bytes: the next run preserves them and
+reports manual disposition rather than guessing, and a pending-publication
+record remains a T02 design item. A backup that is a link is never
+hashed or published; recovery copies a matching regular file into a fresh
+sibling this run owns, confirms the copy, publishes from it, and leaves the
+source path intact. Cleanup removes only the GUID-named backup this
+transaction created, never a device file that shares the prefix. A
+device file at a managed path
+without that proof is preserved and reported, never executed or replaced;
+`DOTFILES_PIXI_BIN` and `DOTFILES_CHEZMOI_BIN` remain device-owned inputs for
+one run and are never recorded as the managed installation.
+[Deployment boundary](DEPLOYMENT_BOUNDARY.md#verified-releases-and-the-installation-record)
+
+The remaining upstream Windows exceptions are in
+[windows-assets.json](../deployment/windows-assets.json): Bun baseline, Atuin,
+PortableGit, Helix with its runtime, jq and Rustup. Each download is SHA-256
+verified before extraction or execution. Rustup installs its manager with no
+default compiler toolchain. Windows build SDKs and graphical session
+prerequisites remain explicit, on-use dependencies. Rclone is a common Pixi
+default; managed Nu and Git Bash receive the `pvc:` remote overlay and the
+`pvc-pull`, `pvc-push`, and `pvc-ls` shortcuts. Existing rclone configuration
+and T9K forwarding remain device-owned. See [managed rclone](RCLONE.md).
+
+A device that predates the installation record is adopted only when
+`deployment/windows-adoption.tsv` proves its installed bytes by the
+normalized member digest, and the probe agrees with the historical version.
+A version string alone is not proof. That table carries the same six-column
+record as the shared `release-adoption.tsv`; consolidating them moves the two
+Windows rows unchanged into the shared table and changes the one catalog
+value in `deployment/windows-releases.ps1`.
 
 PortableGit ships internal filesystem links. The installation has its own
 lifecycle. A repeat apply of the same pin reuses the verified installation
