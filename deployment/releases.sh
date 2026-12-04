@@ -617,55 +617,201 @@ release_require_regular_destination() {
 # claim belongs to the destination, not to the deployment, so unrelated
 # destinations still progress.
 #
-# The claim is a link to a complete owner record: a contender never reads a
-# half-written owner, and no run inherits another run's claim. It is a name and
-# not an inherited descriptor, so a daemon a later stage starts cannot keep it.
-# A record whose process is gone is retired by a rename, which two contenders
-# cannot both perform, so a killed run cannot block the next publication. A
-# record this run cannot attribute to a pid is never stolen: the caller fails
-# with the claim named instead.
-release_lock_acquire() {
-    local lock=$1 seconds=${2:-5} owner pid waited=0 retired
-    owner=$lock.owner.$$
-    printf '%s\n' "$$" > "$owner" || return 1
-    while :; do
-        if ln "$owner" "$lock" 2>/dev/null; then
-            rm -f "$owner"
-            return 0
-        fi
-        pid=$(cat "$lock" 2>/dev/null || printf '')
-        case "$pid" in
-            '') ;;
-            *[!0-9]*) ;;
-            *)
-                if ! kill -0 "$pid" 2>/dev/null; then
-                    retired=$lock.retired.$$
-                    if mv "$lock" "$retired" 2>/dev/null; then rm -f "$retired"; fi
-                    continue
-                fi
-                ;;
-        esac
-        if [ "$waited" -ge "$seconds" ]; then
-            rm -f "$owner"
-            printf 'dotfiles: %s is still claimed by %s\n' "$lock" \
-                "${pid:-an owner this run cannot read}" >&2
-            return 1
-        fi
-        if [ "$waited" -eq 0 ]; then
-            printf 'dotfiles: waiting for another run to finish publishing\n' >&2
-        fi
-        sleep 1
-        waited=$((waited + 1))
-    done
-}
+# The exclusion is an advisory lock the kernel holds for the publishing run and
+# releases when that run dies, so a killed run never blocks the next
+# publication and no contender ever decides that a claim is stale: there is no
+# stale claim to retire and no process identifier to trust. The design this
+# replaces read the record of a dead run and retired it by renaming it, and two
+# contenders that had both read the same dead record could retire it twice: the
+# second rename removed the live claim the first contender had acquired in
+# between, so both runs published.
+#
+# The lock file beside the destination is never removed, because a contender
+# that opened a recreated path would lock a different inode and exclude
+# nothing. Linux and WSL take the lock with util-linux flock on a descriptor
+# this shell holds, so the lock belongs to this run rather than to a child. A
+# host without flock uses zsh's zsystem flock, held by a helper that exits when
+# this run asks it to or when this run is gone. A host with neither refuses to
+# publish rather than publishing without exclusion.
+#
+# The descriptor is one fixed number for Bash 3.2, so one shell holds one claim
+# at a time. A child that inherits the descriptor keeps the claim held for as
+# long as it lives, which refuses the next run rather than admitting it; the
+# publication transaction starts no daemon, and the claim is released as soon
+# as the receipt is written.
+#
+# The record beside the lock names the publishing process. It is written after
+# the lock is held and removed before the lock is released, and it is only read
+# to name the holder in a refusal: it never authorizes a takeover.
 
-# Release the claim this run holds. Only the process the record names releases
-# it, so a stale takeover never deletes its successor's claim.
-release_lock_release() {
+RELEASE_LOCK_STATE=''
+RELEASE_LOCK_HELPER=''
+
+# The holder the record names, or an empty answer when this run cannot name one.
+release_lock_holder() {
     local lock=$1 pid
     pid=$(cat "$lock" 2>/dev/null || printf '')
-    [ "$pid" = "$$" ] || return 0
-    rm -f "$lock"
+    case "$pid" in
+        ''|*[!0-9]*) printf '' ;;
+        *) printf '%s' "$pid" ;;
+    esac
+}
+
+# Refuse with the claim and, when the record names one, its holder.
+release_lock_refuse() {
+    local lock=$1 pid
+    pid=$(release_lock_holder "$lock")
+    printf 'dotfiles: %s is still claimed by %s\n' "$lock" \
+        "${pid:-a run this process cannot name}" >&2
+}
+
+# Name this run as the holder. A rename replaces the record, so a contender
+# reading it never sees a partial name.
+release_lock_record() {
+    local lock=$1
+    if printf '%s\n' "$$" > "$lock.owner.$$" 2>/dev/null; then
+        mv -f "$lock.owner.$$" "$lock" 2>/dev/null || rm -f "$lock.owner.$$"
+    fi
+}
+
+# Remove what a killed run left beside its claim. Only a run that holds the lock
+# reaches this, so no live holder's marker can be removed here.
+release_lock_sweep() {
+    local lock=$1
+    rm -f "$lock".owner.* "$lock".ready.* "$lock".release.* 2>/dev/null || true
+}
+
+release_lock_acquire() {
+    local lock=$1 seconds=${2:-5}
+    if command -v flock >/dev/null 2>&1; then
+        release_lock_acquire_flock "$lock" "$seconds"
+        return $?
+    fi
+    if command -v zsh >/dev/null 2>&1; then
+        release_lock_acquire_zsh "$lock" "$seconds"
+        return $?
+    fi
+    printf 'dotfiles: this host has neither flock nor zsh, so %s cannot be serialized\n' \
+        "$lock" >&2
+    return 1
+}
+
+release_lock_acquire_flock() {
+    local lock=$1 seconds=$2
+    # The descriptor is opened only once the lock file can be created, so a
+    # missing or read-only parent refuses instead of leaving a half-open claim.
+    ( : >> "$lock.flock" ) 2>/dev/null || return 1
+    exec 9>>"$lock.flock" || return 1
+    if ! flock -n 9 2>/dev/null; then
+        printf 'dotfiles: waiting for another run to finish publishing\n' >&2
+        if ! flock -w "$seconds" 9 2>/dev/null; then
+            exec 9>&-
+            release_lock_refuse "$lock"
+            return 1
+        fi
+    fi
+    release_lock_sweep "$lock"
+    release_lock_record "$lock"
+    RELEASE_LOCK_STATE=flock
+    return 0
+}
+
+# zsh holds the same advisory lock for this run. The helper waits for the lock
+# itself, reports once it holds it, and then exits when this run writes its
+# release marker or when this run is gone, so the kernel releases the lock
+# exactly when the publishing run ends, including when that run is killed.
+release_lock_helper_run() {
+    local lock=$1 seconds=$2
+    local ready=$lock.ready.$$ release=$lock.release.$$
+    rm -f "$ready" "$release"
+    zsh -c '
+        zmodload zsh/system || exit 1
+        zsystem flock -t "$2" "$1" || exit 1
+        : > "$3" || exit 1
+        while [ ! -e "$4" ]; do
+            kill -0 "$5" 2>/dev/null || break
+            sleep 0.1
+        done
+    ' zsh "$lock.flock" "$seconds" "$ready" "$release" "$$" 2>/dev/null &
+    RELEASE_LOCK_HELPER=$!
+    local waited=0
+    local limit=$((seconds * 10 + 30))
+    while [ ! -e "$ready" ]; do
+        if ! kill -0 "$RELEASE_LOCK_HELPER" 2>/dev/null; then
+            wait "$RELEASE_LOCK_HELPER" 2>/dev/null || true
+            RELEASE_LOCK_HELPER=''
+            rm -f "$ready" "$release"
+            return 1
+        fi
+        if [ "$waited" -ge "$limit" ]; then
+            release_lock_helper_stop "$lock"
+            return 1
+        fi
+        sleep 0.1
+        waited=$((waited + 1))
+    done
+    rm -f "$ready"
+    return 0
+}
+
+release_lock_helper_stop() {
+    local lock=$1 waited=0
+    [ -n "$RELEASE_LOCK_HELPER" ] || return 0
+    : > "$lock.release.$$" 2>/dev/null || true
+    while kill -0 "$RELEASE_LOCK_HELPER" 2>/dev/null; do
+        if [ "$waited" -ge 50 ]; then
+            kill "$RELEASE_LOCK_HELPER" 2>/dev/null || true
+            break
+        fi
+        sleep 0.1
+        waited=$((waited + 1))
+    done
+    wait "$RELEASE_LOCK_HELPER" 2>/dev/null || true
+    rm -f "$lock.ready.$$" "$lock.release.$$" 2>/dev/null || true
+    RELEASE_LOCK_HELPER=''
+}
+
+release_lock_acquire_zsh() {
+    local lock=$1 seconds=$2
+    ( : >> "$lock.flock" ) 2>/dev/null || return 1
+    if ! zsh -c 'zmodload zsh/system' 2>/dev/null; then
+        printf 'dotfiles: this host has no flock and no zsh/system module, so %s cannot be serialized\n' \
+            "$lock" >&2
+        return 1
+    fi
+    if ! release_lock_helper_run "$lock" 0; then
+        printf 'dotfiles: waiting for another run to finish publishing\n' >&2
+        if ! release_lock_helper_run "$lock" "$seconds"; then
+            release_lock_refuse "$lock"
+            return 1
+        fi
+    fi
+    release_lock_sweep "$lock"
+    release_lock_record "$lock"
+    RELEASE_LOCK_STATE=zsh
+    return 0
+}
+
+# Release the claim this run holds. Only the lock this run took is released,
+# and only a record that still names this run is removed, so a successor that
+# acquired the claim in between keeps its own record.
+release_lock_release() {
+    local lock=$1 pid
+    case "$RELEASE_LOCK_STATE" in
+        flock)
+            flock -u 9 2>/dev/null || true
+            exec 9>&-
+            ;;
+        zsh)
+            release_lock_helper_stop "$lock"
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+    RELEASE_LOCK_STATE=''
+    pid=$(release_lock_holder "$lock")
+    [ "$pid" != "$$" ] || rm -f "$lock"
 }
 
 # component|provider|target|version|artifact|evidence|probe|accepted|leaf

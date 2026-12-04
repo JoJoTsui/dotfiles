@@ -5,6 +5,7 @@ fixtures here: the test replaces only the seam's three fetch functions, so the
 public bootstrap adapter resolves, verifies, installs, and records exactly as
 it does on a device. Nothing in this module reaches the network.
 """
+import fcntl
 import hashlib
 import io
 import json
@@ -1041,6 +1042,20 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
     def claim_path(self):
         return self.home / ".pixi/bin/.pixi-publish"
 
+    def lock_path(self):
+        return self.home / ".pixi/bin/.pixi-publish.flock"
+
+    def wait_for_path(self, path, process, message, timeout=60):
+        """Wait for a path a live process is expected to create."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if path.exists():
+                return
+            if process.poll() is not None:
+                break
+            time.sleep(0.05)
+        self.fail(message)
+
     def test_a_publication_and_an_ordinary_run_cannot_overlap(self):
         self.fixture.release("9.9.9")
         self.assertEqual(self.deploy().returncode, 0)
@@ -1078,36 +1093,194 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("waiting for another run to finish publishing", result.stderr)
         self.assertIn("pixi: reusing the accepted installation 9.9.10", result.stdout)
-        leftovers = [path.name for path in (self.home / ".pixi/bin").iterdir()
-                     if path.name.startswith(".pixi-")]
-        self.assertEqual(leftovers, [])
+        leftovers = sorted(path.name for path in (self.home / ".pixi/bin").iterdir()
+                           if path.name.startswith(".pixi-"))
+        # The advisory lock file beside the destination is the one entry that
+        # stays: a contender that opened a recreated path would lock a
+        # different inode and exclude nothing.
+        self.assertEqual(leftovers, [".pixi-publish.flock"])
 
     def test_a_claim_held_by_a_live_run_refuses_the_second_run(self):
         self.fixture.release("9.9.9")
         self.assertEqual(self.deploy().returncode, 0)
         before = self.record()
-        self.claim_path().write_text(f"{os.getpid()}\n")
         self.fixture.release("9.9.10")
-        result = self.deploy("--release-update", "pixi")
+        # This process holds the destination's advisory lock exactly as a live
+        # publication does, so the run has no way to decide the claim is stale.
+        with open(self.lock_path(), "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.deploy("--release-update", "pixi")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("waiting for another run to finish publishing", result.stderr)
         self.assertIn("cannot take the managed pixi publication claim", result.stderr)
         self.assertEqual(self.installed_version(), "9.9.9")
         self.assertEqual(self.record(), before)
-        self.assertTrue(self.claim_path().exists(), "a live claim was stolen")
+        self.assertFalse(self.claim_path().exists(),
+                         "a refused run recorded itself as the holder")
 
     def test_a_claim_left_by_a_killed_run_does_not_block_the_next_publication(self):
         self.fixture.release("9.9.9")
         self.assertEqual(self.deploy().returncode, 0)
-        # Pids are allocated below pid_max, so this one is never a live process.
-        pid_max = Path("/proc/sys/kernel/pid_max")
-        unreachable = int(pid_max.read_text()) if pid_max.exists() else 4194304
-        self.claim_path().write_text(f"{unreachable}\n")
+        # A killed run leaves no claim: the kernel releases the advisory lock
+        # when the process dies. The holder blocks in a shell builtin, so no
+        # surviving child keeps the descriptor open.
+        holder = subprocess.Popen(
+            ["bash", "-c",
+             'exec 9>>"$1" && flock -n 9 && printf "%s\\n" "$$" > "$2" && read -r _',
+             "holder", str(self.lock_path()), str(self.claim_path())],
+            stdin=subprocess.PIPE)
+        try:
+            self.wait_for_path(self.claim_path(), holder, "the holder never took the claim")
+            holder.kill()
+            holder.wait(timeout=60)
+        finally:
+            if holder.poll() is None:
+                holder.kill()
+            if holder.stdin is not None:
+                holder.stdin.close()
         self.fixture.release("9.9.10")
         result = self.deploy("--release-update", "pixi")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.installed_version(), "9.9.10")
         self.assertFalse(self.claim_path().exists())
+
+    def test_a_contender_delayed_inside_its_attempt_cannot_take_a_live_claim(self):
+        """The interleaving that let two runs publish.
+
+        The design this replaces read the record of a dead run and then retired
+        it by renaming it, so two contenders that had both read the same dead
+        record could retire it twice: the second rename removed the live claim
+        the first contender had acquired in between, and both runs published.
+        Exclusion is the kernel's now, so a delayed contender waits instead.
+        """
+        source = self.source / "deployment/releases.sh"
+        claim = self.root / "contended"
+        gates = self.root / "gates"
+        gates.mkdir()
+        claim.with_name("contended.flock").write_text("")
+        # The record a killed run leaves behind. Nothing reads it to decide.
+        claim.write_text("999999\n")
+        gate = r'''
+set -e
+source "$RELEASE_SOURCE"
+if [ "$1" = delayed ]; then
+    flock() {
+        if [ ! -e "$GATES/delayed-ready" ]; then
+            : > "$GATES/delayed-ready"
+            while [ ! -e "$GATES/proceed" ]; do sleep 0.05; done
+        fi
+        command flock "$@"
+    }
+fi
+release_lock_acquire "$CLAIM" 30 || exit 3
+printf '%s\n' "$$" > "$GATES/$1-acquired"
+while [ ! -e "$GATES/done-$1" ]; do sleep 0.05; done
+release_lock_release "$CLAIM"
+'''
+        env = dict(os.environ, RELEASE_SOURCE=str(source), CLAIM=str(claim), GATES=str(gates))
+        delayed = subprocess.Popen(["bash", "-c", gate, "gate", "delayed"], env=env)
+        first = subprocess.Popen(["bash", "-c", gate, "gate", "first"], env=env)
+        try:
+            self.wait_for_path(gates / "first-acquired", first,
+                               "the first contender never acquired the claim")
+            self.wait_for_path(gates / "delayed-ready", delayed,
+                               "the delayed contender never reached its attempt")
+            (gates / "proceed").touch()
+            # The delayed contender now attempts the claim the first one holds.
+            time.sleep(1.0)
+            self.assertFalse((gates / "delayed-acquired").exists(),
+                             "a delayed contender took a live claim")
+            self.assertEqual(claim.read_text().strip(), str(first.pid),
+                             "a delayed contender replaced the live record")
+            (gates / "done-first").touch()
+            self.wait_for_path(gates / "delayed-acquired", delayed,
+                               "the delayed contender never acquired the freed claim")
+        finally:
+            for name in ("done-first", "done-delayed"):
+                (gates / name).touch()
+            for process in (delayed, first):
+                try:
+                    process.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+        self.assertEqual(first.returncode, 0)
+        self.assertEqual(delayed.returncode, 0)
+
+    def test_concurrent_runs_never_overlap_a_publication(self):
+        """Six runs that publish at once take the claim one at a time."""
+        source = self.source / "deployment/releases.sh"
+        claim = self.root / "stress"
+        events = self.root / "events.log"
+        claim.with_name("stress.flock").write_text("")
+        gate = r'''
+set -e
+source "$RELEASE_SOURCE"
+release_lock_acquire "$CLAIM" 60 || exit 3
+printf 'start %s\n' "$$" >> "$EVENTS"
+sleep 0.2
+printf 'end %s\n' "$$" >> "$EVENTS"
+release_lock_release "$CLAIM"
+'''
+        env = dict(os.environ, RELEASE_SOURCE=str(source), CLAIM=str(claim), EVENTS=str(events))
+        runs = [subprocess.Popen(["bash", "-c", gate, "gate"], env=env) for _ in range(6)]
+        for run in runs:
+            self.assertEqual(run.wait(timeout=180), 0)
+        holder = None
+        for line in events.read_text().splitlines():
+            kind, pid = line.split()
+            if kind == "start":
+                self.assertIsNone(holder, f"two runs held the claim at once: {holder} and {pid}")
+                holder = pid
+            else:
+                self.assertEqual(holder, pid, "a run released a claim it did not hold")
+                holder = None
+        self.assertIsNone(holder, "a run never released its claim")
+
+    def test_the_zsh_helper_holds_the_claim_for_its_run(self):
+        """A host without flock holds the same lock through a zsh helper."""
+        if shutil.which("zsh") is None:
+            self.skipTest("this host has no zsh")
+        module = subprocess.run(["zsh", "-c", "zmodload zsh/system"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if module.returncode != 0:
+            self.skipTest("this host has no zsh/system module")
+        source = self.source / "deployment/releases.sh"
+        claim = self.root / "helper"
+        gates = self.root / "helper-gates"
+        gates.mkdir()
+        claim.with_name("helper.flock").write_text("")
+        gate = r'''
+set -e
+source "$RELEASE_SOURCE"
+release_lock_acquire_zsh "$CLAIM" 2 || exit 3
+printf '%s\n' "$$" > "$GATES/$1-acquired"
+while [ ! -e "$GATES/done-$1" ]; do sleep 0.05; done
+release_lock_release "$CLAIM"
+'''
+        env = dict(os.environ, RELEASE_SOURCE=str(source), CLAIM=str(claim), GATES=str(gates))
+        holder = subprocess.Popen(["bash", "-c", gate, "gate", "holder"], env=env)
+        try:
+            self.wait_for_path(gates / "holder-acquired", holder,
+                               "the helper never held the claim")
+            refused = subprocess.run(["bash", "-c", gate, "gate", "second"], env=env, timeout=120)
+            self.assertEqual(refused.returncode, 3, "a second run took a held claim")
+        finally:
+            (gates / "done-holder").touch()
+            holder.wait(timeout=120)
+        self.assertEqual(holder.returncode, 0)
+        # A killed run releases the lock: the helper notices its run is gone.
+        killed = subprocess.Popen(["bash", "-c", gate, "gate", "killed"], env=env)
+        self.wait_for_path(gates / "killed-acquired", killed,
+                           "the helper never held the claim")
+        killed.kill()
+        killed.wait(timeout=60)
+        after = subprocess.Popen(["bash", "-c", gate, "gate", "after"], env=env)
+        try:
+            self.wait_for_path(gates / "after-acquired", after, "a killed run kept the claim")
+        finally:
+            (gates / "done-after").touch()
+            after.wait(timeout=120)
+        self.assertEqual(after.returncode, 0)
 
     def test_a_publication_that_lost_its_live_name_is_restored_offline(self):
         self.fixture.release("9.9.9")
@@ -1205,9 +1378,12 @@ class ManagedOwnershipTests(ReleaseHarness, unittest.TestCase):
         result = self.deploy("--release-update", "pixi")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.installed_version(), "9.9.10")
-        leftovers = [path.name for path in (self.home / ".pixi/bin").iterdir()
-                     if path.name.startswith(".pixi-")]
-        self.assertEqual(leftovers, [])
+        leftovers = sorted(path.name for path in (self.home / ".pixi/bin").iterdir()
+                           if path.name.startswith(".pixi-"))
+        # The advisory lock file beside the destination is the one entry that
+        # stays: a contender that opened a recreated path would lock a
+        # different inode and exclude nothing.
+        self.assertEqual(leftovers, [".pixi-publish.flock"])
 
     def test_a_symlinked_receipt_parent_preserves_the_previous_installation(self):
         self.fixture.release("9.9.9")
