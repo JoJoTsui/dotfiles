@@ -5,7 +5,7 @@
     "": {
       "name": "dotfiles-managed-kimi",
       "dependencies": {
-        "@moonshot-ai/kimi-code": "2.8.1",
+        "@moonshot-ai/kimi-code": "2.9.0",
       },
     },
   },
@@ -35,6 +35,6 @@
 
     "@mariozechner/clipboard-win32-x64-msvc": ["@mariozechner/clipboard-win32-x64-msvc@0.3.9", "", { "os": "win32", "cpu": "x64" }, "sha512-ihQC3EufqEY81vhXBgVBtK4prL+wc62zJsSvxrgz7K1hsdt6OObz6v9p3Rn1OG3GJksTTKMJF0u/guMISHPhSA=="],
 
-    "@moonshot-ai/kimi-code": ["@moonshot-ai/kimi-code@2.8.1", "", { "optionalDependencies": { "@mariozechner/clipboard": "^0.3.9" }, "bin": { "kimi": "dist/main.mjs" } }, "sha512-v64td7IvZp4Kd7LTNDs/KvTT/4QERkLNp2qZpJhYDOyb6ZwQDQgleo3qvTKbAg7nkWZjWx/ZNLhuhe2A+WLZqw=="],
+    "@moonshot-ai/kimi-code": ["@moonshot-ai/kimi-code@2.9.0", "", { "optionalDependencies": { "@mariozechner/clipboard": "^0.3.9" }, "bin": { "kimi": "dist/main.mjs" } }, "sha512-E4S0jzSagEeaTvPXrE7VBgiZcKxo0XkXhry2hrfZVZFZ34BX0z9MFXNjGFwk0jPsENobfPzCrKhdyyvv/4lUEw=="],
   }
 }

@@ -5,7 +5,7 @@
     "": {
       "name": "dotfiles-managed-minimax",
       "dependencies": {
-        "@minimax-ai/code": "0.8.1",
+        "@minimax-ai/code": "0.8.2",
         "better-sqlite3": "12.11.1",
       },
     },
@@ -36,7 +36,7 @@
 
     "@mariozechner/clipboard-win32-x64-msvc": ["@mariozechner/clipboard-win32-x64-msvc@0.3.9", "", { "os": "win32", "cpu": "x64" }, "sha512-ihQC3EufqEY81vhXBgVBtK4prL+wc62zJsSvxrgz7K1hsdt6OObz6v9p3Rn1OG3GJksTTKMJF0u/guMISHPhSA=="],
 
-    "@minimax-ai/code": ["@minimax-ai/code@0.8.1", "", { "dependencies": { "@mariozechner/clipboard": "0.3.9", "@trycua/cua-driver": "0.47.9", "@ubjs/node": "0.31.0-3", "@vscode/ripgrep": "1.18.0" }, "optionalDependencies": { "better-sqlite3": "12.11.1" }, "bin": { "mcode": "cli.js", "mcode-tools": "mcode-tools.js" } }, "sha512-x76gw98TFSZuZFYXhaAdae6GP6fBk+dUVq/Wry+TzsnvGRRgiIxz4rVJpgzR2Wk54AuwbtWVrfrLYzPoXEXrSQ=="],
+    "@minimax-ai/code": ["@minimax-ai/code@0.8.2", "", { "dependencies": { "@mariozechner/clipboard": "0.3.9", "@trycua/cua-driver": "0.47.9", "@ubjs/node": "0.31.0-3", "@vscode/ripgrep": "1.18.0" }, "optionalDependencies": { "better-sqlite3": "12.11.1" }, "bin": { "mcode": "cli.js", "mcode-tools": "mcode-tools.js" } }, "sha512-/sRebCg92HyynCocWfF9sPECGkLKJQiYHvrs5iWVwtarVvOTYrhnqn2E/zs6VZDL7/ctbjoGNv+k0f4iXOhHUw=="],
 
     "@trycua/cua-driver": ["@trycua/cua-driver@0.47.9", "", { "dependencies": { "@ubjs/core": "0.31.0-3", "@ubjs/node": "0.31.0-3" }, "optionalDependencies": { "@trycua/cua-driver-darwin-arm64": "0.47.9", "@trycua/cua-driver-darwin-x64": "0.47.9", "@trycua/cua-driver-linux-arm64-gnu": "0.47.9", "@trycua/cua-driver-linux-x64-gnu": "0.47.9", "@trycua/cua-driver-win32-arm64-msvc": "0.47.9", "@trycua/cua-driver-win32-x64-msvc": "0.47.9" } }, "sha512-yJsR0lTfP+nDv4sFiSOm0k00uMetzc4Q1WogeipgtmVx2ht4oWJtBBF9BwzAvX0oMZZ5EndUS0GcL5x9VkC7fA=="],
 
