@@ -2,10 +2,13 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+from pins import common_pin
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -139,6 +142,13 @@ class RcloneRemoteRenderTests(unittest.TestCase):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if not rclone or not nu or not chezmoi:
             self.skipTest("real rclone, Nu, and Chezmoi are required for the remote recognition check")
+        # The connection-string probe needs the release the catalog pins: an older
+        # rclone has no `config string` subcommand and cannot answer it at all.
+        reported = subprocess.run([rclone, "version"], capture_output=True, text=True).stdout
+        found = re.search(r"rclone v(\d+)\.(\d+)\.(\d+)", reported)
+        pinned = tuple(int(part) for part in common_pin("rclone").split("."))
+        if not found or tuple(int(part) for part in found.groups()) < pinned:
+            self.skipTest("the real rclone predates the pinned release that reports a connection string")
         with tempfile.TemporaryDirectory(prefix="dotfiles-rclone-live-") as temporary:
             home = Path(temporary) / "device"
             empty_config = Path(temporary) / "empty.conf"

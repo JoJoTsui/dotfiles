@@ -83,3 +83,7 @@ The suite verifies default selection, macOS/Windows rendering, preservation of
 an existing device config, real rclone remote recognition without network
 access, native Nu discovery, and argument forwarding through a fake rclone in
 Bash, Zsh, and Nu.
+
+The live recognition check needs the release this catalog pins, because an older
+rclone has no `config string` subcommand; it skips when the binary on `PATH`
+predates that pin, which is the case on a t9k host that never deploys rclone.
