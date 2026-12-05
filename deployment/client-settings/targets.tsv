@@ -8,6 +8,7 @@ toml|kimi-tui.toml|.kimi-code/tui.toml|kimi-tui
 json|mcp-codegraph.json|.kimi-code/mcp.json|codegraph-mcp
 json|mcp-codegraph.json|.pi/agent/mcp.json|codegraph-mcp
 json|mcp-codegraph.json|.minimax/mcp.json|codegraph-mcp
+json|minimax-hooks.json.tmpl|.minimax/hooks.json|minimax-hooks
 json|qoder-settings.json|.qoder/settings.json|codegraph-mcp
 jsonc|opencode.jsonc.tmpl|.config/opencode/opencode.jsonc|opencode
 json|opencode-cli.json|.config/opencode/cli.json|opencode-cli
