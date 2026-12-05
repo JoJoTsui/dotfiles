@@ -134,7 +134,11 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertEqual(theme["window"]["applicationTheme"], "dark")
         windows = text("deployment/windows.ps1")
         self.assertIn("Merge-WindowsTerminalSettings", windows)
-        self.assertIn("profiles.defaults", windows)
+        # The merge walks the settings object, so the profile defaults are
+        # reached through their properties rather than a dotted path.
+        self.assertIn("PSObject.Properties['profiles']", windows)
+        self.assertIn("PSObject.Properties['defaults']", windows)
+        self.assertIn("'colorScheme' 'Catppuccin Mocha'", windows)
         self.assertIn("Microsoft.WindowsTerminal_8wekyb3d8bbwe", windows)
 
     def test_agent_themes_have_explicit_selections_and_files(self):
