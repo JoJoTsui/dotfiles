@@ -1,16 +1,25 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Report this MiniMax Code session and its state to Herdr.
 
 Herdr has no integration kind for MiniMax Code, but its pane socket accepts
 any agent label through the same protocol its own integrations use. This
-reporter sends pane.report_agent_session on SessionStart and
-pane.report_agent on the lifecycle events that change the state. It writes
-nothing to stdout and always exits 0, so a hook can never block a turn or
-add context. Outside a Herdr pane it does nothing.
+reporter sends pane.report_agent on every lifecycle event that changes the
+state, and pane.report_agent_session on SessionStart. It writes nothing to
+stdout and always exits 0, so a hook can never block a turn or add context.
+Outside a Herdr pane it does nothing.
 
 Herdr records no session for this pair: its session acceptance is a compiled
-allowlist of (source, agent) pairs that does not carry herdr:mcode. The
-agent label and the lifecycle state are the whole contract here.
+allowlist of (source, agent) pairs that does not carry herdr:mcode. The agent
+label and the lifecycle state are the whole contract here.
+
+A hook command runs with a sanitized environment, so HERDR_ENV, HERDR_PANE_ID
+and HERDR_SOCKET_PATH are not inherited even inside a Herdr pane. The pane is
+therefore read from the environment of the session process that spawned the
+hook, walking up the process tree until one carries the pane id. Only those
+three variables are read; nothing else from that environment is used or logged.
+
+Every invocation appends one line to the hook data directory, so a hook that
+never reaches Herdr can be told apart from one that was never run.
 """
 import json
 import os
@@ -25,10 +34,74 @@ STATE_EVENTS = {
     "UserPromptSubmit": "working",
     "PreToolUse": "working",
     "PostToolUse": "working",
+    "PreCompact": "working",
+    "PostCompact": "working",
+    "SubagentStart": "working",
     "Stop": "idle",
     "SessionEnd": "idle",
     "PermissionRequest": "blocked",
 }
+
+
+def hook_log(line):
+    directory = os.environ.get("MINIMAX_HOOKS_DATA") or os.path.expanduser(
+        "~/.minimax/v2/hook-data/user")
+    try:
+        os.makedirs(directory, exist_ok=True)
+        with open(os.path.join(directory, "mcode-herdr-report.log"), "a",
+                  encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except Exception:
+        pass
+
+
+def read_environ(pid):
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return {}
+    result = {}
+    for entry in raw.split(b"\0"):
+        key, separator, value = entry.partition(b"=")
+        if separator:
+            result[key.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
+    return result
+
+
+def parent_pid(pid):
+    try:
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8") as handle:
+            fields = handle.read().rsplit(")", 1)[1].split()
+        return int(fields[1])
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+def herdr_from_ancestors():
+    """The pane id and socket of the session process that spawned this hook."""
+    pid = os.getppid()
+    seen = set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        environ = read_environ(pid)
+        pane = environ.get("HERDR_PANE_ID")
+        if pane:
+            return pane, environ.get("HERDR_SOCKET_PATH"), pid
+        pid = parent_pid(pid)
+    return None, None, 0
+
+
+def default_socket():
+    candidates = []
+    config = os.environ.get("XDG_CONFIG_HOME")
+    if config:
+        candidates.append(os.path.join(config, "herdr", "herdr.sock"))
+    candidates.append(os.path.expanduser("~/.config/herdr/herdr.sock"))
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return candidates[-1]
 
 
 def send(socket_path, method, params):
@@ -43,17 +116,12 @@ def send(socket_path, method, params):
         except Exception:
             pass
         client.close()
+        return True
     except Exception:
-        pass
+        return False
 
 
 def main():
-    if os.environ.get("HERDR_ENV") != "1":
-        return 0
-    socket_path = os.environ.get("HERDR_SOCKET_PATH")
-    pane_id = os.environ.get("HERDR_PANE_ID")
-    if not socket_path or not pane_id:
-        return 0
     try:
         payload = json.load(sys.stdin)
     except Exception:
@@ -62,17 +130,35 @@ def main():
         payload = {}
     event = str(payload.get("hook_event_name") or "")
     session_id = payload.get("session_id")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    pane_id = os.environ.get("HERDR_PANE_ID")
+    socket_path = os.environ.get("HERDR_SOCKET_PATH")
+    origin = "env"
+    if not pane_id:
+        pane_id, ancestor_socket, pid = herdr_from_ancestors()
+        origin = f"ancestor:{pid}" if pane_id else "none"
+        socket_path = socket_path or ancestor_socket
+    socket_path = socket_path or default_socket()
+    if not pane_id or not socket_path:
+        hook_log(f"{stamp} event={event or '-'} sent=none reason=not-a-herdr-pane origin={origin}")
+        return 0
     params = {"pane_id": pane_id, "source": SOURCE, "agent": AGENT, "seq": time.time_ns()}
     if isinstance(session_id, str) and session_id:
         params["agent_session_id"] = session_id
     if event == "SessionStart":
         params["session_start_source"] = payload.get("source") or "startup"
-        send(socket_path, "pane.report_agent_session", params)
+        identity = send(socket_path, "pane.report_agent_session", params)
+        state = send(socket_path, "pane.report_agent", dict(params, state="idle"))
+        hook_log(f"{stamp} event={event} pane={pane_id} origin={origin} "
+                 f"sent=session:{identity},state:idle:{state}")
         return 0
     state = STATE_EVENTS.get(event)
-    if state:
-        params["state"] = state
-        send(socket_path, "pane.report_agent", params)
+    if not state:
+        hook_log(f"{stamp} event={event or '-'} pane={pane_id} origin={origin} sent=none reason=unmapped")
+        return 0
+    params["state"] = state
+    sent = send(socket_path, "pane.report_agent", params)
+    hook_log(f"{stamp} event={event} pane={pane_id} origin={origin} sent=state:{state}:{sent}")
     return 0
 
 
