@@ -265,9 +265,10 @@ installer_resolve_common() {
 # Existing Pixi registry entries remain available for rollback and device aliases.
 installer_expose_common() {
     [ "$DEPLOY_PLATFORM" = macos ] || return 0
-    local environment specifications mappings targets mapping saved_ifs ready temporary
-    while IFS=$'|\r' read -r environment specifications mappings targets; do
+    local environment specifications mappings targets t9k mapping saved_ifs ready temporary
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
         case "$environment" in ''|\#*) continue ;; esac
+        common_t9k_excluded "$t9k" && continue
         common_target_matches "$targets" || continue
         if awk -F '|' -v name="$environment" '$1 == name { found=1 } END { exit !found }' "$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv"; then continue; fi
         saved_ifs=$IFS; IFS=,

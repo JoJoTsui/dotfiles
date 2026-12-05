@@ -20,8 +20,19 @@ common_target_matches() {
     esac
 }
 
-while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets; do
+# The t9k profile runs on the host that serves the pvc endpoint itself, so a
+# row marked `no` in the t9kJobs column is never planned or installed there.
+common_t9k_excluded() {
+    case "${1:-}" in
+        no) [ "${DEPLOY_T9K_JOBS:-0}" = 1 ] ;;
+        ''|yes) return 1 ;;
+        *) fail "invalid common catalog t9kJobs value: $1" ;;
+    esac
+}
+
+while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets common_t9k; do
     case "$common_env" in ''|\#*) continue ;; esac
+    common_t9k_excluded "$common_t9k" && continue
     if common_target_matches "$common_targets"; then
         saved_ifs=$IFS; IFS=,
         for common_mapping in $common_exposed; do
@@ -31,11 +42,11 @@ while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets; 
         IFS=$saved_ifs
     fi
 done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
-unset common_env common_specs common_exposed common_targets common_mapping common_command saved_ifs
+unset common_env common_specs common_exposed common_targets common_t9k common_mapping common_command saved_ifs
 
 common_python_spec() {
-    local environment specifications mappings targets specification saved_ifs
-    while IFS=$'|\r' read -r environment specifications mappings targets; do
+    local environment specifications mappings targets t9k specification saved_ifs
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
         case "$environment" in ''|\#*) continue ;; esac
         saved_ifs=$IFS; IFS=,
         for specification in $specifications; do
@@ -51,8 +62,8 @@ common_python_spec() {
 }
 
 common_package_pin() {
-    local environment specifications mappings targets specification saved_ifs override
-    while IFS=$'|\r' read -r environment specifications mappings targets; do
+    local environment specifications mappings targets t9k specification saved_ifs override
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
         saved_ifs=$IFS; IFS=,
         for specification in $specifications; do
             if [ "${specification%%==*}" = "$1" ]; then
@@ -68,10 +79,11 @@ common_package_pin() {
 }
 
 print_common_packages() {
-    local environment specifications mappings targets separator='' item inner_separator saved_ifs version override
+    local environment specifications mappings targets t9k separator='' item inner_separator saved_ifs version override
     printf '['
-    while IFS=$'|\r' read -r environment specifications mappings targets; do
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
         case "$environment" in ''|\#*) continue ;; esac
+        common_t9k_excluded "$t9k" && continue
         common_target_matches "$targets" || continue
         printf '%s{"environment":' "$separator"; json_string "$environment"
         printf ',"dependencies":{'

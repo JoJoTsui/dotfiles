@@ -25,7 +25,8 @@ class WorktrunkCatalogTests(unittest.TestCase):
     def test_common_catalog_exposes_worktrunk_on_unix_hosts_only(self):
         rows = {row[0]: row for row in catalog_rows(SOURCE / "deployment/common-tools.tsv")}
         self.assertIn("worktrunk", rows)
-        environment, specifications, exposures, targets = rows["worktrunk"]
+        environment, specifications, exposures, targets, t9k = rows["worktrunk"]
+        self.assertEqual(t9k, "yes")
         self.assertEqual(environment, "worktrunk")
         package, version = specifications.split("==")
         self.assertEqual(package, "worktrunk")

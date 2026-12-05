@@ -236,7 +236,8 @@ environments, extra dependencies/exposures, and channels, then runs sync.
 RTK uses package `rtk-cli` and exposes `rtk`; Tailspin exposes `tspin` and
 includes `less`. Bun and Node are common defaults. Rclone is also a common
 default, with a managed `pvc:` SFTP overlay and `pvc-pull`, `pvc-push`, and
-`pvc-ls` shortcuts; see [managed rclone](docs/RCLONE.md). Python/pip and uv
+`pvc-ls` shortcuts, except on the t9k profile whose host is the `pvc:` endpoint
+itself; see [managed rclone](docs/RCLONE.md). Python/pip and uv
 discover the rendered TUNA configuration. Pixi resolves conda-forge, bioconda, and
 pytorch through the rendered TUNA mirrors; nvidia stays upstream to keep
 `pixi search` usable.

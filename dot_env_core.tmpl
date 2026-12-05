@@ -14,6 +14,11 @@ fi
 {{ end -}}
 {{- $defaults := .sharedShell.defaults -}}
 {{- if eq .platform "windows" -}}{{- $defaults = concat $defaults .sharedShell.windowsDefaults -}}{{- end -}}
+{{- if (get . "t9kJobs") -}}
+{{- $kept := list -}}
+{{- range $entry := $defaults -}}{{- if not (get $entry "skipOnT9k") -}}{{- $kept = append $kept $entry -}}{{- end -}}{{- end -}}
+{{- $defaults = $kept -}}
+{{- end -}}
 {{ range $defaults -}}
 {{- if (get . "base") }}
 {{- $base := .base -}}{{- $suffix := .suffix -}}

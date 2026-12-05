@@ -19,7 +19,7 @@ class RcloneCatalogTests(unittest.TestCase):
     def test_rclone_is_a_default_tool_with_macos_homebrew_adoption(self):
         common = {row[0]: row for row in catalog_rows("deployment/common-tools.tsv")}
         self.assertEqual(common["rclone"],
-                         ["rclone", "rclone==1.76.0", "rclone=rclone", "all"])
+                         ["rclone", "rclone==1.76.0", "rclone=rclone", "all", "no"])
         installer = {row[0]: row for row in catalog_rows("deployment/installer-tools.tsv")}
         self.assertEqual(installer["rclone"],
                          ["rclone", "homebrew", "formula", "rclone", "1.76.0", "common", "macos"])
@@ -38,9 +38,59 @@ class RcloneCatalogTests(unittest.TestCase):
             self.assertIn("rclone", {entry["name"] for entry in plan["installerTools"]})
             self.assertFalse(home.exists())
 
+    def test_the_t9k_profile_never_plans_rclone(self):
+        with tempfile.TemporaryDirectory(prefix="dotfiles-rclone-t9k-") as temporary:
+            home = Path(temporary) / "absent"
+            result = subprocess.run(
+                ["/bin/bash", str(SOURCE / "bootstrap.sh"), "--home", str(home),
+                 "--class", "t9k", "--plan"],
+                cwd=SOURCE, env={"HOME": temporary, "PATH": "/usr/bin:/bin"},
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            plan = json.loads(result.stdout)
+            self.assertTrue(plan["t9kJobs"])
+            self.assertNotIn("rclone", plan["tools"])
+            self.assertNotIn("rclone", {entry["environment"] for entry in plan["packages"]})
+            self.assertFalse(home.exists())
+
 
 @unittest.skipUnless(os.name == "posix", "cross-platform source rendering runs on the POSIX controller")
 class RcloneRemoteRenderTests(unittest.TestCase):
+    def test_the_t9k_profile_renders_no_rclone_surface(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual source application requires chezmoi")
+        with tempfile.TemporaryDirectory(prefix="dotfiles-rclone-t9k-render-") as temporary:
+            home = Path(temporary) / "device"
+            result = subprocess.run(
+                ["/bin/bash", str(SOURCE / "bootstrap.sh"), "--source", str(SOURCE),
+                 "--home", str(home), "--class", "t9k", "--apply-only"],
+                cwd=SOURCE,
+                env={"HOME": temporary, "PATH": "/usr/bin:/bin",
+                     "DOTFILES_CHEZMOI_BIN": chezmoi,
+                     "DOTFILES_SKILLS_DIR": str(SOURCE / "tests/fixtures/skill-library")},
+                capture_output=True, text=True, timeout=180)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for relative in (".local/bin/pvc-pull", ".local/bin/pvc-push", ".local/bin/pvc-ls",
+                             ".local/lib/dotfiles/pvc.sh"):
+                with self.subTest(path=relative):
+                    self.assertFalse((home / relative).exists(), relative)
+            module = (home / ".config/nushell/rclone.nu").read_text()
+            self.assertNotIn("export def --wrapped pvc-", module)
+            for name in (".env_core", ".config/nushell/env.nu"):
+                with self.subTest(file=name):
+                    self.assertNotIn("RCLONE_CONFIG_PVC", (home / name).read_text())
+            self.assertIn("use rclone.nu", (home / ".config/nushell/config.nu").read_text())
+            nu = shutil.which("nu")
+            if nu:
+                probe = subprocess.run(
+                    [nu, "--config", str(home / ".config/nushell/config.nu"),
+                     "--env-config", str(home / ".config/nushell/env.nu"), "-c", 'print "ok"'],
+                    env={"HOME": str(home), "PATH": "/usr/bin:/bin", "TERM": "xterm-256color"},
+                    capture_output=True, text=True, timeout=60)
+                self.assertEqual(probe.returncode, 0, probe.stderr)
+                self.assertIn("ok", probe.stdout)
+
     def test_macos_and_windows_render_the_pvc_remote_without_replacing_device_config(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if not chezmoi:

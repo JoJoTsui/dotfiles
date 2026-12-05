@@ -65,9 +65,10 @@ install_common() {
     DEPLOY_STEP=install-common.rustup
     install_rustup
     DEPLOY_STEP=install-common.verify-exposure
-    local environment specifications mappings targets mapping saved_ifs
-    while IFS=$'|\r' read -r environment specifications mappings targets; do
+    local environment specifications mappings targets t9k mapping saved_ifs
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
         case "$environment" in ''|\#*) continue ;; esac
+        common_t9k_excluded "$t9k" && continue
         common_target_matches "$targets" || continue
         saved_ifs=$IFS; IFS=,
         for mapping in $mappings; do

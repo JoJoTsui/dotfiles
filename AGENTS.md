@@ -246,8 +246,11 @@ explains every changed pair.
   installer catalogs own the rclone version, `.chezmoidata.toml` owns the
   `pvc:` SFTP values, and the POSIX wrappers plus Nu module own the shortcuts.
   The overlay preserves the device's `rclone.conf`, SSH keys, and T9K CLIs;
-  native Nu discovery copies `rclone.nu`. Read `docs/RCLONE.md` before changing
-  the remote, package pin, or shortcut contract.
+  native Nu discovery copies `rclone.nu`. The t9k profile excludes all of it:
+  `common-tools.tsv` marks the row `no` in its `t9kJobs` column and the source
+  ignores the wrappers, library, Nu module and `RCLONE_CONFIG_PVC_*` entries
+  there, because the `pvc:` host is the T9K server itself. Read
+  `docs/RCLONE.md` before changing the remote, package pin, or shortcut contract.
 - **Legacy tool dirs stay off PATH**: `.env_core`/`env.nu` keep `$GIZMO`/
   `$BIO_GIZMO`/`$NUSHELL_PATH` as variables for legacy hosts and scripts, but
   never prepend them — every CLI (bio tools included) comes from the pixi

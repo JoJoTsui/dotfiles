@@ -12,6 +12,12 @@ platforms. `deployment/installer-tools.tsv` adopts Homebrew rclone on macOS when
 it meets the same version floor. A device without a compatible installer command
 uses the pinned Pixi environment, including native Windows.
 
+The `t9kJobs` column of `deployment/common-tools.tsv` marks rclone `no`: the t9k
+profile never plans or installs it, because the `pvc:` endpoint is the T9K server
+itself. That profile also omits the `pvc-pull`/`pvc-push`/`pvc-ls` wrappers,
+their library, the Nu module, and the `RCLONE_CONFIG_PVC_*` entries below, so no
+rclone surface reaches a t9k home.
+
 ## Remote ownership
 
 The shared values in `.chezmoidata.toml` render these environment variables into

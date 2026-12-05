@@ -11,8 +11,10 @@ version = 1
 {{- if and (ne . "") (not (hasPrefix "#" .)) }}
 {{- $fields := splitList "|" . }}
 {{- $targets := index $fields 3 }}
+{{- $t9k := "" }}
+{{- if gt (len $fields) 4 }}{{ $t9k = index $fields 4 }}{{ end }}
 {{- $include := or (eq $targets "all") (and (eq $targets "unix") (ne $platform "windows")) (has $platform (splitList "," $targets)) }}
-{{- if $include }}
+{{- if and $include (not (and (get $ "t9kJobs") (eq $t9k "no"))) }}
 
 [envs.{{ index $fields 0 | quote }}]
 channels = ["conda-forge"]

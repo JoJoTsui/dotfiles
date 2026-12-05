@@ -1,3 +1,6 @@
+{{- if (get . "t9kJobs") }}
+# The t9k profile never deploys rclone: the pvc endpoint is this host itself.
+{{- else }}
 # Shortcuts for the managed pvc remote. The remote configuration is exported by
 # env.nu; these commands never start or manage the T9K forwarding process.
 export def --wrapped pvc-pull [remote: string, ...arguments: string] {
@@ -20,3 +23,4 @@ export def --wrapped pvc-ls [...arguments: string] {
     let source = if ($path | str starts-with "pvc:") { $path } else { $"pvc:($path)" }
     ^rclone lsd ...$flags $source
 }
+{{- end }}

@@ -6,7 +6,10 @@ installation source, Bun. `legacy-bun-package.json` preserves the prior client
 and Lark CLI inventory for its Bun migration. These files are historical input
 to the selectable inventory work, not manifests applied over a device registry.
 
-Common defaults are declared in `../common-tools.tsv`. The retained optional
+Common defaults are declared in `../common-tools.tsv`, whose columns are
+`environment|specifications|exposures|targets|t9kJobs`. `t9kJobs` is `yes`
+unless the tool must stay off the T9K profile, whose host is the `pvc:` endpoint
+itself. The retained optional
 Pixi environments belong to bundles in `../bundle-tools.tsv`, with exact
 pins, explicit exposed commands, channels, and row-level platform selectors.
 The catalog columns are `bundle|environment|specifications|exposures|channels|platforms`.

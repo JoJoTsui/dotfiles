@@ -53,6 +53,8 @@ class ShellCodexRoutingTests(unittest.TestCase):
             for resource in (SOURCE / "dot_config/nushell").glob("*.nu"):
                 shutil.copyfile(resource, config / resource.name)
             (config / "proxy.nu").write_text("# No proxy needed in this routing fixture.\n")
+            if not (config / "rclone.nu").exists():
+                (config / "rclone.nu").write_text("# No rclone shortcuts in this routing fixture.\n")
             arguments = [executable, "--env-config", "/dev/null", "--config", str(config / "config.nu"),
                          "-c", command]
         elif name == "bash":

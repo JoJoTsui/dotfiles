@@ -18,6 +18,14 @@ clash
 .local/bin/t9k-run-job
 .local/share/dotfiles/t9k-automation
 {{- end }}
+# The pvc endpoint is the T9K server itself, so the t9k profile never deploys
+# the rclone shortcuts, their library, or the Nu module behind them.
+{{- if (get . "t9kJobs") }}
+.local/bin/pvc-pull
+.local/bin/pvc-push
+.local/bin/pvc-ls
+.local/lib/dotfiles/pvc.sh
+{{- end }}
 # Runtime client files merge through the public boundary; source application
 # must not overwrite unrelated settings or authentication before that merge.
 .claude.json
