@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -93,6 +94,28 @@ class RecorderHarness(unittest.TestCase):
 
     def pending_files(self):
         return sorted(self.pending.glob("*.json")) if self.pending.is_dir() else []
+
+    def outcomes(self):
+        return {record["tool_use_id"]: record for record in self.history_records()
+                if record["kind"] == "outcome"}
+
+    @property
+    def database(self):
+        return self.data / "v2/sqlite/runtime-state.sqlite"
+
+    def create_database(self, rows=(), table="messages",
+                        schema=("session_id TEXT, tool_call_id TEXT, status INTEGER, "
+                                "result TEXT, created_at INTEGER")):
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(f"CREATE TABLE {table} ({schema})")
+            if rows:
+                placeholders = ",".join("?" for _ in rows[0])
+                connection.executemany(f"INSERT INTO {table} VALUES ({placeholders})", rows)
+            connection.commit()
+        finally:
+            connection.close()
 
 
 class PermissionRequestTests(RecorderHarness):
@@ -262,6 +285,166 @@ class PermissionRequestTests(RecorderHarness):
             process.stderr.close()
         self.assertEqual(len(self.history_records()), 8)
         self.assertEqual(set(self.pending_prompts()), {f"toolu_{index:02d}" for index in range(8)})
+
+
+class PermissionOutcomeTests(RecorderHarness):
+    def test_post_tool_use_approves_its_prompt_and_clears_it(self):
+        self.invoke(request(tool_use_id="toolu_01"))
+        self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
+                     "tool_name": "Bash", "tool_use_id": "toolu_01"})
+        records = self.history_records()
+        self.assertEqual([record["kind"] for record in records], ["request", "outcome"])
+        outcome = records[-1]
+        self.assertEqual(outcome["session_id"], SESSION)
+        self.assertEqual(outcome["tool_use_id"], "toolu_01")
+        self.assertEqual(outcome["outcome"], "approved")
+        self.assertEqual(outcome["source"], "post_tool_use")
+        self.assertNotIn("tool_call_status", outcome)
+        self.assertEqual(self.pending_prompts(), {})
+        self.assertEqual(self.pending_files(), [])
+
+        before = len(self.history_records())
+        self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
+                     "tool_use_id": "toolu_other"})
+        self.assertEqual(len(self.history_records()), before)
+        self.assertEqual(self.pending_prompts(), {})
+
+    def test_stop_resolves_every_remaining_prompt_against_the_client_database(self):
+        now = int(time.time())
+        for tool_use_id in ("toolu_approved", "toolu_denied", "toolu_failed", "toolu_missing"):
+            self.invoke(request(tool_use_id=tool_use_id))
+        self.create_database([
+            (SESSION, "toolu_approved", 2, "ok", now + 1),
+            (SESSION, "toolu_denied", 3, "Permission denied by user", now + 1),
+            (SESSION, "toolu_failed", 3, "Command failed: exit 1", now + 1),
+        ])
+        self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
+        outcomes = self.outcomes()
+        self.assertEqual(set(outcomes),
+                         {"toolu_approved", "toolu_denied", "toolu_failed", "toolu_missing"})
+        self.assertEqual((outcomes["toolu_approved"]["outcome"],
+                          outcomes["toolu_approved"]["source"],
+                          outcomes["toolu_approved"]["tool_call_status"]),
+                         ("approved", "runtime_db", 2))
+        self.assertEqual((outcomes["toolu_denied"]["outcome"],
+                          outcomes["toolu_denied"]["source"],
+                          outcomes["toolu_denied"]["tool_call_status"]),
+                         ("denied", "runtime_db", 3))
+        self.assertEqual((outcomes["toolu_failed"]["outcome"],
+                          outcomes["toolu_failed"]["source"],
+                          outcomes["toolu_failed"]["tool_call_status"]),
+                         ("failed", "runtime_db", 3))
+        self.assertEqual((outcomes["toolu_missing"]["outcome"],
+                          outcomes["toolu_missing"]["source"]),
+                         ("unresolved", "none"))
+        self.assertNotIn("tool_call_status", outcomes["toolu_missing"])
+        self.assertEqual(self.pending_prompts(), {})
+
+    def test_stop_and_session_end_clear_only_their_own_session(self):
+        now = int(time.time())
+        self.invoke(request(session_id="session-a", tool_use_id="toolu_a"))
+        self.invoke(request(session_id="session-b", tool_use_id="toolu_b"))
+        self.create_database([("session-a", "toolu_a", 2, "ok", now + 1)])
+        self.invoke({"hook_event_name": "Stop", "session_id": "session-a"})
+        self.assertEqual(set(self.outcomes()), {"toolu_a"})
+        self.assertEqual(set(self.pending_prompts()), {"toolu_b"})
+        self.invoke({"hook_event_name": "SessionEnd", "session_id": "session-b",
+                     "reason": "logout"})
+        self.assertEqual(self.outcomes()["toolu_b"]["outcome"], "unresolved")
+        self.assertEqual(self.outcomes()["toolu_b"]["source"], "none")
+        self.assertEqual(self.pending_prompts(), {})
+        self.assertEqual(self.pending_files(), [])
+
+    def test_a_missing_changed_or_corrupt_database_yields_unresolved(self):
+        # A missing database file.
+        self.invoke(request(session_id="missing", tool_use_id="toolu_missing"))
+        self.invoke({"hook_event_name": "Stop", "session_id": "missing"})
+        self.assertEqual(self.outcomes()["toolu_missing"]["outcome"], "unresolved")
+        self.assertEqual(self.outcomes()["toolu_missing"]["source"], "none")
+
+        # A database whose message table changed shape.
+        self.create_database(table="messages", schema="id INTEGER, payload TEXT")
+        self.invoke(request(session_id="changed", tool_use_id="toolu_changed"))
+        self.invoke({"hook_event_name": "Stop", "session_id": "changed"})
+        self.assertEqual(self.outcomes()["toolu_changed"]["outcome"], "unresolved")
+        self.assertEqual(self.outcomes()["toolu_changed"]["source"], "none")
+
+        # A file that is not a SQLite database at all.
+        self.database.unlink()
+        self.database.write_bytes(b"not a sqlite database\n")
+        self.invoke(request(session_id="corrupt", tool_use_id="toolu_corrupt"))
+        self.invoke({"hook_event_name": "Stop", "session_id": "corrupt"})
+        self.assertEqual(self.outcomes()["toolu_corrupt"]["outcome"], "unresolved")
+        self.assertEqual(self.outcomes()["toolu_corrupt"]["source"], "none")
+        self.assertEqual(self.pending_prompts(), {})
+
+    def test_a_locked_database_yields_unresolved_and_the_hook_still_succeeds(self):
+        now = int(time.time())
+        self.create_database([(SESSION, "toolu_01", 2, "ok", now + 1)])
+        self.invoke(request(tool_use_id="toolu_01"))
+        locker = sqlite3.connect(self.database)
+        self.addCleanup(locker.close)
+        locker.execute("BEGIN EXCLUSIVE")
+        self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
+        locker.rollback()
+        outcome = self.outcomes()["toolu_01"]
+        self.assertEqual(outcome["outcome"], "unresolved")
+        self.assertEqual(outcome["source"], "none")
+        self.assertEqual(self.pending_prompts(), {})
+
+    def test_the_database_is_opened_read_only(self):
+        now = int(time.time())
+        self.create_database([(SESSION, "toolu_01", 2, "ok", now + 1)])
+        before = self.database.read_bytes()
+        self.database.chmod(0o400)
+        self.database.parent.chmod(0o500)
+        self.addCleanup(self.database.chmod, 0o600)
+        self.addCleanup(self.database.parent.chmod, 0o700)
+        self.invoke(request(tool_use_id="toolu_01"))
+        self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
+        self.assertEqual(self.outcomes()["toolu_01"]["outcome"], "approved")
+        self.assertEqual(self.database.read_bytes(), before)
+        for suffix in ("-wal", "-shm", "-journal"):
+            self.assertFalse(Path(str(self.database) + suffix).exists(), suffix)
+
+    def test_two_pending_prompts_receive_only_their_own_outcome(self):
+        now = int(time.time())
+        self.invoke(request(tool_use_id="toolu_a"))
+        self.invoke(request(tool_use_id="toolu_b"))
+        self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
+                     "tool_use_id": "toolu_a"})
+        self.create_database([(SESSION, "toolu_b", 3, "User rejected the request", now + 1)])
+        self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
+        outcomes = self.outcomes()
+        self.assertEqual((outcomes["toolu_a"]["outcome"], outcomes["toolu_a"]["source"]),
+                         ("approved", "post_tool_use"))
+        self.assertEqual((outcomes["toolu_b"]["outcome"], outcomes["toolu_b"]["source"],
+                          outcomes["toolu_b"]["tool_call_status"]),
+                         ("denied", "runtime_db", 3))
+        self.assertNotIn("tool_call_status", outcomes["toolu_a"])
+
+    def test_the_lookup_is_bounded_to_the_session_and_after_the_prompt(self):
+        now = int(time.time())
+        for tool_use_id in ("toolu_old", "toolu_other", "toolu_fresh"):
+            self.invoke(request(tool_use_id=tool_use_id))
+        self.create_database([
+            # Older than the prompt, so it cannot answer this prompt.
+            (SESSION, "toolu_old", 2, "ok", now - 60),
+            # Another session's row with the same id is not this session's call.
+            ("session-other", "toolu_other", 2, "ok", now + 1),
+            # An old denial is ignored; the row created after the prompt wins.
+            (SESSION, "toolu_fresh", 3, "Permission denied by user", now - 60),
+            (SESSION, "toolu_fresh", 2, "ok", now + 1),
+        ])
+        self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
+        outcomes = self.outcomes()
+        self.assertEqual((outcomes["toolu_old"]["outcome"], outcomes["toolu_old"]["source"]),
+                         ("unresolved", "none"))
+        self.assertEqual((outcomes["toolu_other"]["outcome"], outcomes["toolu_other"]["source"]),
+                         ("unresolved", "none"))
+        self.assertEqual((outcomes["toolu_fresh"]["outcome"],
+                          outcomes["toolu_fresh"]["tool_call_status"]),
+                         ("approved", 2))
 
 
 if __name__ == "__main__":
