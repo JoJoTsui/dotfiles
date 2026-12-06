@@ -16,3 +16,4 @@ codex|group/openai-stack|magpie|yes
 pi|group/workhorse|magpie|yes
 dsh|group/workhorse|magpie|yes
 dsh-tui|-|inherited|yes
+minimax-code|group/workhorse|magpie|yes

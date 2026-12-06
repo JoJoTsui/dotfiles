@@ -742,6 +742,7 @@ magpie_picked_write() {
     {
         for (( index=0; index<${#MAGPIE_PICKED_AGENT[@]}; index++ )); do
             if [ "${MAGPIE_PICKED_AGENT[index]}" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
+            if magpie_minimax_code_skipped "${MAGPIE_PICKED_AGENT[index]}"; then continue; fi
             if magpie_codex_profile_skipped "${MAGPIE_PICKED_AGENT[index]}"; then continue; fi
             printf '%s|%s\n' "${MAGPIE_PICKED_AGENT[index]}" "${MAGPIE_PICKED_MODELS[index]}"
         done
@@ -2394,8 +2395,62 @@ magpie_dsh_compact_current() {
     esac
 }
 
+# The MiniMax Code data directory: the deployment's MINIMAX_DATA_DIR when it
+# is set, otherwise the account home's .minimax. The directory itself may be a
+# link, because the client and Magpie resolve the same path.
+magpie_minimax_data_dir() {
+    if [ -n "${MINIMAX_DATA_DIR:-}" ]; then
+        printf '%s' "$MINIMAX_DATA_DIR"
+        return 0
+    fi
+    printf '%s/.minimax' "$HOME"
+}
+
+# The client's configuration file.
+magpie_minimax_config() {
+    printf '%s/config.yaml' "$(magpie_minimax_data_dir)"
+}
+
+# Whether the bootstrap selection leaves MiniMax Code out. The agent provider
+# catalog names the agent `minimax`, which is the name a selection carries;
+# Magpie's own id for it is `minimax-code`, which is what the catalogs and its
+# generated entry use.
+magpie_minimax_code_selected() {
+    magpie_agent_selected minimax
+}
+
+# Whether one wiring, visible, or picked agent is left alone by the selection.
+magpie_minimax_code_skipped() {
+    [ "${1:-}" = minimax-code ] || return 1
+    magpie_minimax_code_selected && return 1
+    return 0
+}
+
+# Magpie is the only writer of its own entry. The getter must answer the exact
+# route, and the file's default model must stay Magpie's: a bare id makes the
+# pinned CLI delete its entry and write that id instead.
+magpie_minimax_verify_wiring() {
+    local group=$1 answer default
+    answer=$(magpie_run minimax-code 2>/dev/null) || {
+        magpie_fail "cannot read the MiniMax Code wiring back; the entry does not name $group"
+        return 1
+    }
+    answer=${answer##*[[:space:]]}
+    [ "$answer" = "magpie/$group" ] || {
+        magpie_fail "the MiniMax Code getter answers $answer instead of magpie/$group"
+        return 1
+    }
+    default=$(sed -n 's/^defaultModel:[[:space:]]*//p' "$(magpie_minimax_config)" 2>/dev/null |
+        sed -n '1p')
+    case "$default" in
+        custom_provider:magpie/*) ;;
+        *) magpie_fail 'the MiniMax Code configuration does not select a Magpie default model'; return 1 ;;
+    esac
+}
+
 # The state the apply records: the providers, the groups with their model
-# order, the wiring, the proxy, the DSH compaction group, and the guard result.
+# order, the wiring, the proxy, the DSH compaction group, the MiniMax Code
+# advisor, and the guard result.
 magpie_state_content() {
     local guard=$1 index role group agent provider recorded
     {
@@ -2417,6 +2472,7 @@ magpie_state_content() {
         for (( index=0; index<${#MAGPIE_WIRING_AGENT[@]}; index++ )); do
             agent=${MAGPIE_WIRING_AGENT[index]}
             if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
+            if magpie_minimax_code_skipped "$agent"; then continue; fi
             if magpie_codex_profile_skipped "$agent"; then
                 # An excluded apply must retain the last successful ownership
                 # record so selecting Codex again does not create a collision.
@@ -3177,6 +3233,7 @@ group-add:$group"
         [ -n "$desired" ] || { magpie_fail "agent $agent has no available visibility names"; return 1; }
         MAGPIE_VISIBLE_NAMES[index]=$desired
         if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
+        if magpie_minimax_code_skipped "$agent"; then continue; fi
         if magpie_codex_profile_skipped "$agent"; then continue; fi
         current=$(magpie_visible_names "$agent" || true)
         if [ "$(magpie_names_sorted "$current")" = "$(magpie_names_sorted "$desired")" ]; then
@@ -3192,6 +3249,7 @@ visible:$agent"
     for (( index=0; index<${#MAGPIE_PICKED_AGENT[@]}; index++ )); do
         agent=${MAGPIE_PICKED_AGENT[index]}; desired=${MAGPIE_PICKED_MODELS[index]}
         if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
+        if magpie_minimax_code_skipped "$agent"; then continue; fi
         if magpie_codex_profile_skipped "$agent"; then continue; fi
         current=$(magpie_picked_current "$agent") ||
             { magpie_fail "cannot read the picked models for $agent"; return 1; }
@@ -3209,6 +3267,7 @@ picked:$agent"
         agent=${MAGPIE_WIRING_AGENT[index]}; group=${MAGPIE_WIRING_GROUP[index]}
         owner=${MAGPIE_WIRING_OWNER[index]}; enabled=${MAGPIE_WIRING_ENABLED[index]}
         if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
+        if magpie_minimax_code_skipped "$agent"; then continue; fi
         if magpie_codex_profile_skipped "$agent"; then continue; fi
         [ "$enabled" = yes ] || continue
         [ "$owner" = magpie ] || continue
@@ -3431,8 +3490,18 @@ client-settings"
                 [ "${report%%|*}" = wired ] ||
                     { magpie_fail 'the Codex profile did not retain the requested provider, model, catalog, gateway, and private mode'; return 1; }
             else
-                magpie_run "$agent" "$group" >/dev/null ||
-                    { magpie_fail "cannot wire the agent $agent to $group"; return 1; }
+                if [ "$agent" = minimax-code ]; then
+                    # Magpie's field value for this agent carries the magpie/
+                    # prefix. A bare id is read as a model that is not
+                    # Magpie's, and the pinned CLI then deletes its own entry
+                    # and writes that id as defaultModel.
+                    magpie_run minimax-code "magpie/$group" >/dev/null ||
+                        { magpie_fail "cannot wire the agent $agent to $group"; return 1; }
+                    magpie_minimax_verify_wiring "$group" || return 1
+                else
+                    magpie_run "$agent" "$group" >/dev/null ||
+                        { magpie_fail "cannot wire the agent $agent to $group"; return 1; }
+                fi
             fi
             printf 'dotfiles: magpie: the agent %s is wired to %s\n' "$agent" "$group"
         done <<< "$change"
@@ -3527,11 +3596,16 @@ magpie_apply_summary() {
             printf 'dotfiles: magpie: the agent codex is outside the selection and is left alone\n'
             continue
         fi
+        if magpie_minimax_code_skipped "$agent"; then
+            printf 'dotfiles: magpie: the agent minimax-code is outside the selection and is left alone\n'
+            continue
+        fi
         printf 'dotfiles: magpie: the agent %s uses %s\n' "$agent" "${MAGPIE_WIRING_GROUP[index]}"
     done
     for (( index=0; index<${#MAGPIE_VISIBLE_AGENT[@]}; index++ )); do
         if [ "${MAGPIE_VISIBLE_AGENT[index]}" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
         if magpie_codex_profile_skipped "${MAGPIE_VISIBLE_AGENT[index]}"; then continue; fi
+        if magpie_minimax_code_skipped "${MAGPIE_VISIBLE_AGENT[index]}"; then continue; fi
         printf 'dotfiles: magpie: the agent %s is shown %s\n' \
             "${MAGPIE_VISIBLE_AGENT[index]}" "${MAGPIE_VISIBLE_NAMES[index]}"
     done

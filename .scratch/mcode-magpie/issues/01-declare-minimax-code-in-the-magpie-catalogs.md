@@ -4,13 +4,13 @@
 
 **Blocked by:** none.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `groups.tsv` declares `advisor` with members `conductor.minimax,conductor.kimi:max`, routing `drain`, stays `auto`, listed `yes`, and a purpose sentence.
-- [ ] `wiring.tsv` declares `minimax-code|group/workhorse|magpie|yes`; `visible.tsv` and `picked.tsv` declare `minimax-code` rows with the other agents' names and entries plus `advisor` and `group/advisor`.
-- [ ] No other catalog row changes; `group/conductor` and `group/workhorse` are byte-identical.
-- [ ] Catalog validation rejects a wiring row for `minimax-code` whose group is undeclared, and a picked `group/advisor` that is not visible to the agent.
-- [ ] The apply records `minimax-code magpie/group/workhorse` in the fake CLI's log and `visible minimax-code <names>`, and writes `pickedModels["minimax-code"]` with the catalog's entries while preserving other agents' picks.
-- [ ] A test proves the engine never passes a bare group id to `magpie minimax-code`: the fake exits 2 and removes its entry for a bare id, and the apply still succeeds with the prefixed form.
-- [ ] After wiring, the engine verifies the getter answers `magpie/group/workhorse` and `defaultModel` starts with `custom_provider:magpie/`; a getter that answers anything else fails the apply.
-- [ ] The existing catalog and apply tests still pass.
+- [x] `groups.tsv` declares `advisor` with members `conductor.minimax,conductor.kimi:max`, routing `drain`, stays `auto`, listed `yes`, and a purpose sentence.
+- [x] `wiring.tsv` declares `minimax-code|group/workhorse|magpie|yes`; `visible.tsv` and `picked.tsv` declare `minimax-code` rows with the other agents' names and entries plus `advisor` and `group/advisor`.
+- [x] No other catalog row changes; `group/conductor` and `group/workhorse` are byte-identical.
+- [x] Catalog validation rejects a wiring row for `minimax-code` whose group is undeclared, and a picked `group/advisor` that is not visible to the agent.
+- [x] The apply records `minimax-code magpie/group/workhorse` in the fake CLI's log and `visible minimax-code <names>`, and writes `pickedModels["minimax-code"]` with the catalog's entries while preserving other agents' picks.
+- [x] A test proves the engine never passes a bare group id to `magpie minimax-code`: the fake exits 2 and removes its entry for a bare id, and the apply still succeeds with the prefixed form.
+- [x] After wiring, the engine verifies the getter answers `magpie/group/workhorse` and `defaultModel` starts with `custom_provider:magpie/`; a getter that answers anything else fails the apply.
+- [x] The existing catalog and apply tests still pass.

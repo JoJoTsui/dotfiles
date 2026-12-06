@@ -106,6 +106,87 @@ def rewrite_codex_config():
     config.write_text("\\n".join(lines) + "\\n")
 
 
+def minimax_path():
+    """The client configuration the engine and the writer both resolve."""
+    data = os.environ.get("MINIMAX_DATA_DIR")
+    base = pathlib.Path(data) if data else pathlib.Path(os.environ["HOME"]) / ".minimax"
+    return base / "config.yaml"
+
+
+def minimax_strip(text):
+    """The file without the top-level keys Magpie writes.
+
+    The real writer parses the file it belongs to and preserves what is not
+    its own. Dropping only its two top-level keys mirrors that for a fixture,
+    so the device keys the advisor step must keep stay in place.
+    """
+    kept = []
+    dropping = False
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip(" ")
+        indented = bool(line[:1]) and line[:1].isspace()
+        if not indented and stripped.strip() and not stripped.startswith("#"):
+            dropping = stripped.split(":", 1)[0].strip() in ("custom_provider",
+                                                             "defaultModel")
+        if not dropping:
+            kept.append(line)
+    return kept
+
+
+def minimax_flatten(model):
+    return model.replace("/", "~")
+
+
+def minimax_write(value):
+    """Magpie's own entry and default model, preserving everything else."""
+    config = minimax_path()
+    config.parent.mkdir(parents=True, exist_ok=True)
+    text = config.read_text() if config.exists() else ""
+    lines = minimax_strip(text)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if lines and not lines[-1].endswith("\\n"):
+        lines[-1] += "\\n"
+    if lines:
+        lines.append("\\n")
+    lines.append("custom_provider:\\n"
+                 "  magpie:\\n"
+                 "    api: anthropic-messages\\n"
+                 "    options:\\n"
+                 "      baseURL: " + os.environ["FAKE_MAGPIE_GATEWAY"] + "\\n"
+                 "      apiKey: magpie\\n"
+                 "    models:\\n")
+    for group in load("groups.json", {}):
+        flat = minimax_flatten("group/" + group)
+        if flat == "group~advisor" and \
+                os.environ.get("FAKE_MAGPIE_MINIMAX_SKIP_ADVISOR") == "1":
+            continue
+        lines.append("      " + flat + ":\\n")
+        if flat == "group~advisor" and \
+                os.environ.get("FAKE_MAGPIE_MINIMAX_DISABLE_ADVISOR") == "1":
+            lines.append("        enabled: false\\n")
+        else:
+            lines.append("        enabled: true\\n")
+    model = value[len("magpie/"):]
+    default = os.environ.get("FAKE_MAGPIE_MINIMAX_DEFAULT_MODEL")
+    if not default:
+        default = "custom_provider:magpie/" + minimax_flatten(model)
+    lines.append("defaultModel: " + default + "\\n")
+    config.write_text("".join(lines))
+
+
+def minimax_bare(value):
+    """A bare id is not a Magpie model, so Magpie deletes its entry."""
+    config = minimax_path()
+    config.parent.mkdir(parents=True, exist_ok=True)
+    text = config.read_text() if config.exists() else ""
+    lines = minimax_strip(text)
+    if lines and not lines[-1].endswith("\\n"):
+        lines[-1] += "\\n"
+    lines.append("defaultModel: " + value + "\\n")
+    config.write_text("".join(lines))
+
+
 argv = sys.argv[1:]
 if argv[:1] == ["--version"]:
     print("magpie 0.1.4404")
@@ -315,6 +396,25 @@ elif argv[:1] == ["codex"] and len(argv) == 2:
     if os.environ.get("FAKE_MAGPIE_FAIL_CODEX_PROFILE") == "1":
         sys.exit(1)
     print("ok")
+elif argv[:1] == ["minimax-code"]:
+    # Magpie's native MiniMax Code integration: the getter answers the wired
+    # id, and the setter takes it with the magpie/ prefix. A bare id is read
+    # as a model that is not Magpie's, so the entry is deleted and the bare
+    # id becomes defaultModel; the command fails. The engine must never take
+    # that path.
+    if len(argv) == 1:
+        print(os.environ.get("FAKE_MAGPIE_MINIMAX_GET_OUTPUT")
+              or load("minimax-code.json", {"value": "minimax/MiniMax-M4"})["value"])
+    elif len(argv) == 2 and argv[1].startswith("magpie/"):
+        minimax_write(argv[1])
+        save("minimax-code.json", {"value": argv[1]})
+        print("ok")
+    elif len(argv) == 2:
+        minimax_bare(argv[1])
+        print("magpie: " + argv[1] + " is not a Magpie model", file=sys.stderr)
+        sys.exit(2)
+    else:
+        sys.exit(2)
 elif argv[:1] == ["group"]:
     groups = load("groups.json", {})
     if argv[1] not in groups:
@@ -338,7 +438,7 @@ MODELS = ["codex/gpt-6.2-sol", "codex/gpt-6.1-sol", "codex/gpt-6.1-terra", "code
           "auto/gpt-6.1-sol", "auto/gpt-6.1-terra", "auto/gpt-6-luna",
           # The groups the deployment owns, published under their group id.
           "group/chatgpt", "group/openai-stack", "group/conductor", "group/workhorse",
-          "group/auto-gpt-6-astra"]
+          "group/auto-gpt-6-astra", "group/advisor"]
 
 
 class MagpieCatalogTests(unittest.TestCase):
@@ -362,6 +462,17 @@ class MagpieCatalogTests(unittest.TestCase):
 
     def read_catalog(self, name):
         return (self.catalog / name).read_text(encoding="utf-8")
+
+    @staticmethod
+    def catalog_rows(name, root=None):
+        """One catalog's data rows, keyed by their first field."""
+        rows = {}
+        for line in ((root or CATALOG) / name).read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            key, value = line.split("|", 1)
+            rows[key] = value
+        return rows
 
     def validate(self, catalog=None):
         """Run the catalog validator over a catalog directory."""
@@ -440,7 +551,8 @@ class MagpieCatalogTests(unittest.TestCase):
         groups = [line for line in (CATALOG / "groups.tsv").read_text(encoding="utf-8").splitlines()
                   if line and not line.startswith("#")]
         self.assertEqual([line.split("|")[0] for line in groups],
-                         ["chatgpt", "openai-stack", "conductor", "workhorse", "auto-gpt-6-astra"])
+                         ["chatgpt", "openai-stack", "conductor", "workhorse", "auto-gpt-6-astra",
+                          "advisor"])
         # The gateway's own routes are offered, not declared: the deployment
         # names them and never writes their routing.
         families = [line for line in (CATALOG / "families.tsv").read_text(encoding="utf-8").splitlines()
@@ -605,6 +717,52 @@ class MagpieCatalogTests(unittest.TestCase):
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("catalog is missing: wiring.tsv", result.stderr)
+
+    def test_minimax_code_is_declared_as_a_magpie_agent(self):
+        groups = self.catalog_rows("groups.tsv")
+        self.assertEqual(
+            groups["advisor"],
+            "conductor.minimax,conductor.kimi:max|drain|auto|yes|"
+            "MiniMax Code advisor: MiniMax M4, then K3.1 Pro")
+        self.assertEqual(self.catalog_rows("wiring.tsv")["minimax-code"],
+                         "group/workhorse|magpie|yes")
+        # The agent sees everything the other agents see, plus its advisor
+        # route; the advisor route is also one of its picks.
+        for agent in ("claude", "codex", "pi", "dsh"):
+            with self.subTest(kind="visible", agent=agent):
+                self.assertEqual(self.catalog_rows("visible.tsv")["minimax-code"],
+                                 self.catalog_rows("visible.tsv")[agent] + ",advisor")
+            with self.subTest(kind="picked", agent=agent):
+                self.assertEqual(self.catalog_rows("picked.tsv")["minimax-code"],
+                                 self.catalog_rows("picked.tsv")[agent] + ",group/advisor")
+
+    def test_the_other_group_rows_are_unchanged(self):
+        # Wiring MiniMax Code must not move another agent's main model.
+        groups = (CATALOG / "groups.tsv").read_text(encoding="utf-8").splitlines()
+        self.assertIn(
+            "conductor|conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max,"
+            "conductor.openai-sol:medium|drain|auto|yes|"
+            "Claude Code: subscription Sol, then M4, K3.1 Pro, API Sol", groups)
+        self.assertIn(
+            "workhorse|conductor.deepseek:max,workhorse.zed,workhorse.minimax:max|drain|auto|yes|"
+            "Pi and dsh: deepseek flash, then zed luna, minimax flash", groups)
+
+    def test_a_wiring_row_for_minimax_code_names_a_declared_group(self):
+        self.catalog_copy()
+        text = self.read_catalog("wiring.tsv").replace(
+            "minimax-code|group/workhorse|magpie|yes", "minimax-code|group/absent|magpie|yes")
+        self.write_catalog("wiring.tsv", text)
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("agent minimax-code names an undeclared group: absent", result.stderr)
+
+    def test_a_picked_advisor_group_must_be_visible_to_minimax_code(self):
+        self.catalog_copy()
+        text = self.read_catalog("visible.tsv").replace(",minimax-cn,advisor\n", ",minimax-cn\n")
+        self.write_catalog("visible.tsv", text)
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("picked group is not visible to minimax-code: group/advisor", result.stderr)
 
 
 if __name__ == "__main__":
@@ -945,6 +1103,20 @@ class MagpieApplyTests(unittest.TestCase):
     def dsh_compact_commands(self):
         return [command for command in self.commands()
                 if command.startswith("dsh compact_model")]
+
+    def minimax_config(self, data_dir=None):
+        """The client configuration the engine and the fake CLI resolve."""
+        base = Path(data_dir) if data_dir else self.home / ".minimax"
+        return base / "config.yaml"
+
+    def catalog_entries(self, name):
+        entries = {}
+        for line in (CATALOG / name).read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            key, value = line.split("|", 1)
+            entries[key] = value
+        return entries
 
     def assert_codex_profile_collision_preserved(self, name, link=False):
         target = self.home / "device-codex-file"
@@ -1450,6 +1622,67 @@ class MagpieApplyTests(unittest.TestCase):
                          ["dsh group/workhorse"])
         self.assertTrue(self.state_file().is_file())
 
+    def test_the_apply_wires_minimax_code_through_magpie_with_the_prefixed_id(self):
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.commands()
+        # Magpie's field value for this agent carries the magpie/ prefix. A
+        # bare id is read as a model that is not Magpie's, and Magpie then
+        # deletes its own entry.
+        self.assertIn("minimax-code magpie/group/workhorse", commands)
+        self.assertNotIn("minimax-code group/workhorse", commands)
+        self.assertIn("minimax-code", commands)
+        names = self.catalog_entries("visible.tsv")["minimax-code"]
+        self.assertIn("visible minimax-code " + names, commands)
+        picks = self.catalog_entries("picked.tsv")["minimax-code"].split(",")
+        self.assertIn("group/advisor", picks)
+        settings = json.loads((self.home / ".config/magpie/settings.json").read_text())
+        self.assertEqual(settings["pickedModels"]["minimax-code"], picks)
+        for agent in ("claude", "codex", "pi", "dsh"):
+            self.assertIn(agent, settings["pickedModels"])
+        config = self.minimax_config().read_text(encoding="utf-8")
+        self.assertIn("defaultModel: custom_provider:magpie/group~workhorse", config)
+        self.assertIn("group~advisor:", config)
+
+    def test_the_apply_never_passes_a_bare_minimax_code_id(self):
+        # The fake mirrors the pinned CLI: a bare id is not a Magpie model, so
+        # the entry is deleted and the command fails. Feeding it one proves
+        # the fixture would catch that path; the apply that follows proves the
+        # engine takes the prefixed one.
+        self.seed_home()
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "groups.json").write_text(json.dumps({"advisor": "kimi-code-cn/k3.1-pro:max"}))
+        environment = {
+            "HOME": str(self.home),
+            "PATH": f"{self.tools}:/usr/bin:/bin",
+            "FAKE_MAGPIE_STATE": str(self.state),
+            "FAKE_MAGPIE_GATEWAY": "http://127.0.0.1:%d" % self.server.server_address[1],
+        }
+        bare = subprocess.run([str(self.fake), "minimax-code", "group/workhorse"],
+                              env=environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(bare.returncode, 2, bare.stdout + bare.stderr)
+        self.assertNotIn("custom_provider:", self.minimax_config().read_text(encoding="utf-8"))
+        self.assertEqual(self.minimax_config().read_text(encoding="utf-8"),
+                         "defaultModel: group/workhorse\n")
+        # The direct call is not part of the apply's own command record.
+        (self.state / "argv.log").unlink()
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("minimax-code magpie/group/workhorse", self.commands())
+        self.assertNotIn("minimax-code group/workhorse", self.commands())
+
+    def test_a_minimax_code_getter_that_answers_another_model_fails_the_apply(self):
+        result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_GET_OUTPUT": "minimax/MiniMax-M4"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the MiniMax Code getter answers minimax/MiniMax-M4 instead of "
+                      "magpie/group/workhorse", result.stderr)
+        self.assertTrue(list((self.home / ".local/state/dotfiles/magpie/backups").iterdir()))
+
+    def test_a_minimax_code_default_model_without_the_magpie_provider_fails_the_apply(self):
+        result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_DEFAULT_MODEL": "group/workhorse"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not select a Magpie default model", result.stderr)
+
     def test_the_apply_runs_its_commands_in_the_declared_order(self):
         self.assertEqual(self.apply().returncode, 0)
         commands = self.commands()
@@ -1468,11 +1701,14 @@ class MagpieApplyTests(unittest.TestCase):
     def test_the_visible_catalog_narrows_each_agent_after_the_groups(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        names = "chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn"
         narrowing = [command for command in self.commands() if len(command.split()) == 3
                      and command.startswith("visible ")]
-        self.assertEqual(narrowing, ["visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
-                                     "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
-                                     "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn"])
+        self.assertEqual(narrowing, ["visible claude " + names,
+                                     "visible codex " + names,
+                                     "visible pi " + names,
+                                     "visible dsh " + names,
+                                     "visible minimax-code " + names + ",advisor"])
 
     def test_the_apply_writes_the_picked_models_and_is_idempotent(self):
         self.assertEqual(self.apply().returncode, 0)
@@ -1529,10 +1765,11 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(len(after), len(before) + 1, after)
         self.assertEqual(state.stat().st_mtime_ns, state_mtime)
         self.assertEqual([command for command in self.commands() if len(command.split()) == 3
-                          and command.startswith("visible ")][-4:],
+                          and command.startswith("visible ")][-5:],
                          ["visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                           "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
-                          "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn"])
+                          "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
+                          "visible minimax-code chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor"])
 
     def test_the_apply_registers_the_account_before_installing_the_plugin(self):
         result = self.apply()
@@ -2639,6 +2876,7 @@ class MagpieCommandTests(MagpieApplyTests):
             "conductor": "codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max,openai/gpt-6.2-sol:medium",
             "workhorse": "opencode-go/deepseek-v4.1-flash:max,zed/gpt-6-luna,minimax-cn/MiniMax-M3.1-Flash:max",
             "auto-gpt-6-astra": "codex/gpt-6.2-astra,openai/gpt-6.2-astra",
+            "advisor": "minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max",
         }), encoding="utf-8")
         (self.state / "visible.json").write_text(
             json.dumps(self.catalog_column("visible.tsv", 1)), encoding="utf-8")
