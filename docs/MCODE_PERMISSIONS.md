@@ -64,21 +64,29 @@ same input is recognizable even when the stored subject was redacted.
 An `outcome` record carries `kind`, `at`, `session_id`, `tool_use_id`
 (`null` when no id is known), `outcome` (`approved`, `denied`, `failed`, or
 `unresolved`), `source` (`post_tool_use`, `runtime_db`, or `none`), and `match`
-(`tool_use_id` or `input_digest`), with `tool_call_status` when a client row
-answered the question.
+(`tool_use_id`, `input_digest`, or `ambiguous`), with `tool_call_status` when a
+client row answered the question.
 
 ## Matching and the client record
 
-A prompt that carries `tool_use_id` is keyed by it. A prompt without one is
-keyed by its session, turn, tool name, and `input_sha256`, and keeps its prompt
-time; repeated prompts with the same key stay distinct, oldest first.
+A prompt that carries `tool_use_id` is matched only by that id; it is never a
+candidate for digest matching. A prompt without one is keyed by its session,
+turn, tool name, and `input_sha256`, and keeps its prompt time; repeated
+prompts with the same key stay distinct.
 
 A `PostToolUse` whose `tool_use_id` matches a pending prompt writes an
 `approved` outcome at once with source `post_tool_use`, `match` `tool_use_id`,
-and removes that pending entry. A `PostToolUse` with no exact match binds the
-oldest pending prompt of the same session, tool name, and input digest, records
-`approved` with the real `tool_use_id` and `match` `input_digest`, and removes
-the entry. A `PostToolUse` that matches no pending prompt writes nothing.
+and removes that pending entry.
+
+A `PostToolUse` with no exact match binds only when the attribution is
+unambiguous: exactly one id-less pending prompt has the key, the client
+database holds exactly one candidate call for that prompt, and that call is
+the one the event names. It then writes `approved` with source
+`post_tool_use`, `match` `input_digest`, and the real `tool_use_id`, and removes
+the entry. In every other case, including two identical pending prompts,
+several database calls with the key, or a missing or unreadable database, it
+binds nothing and writes nothing; the prompts stay pending for the turn-end
+resolution.
 
 At `Stop` and `SessionEnd` every remaining pending prompt of that session is
 resolved against the client's own tool-call record, which is the authority for
@@ -93,13 +101,21 @@ recorder scans that session's rows in a bounded window around the prompt (ten
 minutes before through one minute after), newest first and capped at 500 rows.
 
 A pending prompt with a `tool_use_id` takes the first row whose tool call
-carries it. A pending prompt without one takes the first row whose tool call has
-the prompt's `tool_name` and whose parsed `tool_call_args` has the prompt's
-canonical digest, preferring a row whose `turn_id` equals the prompt's; when no
-row has that turn, a match elsewhere in the window is accepted. A parallel or
-older call therefore cannot supply another prompt's outcome, and a prompt whose
-input changed between the prompt and the call stays `unresolved` rather than
-binding to another call. The denial text is read from
+carries it. For a pending prompt without one, the candidates are the tool calls
+of that session in the window whose `tool_name` is the prompt's and whose
+parsed `tool_call_args` has the prompt's canonical digest. When the prompt's
+turn holds any candidate, only that turn's candidates are used; otherwise the
+whole window is used.
+
+No candidate writes `unresolved` with source `none` and `match`
+`input_digest`. Exactly one candidate writes that call's status mapping with
+source `runtime_db`, `match` `input_digest`, and the call's id. Several
+candidates that agree on the outcome write that shared outcome with source
+`runtime_db`, `match` `input_digest`, and a `null` id; when they also share a
+status, that status is recorded. Several candidates that disagree write
+`unresolved` with source `runtime_db` and `match` `ambiguous`. A prompt whose
+input changed between the prompt and the call has no candidate and stays
+`unresolved` rather than binding to another call. The denial text is read from
 `tool_call_result_data`, which may be a JSON string with `content[].text`.
 
 | Client tool call | Outcome | Source |
@@ -109,6 +125,7 @@ binding to another call. The denial text is read from
 | status 3, any other result | `failed` | `runtime_db` |
 | status 1 or 4 (in flight) | `unresolved` | `runtime_db` |
 | no matching call | `unresolved` | `none` |
+| several candidates, different outcomes | `unresolved` (`ambiguous`) | `runtime_db` |
 
 A missing database file, a locked database, a changed schema, a corrupt file,
 or any query error degrades to `unresolved` with source `none`; a client update

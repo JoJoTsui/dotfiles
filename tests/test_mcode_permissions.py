@@ -465,6 +465,12 @@ class PermissionOutcomeTests(RecorderHarness):
 
     def test_post_tool_use_binds_an_ordinary_prompt_by_tool_name_and_input_digest(self):
         self.invoke(request())
+        now_ms = int(time.time() * 1000)
+        self.create_database([
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_real", 2, "ok",
+                                  arguments={"command": "git status"})),
+        ])
         self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
                      "tool_name": "Bash", "tool_use_id": "toolu_real",
                      "tool_input": {"command": "git status"}})
@@ -488,24 +494,117 @@ class PermissionOutcomeTests(RecorderHarness):
         self.assertEqual(len(self.history_records()), before)
         self.assertEqual(len(self.pending_prompts()), 1)
 
-    def test_post_tool_use_binds_the_oldest_ordinary_prompt_of_the_same_input(self):
+    def test_two_identical_ordinary_prompts_are_never_bound_to_one_call(self):
+        now_ms = int(time.time() * 1000)
         self.invoke(request(tool_input={"command": "echo same"}))
-        first_ms = next(iter(self.pending_prompts().values()))["prompt_ms"]
-        time.sleep(0.01)
         self.invoke(request(tool_input={"command": "echo same"}))
-        second_ms = max(entry["prompt_ms"] for entry in self.pending_prompts().values())
-        self.assertGreater(second_ms, first_ms)
+        self.create_database([
+            message_row(SESSION, now_ms - 2000,
+                        tool_call("toolu_approved", 2, content_text("ok"),
+                                  arguments={"command": "echo same"})),
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_denied", 3,
+                                  content_text("Permission denied by user"),
+                                  arguments={"command": "echo same"})),
+        ])
+        before = len(self.history_records())
         self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
-                     "tool_name": "Bash", "tool_use_id": "toolu_real",
+                     "tool_name": "Bash", "tool_use_id": "toolu_approved",
                      "tool_input": {"command": "echo same"}})
+        self.assertEqual(len(self.history_records()), before)
+        self.assertEqual(len(self.pending_prompts()), 2)
+        self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
+        outcomes = self.outcome_records()
+        self.assertEqual(len(outcomes), 2)
+        for outcome in outcomes:
+            self.assertEqual((outcome["tool_use_id"], outcome["outcome"],
+                              outcome["source"], outcome["match"]),
+                             (None, "unresolved", "runtime_db", "ambiguous"))
+        self.assertFalse(any(outcome["outcome"] == "approved"
+                             for outcome in outcomes))
+        self.assertEqual(self.pending_prompts(), {})
+
+    def test_two_agreeing_candidate_calls_share_one_outcome(self):
+        now_ms = int(time.time() * 1000)
+        self.invoke(request(tool_input={"command": "echo same"}))
+        self.create_database([
+            message_row(SESSION, now_ms - 2000,
+                        tool_call("toolu_a", 2, content_text("ok"),
+                                  arguments={"command": "echo same"})),
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_b", 2, content_text("ok"),
+                                  arguments={"command": "echo same"})),
+        ])
+        before = len(self.history_records())
+        self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
+                     "tool_name": "Bash", "tool_use_id": "toolu_a",
+                     "tool_input": {"command": "echo same"}})
+        self.assertEqual(len(self.history_records()), before)
+        self.assertEqual(len(self.pending_prompts()), 1)
+        self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
         outcomes = self.outcome_records()
         self.assertEqual(len(outcomes), 1)
         self.assertEqual((outcomes[0]["tool_use_id"], outcomes[0]["outcome"],
                           outcomes[0]["source"], outcomes[0]["match"]),
-                         ("toolu_real", "approved", "post_tool_use", "input_digest"))
-        remaining = self.pending_prompts()
-        self.assertEqual(len(remaining), 1)
-        self.assertEqual(next(iter(remaining.values()))["prompt_ms"], second_ms)
+                         (None, "approved", "runtime_db", "input_digest"))
+        self.assertEqual(outcomes[0]["tool_call_status"], 2)
+        self.assertEqual(self.pending_prompts(), {})
+
+    def test_post_tool_use_binds_only_the_call_the_event_names(self):
+        now_ms = int(time.time() * 1000)
+        self.invoke(request())
+        self.create_database([
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_recorded", 2, "ok",
+                                  arguments={"command": "git status"})),
+        ])
+        before = len(self.history_records())
+        self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
+                     "tool_name": "Bash", "tool_use_id": "toolu_event",
+                     "tool_input": {"command": "git status"}})
+        self.assertEqual(len(self.history_records()), before)
+        self.assertEqual(len(self.pending_prompts()), 1)
+        self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
+        outcome = self.outcome_records()[0]
+        self.assertEqual((outcome["tool_use_id"], outcome["outcome"],
+                          outcome["source"], outcome["match"]),
+                         ("toolu_recorded", "approved", "runtime_db",
+                          "input_digest"))
+
+    def test_an_id_carrying_prompt_is_never_bound_by_another_id(self):
+        now_ms = int(time.time() * 1000)
+        self.invoke(request(tool_use_id="toolu_own"))
+        self.create_database([
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_foreign", 2, "ok",
+                                  arguments={"command": "git status"})),
+        ])
+        before = len(self.history_records())
+        self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
+                     "tool_name": "Bash", "tool_use_id": "toolu_foreign",
+                     "tool_input": {"command": "git status"}})
+        self.assertEqual(len(self.history_records()), before)
+        self.assertEqual(set(self.pending_prompts()), {"toolu_own"})
+
+    def test_post_tool_use_binds_nothing_without_a_readable_database(self):
+        self.invoke(request(session_id="missing-db"))
+        before = len(self.history_records())
+        self.invoke({"hook_event_name": "PostToolUse", "session_id": "missing-db",
+                     "tool_name": "Bash", "tool_use_id": "toolu_missing",
+                     "tool_input": {"command": "git status"}})
+        self.assertEqual(len(self.history_records()), before)
+        self.assertEqual(len(self.pending_prompts()), 1)
+
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        self.database.write_bytes(b"not a sqlite database\n")
+        self.invoke(request(session_id="corrupt-db",
+                            tool_input={"command": "git diff"}))
+        before = len(self.history_records())
+        self.invoke({"hook_event_name": "PostToolUse", "session_id": "corrupt-db",
+                     "tool_name": "Bash", "tool_use_id": "toolu_corrupt",
+                     "tool_input": {"command": "git diff"}})
+        self.assertEqual(len(self.history_records()), before)
+        self.assertEqual(len(self.pending_prompts()), 2)
 
     def test_stop_resolves_ordinary_prompts_from_the_database_by_turn_tool_and_input(self):
         now_ms = int(time.time() * 1000)

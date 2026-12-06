@@ -487,13 +487,6 @@ def tool_calls_from_row(row):
     return [call for call in calls if isinstance(call, dict)]
 
 
-def row_field(row, name):
-    try:
-        return row[name]
-    except (IndexError, KeyError, TypeError):
-        return None
-
-
 def prompt_window(connection, session_id, prompt_ms):
     """The session's rows near the prompt, newest first, or None on error."""
     try:
@@ -532,25 +525,49 @@ def tool_call_input_digest(call):
     return input_digest(raw)
 
 
-def find_tool_call_by_input(connection, session_id, tool_name, input_sha256,
-                            turn_id, prompt_ms):
-    """The client call with the prompt's tool name and arguments."""
+def prompt_milliseconds(entry):
+    """A pending entry's prompt time in milliseconds, if it is usable."""
+    prompt_ms = entry.get("prompt_ms")
+    if isinstance(prompt_ms, bool) or not isinstance(prompt_ms, (int, float)):
+        legacy = entry.get("prompt_epoch")
+        if isinstance(legacy, bool) or not isinstance(legacy, (int, float)):
+            return None
+        prompt_ms = legacy * 1000
+    return int(prompt_ms)
+
+
+def matching_calls(connection, session_id, entry, prompt_ms):
+    """The session calls matching an id-less prompt, or None if unreadable."""
     rows = prompt_window(connection, session_id, prompt_ms)
     if rows is None:
         return None
-    first = None
+    tool_name = text(entry.get("tool_name"))
+    input_sha256 = text(entry.get("input_sha256"))
+    if not input_sha256:
+        return []
+    matches = []
     for row in rows:
-        row_turn = row_field(row, "turn_id")
+        row_turn = row["turn_id"]
         for call in tool_calls_from_row(row):
             if call.get("tool_name") != tool_name:
                 continue
             if tool_call_input_digest(call) != input_sha256:
                 continue
-            if turn_id and row_turn == turn_id:
-                return call
-            if first is None:
-                first = call
-    return first
+            matches.append((row_turn, call))
+    return matches
+
+
+def prompt_candidates(connection, session_id, entry, prompt_ms):
+    """The calls of the prompt's turn, or the window when it holds none."""
+    matches = matching_calls(connection, session_id, entry, prompt_ms)
+    if matches is None:
+        return None
+    turn_id = text(entry.get("turn_id"))
+    if turn_id:
+        own_turn = [call for row_turn, call in matches if row_turn == turn_id]
+        if own_turn:
+            return own_turn
+    return [call for _, call in matches]
 
 
 def outcome_for_call(call):
@@ -571,37 +588,44 @@ def outcome_for_call(call):
     return "unresolved", status
 
 
+def resolve_call_group(calls):
+    """Map one or more candidate calls to one outcome without guessing."""
+    mapped = [outcome_for_call(call) for call in calls]
+    if len(calls) == 1:
+        outcome, status = mapped[0]
+        return (outcome, "runtime_db", status,
+                text(calls[0].get("tool_call_id")), "input_digest")
+    outcomes = {outcome for outcome, _ in mapped}
+    if len(outcomes) == 1:
+        statuses = {status for _, status in mapped}
+        status = next(iter(statuses)) if len(statuses) == 1 else None
+        return next(iter(outcomes)), "runtime_db", status, None, "input_digest"
+    return "unresolved", "runtime_db", None, None, "ambiguous"
+
+
 def resolve_one(connection, session_id, entry):
     """Map one pending prompt to its client-recorded tool-call status."""
     if not isinstance(entry, dict):
         return "unresolved", "none", None, None, "input_digest"
     tool_use_id = text(entry.get("tool_use_id"))
-    match = "tool_use_id" if tool_use_id else "input_digest"
-    prompt_ms = entry.get("prompt_ms")
-    if isinstance(prompt_ms, bool) or not isinstance(prompt_ms, (int, float)):
-        legacy = entry.get("prompt_epoch")
-        if isinstance(legacy, bool) or not isinstance(legacy, (int, float)):
-            return "unresolved", "none", None, tool_use_id, match
-        prompt_ms = legacy * 1000
-    if connection is None:
-        return "unresolved", "none", None, tool_use_id, match
     if tool_use_id:
-        call = find_tool_call(connection, session_id, tool_use_id, int(prompt_ms))
+        match = "tool_use_id"
+        prompt_ms = prompt_milliseconds(entry)
+        if prompt_ms is None or connection is None:
+            return "unresolved", "none", None, tool_use_id, match
+        call = find_tool_call(connection, session_id, tool_use_id, prompt_ms)
         if call is None:
             return "unresolved", "none", None, tool_use_id, match
         outcome, status = outcome_for_call(call)
         return outcome, "runtime_db", status, tool_use_id, match
-    input_sha256 = text(entry.get("input_sha256"))
-    if not input_sha256:
+    match = "input_digest"
+    prompt_ms = prompt_milliseconds(entry)
+    if prompt_ms is None or connection is None:
         return "unresolved", "none", None, None, match
-    call = find_tool_call_by_input(
-        connection, session_id, text(entry.get("tool_name")), input_sha256,
-        text(entry.get("turn_id")), int(prompt_ms))
-    if call is None:
+    candidates = prompt_candidates(connection, session_id, entry, prompt_ms)
+    if not candidates:
         return "unresolved", "none", None, None, match
-    outcome, status = outcome_for_call(call)
-    return (outcome, "runtime_db", status, text(call.get("tool_call_id")),
-            match)
+    return resolve_call_group(candidates)
 
 
 def outcome_record(session_id, tool_use_id, outcome, source, match, status=None):
@@ -626,6 +650,7 @@ def record_post_tool_use(payload):
         return
     tool_name = text(payload.get("tool_name"))
     input_sha256 = input_digest(payload.get("tool_input"))
+    event_turn = text(payload.get("turn_id"))
     with pending_lock():
         pending = load_pending(session_id)
         prompts = pending["prompts"]
@@ -638,16 +663,32 @@ def record_post_tool_use(payload):
             del prompts[exact]
             save_pending(session_id, prompts)
             return
-        candidates = [
-            (entry.get("prompt_ms"), key) for key, entry in prompts.items()
+        keyed = [
+            (key, entry) for key, entry in prompts.items()
             if isinstance(entry, dict)
+            and not text(entry.get("tool_use_id"))
             and entry.get("tool_name") == tool_name
             and entry.get("input_sha256") == input_sha256
-            and isinstance(entry.get("prompt_ms"), (int, float))
-            and not isinstance(entry.get("prompt_ms"), bool)]
-        if not candidates:
+            and (not event_turn or text(entry.get("turn_id")) == event_turn)]
+        if len(keyed) != 1:
             return
-        _, key = min(candidates)
+        key, entry = keyed[0]
+        prompt_ms = prompt_milliseconds(entry)
+        if prompt_ms is None:
+            return
+        connection = connect_client_database()
+        if connection is None:
+            return
+        try:
+            candidates = prompt_candidates(
+                connection, session_id, entry, prompt_ms)
+        finally:
+            connection.close()
+        if candidates is None or len(candidates) != 1:
+            return
+        call = candidates[0]
+        if text(call.get("tool_call_id")) != tool_use_id:
+            return
         append_history(outcome_record(session_id, tool_use_id, "approved",
                                       "post_tool_use", "input_digest"))
         del prompts[key]
