@@ -164,13 +164,27 @@ explains every changed pair.
   version check, or a second catalog behind breaks the deployment. Bun lock
   refresh resolves from the candidate manifest without seeding the previous
   lock, so stale peer versions cannot survive a package-graph change.
+  `deployment/agents/resolution.tsv` names the version an install targets:
+  `latest` resolves the newest published release and records it on the device,
+  `pin` keeps the catalog version, and a `hold` keeps every device on an exact
+  version, so its row resolves `pin`. Only a Bun install resolves the registry;
+  a repeated, unknown, or unservable record stops the deployment before it
+  writes, and an agent without a record keeps the catalog pin. The catalog pin
+  and its tracked lock stay the fallback when the registry cannot answer; the
+  request reads the deployment's proxy environment and is bounded, so an
+  unreachable registry falls back instead of stalling. The Unix adapter reads
+  this table; the native Windows adapter installs the catalog pin.
 - **A device may own the version it runs**: `~/.config/dotfiles/versions.tsv`
   is device state that the deployment reads and never writes. An `agent` entry
   replaces a client pin, a `tool` entry a Pixi specification, and a `cli` entry
   the accepted installer floor. The catalog keeps the default; the plan reports
   every effective override. Atuin and the bootstrap managers stay with the
-  repository pin. Read `docs/adr/0010-device-version-overrides.md` before
-  changing the override kinds, the manifest, or the merge input.
+  repository pin. The device override wins over a resolution hold, and
+  `dotfiles-agents update` reinstalls at the resolved version without editing
+  the repository; `dotfiles-agents pin-refresh` is the explicit maintainer
+  transaction that proposes and refreshes repository pins and locks. Read
+  `docs/adr/0010-device-version-overrides.md` before changing the override
+  kinds, the manifest, or the merge input.
 - **The agent provider catalog owns agent installation data**:
   `deployment/agents/providers.tsv` declares every agent, provider, package or
   release, package kind, version, version policy, command, platform, chain

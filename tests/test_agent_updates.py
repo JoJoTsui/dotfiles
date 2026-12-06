@@ -103,10 +103,13 @@ class AgentUpdateTests(unittest.TestCase):
             f"raise SystemExit({status})\n")
         self.pixi.chmod(0o755)
 
-    def update(self, selection="pi", **overrides):
-        return subprocess.run([BASH, str(self.command), "update", selection],
+    def run_command(self, command, selection="pi", **overrides):
+        return subprocess.run([BASH, str(self.command), command, selection],
                               cwd=self.root, env=dict(self.env, **overrides),
                               capture_output=True, text=True, timeout=30)
+
+    def update(self, selection="pi", **overrides):
+        return self.run_command("pin-refresh", selection, **overrides)
 
     def recorded_actions(self):
         return [json.loads(line) for line in self.actions.read_text().splitlines()]
@@ -114,6 +117,14 @@ class AgentUpdateTests(unittest.TestCase):
     def assert_reinstalled(self, selection="pi"):
         self.assertEqual(json.loads(self.bootstrap_log.read_text()),
                          ["--source", str(self.source), "--agent-update", "--agents", selection])
+
+    def test_update_never_edits_the_repository(self):
+        result = self.run_command("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([action[0] for action in self.recorded_actions()], ["upgrade-homebrew"])
+        self.assertEqual(self.pins.read_text(), self.original_pins)
+        self.assertFalse(self.pixi_log.exists())
+        self.assert_reinstalled()
 
     def test_newer_device_bun_uses_the_exact_cached_runtime_for_normal_update(self):
         result = self.update()

@@ -1,0 +1,31 @@
+# agent|resolve|hold|reason
+#
+# The version an install targets, in precedence order: the device's
+# ~/.config/dotfiles/versions.tsv, then a hold, then resolve, then the catalog
+# pin and its tracked lock in providers.tsv.
+#
+# resolve  latest installs the newest published release from the npm registry
+#          and records it on the device; pin keeps the catalog version. Only a
+#          Bun install resolves the registry, so a native release and an
+#          installer-owned command keep the version their provider supplies.
+# hold     an exact version every device stays on, or - when none applies. A
+#          hold keeps one exact version, so its row resolves pin.
+# reason   why the row resolves or holds the way it does.
+#
+# A record for an agent providers.tsv does not declare, a repeated record, and
+# a record no provider can serve stop the deployment before it writes. An agent
+# without a record keeps the catalog pin, so the provider catalog stays the only
+# record an agent needs. An install that cannot reach the registry falls back to
+# the catalog pin. A catalog pin ahead of the registry's latest tag (a
+# prerelease, or a release published under another tag) needs a hold, or the
+# next install moves the device back to that tag.
+kimi|latest|-|-
+pi|latest|-|-
+opencode|latest|-|-
+claude|latest|-|-
+codex|latest|-|-
+minimax|latest|-|-
+codegraph|latest|-|-
+dsh|latest|-|-
+dsh-tui|latest|-|-
+qoder|pin|-|the native release manifest owns the version

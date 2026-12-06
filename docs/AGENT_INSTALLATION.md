@@ -68,29 +68,86 @@ The managed `dotfiles-agents` command wraps the same boundary:
 
 ```bash
 dotfiles-agents install all          # apply source, install selected agents
-dotfiles-agents update claude,codex  # resolve pins, refresh locks, reinstall
+dotfiles-agents update claude,codex  # reinstall at the resolved version
+dotfiles-agents pin-refresh all      # move the repository pins and locks
 dotfiles-agents status               # show intent, last apply, and live command
 ```
 
 `install` runs `bootstrap.sh --agents-only` (or `bootstrap.ps1` on native
-Windows). `update` asks `deployment/update_versions.py propose-agents` for the
-selected upstream versions, rewrites pins and regenerates Bun locks only when a
-proposal exists, and then reinstalls through the same boundary. A single-agent
-update uses the narrower dispatch described below. Vendor
-self-updaters are not invoked. The working checkout remains the source of
-truth, so the refreshed manifests and locks can be reviewed and committed.
+Windows). `update` reinstalls the selection through the same boundary at the
+version an install resolves; it never edits the repository, so keeping agents
+current on a device produces no commits. `pin-refresh` is the explicit
+maintainer transaction: it asks `deployment/update_versions.py propose-agents`
+for the selected upstream versions, rewrites pins and regenerates Bun locks only
+when a proposal exists, and then reinstalls, so the refreshed manifests and
+locks can be reviewed and committed. A single-agent update uses the narrower
+dispatch described below. Vendor self-updaters are not invoked.
 On Unix, neither command requires manually removing Bun-global launcher links;
 recognized links are backed up automatically, and a legacy symlink home is
 prepared and routed to its canonical live tree.
 
 The update report distinguishes changed Homebrew versions from packages that
-were already current or not installed. Repository proposals likewise show
+were already current or not installed. The `pin-refresh` report likewise shows
 old and new pins, agents already at their catalog pin, and device-owned agents
 as `no repository update`. A device override is never advanced implicitly: to
 run a newer overridden native release, change `~/.config/dotfiles/versions.tsv`
 and reinstall that agent through the targeted boundary.
 
 ## Updating a client CLI
+
+`dotfiles-agents update [selection]` reinstalls the selected agents at the
+version an install resolves: the device override, then a hold from
+`deployment/agents/resolution.tsv`, then the newest published release, then the
+catalog pin. It never edits the repository, so updating agents on a device does
+not produce commits. The device records what it accepted, and its manifest and
+lock live under `~/.local/state/dotfiles/agents/<name>/`.
+
+`dotfiles-agents pin-refresh [selection]` is the explicit maintainer
+transaction: it proposes repository pin changes, refreshes the tracked locks
+and reinstalls. Use it when the repository itself should move.
+
+### Which version an install targets
+
+`deployment/agents/resolution.tsv` declares, per agent, whether an install
+resolves the newest published release. An install targets the first version
+that applies:
+
+1. the device's `agent|<name>|<exact version>` entry in
+   `~/.config/dotfiles/versions.tsv`;
+2. a `hold` from the resolution table, which keeps every device on one exact
+   version;
+3. the newest published release from the npm registry, when the row resolves
+   `latest`;
+4. the catalog version from `deployment/agents/providers.tsv`, with its tracked
+   lock.
+
+Only a Bun install resolves the registry. A native release keeps the version
+its verified manifest supplies, and an installer-owned Homebrew command keeps
+the version Homebrew installed, so a `latest` row needs a Bun record. A record
+for an agent the provider catalog does not declare, a repeated record, an
+unknown `resolve`, a hold on a `latest` row, and a `latest` row without a Bun
+record all stop the deployment before it writes. An agent without a record
+keeps the catalog pin, so the provider catalog stays the only record an agent
+needs to reach the plan. A hold keeps one exact version, so its row resolves
+`pin`. The registry request runs on the managed Node with its proxy environment
+enabled and a ten-second timeout, and only a dotted version is accepted; when
+it cannot answer, the install falls back to the catalog pin and says so.
+
+A version that differs from the catalog pin is installed the way a device
+override is: the manifest and its lock are generated once under
+`~/.local/state/dotfiles/agents/<name>/` and installed frozen, so every later
+install of that version is identical. The catalog pin and its tracked lock
+return when the resolved version matches the pin again.
+`~/.local/state/dotfiles/agents.lock.tsv` records the version the device
+accepted, with the catalog pin as the floor. The plan never reaches the
+network: it reports the override, then a hold, then the catalog pin.
+
+The Unix adapter (`bootstrap.sh`, for Linux, macOS, and WSL) reads this table.
+The native Windows adapter installs the catalog pin and does not read it.
+
+A catalog pin ahead of the registry's `latest` tag — a prerelease, or a release
+published under another tag — needs a `hold`; otherwise the next install moves
+the device back to that tag.
 
 The managed launchers own `~/.bun/bin/<command>` and `~/.local/bin/<command>`.
 Before writing a selected agent's launchers, the installer checks every target.
@@ -137,13 +194,16 @@ Casks and formulae without a verified opt path use the checked, versioned
 executable. A targeted update re-adopts that executable after a manual
 upgrade and refreshes the last applied version in either case.
 
-Update a client through the wrapper instead. It resolves the upstream version,
-rewrites the pin and its Bun lock, and reinstalls the selected clients:
+Update a client through the wrapper instead. `update` reinstalls at the
+resolved version and leaves the repository alone; `pin-refresh` resolves the
+upstream version, rewrites the pin and its Bun lock, and reinstalls the selected
+clients:
 
 ```bash
-dotfiles-agents update claude      # one client
-dotfiles-agents update all         # every selected client
-dotfiles-agents status             # show intent, last apply, and live command
+dotfiles-agents update claude       # one client, at the resolved version
+dotfiles-agents update all          # every selected client
+dotfiles-agents pin-refresh claude  # move the repository pin and its lock
+dotfiles-agents status              # show intent, last apply, and live command
 ```
 
 When the resolved selection names one agent, `update` uses
@@ -186,10 +246,10 @@ is unverified, while an observed policy mismatch or difference from the
 last apply is drift.
 
 Lock generation requires the exact Bun pin from the common catalog. When a
-proposal changes Bun-managed pins, `update` resolves each candidate from its
-`package.json` without seeding the previous `bun.lock`; stale peer resolutions
-from an older package graph must not survive a version bump. `update` reuses
-the selected Bun only at that
+proposal changes Bun-managed pins, `pin-refresh` resolves each candidate from
+its `package.json` without seeding the previous `bun.lock`; stale peer
+resolutions from an older package graph must not survive a version bump.
+`pin-refresh` reuses the selected Bun only at that
 version; otherwise managed Pixi supplies a separate cached runtime through
 `pixi exec --spec bun==<pin>`. The command verifies that runtime before refresh
 and leaves device Bun intact. Empty and native-only proposals need no lock

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install or update the selected coding agents through the public bootstrap.
-# The working source tree remains authoritative; this wrapper never edits pins
-# without the proposal transaction in deployment/update_versions.py.
+# The working source tree remains authoritative; this wrapper never edits the
+# repository's pins or locks.
 set -euo pipefail
 CALLER_PATH=$PATH
 [ -f "$HOME/.env_core" ] && . "$HOME/.env_core"
@@ -16,7 +16,8 @@ Usage: dotfiles-agents <command> [selection]
 
 Commands:
   install [selection]  Apply source and install selected agents
-  update  [selection]  Resolve current pins, refresh locks, then reinstall
+  update  [selection]  Reinstall the selected agents at their resolved versions
+  pin-refresh [selection]  Propose repository pin changes, refresh locks, reinstall
   status  [selection]  Show catalog intent, last apply, and live command
 
 selection: all (default), none, or a comma-separated list such as
@@ -92,7 +93,9 @@ PY
     printf '%s' "$bun"
 }
 
-update_agents() {
+# The explicit maintainer transaction: propose repository pin changes, refresh
+# the tracked locks, then reinstall. An ordinary update never calls this.
+pin_refresh_agents() {
     local selection bun brew proposal_dir proposal cleanup
     need_source
     selection=$(selection_arg "$@")
@@ -102,14 +105,9 @@ update_agents() {
     proposal_dir=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-agents.XXXXXX")
     proposal="$proposal_dir/proposal.json"
     # Bash 5 unwinds function locals before running an EXIT trap. Bind the
-    # quoted path now so a failed update keeps its status and still cleans up.
+    # quoted path now so a failed refresh keeps its status and still cleans up.
     printf -v cleanup 'rm -rf -- %q' "$proposal_dir"
     trap "$cleanup" EXIT
-    # Homebrew owns the installed formulas and casks: the deployment only
-    # adopts what is installed, so the update brings the device's own
-    # installation up to date before the deployment adopts it again. A client
-    # the operator upgraded by hand and a client this upgrade upgraded end in
-    # the same place, and the deployment's launcher follows the new version.
     brew=brew
     if [ -x "${DOTFILES_HOMEBREW_BIN:-}" ]; then brew=$DOTFILES_HOMEBREW_BIN; fi
     "$PYTHON" "$SOURCE/deployment/update_versions.py" upgrade-homebrew \
@@ -126,6 +124,24 @@ update_agents() {
     fi
     rm -rf "$proposal_dir"
     trap - EXIT
+    exec bash "$BOOTSTRAP" --source "$SOURCE" --agent-update --agents "$selection"
+}
+update_agents() {
+    local selection brew
+    need_source
+    selection=$(selection_arg "$@")
+    # The device resolves and records the newest release itself, so an update
+    # never edits the repository. The catalog pin and its tracked lock stay the
+    # fallback; changing them remains an explicit maintainer action through
+    # deployment/update_versions.py propose-agents and refresh.
+    #
+    # Homebrew owns the installed formulas and casks: the deployment only
+    # adopts what is installed, so the update brings the device's own
+    # installation up to date before the deployment adopts it again.
+    brew=brew
+    if [ -x "${DOTFILES_HOMEBREW_BIN:-}" ]; then brew=$DOTFILES_HOMEBREW_BIN; fi
+    "$PYTHON" "$SOURCE/deployment/update_versions.py" upgrade-homebrew \
+        --root "$SOURCE" --selection "$selection" --brew "$brew"
     exec bash "$BOOTSTRAP" --source "$SOURCE" --agent-update --agents "$selection"
 }
 
@@ -470,6 +486,7 @@ PY
 case "${1:-}" in
     install) shift; install_agents "$@" ;;
     update) shift; update_agents "$@" ;;
+    pin-refresh) shift; pin_refresh_agents "$@" ;;
     status) shift; status_agents "$@" ;;
     -h|--help|help) usage ;;
     *) usage >&2; exit 2 ;;

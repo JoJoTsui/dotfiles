@@ -46,6 +46,86 @@ agent_herdr_kinds_load() {
     done < "$file"
 }
 
+# The version an install targets. The catalog pin stays the fallback and the
+# plan never reaches the network; a hold and the device override are policy.
+AGENT_RESOLUTION_PATH="deployment/agents/resolution.tsv"
+AGENT_RESOLUTION_FIELDS=4
+AGENT_RESOLUTION_ROWS=()
+AGENT_RESOLUTION_LOADED=false
+
+agent_resolution_load() {
+    local file="$DEPLOY_SOURCE/$AGENT_RESOLUTION_PATH" line fields
+    AGENT_RESOLUTION_ROWS=()
+    [ -f "$file" ] || fail "the agent resolution catalog is missing: $AGENT_RESOLUTION_PATH"
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        fields=$(printf '%s' "$line" | awk -F'|' '{ print NF }')
+        [ "$fields" = "$AGENT_RESOLUTION_FIELDS" ] ||
+            fail "invalid agent resolution record (expected $AGENT_RESOLUTION_FIELDS fields, found $fields): $line"
+        AGENT_RESOLUTION_ROWS+=("$line")
+    done < "$file"
+    AGENT_RESOLUTION_LOADED=true
+}
+
+# The resolution record of one agent, or nothing when it has none.
+agent_resolution_row() {
+    [ "$AGENT_RESOLUTION_LOADED" = true ] || agent_resolution_load
+    local name=$1 row
+    for row in ${AGENT_RESOLUTION_ROWS[@]+"${AGENT_RESOLUTION_ROWS[@]}"}; do
+        case "$row" in "$name|"*) printf '%s' "$row"; return 0 ;; esac
+    done
+    return 1
+}
+
+# The version a hold keeps every device on, if any.
+agent_hold_version() {
+    local name=$1 row resolve hold
+    row=$(agent_resolution_row "$name") || return 0
+    resolve=${row#*|}; hold=${resolve#*|}; hold=${hold%%|*}
+    [ "$hold" != - ] || return 0
+    printf '%s' "$hold"
+}
+
+# Whether an install resolves the newest published release of this agent.
+agent_resolves_latest() {
+    local name=$1 row resolve
+    row=$(agent_resolution_row "$name") || return 1
+    resolve=${row#*|}; resolve=${resolve%%|*}
+    [ "$resolve" = latest ]
+}
+
+# The newest published version of one package, or nothing when the registry
+# cannot answer. Node owns the request so no npm binary is required. Node's
+# fetch ignores the proxy environment unless it is told to read it, so a
+# deployment that routes through its own proxy reaches the registry the way
+# Bun does; the request is bounded, so an unreachable registry falls back to
+# the pin instead of stalling the install.
+agent_latest_version() {
+    local package=$1 node=$2 latest
+    latest=$(NODE_USE_ENV_PROXY=1 "$node" -e '
+const pkg = process.argv[1];
+fetch("https://registry.npmjs.org/" + pkg.replace("/", "%2f") + "/latest",
+      { signal: AbortSignal.timeout(10000) })
+  .then((response) => { if (!response.ok) { throw new Error(String(response.status)); } return response.json(); })
+  .then((body) => { if (typeof body.version === "string") { process.stdout.write(body.version); } })
+  .catch(() => process.exit(1));
+' "$package" 2>/dev/null) || latest=''
+    # A runtime that cannot answer must not become a version. Only the first
+    # stdout line counts, and it must be a dotted release made of the
+    # characters a catalog version may carry, so an unrelated line falls back
+    # to the pin instead of joining the version.
+    latest=${latest%%$'\n'*}
+    case "$latest" in
+        *[!0-9A-Za-z.+-]*) latest='' ;;
+    esac
+    case "$latest" in
+        [0-9]*.[0-9]*.[0-9]*) ;;
+        *) latest='' ;;
+    esac
+    printf '%s' "$latest"
+}
+
 # Split one catalog record into its fields. The fields are positional because
 # the record is the shared contract of both bootstrap adapters.
 agent_row_split() {
@@ -159,6 +239,27 @@ agent_known() {
     local name
     for name in ${DEPLOY_AGENT_NAMES[@]+"${DEPLOY_AGENT_NAMES[@]}"}; do
         [ "$name" != "$1" ] || return 0
+    done
+    return 1
+}
+
+# Whether the provider catalog declares this agent at all, whatever the
+# selection of this run is.
+agent_catalog_has() {
+    local name=$1 item
+    for item in "${DEPLOY_AGENT_ORDER[@]}"; do
+        [ "$item" != "$name" ] || return 0
+    done
+    return 1
+}
+
+# Whether one agent owns a Bun record. A Bun install is the only provider
+# whose version the deployment resolves from the registry.
+agent_owns_bun_record() {
+    local name=$1 row
+    for row in "${DEPLOY_AGENT_ROWS[@]}"; do
+        agent_row_split "$row"
+        [ "${AGENT_ROW[0]}" != "$name" ] || [ "${AGENT_ROW[1]}" != bun ] || return 0
     done
     return 1
 }
@@ -424,12 +525,77 @@ print_agent_packages() {
     printf ']'
 }
 
-# A device may own a different version of an agent than the catalog pins.
-# The catalog stays the default; the override decides what this device runs.
+# The version the plan names: the device override, then a hold, then the
+# catalog pin. The plan never reaches the network.
 agent_effective_version() {
-    local name=$1 default=$2 override
+    local name=$1 default=$2 override hold
     override=$(override_agent_version "$name")
-    if [ -n "$override" ]; then printf '%s' "$override"; else printf '%s' "$default"; fi
+    if [ -n "$override" ]; then printf '%s' "$override"; return 0; fi
+    hold=$(agent_hold_version "$name")
+    if [ -n "$hold" ]; then printf '%s' "$hold"; return 0; fi
+    printf '%s' "$default"
+}
+
+# The version an install targets: the device override, then a hold, then the
+# newest published release, then the catalog pin. The catalog pin and its
+# tracked lock remain the fallback when the registry cannot answer.
+agent_install_version() {
+    local name=$1 package=$2 default=$3 node=$4 override hold latest
+    override=$(override_agent_version "$name")
+    if [ -n "$override" ]; then printf '%s' "$override"; return 0; fi
+    hold=$(agent_hold_version "$name")
+    if [ -n "$hold" ]; then printf '%s' "$hold"; return 0; fi
+    if agent_resolves_latest "$name"; then
+        latest=$(agent_latest_version "$package" "$node")
+        if [ -n "$latest" ]; then
+            # The repository no longer moves when a device updates, so the log
+            # says which version the registry answered with.
+            [ "$latest" = "$default" ] ||
+                printf 'dotfiles: installing the newest %s %s (catalog pin %s)\n' \
+                    "$name" "$latest" "$default" >&2
+            printf '%s' "$latest"
+            return 0
+        fi
+        printf 'dotfiles: cannot resolve the newest %s; installing the catalog pin %s\n' \
+            "$name" "$default" >&2
+    fi
+    printf '%s' "$default"
+}
+
+# The resolution records the deployment accepts. A repeated or unknown agent, a
+# hold on a latest row, and a registry resolution no provider can serve all
+# stop the deployment before it writes anything. An agent the table does not
+# name keeps the catalog pin, so the provider catalog stays the only record an
+# agent needs to reach the plan.
+validate_agent_resolution() {
+    local row name resolve hold reason seen=''
+    agent_resolution_load
+    for row in "${AGENT_RESOLUTION_ROWS[@]}"; do
+        IFS='|' read -r name resolve hold reason <<< "$row"
+        agent_catalog_has "$name" ||
+            fail "agent resolution record names an unknown agent: $row"
+        case "$seen" in
+            *"|$name|"*) fail "duplicate agent resolution record for $name: $row" ;;
+        esac
+        seen="$seen|$name|"
+        case "$resolve" in
+            latest|pin) ;;
+            *) fail "invalid agent resolution record (resolve must be latest or pin): $row" ;;
+        esac
+        case "$hold" in
+            -) ;;
+            ''|*[!0-9A-Za-z.+-]*)
+                fail "invalid agent resolution record (hold must be - or an exact version): $row" ;;
+        esac
+        [ "$hold" = - ] || [ "$resolve" = pin ] ||
+            fail "invalid agent resolution record (a hold keeps one exact version, so its row resolves pin): $row"
+        [ -n "$reason" ] ||
+            fail "invalid agent resolution record (missing reason): $row"
+        if [ "$resolve" = latest ]; then
+            agent_owns_bun_record "$name" ||
+                fail "invalid agent resolution record (only a Bun install resolves the registry): $row"
+        fi
+    done
 }
 
 agent_runtime_pin() {
@@ -1302,7 +1468,11 @@ install_agents() {
             minimum=${AGENT_ROW[11]}
             template=${AGENT_ROW[14]}
             catalog_version=${AGENT_ROW[4]}
-            version=$(agent_effective_version "$name" "$catalog_version")
+            if [ "$provider" = bun ]; then
+                version=$(agent_install_version "$name" "$package" "$catalog_version" "$node")
+            else
+                version=$(agent_effective_version "$name" "$catalog_version")
+            fi
             case "$provider" in
                 bun)
                     install_bun_agent "$name" "$version" "$catalog_version" "$minimum" "$package" "$commands" \
@@ -1354,4 +1524,5 @@ install_agents() {
 agent_catalog_load
 agent_herdr_kinds_load
 validate_agent_catalog
+validate_agent_resolution
 resolve_agent_selection
