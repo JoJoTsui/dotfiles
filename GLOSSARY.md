@@ -139,6 +139,35 @@ report, and resume a coding agent's session. It is distinct from global agent
 integration, and its bytes are owned by Herdr rather than by this repository.
 _Avoid_: Global agent integration, plugin
 
+**Client hook**:
+A lifecycle command MiniMax Code runs from its user or project hook file, such
+as the Herdr reporter or the permission recorder. It is distinct from a Herdr
+integration, which Herdr writes.
+_Avoid_: Hook script, plugin hook
+
+**Permission prompt**:
+One `PermissionRequest` event for a single tool call, when the client needs a
+decision before the tool runs.
+_Avoid_: Approval request, permission dialog
+
+**Permission outcome**:
+What happened to a permission prompt's tool call: approved, denied, failed, or
+unresolved.
+_Avoid_: Decision, verdict
+
+**Permission history**:
+The device-owned, append-only record of permission prompts and their outcomes.
+_Avoid_: Permission log, approval history
+
+**Permission recorder**:
+The managed client hook that writes the permission history.
+_Avoid_: Permission logger
+
+**Permission rule**:
+An entry of the client's own permission store that allows, denies, or asks for
+a tool input through a matcher.
+_Avoid_: Approval rule, allowlist entry
+
 **Skill catalog**:
 The repository-owned list of skills, their upstream sources, and their pinned
 bytes.
