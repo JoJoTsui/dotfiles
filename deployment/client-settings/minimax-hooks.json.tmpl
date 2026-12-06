@@ -74,7 +74,7 @@
         "hooks": [
           {
             "type": "command",
-            "name": "Permission history turn",
+            "name": "Permission history turn end",
             "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-permission-record" | toJson }},
             "timeout": 5
           }
@@ -142,7 +142,7 @@
         "hooks": [
           {
             "type": "command",
-            "name": "Permission history session",
+            "name": "Permission history session end",
             "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-permission-record" | toJson }},
             "timeout": 5
           }
