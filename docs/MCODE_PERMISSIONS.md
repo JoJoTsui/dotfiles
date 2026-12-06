@@ -28,6 +28,11 @@ never synced, and is never rotated:
 - `pending/` holds one index per session with the prompts that have no outcome
   yet. The index is replaced atomically under a lock while the session is open
   and removed when it is empty, so a crash does not lose an unresolved prompt.
+  It keeps each prompt time in milliseconds.
+
+A prompt's pending entry is written before its history record, and a failed
+history append removes that pending entry again, so a recorded request always
+has a pending entry.
 
 The recorder writes nothing outside that directory and never writes the
 client's own state. It reads only its standard-input payload and, to resolve an
@@ -61,28 +66,42 @@ once with source `post_tool_use` and removes that pending entry. A
 
 At `Stop` and `SessionEnd` every remaining pending prompt of that session is
 resolved against the client's own tool-call record, which is the authority for
-whether the call ran or was refused:
+whether the call ran or was refused.
 
-| Client record | Outcome | Source |
+The client keeps its message rows in `local_runtime_message_rows`: each row has
+`session_id`, `created_at_ms`, and a `data_json` string whose `tool_calls` array
+holds objects with `tool_call_id`, `tool_call_status`, `tool_call_result_data`,
+and `tool_name`. The row is written when the model emits the call, which is
+before the permission prompt, so the recorder scans that session's rows in a
+bounded window around the prompt (ten minutes before through one minute after),
+newest first and capped at 500 rows. The first row whose tool call carries the
+pending `tool_use_id` answers the prompt, so a parallel or older call cannot
+supply another prompt's outcome. The denial text is read from
+`tool_call_result_data`, which may be a JSON string with `content[].text`.
+
+| Client tool call | Outcome | Source |
 | --- | --- | --- |
 | status 2 | `approved` | `runtime_db` |
 | status 3, result reports a permission denial | `denied` | `runtime_db` |
 | status 3, any other result | `failed` | `runtime_db` |
-| no row for the call | `unresolved` | `none` |
+| status 1 or 4 (in flight) | `unresolved` | `runtime_db` |
+| no matching call | `unresolved` | `none` |
 
-The lookup is bounded to that session's rows created at or after the prompt, so
-a parallel or older call can never supply another prompt's outcome. A missing
-database file, a locked database, a changed schema, a corrupt file, or any
-query error degrades to `unresolved` with source `none`; a client update cannot
-break the agents.
+A missing database file, a locked database, a changed schema, a corrupt file,
+or any query error degrades to `unresolved` with source `none`; a client update
+cannot break the agents.
 
 ## Secret policy
 
-The stored subject is redacted for credential-shaped values: assignments whose
-name contains `key`, `token`, `secret`, `password`, `credential`, or `auth`;
-option values for token- and password-style flags; URL userinfo; `Authorization`
-and `Bearer` values; PEM blocks; and long high-entropy tokens. The client's
-reason and offered rule contents are redacted the same way.
+The stored subject is redacted for credential-shaped values: assignments and
+options whose name has a credential segment (`key`, `token`, `secret`,
+`password`, `credential`, `auth`, and their common compound forms) and whose
+value looks like a value rather than a code expression; URL userinfo;
+`Authorization` and `Bearer` values; PEM blocks; known token prefixes; a long
+hex token; and a long high-entropy token that is neither path-like (no `/`) nor
+a filename (no extension shape) and mixes letters with digits. Ordinary long
+paths, multi-line scripts, and JSON argument arrays are stored unchanged. The
+client's reason and offered rule contents are redacted the same way.
 
 A subject that still matches a credential pattern after redaction is not
 recorded at all, and neither is its pending entry. A missing record is safer

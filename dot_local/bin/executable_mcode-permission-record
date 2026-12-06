@@ -46,8 +46,8 @@ except ImportError:  # a client database lookup degrades to unresolved
 REDACTED = "<redacted>"
 STATE_FOLDER = "mcode-permissions"
 HISTORY_FILE = "history.jsonl"
-ENTROPY_MINIMUM = 4.2
-ENTROPY_LENGTH = 24
+ENTROPY_MINIMUM = 4.5
+ENTROPY_LENGTH = 32
 
 PEM_BLOCK = re.compile(
     r"-----BEGIN [A-Z0-9 ]+-----.*?-----END [A-Z0-9 ]+-----", re.DOTALL)
@@ -58,30 +58,53 @@ AUTHORIZATION = re.compile(
     r"(\"[^\"]*\"|'[^']*'|(?:bearer\s+)?[^\s,;]+)")
 BEARER = re.compile(
     r"(?i)\b(bearer)\s+(\"[^\"]*\"|'[^']*'|[A-Za-z0-9._~+/=-]{6,})")
-CREDENTIAL_NAME = (
-    r"(?:[A-Za-z_][A-Za-z0-9_.-]*)?"
-    r"(?:key|token|secret|password|passwd|credential|auth)[A-Za-z0-9_.-]*")
+SEGMENT = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+# A credential name is recognized by its segments, so `api_key`, `apiKey`,
+# and `ANTHROPIC_AUTH_TOKEN` match while `sort_keys`, `keyboard`, and
+# `--keyword` do not. The value still has to look like a value, not a code
+# expression, before it is redacted.
+CREDENTIAL_SEGMENTS = {
+    "key", "token", "secret", "password", "passwd", "credential",
+    "credentials", "auth", "authorization", "bearer", "apikey",
+    "passphrase", "privatekey", "accesskey", "secretkey", "accesstoken",
+    "refreshtoken", "authtoken", "clientsecret",
+}
 ASSIGNMENT = re.compile(
-    r"(?i)(?<![\w.-])(" + CREDENTIAL_NAME + r")(\s*[:=]\s*)"
+    r"(?i)(?<![\w.-])([A-Za-z_][A-Za-z0-9_.-]*)(\s*[:=]\s*)"
     r"(\"[^\"]*\"|'[^']*'|[^\s,;]+)")
 OPTION = re.compile(
-    r"(?i)(--[a-z0-9-]*(?:key|token|secret|password|passwd|credential|auth)[a-z0-9-]*)"
-    r"(=|\s+)(\"[^\"]*\"|'[^']*'|[^\s,;]+)")
+    r"(?i)(--[a-z0-9-]+)(=|\s+)(\"[^\"]*\"|'[^']*'|[^\s,;]+)")
 PREFIXED_TOKEN = re.compile(
     r"(?<![A-Za-z0-9])"
     r"(?:sk-[A-Za-z0-9_-]{10,}"
     r"|gh[pousr]_[A-Za-z0-9]{16,}"
     r"|xox[baprs]-[A-Za-z0-9-]{10,}"
     r"|AKIA[0-9A-Z]{16}"
-    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]{6,})?"
     r"|glmfix_[A-Za-z0-9_-]{8,})")
+# A path has a slash, so it is never a candidate. A filename extension is not
+# part of a candidate either, and a candidate followed by one is left alone.
 ENTROPY_CANDIDATE = re.compile(
-    r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_=-]{24,}(?![A-Za-z0-9+/_=-])")
+    r"(?<![A-Za-z0-9+_=-])[A-Za-z0-9+_=-]{32,}(?![A-Za-z0-9+_=-])")
+HEX_CANDIDATE = re.compile(r"(?<![0-9A-Za-z])[0-9a-fA-F]{64,}(?![0-9A-Za-z])")
+FILE_SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9])")
 PERMISSION_DENIAL = re.compile(
     r"(?i)(?:\bpermission\b[^\n]{0,80}\b(?:denied|rejected|refused|blocked)\b"
     r"|\b(?:denied|rejected|refused|blocked)\b[^\n]{0,80}\bpermission\b"
     r"|\b(?:user|operator|approval)\b[^\n]{0,60}\b(?:denied|rejected|refused)\b"
     r"|\boperation not permitted\b)")
+
+# The client writes a tool call's row when the model emits the call, before
+# the permission prompt, and keeps the call inside data_json. The lookup is a
+# bounded window around the prompt, newest first, with a row cap.
+LOOKUP_TABLE = "local_runtime_message_rows"
+LOOKUP_WINDOW_MS = 10 * 60 * 1000
+LOOKUP_SLACK_MS = 60 * 1000
+LOOKUP_ROW_LIMIT = 500
+LOOKUP_SQL = (
+    f"SELECT created_at_ms, data_json FROM {LOOKUP_TABLE} "
+    "WHERE session_id = ? AND created_at_ms >= ? AND created_at_ms <= ? "
+    "ORDER BY created_at_ms DESC LIMIT ?")
 
 
 def account_home():
@@ -170,8 +193,54 @@ def entropy(value):
                 for count in counts.values())
 
 
+def credential_name(value):
+    return any(segment in CREDENTIAL_SEGMENTS
+               for segment in (part.lower() for part in SEGMENT.findall(value)))
+
+
+def credential_value(value):
+    """Whether a value looks like a credential rather than a code expression."""
+    value = value.strip()
+    if len(value) < 4:
+        return False
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return len(value) >= 6
+    if value.lower() in ("true", "false", "none", "null"):
+        return False
+    if value.isdigit():
+        return False
+    if re.search(r"[(){}\[\],;<>|&\\]", value):
+        return False
+    return True
+
+
 def high_entropy(value):
-    return len(value) >= ENTROPY_LENGTH and entropy(value) >= ENTROPY_MINIMUM
+    return (len(value) >= ENTROPY_LENGTH and entropy(value) >= ENTROPY_MINIMUM
+            and re.search(r"[0-9]", value) is not None
+            and re.search(r"[A-Za-z]", value) is not None)
+
+
+def redact_option(match):
+    if not credential_name(match.group(1).lstrip("-")):
+        return match.group(0)
+    if not credential_value(match.group(3)):
+        return match.group(0)
+    return match.group(1) + match.group(2) + placeholder(match.group(3))
+
+
+def redact_assignment(match):
+    if not credential_name(match.group(1)) or not credential_value(match.group(3)):
+        return match.group(0)
+    return match.group(1) + match.group(2) + placeholder(match.group(3))
+
+
+def redact_entropy(match):
+    token = match.group(0)
+    if not high_entropy(token):
+        return token
+    if FILE_SUFFIX.match(match.string[match.end():]):
+        return token
+    return REDACTED
 
 
 def redact(value):
@@ -184,16 +253,11 @@ def redact(value):
         lambda match: match.group(1) + placeholder(match.group(2)), value)
     value = BEARER.sub(
         lambda match: match.group(1) + " " + placeholder(match.group(2)), value)
-    value = OPTION.sub(
-        lambda match: match.group(1) + match.group(2) + placeholder(match.group(3)),
-        value)
-    value = ASSIGNMENT.sub(
-        lambda match: match.group(1) + match.group(2) + placeholder(match.group(3)),
-        value)
+    value = OPTION.sub(redact_option, value)
+    value = ASSIGNMENT.sub(redact_assignment, value)
     value = PREFIXED_TOKEN.sub(REDACTED, value)
-    value = ENTROPY_CANDIDATE.sub(
-        lambda match: REDACTED if high_entropy(match.group(0)) else match.group(0),
-        value)
+    value = ENTROPY_CANDIDATE.sub(redact_entropy, value)
+    value = HEX_CANDIDATE.sub(REDACTED, value)
     return value
 
 
@@ -207,14 +271,27 @@ def looks_like_secret(value):
         return False
     if PEM_HEADER.search(value) or URL_CREDENTIALS.search(value):
         return True
-    for pattern in (AUTHORIZATION, BEARER, OPTION, ASSIGNMENT):
+    for pattern in (AUTHORIZATION, BEARER):
         for match in pattern.finditer(value):
             if not is_placeholder(match.group(match.lastindex)):
                 return True
-    if PREFIXED_TOKEN.search(value):
+    for match in OPTION.finditer(value):
+        if (credential_name(match.group(1).lstrip("-"))
+                and not is_placeholder(match.group(3))
+                and credential_value(match.group(3))):
+            return True
+    for match in ASSIGNMENT.finditer(value):
+        if (credential_name(match.group(1))
+                and not is_placeholder(match.group(3))
+                and credential_value(match.group(3))):
+            return True
+    if PREFIXED_TOKEN.search(value) or HEX_CANDIDATE.search(value):
         return True
-    return any(high_entropy(match.group(0))
-               for match in ENTROPY_CANDIDATE.finditer(value))
+    for match in ENTROPY_CANDIDATE.finditer(value):
+        if high_entropy(match.group(0)) and not FILE_SUFFIX.match(
+                match.string[match.end():]):
+            return True
+    return False
 
 
 def sanitize(value):
@@ -263,6 +340,7 @@ def append_history(record):
 @contextlib.contextmanager
 def pending_lock():
     """Serialize the read-modify-replace of one session's pending index."""
+    ensure_directory(state_directory())
     directory = pending_directory()
     ensure_directory(directory)
     descriptor = os.open(os.path.join(directory, ".lock"),
@@ -321,64 +399,30 @@ def save_pending(session_id, prompts):
     os.replace(temporary, path)
 
 
-def epoch_seconds(value):
-    """Read a client timestamp, whatever unit its column happens to use."""
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        number = float(value)
-    elif isinstance(value, str):
-        stripped = value.strip()
-        if not stripped:
-            return None
-        try:
-            number = float(stripped)
-        except ValueError:
-            try:
-                moment = datetime.fromisoformat(stripped.replace("Z", "+00:00"))
-            except ValueError:
-                return None
-            if moment.tzinfo is None:
-                moment = moment.replace(tzinfo=timezone.utc)
-            return moment.timestamp()
-    else:
-        return None
-    if number > 1e17:
-        number /= 1e9
-    elif number > 1e14:
-        number /= 1e6
-    elif number > 1e11:
-        number /= 1e3
-    return number
-
-
-def flatten(value):
-    """Turn a result cell into the text the client shows for the call."""
+def result_text(value):
+    """Read tool_call_result_data, including a JSON content[].text payload."""
     if isinstance(value, bytes):
-        return value.decode("utf-8", "replace")
+        value = value.decode("utf-8", "replace")
     if isinstance(value, str):
         stripped = value.strip()
         if stripped.startswith(("{", "[")):
             try:
-                return flatten(json.loads(stripped))
+                return result_text(json.loads(stripped))
             except ValueError:
                 pass
         return value
     if isinstance(value, dict):
-        return " ".join(flatten(item) for item in value.values())
+        text = value.get("text")
+        if isinstance(text, str):
+            return text
+        if "content" in value:
+            return result_text(value["content"])
+        return " ".join(result_text(item) for item in value.values())
     if isinstance(value, (list, tuple)):
-        return " ".join(flatten(item) for item in value)
+        return " ".join(result_text(item) for item in value)
     if value is None:
         return ""
     return str(value)
-
-
-def result_text(row):
-    keys = set(row.keys())
-    for key in ("result", "content", "text", "output", "message", "error"):
-        if key in keys:
-            return flatten(row[key])
-    return ""
 
 
 def connect_client_database():
@@ -399,36 +443,64 @@ def connect_client_database():
         return None
 
 
+def tool_calls_from_row(row):
+    """The tool calls carried in one local_runtime_message_rows data_json."""
+    try:
+        raw = row["data_json"]
+    except (IndexError, KeyError):
+        return []
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    if not isinstance(raw, str):
+        return []
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        return []
+    if isinstance(document, str):
+        try:
+            document = json.loads(document)
+        except ValueError:
+            return []
+    calls = document.get("tool_calls") if isinstance(document, dict) else None
+    if not isinstance(calls, list):
+        return []
+    return [call for call in calls if isinstance(call, dict)]
+
+
+def find_tool_call(connection, session_id, tool_use_id, prompt_ms):
+    """The newest client row in the prompt window that names this tool call."""
+    try:
+        rows = connection.execute(
+            LOOKUP_SQL,
+            (session_id, prompt_ms - LOOKUP_WINDOW_MS,
+             prompt_ms + LOOKUP_SLACK_MS, LOOKUP_ROW_LIMIT)).fetchall()
+    except Exception:
+        return None
+    for row in rows:
+        for call in tool_calls_from_row(row):
+            if call.get("tool_call_id") == tool_use_id:
+                return call
+    return None
+
+
 def resolve_one(connection, session_id, entry):
     """Map one pending prompt to its client-recorded tool-call status."""
     if connection is None or not isinstance(entry, dict):
         return "unresolved", "none", None
     tool_use_id = entry.get("tool_use_id")
-    prompt_epoch = entry.get("prompt_epoch")
-    if (not isinstance(tool_use_id, str) or not tool_use_id
-            or isinstance(prompt_epoch, bool)
-            or not isinstance(prompt_epoch, (int, float))):
+    prompt_ms = entry.get("prompt_ms")
+    if isinstance(prompt_ms, bool) or not isinstance(prompt_ms, (int, float)):
+        legacy = entry.get("prompt_epoch")
+        if isinstance(legacy, bool) or not isinstance(legacy, (int, float)):
+            return "unresolved", "none", None
+        prompt_ms = legacy * 1000
+    if not isinstance(tool_use_id, str) or not tool_use_id:
         return "unresolved", "none", None
-    try:
-        rows = connection.execute(
-            "SELECT * FROM messages WHERE session_id = ? AND tool_call_id = ?",
-            (session_id, tool_use_id)).fetchall()
-    except Exception:
+    call = find_tool_call(connection, session_id, tool_use_id, int(prompt_ms))
+    if call is None:
         return "unresolved", "none", None
-    chosen = None
-    for row in rows:
-        keys = set(row.keys())
-        if not {"created_at", "status", "tool_call_id"} <= keys:
-            continue
-        created = epoch_seconds(row["created_at"])
-        if created is None or created < prompt_epoch:
-            continue
-        if chosen is None or created > chosen[0]:
-            chosen = (created, row)
-    if chosen is None:
-        return "unresolved", "none", None
-    row = chosen[1]
-    raw_status = row["status"]
+    raw_status = call.get("tool_call_status")
     if isinstance(raw_status, bool):
         return "unresolved", "runtime_db", None
     try:
@@ -438,7 +510,7 @@ def resolve_one(connection, session_id, entry):
     if status == 2:
         return "approved", "runtime_db", 2
     if status == 3:
-        if PERMISSION_DENIAL.search(result_text(row)):
+        if PERMISSION_DENIAL.search(result_text(call.get("tool_call_result_data"))):
             return "denied", "runtime_db", 3
         return "failed", "runtime_db", 3
     return "unresolved", "runtime_db", status
@@ -536,15 +608,26 @@ def remember_request(payload):
     if rules is not None:
         record["rule_contents"] = rules
 
-    append_history(record)
     with pending_lock():
         pending = load_pending(session_id)
         pending["prompts"][tool_use_id] = {
             "tool_use_id": tool_use_id,
             "tool_name": record["tool_name"],
-            "prompt_epoch": int(now),
+            "prompt_ms": int(now * 1000),
         }
         save_pending(session_id, pending["prompts"])
+    try:
+        append_history(record)
+    except BaseException:
+        # A request without its history record must not stay pending.
+        try:
+            with pending_lock():
+                pending = load_pending(session_id)
+                pending["prompts"].pop(tool_use_id, None)
+                save_pending(session_id, pending["prompts"])
+        except Exception:
+            pass
+        raise
 
 
 def main():

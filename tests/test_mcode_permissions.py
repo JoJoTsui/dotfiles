@@ -1,5 +1,8 @@
 """The managed MiniMax Code permission recorder and its device history."""
+import base64
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import sqlite3
@@ -10,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SOURCE = Path(__file__).resolve().parents[1]
 RECORDER = SOURCE / "dot_local/bin/executable_mcode-permission-record"
@@ -40,6 +44,29 @@ def request(**overrides):
     }
     payload.update(overrides)
     return payload
+
+
+def tool_call(tool_use_id, status, result=None, name="Bash"):
+    call = {"tool_call_id": tool_use_id, "tool_call_status": status, "tool_name": name}
+    if result is not None:
+        call["tool_call_result_data"] = result
+    return call
+
+
+def message_row(session_id, created_at_ms, *calls):
+    return (session_id, created_at_ms, json.dumps({"tool_calls": list(calls)}))
+
+
+def content_text(text):
+    return json.dumps({"content": [{"type": "text", "text": text}]})
+
+
+def load_recorder():
+    loader = importlib.machinery.SourceFileLoader("mcode_permission_record", str(RECORDER))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 class RecorderHarness(unittest.TestCase):
@@ -103,9 +130,8 @@ class RecorderHarness(unittest.TestCase):
     def database(self):
         return self.data / "v2/sqlite/runtime-state.sqlite"
 
-    def create_database(self, rows=(), table="messages",
-                        schema=("session_id TEXT, tool_call_id TEXT, status INTEGER, "
-                                "result TEXT, created_at INTEGER")):
+    def create_database(self, rows=(), table="local_runtime_message_rows",
+                        schema="session_id TEXT, created_at_ms INTEGER, data_json TEXT"):
         self.database.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.database)
         try:
@@ -120,8 +146,10 @@ class RecorderHarness(unittest.TestCase):
 
 class PermissionRequestTests(RecorderHarness):
     def test_a_permission_request_appends_one_request_record_and_pends_it(self):
+        before_ms = int(time.time() * 1000)
         payload = request()
         self.invoke(payload)
+        after_ms = int(time.time() * 1000)
         records = self.history_records()
         self.assertEqual(len(records), 1)
         record = records[0]
@@ -145,6 +173,9 @@ class PermissionRequestTests(RecorderHarness):
         prompts = self.pending_prompts()
         self.assertEqual(set(prompts), {"toolu_01"})
         self.assertEqual(prompts["toolu_01"]["tool_use_id"], "toolu_01")
+        self.assertIsInstance(prompts["toolu_01"]["prompt_ms"], int)
+        self.assertGreaterEqual(prompts["toolu_01"]["prompt_ms"], before_ms)
+        self.assertLessEqual(prompts["toolu_01"]["prompt_ms"], after_ms)
         self.assertEqual(len(self.pending_files()), 1)
 
     def test_the_subject_is_what_the_client_rule_matcher_compares(self):
@@ -167,28 +198,72 @@ class PermissionRequestTests(RecorderHarness):
                 self.assertEqual(record["subject_kind"], kind)
                 self.assertEqual(record["input_sha256"], digest(tool_input))
 
-    def test_credential_patterns_are_redacted_in_the_stored_subject(self):
+    def test_realistic_subjects_are_stored_unchanged(self):
+        subjects = (
+            "cd /synthetic/work/space/EvoSomatic_Pileup",
+            "python /synthetic/work/space/EvoSomatic_Pileup/analysis/run_phase1_v2.py"
+            " --config /synthetic/work/space/EvoSomatic_Pileup/config.yaml",
+            "sed -n '1,120p' /synthetic/projects/cohort/config.yaml",
+            "python - <<'PY'\n"
+            "payload = {\n"
+            "    \"keys\": [\"alpha\", \"beta\"],\n"
+            "    \"sort_keys\": True,\n"
+            "    \"key\": 42,\n"
+            "    \"keyword\": \"synthetic\",\n"
+            "}\n"
+            "print(json.dumps(payload, sort_keys=True))\n"
+            "PY",
+            "tool --data '[{\"id\": 1, \"keys\": [\"alpha\", \"beta\"], \"sort_keys\": true}]'",
+            "rg -n 'sort_keys|keys:' /synthetic/projects/cohort/src",
+            "for p in $(pgrep -f \"build_phase1_v2.py\"); do kill -TERM $p 2>/dev/null; done",
+            "awk -F',' '{print $1, $2}' /synthetic/projects/cohort/samples.tsv",
+        )
+        for index, command in enumerate(subjects):
+            with self.subTest(subject=command.splitlines()[0]):
+                self.invoke(request(tool_use_id=f"toolu_real_{index}",
+                                    tool_input={"command": command}))
+                record = self.history_records()[-1]
+                self.assertEqual(record["subject"], command)
+                self.assertNotIn("<redacted>", record["subject"])
+
+    def test_synthetic_credentials_are_redacted_or_skipped(self):
+        base64_token = base64.urlsafe_b64encode(
+            hashlib.sha256(b"synthetic-permission-secret").digest()).decode()
+        hex_token = hashlib.sha256(b"synthetic-permission-hex").hexdigest()
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.c2lnbmF0dXJlLXN5bnRoZXRpYw"
         cases = (
-            ("curl -H 'Authorization: Bearer abcdef1234567890' https://user:secret@example.test/x",
-             ("abcdef1234567890", "user:secret")),
+            ("curl -H 'Authorization: Bearer abcdef1234567890' https://example.test/x",
+             ("abcdef1234567890",)),
             ("curl --api-key sk-synthetic-000000000000 https://example.test",
              ("sk-synthetic-000000000000",)),
             ("PASSWORD=hunter2 deplot", ("hunter2",)),
             ("run --password hunter2", ("hunter2",)),
-            ("run --token=ghp_abcdefghijklmnopqrstuvwxyz0123456789", ("ghp_abcdefghijklmnopqrstuvwxyz0123456789",)),
-            ("cat '-----BEGIN OPENSSH PRIVATE KEY----- synthbody -----END OPENSSH PRIVATE KEY-----'",
-             ("synthbody", "BEGIN OPENSSH")),
-            ("echo Qx7mK2pR9vT4wY8zL1nB6cD3fG5hJ0sA", ("Qx7mK2pR9vT4wY8zL1nB6cD3fG5hJ0sA",)),
+            ("run --token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+             ("ghp_abcdefghijklmnopqrstuvwxyz0123456789",)),
+            (f"TOKEN={base64_token}", (base64_token,)),
+            (f"echo {base64_token}", (base64_token,)),
+            (f"echo {hex_token}", (hex_token,)),
+            (f"curl -H 'Authorization: Bearer {jwt}'", (jwt,)),
+            ("cat '-----BEGIN OPENSSH PRIVATE KEY----- synthbody"
+             " -----END OPENSSH PRIVATE KEY-----'", ("synthbody",)),
+            ("echo Qx7mK2pR9vT4wY8zL1nB6cD3fG5hJ0sA",
+             ("Qx7mK2pR9vT4wY8zL1nB6cD3fG5hJ0sA",)),
         )
         for index, (command, secrets) in enumerate(cases):
             with self.subTest(command=command):
                 tool_input = {"command": command}
-                self.invoke(request(tool_use_id=f"toolu_{index:02d}", tool_input=tool_input))
+                self.invoke(request(tool_use_id=f"toolu_secret_{index}", tool_input=tool_input))
                 record = self.history_records()[-1]
                 self.assertIn("<redacted>", record["subject"])
                 for secret in secrets:
                     self.assertNotIn(secret, record["subject"])
                 self.assertEqual(record["input_sha256"], digest(tool_input))
+
+        self.invoke(request(tool_use_id="toolu_url",
+                            tool_input={"command": "curl https://user:secret@example.test/x"}))
+        subject = self.history_records()[-1]["subject"]
+        self.assertNotIn("user:secret", subject)
+        self.assertIn("https://example.test/x", subject)
 
     def test_a_subject_that_still_looks_like_a_credential_is_not_recorded(self):
         # A truncated PEM block cannot be redacted as a unit, so the request is
@@ -267,6 +342,37 @@ class PermissionRequestTests(RecorderHarness):
         self.assertEqual(list(self.pending.glob("*.tmp")), [])
         self.assertEqual(set(self.pending_prompts()), {"toolu_01", "toolu_02"})
 
+    def test_the_pending_entry_exists_before_the_history_append(self):
+        recorder = load_recorder()
+        observed = {}
+
+        def fail(record):
+            observed["pending"] = os.path.exists(recorder.pending_path(SESSION))
+            raise OSError("synthetic history failure")
+
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(recorder, "append_history", fail):
+            with self.assertRaises(OSError):
+                recorder.remember_request(request())
+        self.assertTrue(observed["pending"])
+        self.assertEqual(self.pending_prompts(), {})
+        self.assertFalse(self.history.exists())
+
+    def test_a_failed_pending_write_does_not_append_a_history_record(self):
+        self.records.mkdir(parents=True)
+        (self.records / "pending").write_text("not a directory", encoding="utf-8")
+        result = self.run_hook(request())
+        self.assert_hook_clean(result)
+        self.assertFalse(self.history.exists())
+
+    def test_a_failed_history_append_removes_the_pending_entry(self):
+        self.records.mkdir(parents=True)
+        self.history.mkdir()
+        result = self.run_hook(request())
+        self.assert_hook_clean(result)
+        self.assertEqual(self.pending_prompts(), {})
+        self.assertEqual(self.pending_files(), [])
+
     def test_parallel_prompts_do_not_lose_a_pending_entry(self):
         processes = []
         for index in range(8):
@@ -310,18 +416,29 @@ class PermissionOutcomeTests(RecorderHarness):
         self.assertEqual(self.pending_prompts(), {})
 
     def test_stop_resolves_every_remaining_prompt_against_the_client_database(self):
-        now = int(time.time())
-        for tool_use_id in ("toolu_approved", "toolu_denied", "toolu_failed", "toolu_missing"):
+        now_ms = int(time.time() * 1000)
+        for tool_use_id in ("toolu_approved", "toolu_denied", "toolu_failed",
+                            "toolu_running", "toolu_cancelled", "toolu_missing"):
             self.invoke(request(tool_use_id=tool_use_id))
         self.create_database([
-            (SESSION, "toolu_approved", 2, "ok", now + 1),
-            (SESSION, "toolu_denied", 3, "Permission denied by user", now + 1),
-            (SESSION, "toolu_failed", 3, "Command failed: exit 1", now + 1),
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_approved", 2, content_text("ok"))),
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_denied", 3,
+                                  content_text("Permission denied by user"))),
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_failed", 3,
+                                  content_text("Command failed: exit 1"))),
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_running", 1, content_text("running"))),
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_cancelled", 4, content_text("cancelled"))),
         ])
         self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
         outcomes = self.outcomes()
         self.assertEqual(set(outcomes),
-                         {"toolu_approved", "toolu_denied", "toolu_failed", "toolu_missing"})
+                         {"toolu_approved", "toolu_denied", "toolu_failed",
+                          "toolu_running", "toolu_cancelled", "toolu_missing"})
         self.assertEqual((outcomes["toolu_approved"]["outcome"],
                           outcomes["toolu_approved"]["source"],
                           outcomes["toolu_approved"]["tool_call_status"]),
@@ -334,6 +451,14 @@ class PermissionOutcomeTests(RecorderHarness):
                           outcomes["toolu_failed"]["source"],
                           outcomes["toolu_failed"]["tool_call_status"]),
                          ("failed", "runtime_db", 3))
+        self.assertEqual((outcomes["toolu_running"]["outcome"],
+                          outcomes["toolu_running"]["source"],
+                          outcomes["toolu_running"]["tool_call_status"]),
+                         ("unresolved", "runtime_db", 1))
+        self.assertEqual((outcomes["toolu_cancelled"]["outcome"],
+                          outcomes["toolu_cancelled"]["source"],
+                          outcomes["toolu_cancelled"]["tool_call_status"]),
+                         ("unresolved", "runtime_db", 4))
         self.assertEqual((outcomes["toolu_missing"]["outcome"],
                           outcomes["toolu_missing"]["source"]),
                          ("unresolved", "none"))
@@ -341,10 +466,12 @@ class PermissionOutcomeTests(RecorderHarness):
         self.assertEqual(self.pending_prompts(), {})
 
     def test_stop_and_session_end_clear_only_their_own_session(self):
-        now = int(time.time())
+        now_ms = int(time.time() * 1000)
         self.invoke(request(session_id="session-a", tool_use_id="toolu_a"))
         self.invoke(request(session_id="session-b", tool_use_id="toolu_b"))
-        self.create_database([("session-a", "toolu_a", 2, "ok", now + 1)])
+        self.create_database([
+            message_row("session-a", now_ms - 1000, tool_call("toolu_a", 2, "ok")),
+        ])
         self.invoke({"hook_event_name": "Stop", "session_id": "session-a"})
         self.assertEqual(set(self.outcomes()), {"toolu_a"})
         self.assertEqual(set(self.pending_prompts()), {"toolu_b"})
@@ -362,8 +489,9 @@ class PermissionOutcomeTests(RecorderHarness):
         self.assertEqual(self.outcomes()["toolu_missing"]["outcome"], "unresolved")
         self.assertEqual(self.outcomes()["toolu_missing"]["source"], "none")
 
-        # A database whose message table changed shape.
-        self.create_database(table="messages", schema="id INTEGER, payload TEXT")
+        # A database whose message-row table changed shape.
+        self.create_database(table="local_runtime_message_rows",
+                             schema="id INTEGER, payload TEXT")
         self.invoke(request(session_id="changed", tool_use_id="toolu_changed"))
         self.invoke({"hook_event_name": "Stop", "session_id": "changed"})
         self.assertEqual(self.outcomes()["toolu_changed"]["outcome"], "unresolved")
@@ -379,8 +507,10 @@ class PermissionOutcomeTests(RecorderHarness):
         self.assertEqual(self.pending_prompts(), {})
 
     def test_a_locked_database_yields_unresolved_and_the_hook_still_succeeds(self):
-        now = int(time.time())
-        self.create_database([(SESSION, "toolu_01", 2, "ok", now + 1)])
+        now_ms = int(time.time() * 1000)
+        self.create_database([
+            message_row(SESSION, now_ms - 1000, tool_call("toolu_01", 2, "ok")),
+        ])
         self.invoke(request(tool_use_id="toolu_01"))
         locker = sqlite3.connect(self.database)
         self.addCleanup(locker.close)
@@ -393,8 +523,10 @@ class PermissionOutcomeTests(RecorderHarness):
         self.assertEqual(self.pending_prompts(), {})
 
     def test_the_database_is_opened_read_only(self):
-        now = int(time.time())
-        self.create_database([(SESSION, "toolu_01", 2, "ok", now + 1)])
+        now_ms = int(time.time() * 1000)
+        self.create_database([
+            message_row(SESSION, now_ms - 1000, tool_call("toolu_01", 2, "ok")),
+        ])
         before = self.database.read_bytes()
         self.database.chmod(0o400)
         self.database.parent.chmod(0o500)
@@ -408,12 +540,16 @@ class PermissionOutcomeTests(RecorderHarness):
             self.assertFalse(Path(str(self.database) + suffix).exists(), suffix)
 
     def test_two_pending_prompts_receive_only_their_own_outcome(self):
-        now = int(time.time())
+        now_ms = int(time.time() * 1000)
         self.invoke(request(tool_use_id="toolu_a"))
         self.invoke(request(tool_use_id="toolu_b"))
         self.invoke({"hook_event_name": "PostToolUse", "session_id": SESSION,
                      "tool_use_id": "toolu_a"})
-        self.create_database([(SESSION, "toolu_b", 3, "User rejected the request", now + 1)])
+        self.create_database([
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_b", 3,
+                                  content_text("User rejected the request"))),
+        ])
         self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
         outcomes = self.outcomes()
         self.assertEqual((outcomes["toolu_a"]["outcome"], outcomes["toolu_a"]["source"]),
@@ -423,18 +559,22 @@ class PermissionOutcomeTests(RecorderHarness):
                          ("denied", "runtime_db", 3))
         self.assertNotIn("tool_call_status", outcomes["toolu_a"])
 
-    def test_the_lookup_is_bounded_to_the_session_and_after_the_prompt(self):
-        now = int(time.time())
+    def test_the_lookup_is_bounded_to_the_session_and_around_the_prompt(self):
+        now_ms = int(time.time() * 1000)
         for tool_use_id in ("toolu_old", "toolu_other", "toolu_fresh"):
             self.invoke(request(tool_use_id=tool_use_id))
         self.create_database([
-            # Older than the prompt, so it cannot answer this prompt.
-            (SESSION, "toolu_old", 2, "ok", now - 60),
+            # A day old, outside the window around the prompt.
+            message_row(SESSION, now_ms - 24 * 60 * 60 * 1000,
+                        tool_call("toolu_old", 2, "ok")),
             # Another session's row with the same id is not this session's call.
-            ("session-other", "toolu_other", 2, "ok", now + 1),
-            # An old denial is ignored; the row created after the prompt wins.
-            (SESSION, "toolu_fresh", 3, "Permission denied by user", now - 60),
-            (SESSION, "toolu_fresh", 2, "ok", now + 1),
+            message_row("session-other", now_ms - 1000,
+                        tool_call("toolu_other", 2, "ok")),
+            # Both rows precede the prompt; newest first must pick the newer.
+            message_row(SESSION, now_ms - 2000,
+                        tool_call("toolu_fresh", 1, "running")),
+            message_row(SESSION, now_ms - 1000,
+                        tool_call("toolu_fresh", 2, "ok")),
         ])
         self.invoke({"hook_event_name": "Stop", "session_id": SESSION})
         outcomes = self.outcomes()
@@ -445,6 +585,25 @@ class PermissionOutcomeTests(RecorderHarness):
         self.assertEqual((outcomes["toolu_fresh"]["outcome"],
                           outcomes["toolu_fresh"]["tool_call_status"]),
                          ("approved", 2))
+
+    def test_the_recorder_sql_reads_the_real_message_rows(self):
+        now_ms = int(time.time() * 1000)
+        self.create_database([
+            message_row(SESSION, now_ms - 1000, tool_call("toolu_01", 2, "ok")),
+        ])
+        recorder = load_recorder()
+        self.assertIn("local_runtime_message_rows", recorder.LOOKUP_SQL)
+        connection = sqlite3.connect(self.database)
+        try:
+            rows = connection.execute(
+                recorder.LOOKUP_SQL,
+                (SESSION, now_ms - recorder.LOOKUP_WINDOW_MS,
+                 now_ms + recorder.LOOKUP_SLACK_MS, recorder.LOOKUP_ROW_LIMIT)).fetchall()
+        finally:
+            connection.close()
+        self.assertEqual(len(rows), 1)
+        document = json.loads(rows[0][1])
+        self.assertEqual(document["tool_calls"][0]["tool_call_id"], "toolu_01")
 
 
 if __name__ == "__main__":

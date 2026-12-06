@@ -249,6 +249,13 @@ explains every changed pair.
   into the shared tree and recorded as a generated skill, so pruning leaves it
   alone. Read `docs/adr/0012-herdr-owned-integrations.md` before changing the
   Herdr step, the kind mapping, or the generated skill.
+- **MiniMax Code's permission history is written by a managed hook**: the
+  `mcode-permission-record` client hook records every `PermissionRequest` and
+  its outcome under the device state directory's `mcode-permissions` folder.
+  It never answers a prompt and never denies a tool call: it writes nothing to
+  standard output and exits 0 on every path, so a bug in it cannot stop an
+  agent. It writes only under that folder, reads the client's tool-call
+  database read-only, and keeps only redacted subjects.
 - **The installer order is per platform**: macOS resolves a missing command
   through Homebrew, then Pixi, then a native release; Linux, WSL, and native
   Windows use Pixi, then a native release. Homebrew is adopted from the device
