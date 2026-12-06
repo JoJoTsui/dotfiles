@@ -345,6 +345,27 @@ the fixed `group/advisor` route. The deployment owns only its four scalars
 other key belongs to the device.
 _Avoid_: Reviewer model, subagent
 
+**Executor route**:
+The routing group a client's own sessions run on, and the group its
+`supervision.tsv` row must name while that pair is enabled. Cheap by intent:
+`group/workhorse` for the agents that start there, `group/conductor` for the
+ones that do not yet.
+_Avoid_: Main model, default model
+
+**Supervisor route**:
+The routing group the model that reviews an executor runs on. It is a second
+model on the same work, never a replacement: `group/advisor` for MiniMax Code
+and Claude Code, `group/conductor` for the pairs that are declared but not yet
+enabled.
+_Avoid_: Advisor model, reviewer (as a route)
+
+**Checkpoint supervision**:
+Supervision that costs the strong account only when the executor asks: at a
+named boundary, on a failed gate, or on a plan before it is committed to. The
+alternative a native advisor implements is a cadence — every tenth step — which
+spends the account whether or not anything needed review.
+_Avoid_: Continuous review, per-step review
+
 **Flat model key**:
 The spelling Magpie uses for a model id inside its own `models` mapping: every
 slash becomes a tilde, so `group/advisor` is `group~advisor`. The client names

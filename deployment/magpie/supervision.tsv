@@ -1,0 +1,37 @@
+# Agent supervision catalog. One row per client: the route that does the work,
+# the route that reviews it, and the mechanism that connects the two.
+#
+# agent|executor|supervisor|mechanism|enabled
+#
+# agent      the client's name in deployment/agents/providers.tsv, which is
+#            also the name a bootstrap selection carries. Magpie's own id for
+#            the same client may differ: MiniMax Code is `minimax-code` there
+#            and `minimax` here.
+# executor   the routing group the client's own sessions run on. An enabled
+#            row must name the group the client's wiring row names, so the
+#            pair is the wiring rather than a second opinion about it.
+# supervisor the routing group the reviewing model runs on, or - when the
+#            client has no supervisor route.
+# mechanism  native-advisor  the client reviews its own session on the
+#                            supervisor route (MiniMax Code, Claude Code)
+#            subagent        a named child agent carries the supervisor model
+#            profile         the client launches a second profile
+#            route-only      one model per session: the pair is two routes an
+#                            operator switches between, never supervision
+#            none            the client has neither
+# enabled    yes when the deployment applies the pair. A row whose mechanism
+#            has no adapter in this deployment stays no, and a row that is
+#            disabled writes nothing: the catalog states the intent, the
+#            adapter states what the device really does.
+#
+# A row here never changes a wiring row. Turning an agent's own sessions
+# cheaper is a separate edit to wiring.tsv and the client's settings, and this
+# catalog only decides who reviews them.
+minimax|group/workhorse|group/advisor|native-advisor|yes
+claude|group/conductor|group/advisor|native-advisor|yes
+opencode|group/workhorse|group/advisor|subagent|no
+codex|group/openai-stack|group/conductor|profile|no
+kimi|group/workhorse|group/conductor|subagent|no
+qoder|group/workhorse|group/conductor|subagent|no
+pi|group/workhorse|-|route-only|no
+dsh|group/workhorse|-|route-only|no

@@ -57,11 +57,17 @@ MAGPIE_CLAUDE_AUX_MODEL="group/workhorse"
 # the session to the conductor tier must not drag background summarisation up
 # with it. The wiring row is only a gate, never the value.
 MAGPIE_DSH_COMPACT_TARGET="group/workhorse"
-# MiniMax Code's advisor is a fixed route too. The enabled, Magpie-owned
-# `minimax-code` wiring row and the bootstrap selection are its gates, never
-# its value: every device reviews on the same strong route, and the group
-# drains to its second member when the first is unavailable.
+# A supervising model is not a choice per device: every device reviews on the
+# route `supervision.tsv` names, and the group drains to its second member when
+# the first is unavailable. The catalog owns the route, the enabled row, and
+# the mechanism; the gates are that row, the client's wiring row, and the
+# bootstrap selection. The values below are the catalog's current routes and
+# are replaced by the parsed rows whenever the catalogs are loaded, so an apply
+# and a status always follow the catalog. They survive here because the
+# MiniMax Code editor is also a standalone seam that may run without a catalog
+# directory, and a silent empty route would refuse every edit.
 MAGPIE_MINIMAX_ADVISOR_TARGET="group/advisor"
+MAGPIE_CLAUDE_ADVISOR_ROUTE="group/advisor"
 
 magpie_fail() {
     # The deployment owns the failure vocabulary; a standalone run reports the
@@ -1224,6 +1230,142 @@ magpie_catalog_wiring() {
     return 0
 }
 
+# The supervision catalog: the route that does the work, the route that
+# reviews it, and the mechanism that connects the two.
+magpie_catalog_supervision() {
+    local file=$1 line agent executor supervisor mechanism enabled index
+    MAGPIE_SUPERVISION_AGENT=(); MAGPIE_SUPERVISION_EXECUTOR=()
+    MAGPIE_SUPERVISION_SUPERVISOR=(); MAGPIE_SUPERVISION_MECHANISM=()
+    MAGPIE_SUPERVISION_ENABLED=()
+    MAGPIE_SUPERVISION_ROWS=''
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        magpie_row_fields "$line" 5 supervision || return 1
+        agent=${MAGPIE_ROW_FIELDS[0]}; executor=${MAGPIE_ROW_FIELDS[1]}
+        supervisor=${MAGPIE_ROW_FIELDS[2]}; mechanism=${MAGPIE_ROW_FIELDS[3]}
+        enabled=${MAGPIE_ROW_FIELDS[4]}
+        magpie_name_ok "$agent" || { magpie_fail "invalid supervision agent: $agent"; return 1; }
+        case "$executor" in
+            group/*)
+                magpie_list_contains "$MAGPIE_GROUP_IDS" "${executor#group/}" ||
+                    { magpie_fail "supervision agent $agent names an undeclared executor group: ${executor#group/}"; return 1; } ;;
+            *)
+                magpie_fail "invalid supervision executor: $executor"
+                return 1 ;;
+        esac
+        case "$supervisor" in
+            -) ;;
+            group/*)
+                magpie_list_contains "$MAGPIE_GROUP_IDS" "${supervisor#group/}" ||
+                    { magpie_fail "supervision agent $agent names an undeclared supervisor group: ${supervisor#group/}"; return 1; } ;;
+            *)
+                magpie_fail "invalid supervision supervisor: $supervisor"
+                return 1 ;;
+        esac
+        case "$mechanism" in
+            native-advisor|subagent|profile|route-only|none) ;;
+            *)
+                magpie_fail "unknown supervision mechanism: $mechanism"
+                return 1 ;;
+        esac
+        case "$enabled" in
+            yes|no) ;;
+            *)
+                magpie_fail "invalid supervision enabled flag: $enabled"
+                return 1 ;;
+        esac
+        if magpie_list_value "$MAGPIE_SUPERVISION_ROWS" "$agent" >/dev/null; then
+            magpie_fail "supervision names the agent twice: $agent"
+            return 1
+        fi
+        MAGPIE_SUPERVISION_AGENT+=("$agent"); MAGPIE_SUPERVISION_EXECUTOR+=("$executor")
+        MAGPIE_SUPERVISION_SUPERVISOR+=("$supervisor")
+        MAGPIE_SUPERVISION_MECHANISM+=("$mechanism")
+        MAGPIE_SUPERVISION_ENABLED+=("$enabled")
+        MAGPIE_SUPERVISION_ROWS="$MAGPIE_SUPERVISION_ROWS|$agent=$mechanism=$enabled|"
+    done < "$file"
+    # The routes the adapters use, once the catalog has decided them. A row
+    # that names no supervisor route leaves its adapter's route empty.
+    if index=$(magpie_supervision_index minimax); then
+        MAGPIE_MINIMAX_ADVISOR_TARGET=${MAGPIE_SUPERVISION_SUPERVISOR[index]}
+        [ "$MAGPIE_MINIMAX_ADVISOR_TARGET" != '-' ] || MAGPIE_MINIMAX_ADVISOR_TARGET=''
+    fi
+    if index=$(magpie_supervision_index claude); then
+        MAGPIE_CLAUDE_ADVISOR_ROUTE=${MAGPIE_SUPERVISION_SUPERVISOR[index]}
+        [ "$MAGPIE_CLAUDE_ADVISOR_ROUTE" != '-' ] || MAGPIE_CLAUDE_ADVISOR_ROUTE=''
+    fi
+    return 0
+}
+
+# The index of one supervision row.
+magpie_supervision_index() {
+    local agent=$1 index
+    for (( index=0; index<${#MAGPIE_SUPERVISION_AGENT[@]}; index++ )); do
+        if [ "${MAGPIE_SUPERVISION_AGENT[index]}" = "$agent" ]; then
+            printf '%s' "$index"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The mechanisms this adapter implements. A mechanism the catalog names and no
+# adapter implements writes nothing and reports `unimplemented`.
+magpie_supervision_implemented() {
+    case "$1" in
+        native-advisor) return 0 ;;
+    esac
+    return 1
+}
+
+# Magpie's own id for a client, when its wiring row uses another name. MiniMax
+# Code is `minimax` in the client catalog and `minimax-code` in the gateway.
+magpie_supervision_wiring_agent() {
+    case "$1" in
+        minimax) printf 'minimax-code' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# The supervisor route one client's row names.
+magpie_supervision_route() {
+    local index
+    index=$(magpie_supervision_index "$1") || return 1
+    [ "${MAGPIE_SUPERVISION_SUPERVISOR[index]}" != '-' ] || return 1
+    printf '%s' "${MAGPIE_SUPERVISION_SUPERVISOR[index]}"
+}
+
+# Whether one client's supervision pair applies on this run: the row is
+# enabled, its mechanism has an adapter here, its wiring row is enabled, and
+# the bootstrap selection includes the client. Prints on, gated, or
+# unimplemented.
+magpie_supervision_gate() {
+    local agent=$1 index
+    index=$(magpie_supervision_index "$agent") || { printf 'gated'; return 0; }
+    [ "${MAGPIE_SUPERVISION_ENABLED[index]}" = yes ] || { printf 'gated'; return 0; }
+    magpie_supervision_implemented "${MAGPIE_SUPERVISION_MECHANISM[index]}" ||
+        { printf 'unimplemented'; return 0; }
+    magpie_wiring_enabled "$(magpie_supervision_wiring_agent "$agent")" ||
+        { printf 'gated'; return 0; }
+    magpie_agent_selected "$agent" || { printf 'gated'; return 0; }
+    printf 'on'
+}
+
+# Fail when the catalog enables a pair whose mechanism has no adapter here.
+# The catalog validator accepts the row, because the intent is allowed to name
+# a mechanism this deployment has not built yet; only an apply must refuse it.
+magpie_supervision_check_adapters() {
+    local index
+    for (( index=0; index<${#MAGPIE_SUPERVISION_AGENT[@]}; index++ )); do
+        [ "${MAGPIE_SUPERVISION_ENABLED[index]}" = yes ] || continue
+        magpie_supervision_implemented "${MAGPIE_SUPERVISION_MECHANISM[index]}" && continue
+        magpie_fail "supervision agent ${MAGPIE_SUPERVISION_AGENT[index]} names the mechanism ${MAGPIE_SUPERVISION_MECHANISM[index]}, which this deployment does not implement"
+        return 1
+    done
+    return 0
+}
+
 # Validate the catalogs against each other. A bad catalog is rejected by
 # name before the deployment writes a file.
 magpie_catalog_validate() {
@@ -1232,17 +1374,17 @@ magpie_catalog_validate() {
     local providers="$dir/providers.tsv" models="$dir/models.tsv"
     local groups="$dir/groups.tsv" wiring="$dir/wiring.tsv" visible="$dir/visible.tsv"
     local plugins="$dir/plugins.tsv" picked="$dir/picked.tsv"
-    local families="$dir/families.tsv"
+    local families="$dir/families.tsv" supervision="$dir/supervision.tsv"
     local file line member role candidates candidate id provider agent names name family
-    local member_list_text entry
+    local member_list_text entry executor mechanism enabled wired
     local -a candidate_list member_list name_list entry_list
-    for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families"; do
+    for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
         [ -f "$file" ] || { magpie_fail "catalog is missing: ${file##*/}"; return 1; }
         [ ! -L "$file" ] || { magpie_fail "catalog is a symlink: ${file##*/}"; return 1; }
     done
     # No catalog value carries a credential. The scan runs before the shape
     # checks, so a pasted key is reported as a credential.
-    for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families"; do
+    for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
         while IFS= read -r line || [ -n "$line" ]; do
             line=${line%$'\r'}
             case "$line" in ''|\#*) continue ;; esac
@@ -1258,14 +1400,9 @@ magpie_catalog_validate() {
     magpie_catalog_providers "$providers" || return 1
     magpie_catalog_models "$models" || return 1
     magpie_catalog_groups "$groups" || return 1
-    # The advisor route is a fixed target, so a catalog that does not declare
-    # it would point the advisor at a model the gateway cannot serve.
-    if ! magpie_list_contains "$MAGPIE_GROUP_IDS" "${MAGPIE_MINIMAX_ADVISOR_TARGET#group/}"; then
-        magpie_fail "the MiniMax Code advisor target is not a declared group: $MAGPIE_MINIMAX_ADVISOR_TARGET"
-        return 1
-    fi
     magpie_catalog_families "$families" || return 1
     magpie_catalog_wiring "$wiring" || return 1
+    magpie_catalog_supervision "$supervision" || return 1
     magpie_catalog_visible "$visible" || return 1
     magpie_catalog_picked "$picked" || return 1
     magpie_catalog_plugins "$plugins" || return 1
@@ -1336,6 +1473,41 @@ magpie_catalog_validate() {
             return 1
         fi
     done < "$wiring"
+    # A supervising pair is the client's wiring, not a second opinion about
+    # it: an enabled row runs on the group its wiring row names, that row is
+    # enabled, and the mechanism has an adapter in this deployment. A pair with
+    # no supervisor route can never be enabled, because there is nothing to
+    # review on.
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        IFS='|' read -r -a MAGPIE_ROW_FIELDS <<< "$line"
+        agent=${MAGPIE_ROW_FIELDS[0]}; executor=${MAGPIE_ROW_FIELDS[1]}
+        mechanism=${MAGPIE_ROW_FIELDS[3]}; enabled=${MAGPIE_ROW_FIELDS[4]}
+        case "$mechanism" in
+            route-only|none)
+                if [ "${MAGPIE_ROW_FIELDS[2]}" != '-' ]; then
+                    magpie_fail "supervision agent $agent has no supervisor mechanism but names a route"
+                    return 1
+                fi
+                if [ "$enabled" = yes ]; then
+                    magpie_fail "supervision agent $agent cannot be enabled: $mechanism has no supervisor"
+                    return 1
+                fi
+                continue ;;
+        esac
+        [ "$enabled" = yes ] || continue
+        magpie_supervision_implemented "$mechanism" || continue
+        wired=$(magpie_wiring_group "$(magpie_supervision_wiring_agent "$agent")" || true)
+        if [ -z "$wired" ]; then
+            magpie_fail "supervision agent $agent is enabled but has no wiring row"
+            return 1
+        fi
+        if [ "$wired" != "$executor" ]; then
+            magpie_fail "supervision agent $agent runs on $executor but its wiring row names $wired"
+            return 1
+        fi
+    done < "$supervision"
     # Every narrowed agent is a declared agent, and every name it is shown is a
     # declared group, Magpie provider, or gateway route the deployment offers.
     while IFS= read -r line || [ -n "$line" ]; do
@@ -2484,18 +2656,16 @@ magpie_minimax_code_skipped() {
     return 0
 }
 
-# Whether the advisor step applies: the wiring row is enabled and
-# Magpie-owned, and the selection includes the agent. The row is a gate, never
-# the value; the advisor target is fixed.
+# Whether the MiniMax Code advisor step applies. The catalog's `minimax` row
+# decides the route and whether the pair is enabled; its mechanism, the
+# Magpie-owned `minimax-code` wiring row, and the selection are the gates.
 magpie_minimax_advisor_enabled() {
-    local index
-    for (( index=0; index<${#MAGPIE_WIRING_AGENT[@]}; index++ )); do
-        [ "${MAGPIE_WIRING_AGENT[index]}" = minimax-code ] || continue
-        [ "${MAGPIE_WIRING_OWNER[index]}" = magpie ] || return 1
-        [ "${MAGPIE_WIRING_ENABLED[index]}" = yes ] || return 1
-        magpie_minimax_code_selected
-        return $?
-    done
+    [ "$(magpie_supervision_gate minimax)" = on ] || return 1
+    [ "$(magpie_wiring_owner minimax-code)" = magpie ] || return 1
+    if magpie_list_contains "$MAGPIE_GROUP_IDS" "${MAGPIE_MINIMAX_ADVISOR_TARGET#group/}"; then
+        return 0
+    fi
+    magpie_fail "the MiniMax Code advisor target is not a declared group: $MAGPIE_MINIMAX_ADVISOR_TARGET"
     return 1
 }
 
@@ -3089,6 +3259,89 @@ magpie_minimax_advisor_state() {
     esac
 }
 
+# The client settings file that holds Claude Code's advisor.
+magpie_claude_settings() {
+    printf '%s/.claude/settings.json' "$HOME"
+}
+
+# The live Claude Code advisor route, read from the client's own settings.
+# Magpie writes a context suffix beside a model value ("group/advisor[1m]"),
+# so one trailing bracket group is stripped before the comparison: it is the
+# same route, not a different model. Prints the route, `default`, or fails when
+# the file cannot be read.
+magpie_claude_advisor_current() {
+    local file python
+    file=$(magpie_claude_settings)
+    [ -f "$file" ] || { printf 'default'; return 0; }
+    python=$(magpie_python) || return 1
+    "$python" - "$file" <<'PYTHON'
+import json
+import re
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        data = json.load(handle)
+except Exception:
+    raise SystemExit(1)
+value = data.get("advisorModel") if isinstance(data, dict) else None
+if not isinstance(value, str) or not value:
+    print("default")
+else:
+    print(re.sub(r"\[[^\[\]]*\]$", "", value))
+PYTHON
+}
+
+# Whether the Claude Code pair applies: the catalog's `claude` row is enabled
+# on the native advisor, the wiring row is enabled, and the selection includes
+# the client.
+magpie_claude_advisor_enabled() {
+    [ "$(magpie_supervision_gate claude)" = on ] && [ -n "$MAGPIE_CLAUDE_ADVISOR_ROUTE" ]
+}
+
+# Whether the advisor step would change the client's settings.
+magpie_claude_advisor_plan() {
+    local current
+    current=$(magpie_claude_advisor_current) ||
+        { magpie_fail 'cannot read the Claude Code advisor; not changing it'; return 1; }
+    if [ "$current" = "$MAGPIE_CLAUDE_ADVISOR_ROUTE" ]; then
+        printf 'unchanged'
+    else
+        printf 'changed'
+    fi
+    return 0
+}
+
+# Write the advisor through Magpie's own CLI, then verify the file it edited.
+# Magpie validates the route against the gateway and owns the write, so the
+# deployment never becomes a second writer of this file.
+magpie_claude_advisor_write() {
+    local planned current
+    planned=$(magpie_claude_advisor_plan) || return 1
+    magpie_run claude advisor "$MAGPIE_CLAUDE_ADVISOR_ROUTE" >/dev/null ||
+        { magpie_fail "cannot set the Claude Code advisor to $MAGPIE_CLAUDE_ADVISOR_ROUTE"; return 1; }
+    current=$(magpie_claude_advisor_current) ||
+        { magpie_fail 'cannot read the Claude Code advisor after writing it'; return 1; }
+    [ "$current" = "$MAGPIE_CLAUDE_ADVISOR_ROUTE" ] ||
+        { magpie_fail "the Claude Code advisor did not take $MAGPIE_CLAUDE_ADVISOR_ROUTE"; return 1; }
+    printf '%s' "$planned"
+}
+
+# The live state status reports for the Claude Code pair.
+magpie_claude_advisor_state() {
+    local current route
+    [ "$(magpie_supervision_gate claude)" = on ] || { printf 'gated|'; return 0; }
+    route=$(magpie_supervision_route claude) || { printf 'unreadable|'; return 0; }
+    current=$(magpie_claude_advisor_current) || { printf 'unreadable|'; return 0; }
+    if [ "$current" = "$route" ]; then
+        printf 'matched|'
+    elif [ "$current" = default ]; then
+        printf 'drifted|absent'
+    else
+        printf 'drifted|%s' "$current"
+    fi
+}
+
 # The state the apply records: the providers, the groups with their model
 # order, the wiring, the proxy, the DSH compaction group, the MiniMax Code
 # advisor, and the guard result.
@@ -3141,6 +3394,9 @@ magpie_state_content() {
         if ! magpie_agent_selected codex; then
             printf 'selection|codex|excluded\n'
         fi
+        if ! magpie_agent_selected claude; then
+            printf 'selection|claude|excluded\n'
+        fi
         printf 'proxy|current|%s\n' "$MAGPIE_PROXY"
         if [ -n "$MAGPIE_DSH_COMPACT_GROUP" ]; then
             printf 'dsh-compact|%s\n' "$MAGPIE_DSH_COMPACT_GROUP"
@@ -3148,6 +3404,16 @@ magpie_state_content() {
         if [ -n "$MAGPIE_MINIMAX_ADVISOR" ]; then
             printf 'minimax-advisor|%s\n' "$MAGPIE_MINIMAX_ADVISOR"
         fi
+        if [ -n "$MAGPIE_CLAUDE_ADVISOR" ]; then
+            printf 'claude-advisor|%s\n' "$MAGPIE_CLAUDE_ADVISOR"
+        fi
+        # One line per applied pair, so a later run can tell "never applied"
+        # from "applied and gated".
+        for (( index=0; index<${#MAGPIE_SUPERVISION_AGENT[@]}; index++ )); do
+            agent=${MAGPIE_SUPERVISION_AGENT[index]}
+            [ "$(magpie_supervision_gate "$agent")" = on ] || continue
+            printf 'supervision|%s|%s\n' "$agent" "${MAGPIE_SUPERVISION_MECHANISM[index]}"
+        done
         printf 'codex-guard|%s\n' "$guard"
     }
 }
@@ -3552,8 +3818,8 @@ magpie_apply() {
     local fatal='' missing='' manual='' manual_fatal='' guard='unchanged' backup='' codex_before codex_after codex_auth_before codex_auth_after forced profile_failed
     local id recorded names name version plugin_state state status client_migration=no policies='' report=''
     local MAGPIE_DSH_COMPACT_GROUP='' MAGPIE_DSH_COMPACT_BEFORE=''
-    # The advisor target the state records when the step is not gated.
-    local MAGPIE_MINIMAX_ADVISOR='' planned='' written=''
+    # The advisor routes the state records when a step is not gated.
+    local MAGPIE_MINIMAX_ADVISOR='' MAGPIE_CLAUDE_ADVISOR='' planned='' written=''
     # The scope the separate Codex profile is selected under, set by the
     # scope preflight before the gateway changes.
     MAGPIE_CODEX_SCOPE=''
@@ -3566,6 +3832,11 @@ magpie_apply() {
     dir=$(magpie_catalog_dir)
     DEPLOY_STEP=magpie-apply.catalog
     magpie_catalog_validate "$dir" || return 1
+    # A pair the catalog enables and no adapter implements is a promise the
+    # deployment cannot keep, so the apply stops by name before it writes.
+    # `status` reports the same row as `unimplemented` instead of failing at
+    # the catalog, because a finding an operator can read beats a silent stop.
+    magpie_supervision_check_adapters || return 1
     magpie_codex_profile_preflight || return 1
     # The guard compares the parsed content of the device's Codex
     # configuration and authentication, so the interpreter that parses them
@@ -3996,6 +4267,28 @@ minimax-advisor"
         fi
     fi
 
+    DEPLOY_STEP=magpie-apply.claude-advisor
+    # Claude Code's advisor is the other native mechanism: the client reviews
+    # its own session on the catalog's supervisor route. Magpie's CLI owns the
+    # write and validates the route against the gateway, so the step is planned
+    # beside the MiniMax Code one and runs after the groups exist.
+    if magpie_claude_advisor_enabled; then
+        if planned=$(magpie_claude_advisor_plan); then
+            MAGPIE_CLAUDE_ADVISOR=$MAGPIE_CLAUDE_ADVISOR_ROUTE
+            if [ "$planned" = changed ]; then
+                change="$change
+claude-advisor"
+                printf 'dotfiles: magpie: the Claude Code advisor will use %s\n' \
+                    "$MAGPIE_CLAUDE_ADVISOR_ROUTE"
+            else
+                printf 'dotfiles: magpie: the Claude Code advisor already uses %s\n' \
+                    "$MAGPIE_CLAUDE_ADVISOR_ROUTE"
+            fi
+        else
+            return 1
+        fi
+    fi
+
     DEPLOY_STEP=magpie-apply.dsh-compact
     # Lightweight DSH summaries use the fixed workhorse route, not the group
     # the enabled DSH wiring row starts sessions on. The row only gates whether
@@ -4210,6 +4503,20 @@ client-settings"
             fi
         fi
 
+        DEPLOY_STEP=magpie-apply.claude-advisor
+        # The advisor runs after the wiring loop too, because Magpie validates
+        # the route against the gateway that serves the group it just created.
+        if printf '%s\n' "$change" | grep -qx 'claude-advisor'; then
+            if written=$(magpie_claude_advisor_write); then
+                [ "$written" = changed ] ||
+                    printf 'dotfiles: magpie: the Claude Code advisor needed no change\n'
+                printf 'dotfiles: magpie: the Claude Code advisor uses %s\n' \
+                    "$MAGPIE_CLAUDE_ADVISOR_ROUTE"
+            else
+                return 1
+            fi
+        fi
+
         DEPLOY_STEP=magpie-apply.dsh-compact
         if printf '%s\n' "$change" | grep -qx 'dsh-compact'; then
             # Magpie's own CLI writes its compaction field and preserves the
@@ -4274,7 +4581,7 @@ client-settings"
 
 # What the device runs, in one report.
 magpie_apply_summary() {
-    local index role group agent preset
+    local index role group agent preset supervised
     printf 'dotfiles: magpie: the gateway is %s\n' "$MAGPIE_GATEWAY"
     printf 'dotfiles: magpie: the proxy is %s\n' "$MAGPIE_PROXY"
     for (( index=0; index<${#MAGPIE_PROVIDER_ROLE[@]}; index++ )); do
@@ -4319,6 +4626,12 @@ magpie_apply_summary() {
     if [ -n "$MAGPIE_MINIMAX_ADVISOR" ]; then
         printf 'dotfiles: magpie: the MiniMax Code advisor uses %s\n' "$(magpie_minimax_client_model)"
     fi
+    for (( index=0; index<${#MAGPIE_SUPERVISION_AGENT[@]}; index++ )); do
+        supervised=${MAGPIE_SUPERVISION_AGENT[index]}
+        [ "$(magpie_supervision_gate "$supervised")" = on ] || continue
+        printf 'dotfiles: magpie: the %s supervisor uses %s (%s)\n' "$supervised" \
+            "${MAGPIE_SUPERVISION_SUPERVISOR[index]}" "${MAGPIE_SUPERVISION_MECHANISM[index]}"
+    done
 }
 
 # Whether one credential source resolves. The value is never printed.
@@ -4488,6 +4801,31 @@ magpie_wiring_group() {
     return 1
 }
 
+# The owner of one agent's wiring row.
+magpie_wiring_owner() {
+    local agent=$1 index
+    for (( index=0; index<${#MAGPIE_WIRING_AGENT[@]}; index++ )); do
+        if [ "${MAGPIE_WIRING_AGENT[index]}" = "$agent" ]; then
+            printf '%s' "${MAGPIE_WIRING_OWNER[index]}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Whether one agent's wiring row is enabled. A parked row is a gate: an agent
+# outside the deployment's wiring is never wired and never supervised.
+magpie_wiring_enabled() {
+    local agent=$1 index
+    for (( index=0; index<${#MAGPIE_WIRING_AGENT[@]}; index++ )); do
+        if [ "${MAGPIE_WIRING_AGENT[index]}" = "$agent" ]; then
+            [ "${MAGPIE_WIRING_ENABLED[index]}" = yes ]
+            return $?
+        fi
+    done
+    return 1
+}
+
 # The client settings file that holds one agent's repo-owned wiring. Only the
 # agents whose settings the deployment writes have one.
 magpie_client_settings_file() {
@@ -4612,7 +4950,9 @@ magpie_status() {
     local index role preset source required group agent proxy output models
     local known guard='' missing='' state credential version name plugin_state current desired count
     local enabled report keys recovery dsh_compact_state dsh_excluded=no codex_excluded=no
-    local minimax_excluded=no minimax_advisor_state
+    local minimax_excluded=no minimax_advisor_state claude_excluded=no
+    local supervised supervised_executor supervised_supervisor supervised_mechanism
+    local supervised_state
     local state_dir state_file state_readable=no
     # A failed readiness probe leaves MAGPIE_GATEWAY unset. Status still has to
     # report the missing gateway and the remaining catalog state without tripping
@@ -4625,6 +4965,7 @@ magpie_status() {
         if grep -qx 'selection|dsh|excluded' "$state_file" 2>/dev/null; then dsh_excluded=yes; fi
         if grep -qx 'selection|codex|excluded' "$state_file" 2>/dev/null; then codex_excluded=yes; fi
         if grep -qx 'selection|minimax-code|excluded' "$state_file" 2>/dev/null; then minimax_excluded=yes; fi
+        if grep -qx 'selection|claude|excluded' "$state_file" 2>/dev/null; then claude_excluded=yes; fi
     fi
     magpie_catalog_validate "$(magpie_catalog_dir)" || return 1
     if magpie_gateway_ready; then
@@ -4889,6 +5230,51 @@ magpie_status() {
             missing="$missing minimax-advisor"
             ;;
     esac
+    # The supervision pairs, one line per catalog row. Health comes from the
+    # live client, never from the recorded intent; a disabled row is gated and
+    # a mechanism this deployment does not implement is reported as such.
+    for (( index=0; index<${#MAGPIE_SUPERVISION_AGENT[@]}; index++ )); do
+        supervised=${MAGPIE_SUPERVISION_AGENT[index]}
+        supervised_executor=${MAGPIE_SUPERVISION_EXECUTOR[index]}
+        supervised_supervisor=${MAGPIE_SUPERVISION_SUPERVISOR[index]}
+        supervised_mechanism=${MAGPIE_SUPERVISION_MECHANISM[index]}
+        if [ "${MAGPIE_SUPERVISION_ENABLED[index]}" != yes ]; then
+            supervised_state='gated|'
+        elif ! magpie_supervision_implemented "$supervised_mechanism"; then
+            supervised_state='unimplemented|'
+        else
+            case "$supervised" in
+                minimax)
+                    if [ "$minimax_excluded" = yes ]; then supervised_state='gated|'
+                    else supervised_state=$(magpie_minimax_advisor_state); fi ;;
+                claude)
+                    if [ "$claude_excluded" = yes ]; then supervised_state='gated|'
+                    else supervised_state=$(magpie_claude_advisor_state); fi ;;
+                *) supervised_state='unimplemented|' ;;
+            esac
+        fi
+        case "${supervised_state%%|*}" in
+            matched)
+                printf 'supervision|%s|%s|%s|%s|on\n' "$supervised" \
+                    "$supervised_executor" "$supervised_supervisor" "$supervised_mechanism" ;;
+            gated)
+                printf 'supervision|%s|%s|%s|%s|gated\n' "$supervised" \
+                    "$supervised_executor" "$supervised_supervisor" "$supervised_mechanism" ;;
+            drifted)
+                printf 'supervision|%s|%s|%s|%s|drift (%s)\n' "$supervised" \
+                    "$supervised_executor" "$supervised_supervisor" "$supervised_mechanism" \
+                    "${supervised_state#*|}"
+                missing="$missing supervision $supervised" ;;
+            unimplemented)
+                printf 'supervision|%s|%s|%s|%s|unimplemented\n' "$supervised" \
+                    "$supervised_executor" "$supervised_supervisor" "$supervised_mechanism"
+                missing="$missing supervision $supervised" ;;
+            *)
+                printf 'supervision|%s|%s|%s|%s|unreadable\n' "$supervised" \
+                    "$supervised_executor" "$supervised_supervisor" "$supervised_mechanism"
+                missing="$missing supervision $supervised" ;;
+        esac
+    done
     if [ "$state_readable" = yes ]; then
         guard=$(grep -m 1 '^codex-guard|' "$state_file" 2>/dev/null || true)
         [ -n "$guard" ] || guard='codex-guard|unknown'

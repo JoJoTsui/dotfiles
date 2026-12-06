@@ -25,7 +25,7 @@ else:
 
 SOURCE = Path(__file__).resolve().parents[1]
 CATALOG = SOURCE / "deployment" / "magpie"
-CATALOGS = ("providers.tsv", "models.tsv", "groups.tsv", "families.tsv", "wiring.tsv", "visible.tsv", "plugins.tsv", "picked.tsv")
+CATALOGS = ("providers.tsv", "models.tsv", "groups.tsv", "families.tsv", "wiring.tsv", "visible.tsv", "plugins.tsv", "picked.tsv", "supervision.tsv")
 ENGINE = SOURCE / "deployment" / "magpie.sh"
 
 FAKE_MAGPIE = '''#!/usr/bin/env python3
@@ -396,6 +396,46 @@ elif argv[:1] == ["codex"] and len(argv) == 2:
     if os.environ.get("FAKE_MAGPIE_FAIL_CODEX_PROFILE") == "1":
         sys.exit(1)
     print("ok")
+elif argv[:1] == ["claude"] and argv[1:2] == ["advisor"]:
+    # Claude Code's advisor, as Magpie writes it: the route becomes the
+    # settings' advisorModel with Magpie's context suffix beside it, and the
+    # experimental advisor tool is turned on. A route the gateway does not
+    # serve is refused before anything is written, which is the real CLI's
+    # fail-closed shape.
+    settings = pathlib.Path(os.environ["HOME"]) / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        data = json.loads(settings.read_text()) if settings.exists() else {}
+    except Exception:
+        data = None
+    if not isinstance(data, dict):
+        print("magpie: cannot read " + str(settings), file=sys.stderr)
+        sys.exit(1)
+    if len(argv) == 2:
+        route = data.get("advisorModel")
+        print("Claude Code advisor model " + (route if route else "default"))
+    elif len(argv) == 3:
+        if argv[2] != "default" and argv[2] not in [
+                "group/" + group for group in load("groups.json", {})]:
+            print("magpie: magpie has no routing group " + argv[2], file=sys.stderr)
+            sys.exit(2)
+        if argv[2] == "default":
+            data.pop("advisorModel", None)
+            environment = data.get("env")
+            if isinstance(environment, dict):
+                environment.pop("CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL", None)
+        else:
+            data["advisorModel"] = argv[2] + "[1m]"
+            environment = data.get("env")
+            if not isinstance(environment, dict):
+                environment = {}
+                data["env"] = environment
+            environment["CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL"] = "1"
+        if os.environ.get("FAKE_MAGPIE_CLAUDE_NO_WRITE") != "1":
+            settings.write_text(json.dumps(data, indent=2, sort_keys=True) + "\\n")
+        print("ok")
+    else:
+        sys.exit(2)
 elif argv[:1] == ["minimax-code"]:
     # Magpie's native MiniMax Code integration: the getter answers the wired
     # id, and the setter takes it with the magpie/ prefix. A bare id is read
@@ -764,7 +804,7 @@ class MagpieCatalogTests(unittest.TestCase):
         self.write_catalog("groups.tsv", text)
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("the MiniMax Code advisor target is not a declared group: group/advisor",
+        self.assertIn("supervision agent minimax names an undeclared supervisor group: advisor",
                       result.stderr)
 
     def test_a_picked_advisor_group_must_be_visible_to_minimax_code(self):
@@ -778,6 +818,124 @@ class MagpieCatalogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def rewrite(self, old, new, name="supervision.tsv"):
+        self.catalog_copy()
+        text = self.read_catalog(name)
+        self.assertIn(old, text)
+        self.write_catalog(name, text.replace(old, new))
+
+    def test_the_catalog_declares_a_pair_per_client(self):
+        rows = self.catalog_rows("supervision.tsv")
+        self.assertEqual(rows["minimax"], "group/workhorse|group/advisor|native-advisor|yes")
+        self.assertEqual(rows["claude"], "group/conductor|group/advisor|native-advisor|yes")
+        self.assertEqual(rows["codex"], "group/openai-stack|group/conductor|profile|no")
+        for agent in ("opencode", "kimi", "qoder"):
+            self.assertEqual(rows[agent].split("|")[2], "subagent")
+            self.assertEqual(rows[agent].split("|")[3], "no")
+        for agent in ("pi", "dsh"):
+            self.assertEqual(rows[agent], "group/workhorse|-|route-only|no")
+
+    def test_the_built_in_routes_match_the_shipped_rows(self):
+        # The engine carries the catalog's current routes so the MiniMax Code
+        # editor can run without a catalog directory; a row and its built-in
+        # fallback must not drift.
+        script = self.root / "routes.sh"
+        script.write_text(
+            "source " + repr(str(SOURCE / "deployment/magpie.sh")) + "\n"
+            'printf "%s %s\\n" "$MAGPIE_MINIMAX_ADVISOR_TARGET" '
+            '"$MAGPIE_CLAUDE_ADVISOR_ROUTE"\n',
+            encoding="utf-8")
+        result = subprocess.run(["/bin/bash", str(script)], capture_output=True,
+                                text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        minimax_route, claude_route = result.stdout.split()
+        rows = self.catalog_rows("supervision.tsv")
+        self.assertEqual(rows["minimax"].split("|")[1], minimax_route)
+        self.assertEqual(rows["claude"].split("|")[1], claude_route)
+
+    def test_a_row_without_five_fields_is_rejected(self):
+        self.rewrite("claude|group/conductor|group/advisor|native-advisor|yes",
+                     "claude|group/conductor|group/advisor|yes")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision row needs 5 fields", result.stderr)
+
+    def test_an_unknown_mechanism_is_rejected(self):
+        self.rewrite("|native-advisor|yes\nclaude", "|reviewer|yes\nclaude")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown supervision mechanism: reviewer", result.stderr)
+
+    def test_a_duplicate_agent_is_rejected(self):
+        self.rewrite("minimax|group/workhorse|group/advisor|native-advisor|yes\n",
+                     "minimax|group/workhorse|group/advisor|native-advisor|yes\n"
+                     "minimax|group/workhorse|group/advisor|native-advisor|yes\n")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision names the agent twice: minimax", result.stderr)
+
+    def test_an_undeclared_executor_group_is_rejected(self):
+        self.rewrite("claude|group/conductor|", "claude|group/absent|")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent claude names an undeclared executor group: absent",
+                      result.stderr)
+
+    def test_an_undeclared_supervisor_group_is_rejected(self):
+        self.rewrite("claude|group/conductor|group/advisor|",
+                     "claude|group/conductor|group/absent|")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent claude names an undeclared supervisor group: absent",
+                      result.stderr)
+
+    def check_adapters(self, catalog=None):
+        """Run the adapter check an apply runs after catalog validation."""
+        script = self.root / "adapters.sh"
+        script.write_text(
+            "DEPLOY_SOURCE=" + repr(str(SOURCE)) + "\n"
+            "source " + repr(str(SOURCE / "deployment/magpie.sh")) + "\n"
+            "magpie_catalog_validate " + repr(str(catalog or self.catalog)) + " || exit 1\n"
+            "magpie_supervision_check_adapters\n",
+            encoding="utf-8")
+        return subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=60)
+
+    def test_an_enabled_mechanism_without_an_adapter_is_refused_by_the_adapter_check(self):
+        self.rewrite("codex|group/openai-stack|group/conductor|profile|no",
+                     "codex|group/openai-stack|group/conductor|profile|yes")
+        # The catalog itself accepts the intent, so an operator can declare a
+        # mechanism before it is built; only an apply refuses to promise it.
+        self.assertEqual(self.validate().returncode, 0)
+        result = self.check_adapters()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent codex names the mechanism profile, which this "
+                      "deployment does not implement", result.stderr)
+
+    def test_an_enabled_pair_off_its_wiring_group_is_rejected(self):
+        self.rewrite("claude|group/conductor|group/advisor|native-advisor|yes",
+                     "claude|group/workhorse|group/advisor|native-advisor|yes")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent claude runs on group/workhorse but its wiring row "
+                      "names group/conductor", result.stderr)
+
+    def test_a_pair_without_a_supervisor_route_cannot_name_one(self):
+        self.rewrite("pi|group/workhorse|-|route-only|no",
+                     "pi|group/workhorse|group/conductor|route-only|no")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent pi has no supervisor mechanism but names a route",
+                      result.stderr)
+
+    def test_a_pair_without_a_supervisor_route_cannot_be_enabled(self):
+        self.rewrite("pi|group/workhorse|-|route-only|no",
+                     "pi|group/workhorse|-|route-only|yes")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent pi cannot be enabled: route-only has no supervisor",
+                      result.stderr)
 
 
 class MagpieVisibilityTests(unittest.TestCase):
@@ -1205,7 +1363,8 @@ class MagpieApplyTests(unittest.TestCase):
         (self.home / ".codex").mkdir(parents=True, exist_ok=True)
         (self.home / ".codex/config.toml").write_text('model = "gpt-6-luna"\n', encoding="utf-8")
         (self.home / ".claude").mkdir(parents=True, exist_ok=True)
-        (self.home / ".claude/settings.json").write_text('{"model":"opus"}\n', encoding="utf-8")
+        if not (self.home / ".claude/settings.json").exists():
+            (self.home / ".claude/settings.json").write_text('{"model":"opus"}\n', encoding="utf-8")
         (self.home / ".pi/agent").mkdir(parents=True, exist_ok=True)
         (self.home / ".pi/agent/settings.json").write_text('{"defaultProvider":"x"}\n', encoding="utf-8")
         (self.home / ".dsh/profiles/default").mkdir(parents=True, exist_ok=True)
@@ -1234,9 +1393,10 @@ class MagpieApplyTests(unittest.TestCase):
 
         The status reads the live files, so a healthy fixture has to hold the
         real wiring: Claude's gateway endpoint, the conductor work tiers, the
-        Terra background aliases and classifier, Pi's default provider, model
-        and thinking level, and the model file Magpie generates for Pi. DSH's
-        live compaction field holds the workhorse route. The subagent model is
+        Terra background aliases and classifier, its advisor route, Pi's
+        default provider, model and thinking level, and the model file Magpie
+        generates for Pi. DSH's live compaction field holds the workhorse
+        route. The subagent model is
         absent: subagents inherit their parent natively and a device-owned
         override is not deployment drift.
         """
@@ -1252,8 +1412,10 @@ class MagpieApplyTests(unittest.TestCase):
                 "ANTHROPIC_DEFAULT_SONNET_MODEL": "group/conductor",
                 "ANTHROPIC_SMALL_FAST_MODEL": "group/workhorse",
                 "CLAUDE_CODE_AUTO_MODE_MODEL": "group/workhorse",
+                "CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL": "1",
             },
             "model": "opus",
+            "advisorModel": "group/advisor[1m]",
         }, indent=2) + "\n", encoding="utf-8")
         pi = self.home / ".pi/agent/settings.json"
         pi.parent.mkdir(parents=True, exist_ok=True)
@@ -2935,10 +3097,14 @@ class MagpieApplyTests(unittest.TestCase):
             if path.is_file():
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600, path)
 
-    def test_the_apply_limits_codex_to_its_profile_and_never_writes_claude_or_accounts(self):
+    def test_the_apply_limits_codex_to_its_profile_and_writes_only_the_claude_advisor(self):
         self.apply()
         commands = self.commands()
-        self.assertFalse(any(command.split(" ")[0] == "claude" for command in commands), commands)
+        # The repository owns Claude Code's model, endpoint, and environment;
+        # the one Claude Code field the deployment asks Magpie for is the
+        # advisor, and no other field or alias reaches the CLI.
+        self.assertEqual([command for command in commands if command.startswith("claude")],
+                         ["claude advisor group/advisor"])
         self.assertEqual([command for command in commands if command.startswith("codex ")],
                          ["codex scope", "codex scope profile", "codex group/openai-stack"])
         self.assertFalse(any(command.startswith("accounts add") for command in commands))
@@ -3295,6 +3461,136 @@ class MagpieApplyTests(unittest.TestCase):
                 self.assertEqual([command for command in self.commands()
                                   if command == "dsh compact_model group/workhorse"], [])
 
+
+    def claude_settings(self):
+        return json.loads((self.home / ".claude/settings.json").read_text(encoding="utf-8"))
+
+    def rewrite_catalog(self, name, old, new):
+        path = self.catalog / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def test_the_claude_advisor_is_written_through_magpie(self):
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("claude advisor group/advisor", self.commands())
+        self.assertEqual(self.claude_settings()["advisorModel"], "group/advisor[1m]")
+        self.assertEqual(
+            self.claude_settings()["env"]["CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL"], "1")
+        recorded = self.state_file().read_text(encoding="utf-8")
+        self.assertIn("claude-advisor|group/advisor", recorded)
+        self.assertIn("supervision|claude|native-advisor", recorded)
+        self.assertIn("supervision|minimax|native-advisor", recorded)
+        self.assertIn("dotfiles: magpie: the Claude Code advisor uses group/advisor", result.stdout)
+        self.assertIn("dotfiles: magpie: the claude supervisor uses group/advisor "
+                      "(native-advisor)", result.stdout)
+
+    def test_a_client_already_on_the_route_is_left_alone(self):
+        # Magpie writes a context suffix beside the route, and the same route
+        # under another suffix is still the same route: neither is a change.
+        for value in ("group/advisor[1m]", "group/advisor[200k]", "group/advisor"):
+            with self.subTest(advisor=value):
+                def setup():
+                    (self.home / ".claude/settings.json").write_text(
+                        json.dumps({"model": "opus", "advisorModel": value}), encoding="utf-8")
+
+                result = self.apply(setup=setup)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("claude advisor group/advisor", self.commands())
+                self.assertIn("the Claude Code advisor already uses group/advisor", result.stdout)
+
+    def test_a_client_on_another_route_is_rewritten(self):
+        def setup():
+            (self.home / ".claude/settings.json").write_text(
+                json.dumps({"model": "opus", "advisorModel": "group/workhorse[1m]"}),
+                encoding="utf-8")
+
+        result = self.apply(setup=setup)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("claude advisor group/advisor", self.commands())
+        self.assertEqual(self.claude_settings()["advisorModel"], "group/advisor[1m]")
+
+    def test_a_refused_write_fails_the_apply(self):
+        result = self.apply(environment={"FAKE_MAGPIE_CLAUDE_NO_WRITE": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not take group/advisor", result.stderr)
+        self.assertNotIn("claude-advisor|", self.state_file().read_text(encoding="utf-8")
+                         if self.state_file().exists() else "")
+
+    def test_a_parked_catalog_row_leaves_the_advisor_alone(self):
+        self.rewrite_catalog("supervision.tsv",
+                             "claude|group/conductor|group/advisor|native-advisor|yes",
+                             "claude|group/conductor|group/advisor|native-advisor|no")
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("claude advisor group/advisor", self.commands())
+        recorded = self.state_file().read_text(encoding="utf-8")
+        self.assertNotIn("claude-advisor|", recorded)
+        self.assertNotIn("supervision|claude|", recorded)
+        self.assertIn("supervision|minimax|native-advisor", recorded)
+
+    def test_the_selection_leaves_the_claude_advisor_alone(self):
+        result = self.apply(shell=["DEPLOY_AGENTS=(pi)"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("claude advisor group/advisor", self.commands())
+        recorded = self.state_file().read_text(encoding="utf-8")
+        self.assertIn("selection|claude|excluded", recorded)
+        self.assertNotIn("claude-advisor|", recorded)
+
+    def test_an_enabled_mechanism_without_an_adapter_stops_the_apply(self):
+        self.rewrite_catalog("supervision.tsv",
+                             "codex|group/openai-stack|group/conductor|profile|no",
+                             "codex|group/openai-stack|group/conductor|profile|yes")
+        result = self.apply()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent codex names the mechanism profile", result.stderr)
+        self.assertFalse(any(command.startswith(("group add ", "provider add "))
+                             for command in self.commands()))
+
+    def test_status_reports_every_pair(self):
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        status = self.run_command("status")
+        self.assertIn("supervision|claude|group/conductor|group/advisor|native-advisor|on",
+                      status.stdout)
+        self.assertIn("supervision|minimax|group/workhorse|group/advisor|native-advisor|on",
+                      status.stdout)
+        self.assertIn("supervision|codex|group/openai-stack|group/conductor|profile|gated",
+                      status.stdout)
+        self.assertIn("supervision|pi|group/workhorse|-|route-only|gated", status.stdout)
+
+    def test_status_fails_on_a_drifted_advisor(self):
+        self.assertEqual(self.apply().returncode, 0)
+        settings = self.home / ".claude/settings.json"
+        device = json.loads(settings.read_text(encoding="utf-8"))
+        device["advisorModel"] = "group/workhorse[1m]"
+        settings.write_text(json.dumps(device), encoding="utf-8")
+        status = self.run_command("status")
+        self.assertNotEqual(status.returncode, 0)
+        self.assertIn("supervision|claude|group/conductor|group/advisor|native-advisor|"
+                      "drift (group/workhorse)", status.stdout)
+
+    def test_status_reports_an_excluded_pair_as_gated(self):
+        result = self.apply(shell=["DEPLOY_AGENTS=(pi)"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        status = self.run_command("status")
+        self.assertIn("supervision|claude|group/conductor|group/advisor|native-advisor|gated",
+                      status.stdout)
+        self.assertIn("supervision|minimax|group/workhorse|group/advisor|native-advisor|gated",
+                      status.stdout)
+
+    def test_status_reports_an_unimplemented_pair_as_a_failure(self):
+        self.assertEqual(self.apply().returncode, 0)
+        self.run_command("status")
+        managed = self.home / ".config/dotfiles/magpie/supervision.tsv"
+        managed.write_text(managed.read_text(encoding="utf-8").replace(
+            "codex|group/openai-stack|group/conductor|profile|no",
+            "codex|group/openai-stack|group/conductor|profile|yes"), encoding="utf-8")
+        status = self.run_command("status")
+        self.assertNotEqual(status.returncode, 0)
+        self.assertIn("supervision|codex|group/openai-stack|group/conductor|profile|unimplemented",
+                      status.stdout)
 
 class MagpieSwitchTests(unittest.TestCase):
     """The bootstrap switch decides whether the gateway is wired."""
@@ -4138,6 +4434,24 @@ class ClaudeSubagentInheritanceTests(unittest.TestCase):
         self.assertNotIn("CLAUDE_CODE_SUBAGENT_MODEL", self.live())
         self.assertEqual(self.live()["ANTHROPIC_BASE_URL"], "http://127.0.0.1:3425")
 
+    def test_the_advisor_field_survives_the_gateway_merge(self):
+        # Magpie owns advisorModel and writes it after the merger; the next
+        # apply merges these same files, so the merge must not take it back.
+        self.settings.parent.mkdir(parents=True, exist_ok=True)
+        self.settings.write_text(json.dumps({
+            "model": "opus",
+            "advisorModel": "group/advisor[1m]",
+            "env": {"CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL": "1"},
+        }, indent=2) + "\n", encoding="utf-8")
+        self.assert_merged(self.merge(gateway=True))
+        live = json.loads(self.settings.read_text())
+        self.assertEqual(live["advisorModel"], "group/advisor[1m]")
+        self.assertEqual(live["env"]["CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL"], "1")
+        # A second merge is idempotent and keeps the field too.
+        self.assert_merged(self.merge(gateway=True))
+        self.assertEqual(json.loads(self.settings.read_text())["advisorModel"],
+                         "group/advisor[1m]")
+
     def test_custom_device_value_survives_both_merges(self):
         self.write_settings("device/custom-model")
         self.write_baseline(self.VALUE)
@@ -4519,3 +4833,4 @@ class CodexContentDigestTests(unittest.TestCase):
         self.assertTrue(result.stdout.startswith("b:"), result.stdout + result.stderr)
         self.assertEqual(result.stdout, "b:" + hashlib.sha256(
             self.LAYOUT_A.encode("utf-8")).hexdigest())
+

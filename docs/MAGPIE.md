@@ -16,8 +16,8 @@ remain device-owned; the deployment guards both files against changes.
 
 | Owner | Owns | Never owns |
 | --- | --- | --- |
-| The repository | the eight catalogs, Claude Code's settings, Pi's default provider and model, the bootstrap switch, the Codex content guard, MiniMax Code's four advisor scalars | any credential, any generated agent entry, any configuration key it does not name |
-| Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json`, MiniMax Code's `custom_provider.magpie` entry and default model | the intent: which models a group holds, Codex's base config and authentication, MiniMax Code's other configuration |
+| The repository | the nine catalogs, Claude Code's settings, Pi's default provider and model, the bootstrap switch, the Codex content guard, MiniMax Code's four advisor scalars, and the supervision pair every client runs | any credential, any generated agent entry, any configuration key it does not name |
+| Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json`, MiniMax Code's `custom_provider.magpie` entry and default model, Claude Code's `advisorModel` and its advisor tool flag | the intent: which models a group holds, Codex's base config and authentication, MiniMax Code's and Claude Code's other configuration |
 | Neither | `~/.codex/config.toml` and `~/.codex/auth.json`, the official OpenCode and Kimi Code configurations, and the rest of MiniMax Code's configuration | — |
 
 ## Install and adopt
@@ -210,6 +210,30 @@ visibility, and picked models; one excluding MiniMax Code leaves its
 visibility, picked models, wiring, and advisor alone. A standalone
 `dotfiles-magpie apply` has no selection and uses the enabled catalog rows.
 
+### `supervision.tsv` — `agent|executor|supervisor|mechanism|enabled`
+
+The pair each client runs: the route that does the work, the route that reviews
+it, and how the client connects the two. `agent` is the client's name in the
+agent provider catalog, which is also the name a bootstrap selection carries;
+MiniMax Code is `minimax-code` in `wiring.tsv` and `minimax` here. `mechanism`
+is one of:
+
+| Mechanism | Client | What the deployment writes |
+| --- | --- | --- |
+| `native-advisor` | MiniMax Code, Claude Code | the client's own advisor keys or field |
+| `subagent` | OpenCode, Kimi Code, Qoder | a named child agent carrying the strong model |
+| `profile` | Codex | a second `-p` profile |
+| `route-only` | Pi, DSH | nothing: one model per session, so the pair is two routes an operator switches between |
+
+An enabled row must run on the group its `wiring.tsv` row names, that row must
+be enabled, and its mechanism must have an adapter in this deployment; a row
+whose supervisor is `-` cannot be enabled, because there is nothing to review
+on. A per-row `enabled=no` writes nothing and leaves whatever an earlier apply
+wrote, so turning supervision off is a catalog edit rather than a rewrite. The
+catalog never changes a wiring row: making an agent's own sessions cheaper is a
+separate edit, which is why the executor column has to match the wiring instead
+of overriding it.
+
 ### `visible.tsv` — `agent|names`
 
 `names` is a comma-separated list of declared group ids, Magpie provider
@@ -328,15 +352,20 @@ app, the agents, and the client settings exist before the gateway is wired.
     and it runs right after the wiring because the entry it verifies is the
     one Magpie wrote in this apply. A file it cannot edit safely fails the
     run and keeps the backup.
-14. Migrate the repo-owned client settings through the client-settings
+14. Write Claude Code's advisor through Magpie's own CLI, when the enabled
+    `claude` row is in the selection. `magpie claude advisor <group>` validates
+    the route against the gateway and edits the client's settings itself, so
+    the deployment never becomes a second writer of that file. The step runs
+    after the groups exist and cannot run before the gateway answers.
+15. Migrate the repo-owned client settings through the client-settings
     merger: Claude Code's gateway environment and `opus` alias, Pi's default
     provider and model. The step asks the merger whether the wiring would
     change a file before it backs up anything, so the backup holds the
     originals and a current device keeps its files and their modification
     times. The merge runs only after the gateway changes succeed.
-15. Verify that DSH's official `llm-deepseek` row is unchanged and that both
+16. Verify that DSH's official `llm-deepseek` row is unchanged and that both
     Codex's base configuration and authentication still hold the same content.
-16. Write `~/.local/state/dotfiles/magpie/state.tsv` through a temporary file.
+17. Write `~/.local/state/dotfiles/magpie/state.tsv` through a temporary file.
 
 A run with nothing to change writes no files and keeps every modification
 time.
@@ -665,6 +694,65 @@ file matches, `advisor|minimax-code|drift (<key paths>)` or
 `advisor|minimax-code|unreadable` otherwise (both fail the status), and no line
 when the row or the selection is gated. It prints key paths only, never a value
 from the configuration, which holds the official provider's key.
+
+## Supervision: a cheap executor and a strong reviewer
+
+Each agent runs on one route. `supervision.tsv` adds the second model that
+reviews it: the executor does the work, the supervisor reads and guides. Two
+clients have a native mechanism and this deployment writes both.
+
+**MiniMax Code** runs its own advisor on the live session: the four scalars
+described above, on the fixed `group/advisor`. Review happens every tenth step
+whether or not anyone asks, and the client's `reviewEverySteps` stays the
+device's.
+
+**Claude Code** exposes the same idea as one field. Magpie owns the write:
+
+```bash
+magpie claude advisor group/advisor   # what the apply runs
+magpie claude advisor default         # the rollback
+```
+
+The CLI validates the route against the gateway before it writes anything —
+`magpie: magpie has no routing group group/advisor` is the refusal a device
+without the group gets — and it records `advisorModel` in
+`~/.claude/settings.json` beside the advisor tool flag, which it removes again
+on `default`. The deployment reads the file back and fails the apply if the
+route did not take. Magpie appends its context suffix to a model value
+(`group/advisor[1m]`, `[200k]`), so the comparison strips one trailing bracket
+group: the same route under another suffix is not a change, and it writes
+nothing when the route already matches.
+
+The remaining clients have no mechanism this deployment can write. OpenCode,
+Kimi Code, and Qoder could carry a supervisor as a child agent, but none of
+them is wired to the gateway today, so enabling a pair for them would point at
+a route their sessions cannot reach. Codex needs a second `-p` profile. Pi and
+DSH hold one model per session. Their rows stay `enabled=no`, and the catalog
+does not pretend otherwise: an enabled row whose mechanism has no adapter stops
+the apply by name before anything is written, and `status` reports it as
+`unimplemented`.
+
+`status` prints one line per catalog row:
+
+```text
+supervision|claude|group/conductor|group/advisor|native-advisor|on
+supervision|minimax|group/workhorse|group/advisor|native-advisor|on
+supervision|codex|group/openai-stack|group/conductor|profile|gated
+supervision|pi|group/workhorse|-|route-only|gated
+```
+
+`on` means the live client holds the route, `gated` means the catalog row, the
+wiring row, or the selection leaves the pair alone, and `drift (<live>)`,
+`unreadable`, and `unimplemented` fail the status. The line never prints a
+value read from a client configuration.
+
+Two costs are worth stating. A proactive advisor reviews every tenth step and
+drains the same MiniMax M4 and Kimi accounts `group/conductor` falls back to,
+so a busy advisor can spend the account Claude Code would use next. And a
+supervisor is only cheaper while the strong model is consulted rarely: on a
+client that asks on every turn, the executor's tokens are added to the
+supervisor's instead of replacing them. The pair is declared per agent, so
+turning one off is a catalog edit.
 
 ## Provider credentials
 

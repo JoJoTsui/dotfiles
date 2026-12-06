@@ -537,6 +537,19 @@ explains every changed pair.
   parked, repo-owned, or unselected agent alone. `status` reports
   `advisor|minimax-code|on|custom_provider:magpie/group~advisor`, a drift
   with key paths, or `unreadable`, and never a value from the file.
+  `supervision.tsv` owns the pair each client runs — the executor route, the
+  supervisor route, the mechanism, and whether it is enabled — and an enabled
+  row must name the group its wiring row names, so the pair is the wiring
+  rather than a second opinion about it. Only `native-advisor` has an adapter
+  today, for MiniMax Code and Claude Code; a row naming another mechanism
+  stays `enabled=no`, an enabled row without an adapter stops the apply by
+  name, and `status` reports that row as `unimplemented`. Claude Code's
+  advisor is written only through `magpie claude advisor <group>`, which
+  validates the route against the gateway, records `advisorModel` beside the
+  advisor tool flag, and removes both on `default`; the deployment reads the
+  file back, strips one trailing context suffix (`[1m]`) before comparing, and
+  never writes that file itself. The catalog never changes a wiring row: a
+  cheaper executor is a separate edit.
   Magpie's CLI owns the compaction field: the apply reads and sets it only
   through `dsh compact_model`, never by editing the DSH profile, and uses a
   fixed workhorse route independent of the group the DSH session's main
