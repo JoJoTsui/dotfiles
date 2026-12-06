@@ -1258,6 +1258,12 @@ magpie_catalog_validate() {
     magpie_catalog_providers "$providers" || return 1
     magpie_catalog_models "$models" || return 1
     magpie_catalog_groups "$groups" || return 1
+    # The advisor route is a fixed target, so a catalog that does not declare
+    # it would point the advisor at a model the gateway cannot serve.
+    if ! magpie_list_contains "$MAGPIE_GROUP_IDS" "${MAGPIE_MINIMAX_ADVISOR_TARGET#group/}"; then
+        magpie_fail "the MiniMax Code advisor target is not a declared group: $MAGPIE_MINIMAX_ADVISOR_TARGET"
+        return 1
+    fi
     magpie_catalog_families "$families" || return 1
     magpie_catalog_wiring "$wiring" || return 1
     magpie_catalog_visible "$visible" || return 1
@@ -2241,6 +2247,16 @@ magpie_snapshot_clients() (
         fi
         chmod 600 "$snapshot/$rel" || { rm -rf "$snapshot"; return 1; }
     done
+    # MiniMax Code's configuration is device state: MINIMAX_DATA_DIR may point
+    # outside the home the client's other files live in.
+    file=$(magpie_minimax_config)
+    if [ -f "$file" ]; then
+        if ! mkdir -p "$snapshot/minimax" || ! cp -p "$file" "$snapshot/minimax/config.yaml"; then
+            rm -rf "$snapshot"
+            return 1
+        fi
+        chmod 600 "$snapshot/minimax/config.yaml" || { rm -rf "$snapshot"; return 1; }
+    fi
     printf '%s' "$snapshot"
 )
 
@@ -2268,6 +2284,13 @@ magpie_backup_create() (
         mkdir -p "$root/dsh-$profile"
         cp -p "$file" "$root/dsh-$profile/cordis.patch.yml" || { magpie_fail "cannot back up $file"; return 1; }
     done
+    # The advisor step edits the client's own configuration, so the backup
+    # keeps the bytes it found before the change.
+    file=$(magpie_minimax_backup_config "$source_home")
+    if [ -f "$file" ]; then
+        mkdir -p "$root/minimax"
+        cp -p "$file" "$root/minimax/config.yaml" || { magpie_fail "cannot back up $file"; return 1; }
+    fi
     find "$root" -type f -exec chmod 600 {} +
     # Keep the newest backups only.
     for name in $(ls -1 "$(magpie_state_dir)/backups" 2>/dev/null | sort -r); do
@@ -2417,6 +2440,23 @@ magpie_minimax_config() {
     printf '%s/config.yaml' "$(magpie_minimax_data_dir)"
 }
 
+# The configuration a backup reads. A device-owned data directory belongs to
+# the device, so it is read directly; without one the file lives in the home
+# the snapshot was taken from, and a pre-merge snapshot names it
+# minimax/config.yaml.
+magpie_minimax_backup_config() {
+    local source_home=$1
+    if [ -n "${MINIMAX_DATA_DIR:-}" ]; then
+        printf '%s/config.yaml' "$MINIMAX_DATA_DIR"
+        return 0
+    fi
+    if [ -f "$source_home/.minimax/config.yaml" ]; then
+        printf '%s/.minimax/config.yaml' "$source_home"
+        return 0
+    fi
+    printf '%s/minimax/config.yaml' "$source_home"
+}
+
 # Magpie's flat model key: every slash of an id becomes a tilde.
 magpie_minimax_flat() {
     printf '%s' "$1" | tr '/' '~'
@@ -2476,7 +2516,10 @@ magpie_minimax_config_fail() {
 #
 #   plan           the editor's four scalars would change (changed/unchanged)
 #   write          verify the advisor route, then write what plan found
+#   route          the generated entry lists the advisor model (present,
+#                  absent, disabled, ambiguous)
 #   default-model  the file's defaultModel (value|<id>, absent, unreadable)
+#   status         the live keys match (on, drift|<key paths>, unreadable)
 magpie_minimax_config_run() {
     local mode=$1 python
     python=$(magpie_python) ||
@@ -2913,6 +2956,18 @@ def main(argv):
         store(path, updated, info)
         emit("changed")
         return
+    if mode == "route":
+        loaded = load(path, required=False)
+        if loaded is None:
+            emit("absent")
+            return
+        text, _ = loaded
+        _, _, by_path = parse(text)
+        if problems(by_path):
+            emit("unreadable")
+            return
+        emit(route_state(by_path, target))
+        return
     if mode == "default-model":
         loaded = load(path, required=False)
         if loaded is None:
@@ -2922,6 +2977,26 @@ def main(argv):
         _, _, by_path = parse(text)
         value = default_model(by_path)
         emit("unreadable" if value is None else "value|" + value)
+        return
+    if mode == "status":
+        loaded = load(path, required=False)
+        if loaded is None:
+            emit("unreadable")
+            return
+        text, _ = loaded
+        _, _, by_path = parse(text)
+        if problems(by_path):
+            emit("unreadable")
+            return
+        keys = []
+        for parent, child, value in OWNED:
+            expected = model if value is None else value
+            found = by_path.get((parent, child), [])
+            if len(found) != 1 or unquote(found[0].value).strip() != expected:
+                keys.append(parent + "." + child)
+        if route_state(by_path, target) != "present":
+            keys.append("custom_provider.magpie.models." + flat_of(target))
+        emit("on" if not keys else "drift|" + ",".join(keys))
         return
     fail("unknown mode: " + mode)
 
@@ -2966,6 +3041,18 @@ magpie_minimax_advisor_write() {
     return 1
 }
 
+# Whether the generated entry lists the advisor model. Anything but an
+# explicit `present` is a reason to rewire, so an unreadable file never hides
+# a missing route behind the recorded wiring.
+magpie_minimax_advisor_route() {
+    local answer
+    answer=$(magpie_minimax_config_run route) || return 1
+    case "$answer" in
+        present) printf 'present' ;;
+        *) printf 'absent' ;;
+    esac
+}
+
 # Magpie is the only writer of its own entry. The getter must answer the exact
 # route, and the file's default model must stay Magpie's: a bare id makes the
 # pinned CLI delete its entry and write that id instead.
@@ -2984,6 +3071,21 @@ magpie_minimax_verify_wiring() {
     case "$default" in
         value\|custom_provider:magpie/*) ;;
         *) magpie_fail 'the MiniMax Code configuration does not select a Magpie default model'; return 1 ;;
+    esac
+}
+
+# The live advisor keys as status reports them. Health comes from the client's
+# own configuration, never from the recorded intent. Prints "matched|",
+# "drifted|<comma key paths>", "unreadable|", or "gated|". It never prints a
+# value, because the file holds the official provider's key.
+magpie_minimax_advisor_state() {
+    local answer
+    magpie_minimax_advisor_enabled || { printf 'gated|'; return 0; }
+    answer=$(magpie_minimax_config_run status) || { printf 'unreadable|'; return 0; }
+    case "$answer" in
+        on) printf 'matched|' ;;
+        drift\|*) printf 'drifted|%s' "${answer#drift|}" ;;
+        *) printf 'unreadable|' ;;
     esac
 }
 
@@ -3011,7 +3113,15 @@ magpie_state_content() {
         for (( index=0; index<${#MAGPIE_WIRING_AGENT[@]}; index++ )); do
             agent=${MAGPIE_WIRING_AGENT[index]}
             if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
-            if magpie_minimax_code_skipped "$agent"; then continue; fi
+            if magpie_minimax_code_skipped "$agent"; then
+                # An excluded apply must retain the last recorded wiring, so a
+                # later selection does not read the untouched entry as a
+                # fresh one.
+                if recorded=$(magpie_recorded_wiring "$(magpie_state_dir)/state.tsv" minimax-code); then
+                    printf 'wiring|minimax-code|%s\n' "$recorded"
+                fi
+                continue
+            fi
             if magpie_codex_profile_skipped "$agent"; then
                 # An excluded apply must retain the last successful ownership
                 # record so selecting Codex again does not create a collision.
@@ -3025,12 +3135,18 @@ magpie_state_content() {
         if ! magpie_dsh_compact_selected; then
             printf 'selection|dsh|excluded\n'
         fi
+        if ! magpie_minimax_code_selected; then
+            printf 'selection|minimax-code|excluded\n'
+        fi
         if ! magpie_agent_selected codex; then
             printf 'selection|codex|excluded\n'
         fi
         printf 'proxy|current|%s\n' "$MAGPIE_PROXY"
         if [ -n "$MAGPIE_DSH_COMPACT_GROUP" ]; then
             printf 'dsh-compact|%s\n' "$MAGPIE_DSH_COMPACT_GROUP"
+        fi
+        if [ -n "$MAGPIE_MINIMAX_ADVISOR" ]; then
+            printf 'minimax-advisor|%s\n' "$MAGPIE_MINIMAX_ADVISOR"
         fi
         printf 'codex-guard|%s\n' "$guard"
     }
@@ -3836,6 +3952,16 @@ picked:$agent"
             report=$(magpie_codex_profile_report "$group")
             [ "${report%%|*}" = wired ] || forced=yes
         fi
+        if [ "$agent" = minimax-code ]; then
+            # Magpie generates the agent's provider entry and model list when
+            # it wires it. An entry that does not list the advisor route is
+            # the shape this deployment does not manage, so the agent is wired
+            # again and the entry returns. A missing file is the same case.
+            if [ "$(magpie_minimax_advisor_route || true)" != present ]; then
+                forced=yes
+                printf 'dotfiles: magpie: the MiniMax Code entry does not list the advisor; the agent %s will be wired again\n' "$agent"
+            fi
+        fi
         if [ "$recorded" = "$group" ] && [ "$forced" = no ]; then
             printf 'dotfiles: magpie: the agent %s is already wired to %s\n' "$agent" "$group"
             continue
@@ -4190,6 +4316,9 @@ magpie_apply_summary() {
     if [ -n "$MAGPIE_DSH_COMPACT_GROUP" ]; then
         printf 'dotfiles: magpie: DeepSeek Harness compaction uses %s\n' "$MAGPIE_DSH_COMPACT_GROUP"
     fi
+    if [ -n "$MAGPIE_MINIMAX_ADVISOR" ]; then
+        printf 'dotfiles: magpie: the MiniMax Code advisor uses %s\n' "$(magpie_minimax_client_model)"
+    fi
 }
 
 # Whether one credential source resolves. The value is never printed.
@@ -4483,6 +4612,7 @@ magpie_status() {
     local index role preset source required group agent proxy output models
     local known guard='' missing='' state credential version name plugin_state current desired count
     local enabled report keys recovery dsh_compact_state dsh_excluded=no codex_excluded=no
+    local minimax_excluded=no minimax_advisor_state
     local state_dir state_file state_readable=no
     # A failed readiness probe leaves MAGPIE_GATEWAY unset. Status still has to
     # report the missing gateway and the remaining catalog state without tripping
@@ -4494,6 +4624,7 @@ magpie_status() {
         state_readable=yes
         if grep -qx 'selection|dsh|excluded' "$state_file" 2>/dev/null; then dsh_excluded=yes; fi
         if grep -qx 'selection|codex|excluded' "$state_file" 2>/dev/null; then codex_excluded=yes; fi
+        if grep -qx 'selection|minimax-code|excluded' "$state_file" 2>/dev/null; then minimax_excluded=yes; fi
     fi
     magpie_catalog_validate "$(magpie_catalog_dir)" || return 1
     if magpie_gateway_ready; then
@@ -4618,6 +4749,10 @@ magpie_status() {
             printf 'wiring|codex|excluded\n'
             continue
         fi
+        if [ "$agent" = minimax-code ] && [ "$minimax_excluded" = yes ]; then
+            printf 'wiring|minimax-code|excluded\n'
+            continue
+        fi
         # Claude's and Pi's settings are the deployment's own wiring, so the
         # status reads the live files instead of echoing the catalog intent.
         # A parked agent keeps the catalog row; its wiring is not required.
@@ -4685,6 +4820,7 @@ magpie_status() {
         agent=${MAGPIE_VISIBLE_AGENT[index]}
         if [ "$agent" = dsh ] && [ "$dsh_excluded" = yes ]; then continue; fi
         if [ "$agent" = codex ] && [ "$codex_excluded" = yes ]; then continue; fi
+        if [ "$agent" = minimax-code ] && [ "$minimax_excluded" = yes ]; then continue; fi
         if names=$(magpie_visible_names "$agent"); then
             [ -n "$names" ] || names='every model'
             printf 'visible|%s|%s\n' "$agent" "$names"
@@ -4697,6 +4833,7 @@ magpie_status() {
         agent=${MAGPIE_PICKED_AGENT[index]}; desired=${MAGPIE_PICKED_MODELS[index]}
         if [ "$agent" = dsh ] && [ "$dsh_excluded" = yes ]; then continue; fi
         if [ "$agent" = codex ] && [ "$codex_excluded" = yes ]; then continue; fi
+        if [ "$agent" = minimax-code ] && [ "$minimax_excluded" = yes ]; then continue; fi
         if current=$(magpie_picked_current "$agent"); then
             if [ -z "$current" ]; then
                 count=0
@@ -4729,6 +4866,27 @@ magpie_status() {
         unreadable)
             printf 'dsh-compact|unreadable\n'
             missing="$missing dsh-compact"
+            ;;
+    esac
+    # The advisor's health is the client's own configuration, never the
+    # recorded intent. A gated row prints no line at all. Only key paths are
+    # printed: the file holds the official provider's key.
+    if [ "$minimax_excluded" = yes ]; then
+        minimax_advisor_state='gated|'
+    else
+        minimax_advisor_state=$(magpie_minimax_advisor_state)
+    fi
+    case "${minimax_advisor_state%%|*}" in
+        matched)
+            printf 'advisor|minimax-code|on|%s\n' "$(magpie_minimax_client_model)"
+            ;;
+        drifted)
+            printf 'advisor|minimax-code|drift (%s)\n' "${minimax_advisor_state#*|}"
+            missing="$missing minimax-advisor"
+            ;;
+        unreadable)
+            printf 'advisor|minimax-code|unreadable\n'
+            missing="$missing minimax-advisor"
             ;;
     esac
     if [ "$state_readable" = yes ]; then
