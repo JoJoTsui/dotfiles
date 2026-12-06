@@ -94,6 +94,40 @@ when a selected target is missing or points somewhere else.
 Exit status is `0` for success, `1` for an operational failure or detected
 drift, and `2` for invalid arguments.
 
+## A shadowed entry after a reboot
+
+The home directory and the live tree can live on different storage. On the T9K
+container the home is an overlay that is replaced when the pod restarts, while
+the live tree under the persistent volume keeps every agent's state. A restart
+that drops the home layer therefore removes the links and keeps their targets,
+and the client that starts next recreates its own directory on the ephemeral
+layer instead of following the link. Everything it writes from that point lands
+in a directory the next restart discards.
+
+The drift is visible before it costs anything:
+
+```text
+$ bash deployment/legacy/link-home.sh --check --groups agents
+DRIFT    .minimax (directory)
+[ERROR] drift: 1 wrong, 0 missing, 17 correct, 0 source missing   # exit 1
+```
+
+A repair preserves the shadowed bytes before it relinks, so nothing is
+destroyed, but the client stops reading them:
+
+```text
+$ bash deployment/legacy/link-home.sh --groups agents
+[INFO] backup: .minimax -> .minimax.bak.20261206-162057
+[OK] linked: .minimax -> /t9k/mnt/joey/SHELL/.minimax
+```
+
+Anything the client wrote while shadowed is in that backup and nowhere else; it
+is lost at the next restart unless an operator moves it into the live tree.
+This is why `dotfiles-host-up up` repairs links before it starts any agent, and
+why a run that starts an agent without repairing them can silently fork an
+agent's state. `--check` exits `1` for exactly this case, so a post-reboot check
+can gate agent startup on it.
+
 ## Manifest
 
 `deployment/legacy/home-links.tsv` is the single list of linked entries. Rows
