@@ -18,6 +18,13 @@ The managed hooks file `~/.minimax/hooks.json` registers the recorder beside the
 Herdr reporter for `PermissionRequest`, `PostToolUse`, `Stop`, and `SessionEnd`,
 with a five-second timeout. It is never registered for `PreToolUse`.
 
+The client's ordinary `PermissionRequest` payload carries `hook_event_name`,
+`session_id`, `turn_id`, `cwd`, `model`, `permission_mode`, `tool_name`, and
+`tool_input`, with optional `agent_id` and `agent_type`. It carries no
+`tool_use_id`, no `reason`, and no `permission_rule_contents`; only a
+plugin-hook request adds `tool_use_id` and `reason`. Every one of those fields
+is optional to the recorder.
+
 The history is device state. It lives under
 `$XDG_STATE_HOME/dotfiles/mcode-permissions/` (by default
 `~/.local/state/dotfiles/mcode-permissions/`) with owner-only permissions, is
@@ -43,9 +50,10 @@ otherwise `~/.minimax`.
 ## Records
 
 A `request` record carries `kind`, `at`, `session_id`, `turn_id`, `cwd`,
-`model`, `permission_mode`, `tool_name`, `tool_use_id`, `subject`,
-`subject_kind`, and `input_sha256`, plus `agent_id`/`agent_type` for a subagent
-prompt and `reason`/`rule_contents` when the client sends them.
+`model`, `permission_mode`, `tool_name`, `subject`, `subject_kind`, and
+`input_sha256`, plus `agent_id`/`agent_type` for a subagent prompt, `reason`/
+`rule_contents` when the client sends them, and `tool_use_id` when the client
+sent one. An ordinary request has no `tool_use_id` field.
 
 The subject is the string the client's rule matcher compares, in the client's
 own order: `command`, then `path`, `filePath` or `file_path`, then `pattern`,
@@ -53,30 +61,45 @@ then a URL's host, then the bash `cmd` field, and finally the canonical JSON of
 the tool input. `input_sha256` is the SHA-256 of that canonical JSON, so the
 same input is recognizable even when the stored subject was redacted.
 
-An `outcome` record carries `kind`, `at`, `session_id`, `tool_use_id`,
-`outcome` (`approved`, `denied`, `failed`, or `unresolved`), and `source`
-(`post_tool_use`, `runtime_db`, or `none`), with `tool_call_status` when a
-client row answered the question.
+An `outcome` record carries `kind`, `at`, `session_id`, `tool_use_id`
+(`null` when no id is known), `outcome` (`approved`, `denied`, `failed`, or
+`unresolved`), `source` (`post_tool_use`, `runtime_db`, or `none`), and `match`
+(`tool_use_id` or `input_digest`), with `tool_call_status` when a client row
+answered the question.
 
 ## Matching and the client record
 
-A `PostToolUse` whose `tool_use_id` is pending writes an `approved` outcome at
-once with source `post_tool_use` and removes that pending entry. A
-`PostToolUse` for an id that is not pending writes nothing.
+A prompt that carries `tool_use_id` is keyed by it. A prompt without one is
+keyed by its session, turn, tool name, and `input_sha256`, and keeps its prompt
+time; repeated prompts with the same key stay distinct, oldest first.
+
+A `PostToolUse` whose `tool_use_id` matches a pending prompt writes an
+`approved` outcome at once with source `post_tool_use`, `match` `tool_use_id`,
+and removes that pending entry. A `PostToolUse` with no exact match binds the
+oldest pending prompt of the same session, tool name, and input digest, records
+`approved` with the real `tool_use_id` and `match` `input_digest`, and removes
+the entry. A `PostToolUse` that matches no pending prompt writes nothing.
 
 At `Stop` and `SessionEnd` every remaining pending prompt of that session is
 resolved against the client's own tool-call record, which is the authority for
 whether the call ran or was refused.
 
 The client keeps its message rows in `local_runtime_message_rows`: each row has
-`session_id`, `created_at_ms`, and a `data_json` string whose `tool_calls` array
-holds objects with `tool_call_id`, `tool_call_status`, `tool_call_result_data`,
-and `tool_name`. The row is written when the model emits the call, which is
-before the permission prompt, so the recorder scans that session's rows in a
-bounded window around the prompt (ten minutes before through one minute after),
-newest first and capped at 500 rows. The first row whose tool call carries the
-pending `tool_use_id` answers the prompt, so a parallel or older call cannot
-supply another prompt's outcome. The denial text is read from
+`session_id`, `turn_id`, `created_at_ms`, and a `data_json` string whose
+`tool_calls` array holds objects with `tool_call_id`, `tool_call_status`,
+`tool_call_args`, `tool_call_result_data`, and `tool_name`. The row is written
+when the model emits the call, which is before the permission prompt, so the
+recorder scans that session's rows in a bounded window around the prompt (ten
+minutes before through one minute after), newest first and capped at 500 rows.
+
+A pending prompt with a `tool_use_id` takes the first row whose tool call
+carries it. A pending prompt without one takes the first row whose tool call has
+the prompt's `tool_name` and whose parsed `tool_call_args` has the prompt's
+canonical digest, preferring a row whose `turn_id` equals the prompt's; when no
+row has that turn, a match elsewhere in the window is accepted. A parallel or
+older call therefore cannot supply another prompt's outcome, and a prompt whose
+input changed between the prompt and the call stays `unresolved` rather than
+binding to another call. The denial text is read from
 `tool_call_result_data`, which may be a JSON string with `content[].text`.
 
 | Client tool call | Outcome | Source |

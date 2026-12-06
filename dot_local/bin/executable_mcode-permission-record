@@ -102,7 +102,7 @@ LOOKUP_WINDOW_MS = 10 * 60 * 1000
 LOOKUP_SLACK_MS = 60 * 1000
 LOOKUP_ROW_LIMIT = 500
 LOOKUP_SQL = (
-    f"SELECT created_at_ms, data_json FROM {LOOKUP_TABLE} "
+    f"SELECT turn_id, created_at_ms, data_json FROM {LOOKUP_TABLE} "
     "WHERE session_id = ? AND created_at_ms >= ? AND created_at_ms <= ? "
     "ORDER BY created_at_ms DESC LIMIT ?")
 
@@ -152,6 +152,25 @@ def canonical_json(value):
 
 def input_digest(tool_input):
     return hashlib.sha256(canonical_json(tool_input).encode("utf-8")).hexdigest()
+
+
+def prompt_key(session_id, turn_id, tool_name, input_sha256):
+    """The pending key for a prompt the client sends without a tool-call id."""
+    basis = canonical_json([session_id, turn_id, tool_name, input_sha256])
+    return "input:" + hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]
+
+
+def unused_prompt_key(prompts, key, prompt_ms):
+    """Keep repeated prompts distinct while preserving the oldest first."""
+    if key not in prompts:
+        return key
+    base = f"{key}:{prompt_ms}"
+    key = base
+    index = 1
+    while key in prompts:
+        key = f"{base}:{index}"
+        index += 1
+    return key
 
 
 def subject_of(tool_input):
@@ -468,14 +487,28 @@ def tool_calls_from_row(row):
     return [call for call in calls if isinstance(call, dict)]
 
 
-def find_tool_call(connection, session_id, tool_use_id, prompt_ms):
-    """The newest client row in the prompt window that names this tool call."""
+def row_field(row, name):
     try:
-        rows = connection.execute(
+        return row[name]
+    except (IndexError, KeyError, TypeError):
+        return None
+
+
+def prompt_window(connection, session_id, prompt_ms):
+    """The session's rows near the prompt, newest first, or None on error."""
+    try:
+        return connection.execute(
             LOOKUP_SQL,
             (session_id, prompt_ms - LOOKUP_WINDOW_MS,
              prompt_ms + LOOKUP_SLACK_MS, LOOKUP_ROW_LIMIT)).fetchall()
     except Exception:
+        return None
+
+
+def find_tool_call(connection, session_id, tool_use_id, prompt_ms):
+    """The newest client row in the prompt window that names this tool call."""
+    rows = prompt_window(connection, session_id, prompt_ms)
+    if rows is None:
         return None
     for row in rows:
         for call in tool_calls_from_row(row):
@@ -484,39 +517,94 @@ def find_tool_call(connection, session_id, tool_use_id, prompt_ms):
     return None
 
 
+def tool_call_input_digest(call):
+    """The canonical digest of a client tool call's recorded arguments."""
+    if "tool_call_args" not in call:
+        return None
+    raw = call["tool_call_args"]
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    return input_digest(raw)
+
+
+def find_tool_call_by_input(connection, session_id, tool_name, input_sha256,
+                            turn_id, prompt_ms):
+    """The client call with the prompt's tool name and arguments."""
+    rows = prompt_window(connection, session_id, prompt_ms)
+    if rows is None:
+        return None
+    first = None
+    for row in rows:
+        row_turn = row_field(row, "turn_id")
+        for call in tool_calls_from_row(row):
+            if call.get("tool_name") != tool_name:
+                continue
+            if tool_call_input_digest(call) != input_sha256:
+                continue
+            if turn_id and row_turn == turn_id:
+                return call
+            if first is None:
+                first = call
+    return first
+
+
+def outcome_for_call(call):
+    """Map a client tool-call status and result to an outcome."""
+    raw_status = call.get("tool_call_status")
+    if isinstance(raw_status, bool):
+        return "unresolved", None
+    try:
+        status = int(raw_status)
+    except (TypeError, ValueError):
+        return "unresolved", None
+    if status == 2:
+        return "approved", 2
+    if status == 3:
+        if PERMISSION_DENIAL.search(result_text(call.get("tool_call_result_data"))):
+            return "denied", 3
+        return "failed", 3
+    return "unresolved", status
+
+
 def resolve_one(connection, session_id, entry):
     """Map one pending prompt to its client-recorded tool-call status."""
-    if connection is None or not isinstance(entry, dict):
-        return "unresolved", "none", None
-    tool_use_id = entry.get("tool_use_id")
+    if not isinstance(entry, dict):
+        return "unresolved", "none", None, None, "input_digest"
+    tool_use_id = text(entry.get("tool_use_id"))
+    match = "tool_use_id" if tool_use_id else "input_digest"
     prompt_ms = entry.get("prompt_ms")
     if isinstance(prompt_ms, bool) or not isinstance(prompt_ms, (int, float)):
         legacy = entry.get("prompt_epoch")
         if isinstance(legacy, bool) or not isinstance(legacy, (int, float)):
-            return "unresolved", "none", None
+            return "unresolved", "none", None, tool_use_id, match
         prompt_ms = legacy * 1000
-    if not isinstance(tool_use_id, str) or not tool_use_id:
-        return "unresolved", "none", None
-    call = find_tool_call(connection, session_id, tool_use_id, int(prompt_ms))
+    if connection is None:
+        return "unresolved", "none", None, tool_use_id, match
+    if tool_use_id:
+        call = find_tool_call(connection, session_id, tool_use_id, int(prompt_ms))
+        if call is None:
+            return "unresolved", "none", None, tool_use_id, match
+        outcome, status = outcome_for_call(call)
+        return outcome, "runtime_db", status, tool_use_id, match
+    input_sha256 = text(entry.get("input_sha256"))
+    if not input_sha256:
+        return "unresolved", "none", None, None, match
+    call = find_tool_call_by_input(
+        connection, session_id, text(entry.get("tool_name")), input_sha256,
+        text(entry.get("turn_id")), int(prompt_ms))
     if call is None:
-        return "unresolved", "none", None
-    raw_status = call.get("tool_call_status")
-    if isinstance(raw_status, bool):
-        return "unresolved", "runtime_db", None
-    try:
-        status = int(raw_status)
-    except (TypeError, ValueError):
-        return "unresolved", "runtime_db", None
-    if status == 2:
-        return "approved", "runtime_db", 2
-    if status == 3:
-        if PERMISSION_DENIAL.search(result_text(call.get("tool_call_result_data"))):
-            return "denied", "runtime_db", 3
-        return "failed", "runtime_db", 3
-    return "unresolved", "runtime_db", status
+        return "unresolved", "none", None, None, match
+    outcome, status = outcome_for_call(call)
+    return (outcome, "runtime_db", status, text(call.get("tool_call_id")),
+            match)
 
 
-def outcome_record(session_id, tool_use_id, outcome, source, status=None):
+def outcome_record(session_id, tool_use_id, outcome, source, match, status=None):
     record = {
         "kind": "outcome",
         "at": stamp(),
@@ -524,6 +612,7 @@ def outcome_record(session_id, tool_use_id, outcome, source, status=None):
         "tool_use_id": tool_use_id,
         "outcome": outcome,
         "source": source,
+        "match": match,
     }
     if status is not None:
         record["tool_call_status"] = status
@@ -535,14 +624,33 @@ def record_post_tool_use(payload):
     tool_use_id = text(payload.get("tool_use_id"))
     if not session_id or not tool_use_id:
         return
+    tool_name = text(payload.get("tool_name"))
+    input_sha256 = input_digest(payload.get("tool_input"))
     with pending_lock():
         pending = load_pending(session_id)
         prompts = pending["prompts"]
-        if tool_use_id not in prompts:
+        exact = next((key for key, entry in prompts.items()
+                      if isinstance(entry, dict)
+                      and entry.get("tool_use_id") == tool_use_id), None)
+        if exact is not None:
+            append_history(outcome_record(session_id, tool_use_id, "approved",
+                                          "post_tool_use", "tool_use_id"))
+            del prompts[exact]
+            save_pending(session_id, prompts)
             return
+        candidates = [
+            (entry.get("prompt_ms"), key) for key, entry in prompts.items()
+            if isinstance(entry, dict)
+            and entry.get("tool_name") == tool_name
+            and entry.get("input_sha256") == input_sha256
+            and isinstance(entry.get("prompt_ms"), (int, float))
+            and not isinstance(entry.get("prompt_ms"), bool)]
+        if not candidates:
+            return
+        _, key = min(candidates)
         append_history(outcome_record(session_id, tool_use_id, "approved",
-                                      "post_tool_use"))
-        del prompts[tool_use_id]
+                                      "post_tool_use", "input_digest"))
+        del prompts[key]
         save_pending(session_id, prompts)
 
 
@@ -559,11 +667,11 @@ def resolve_session(payload):
             return
         connection = connect_client_database()
         try:
-            for tool_use_id in sorted(prompts):
-                outcome, source, status = resolve_one(
-                    connection, session_id, prompts[tool_use_id])
+            for key in sorted(prompts):
+                outcome, source, status, tool_use_id, match = resolve_one(
+                    connection, session_id, prompts[key])
                 append_history(outcome_record(session_id, tool_use_id, outcome,
-                                              source, status))
+                                              source, match, status))
         finally:
             if connection is not None:
                 connection.close()
@@ -572,9 +680,11 @@ def resolve_session(payload):
 
 def remember_request(payload):
     session_id = text(payload.get("session_id"))
-    tool_use_id = text(payload.get("tool_use_id"))
-    if not session_id or not tool_use_id:
+    if not session_id:
         return
+    tool_use_id = text(payload.get("tool_use_id"))
+    turn_id = text(payload.get("turn_id"))
+    tool_name = text(payload.get("tool_name"))
     tool_input = payload.get("tool_input")
     subject, subject_kind = subject_of(tool_input)
     stored_subject = redact(subject)
@@ -582,21 +692,24 @@ def remember_request(payload):
         return
     if looks_like_secret(stored_subject):
         return
+    input_sha256 = input_digest(tool_input)
     now = time.time()
+    prompt_ms = int(now * 1000)
     record = {
         "kind": "request",
         "at": stamp(now),
         "session_id": session_id,
-        "turn_id": text(payload.get("turn_id")),
+        "turn_id": turn_id,
         "cwd": text(payload.get("cwd")),
         "model": text(payload.get("model")),
         "permission_mode": text(payload.get("permission_mode")),
-        "tool_name": text(payload.get("tool_name")),
-        "tool_use_id": tool_use_id,
+        "tool_name": tool_name,
         "subject": stored_subject,
         "subject_kind": subject_kind,
-        "input_sha256": input_digest(tool_input),
+        "input_sha256": input_sha256,
     }
+    if tool_use_id:
+        record["tool_use_id"] = tool_use_id
     for key in ("agent_id", "agent_type"):
         value = text(payload.get(key))
         if value:
@@ -610,11 +723,21 @@ def remember_request(payload):
 
     with pending_lock():
         pending = load_pending(session_id)
-        pending["prompts"][tool_use_id] = {
-            "tool_use_id": tool_use_id,
-            "tool_name": record["tool_name"],
-            "prompt_ms": int(now * 1000),
+        entry = {
+            "tool_name": tool_name,
+            "turn_id": turn_id,
+            "input_sha256": input_sha256,
+            "prompt_ms": prompt_ms,
         }
+        if tool_use_id:
+            entry["tool_use_id"] = tool_use_id
+            key = tool_use_id
+        else:
+            key = unused_prompt_key(
+                pending["prompts"],
+                prompt_key(session_id, turn_id, tool_name, input_sha256),
+                prompt_ms)
+        pending["prompts"][key] = entry
         save_pending(session_id, pending["prompts"])
     try:
         append_history(record)
@@ -623,7 +746,7 @@ def remember_request(payload):
         try:
             with pending_lock():
                 pending = load_pending(session_id)
-                pending["prompts"].pop(tool_use_id, None)
+                pending["prompts"].pop(key, None)
                 save_pending(session_id, pending["prompts"])
         except Exception:
             pass
