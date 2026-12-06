@@ -47,6 +47,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "Permission history outcome",
+            "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-permission-record" | toJson }},
+            "timeout": 5
+          }
+        ]
       }
     ],
     "Stop": [
@@ -56,6 +66,16 @@
             "type": "command",
             "name": "Herdr idle",
             "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-herdr-report" | toJson }},
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "Permission history turn",
+            "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-permission-record" | toJson }},
             "timeout": 5
           }
         ]
@@ -95,6 +115,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "Permission history prompt",
+            "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-permission-record" | toJson }},
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -104,6 +134,16 @@
             "type": "command",
             "name": "Herdr session end",
             "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-herdr-report" | toJson }},
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "Permission history session",
+            "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-permission-record" | toJson }},
             "timeout": 5
           }
         ]

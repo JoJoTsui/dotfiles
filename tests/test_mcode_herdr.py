@@ -202,19 +202,34 @@ class McodeHerdrReporterTests(unittest.TestCase):
         self.assertEqual(self.herdr.requests, [])
 
     def test_the_hook_configuration_covers_the_events_the_reporter_handles(self):
-        rendered = re.sub(r"\{\{[^}]*\}\}", '"/managed/mcode-herdr-report"',
+        def managed_path(expression):
+            return ('"/managed/mcode-permission-record"'
+                    if "mcode-permission-record" in expression.group(0)
+                    else '"/managed/mcode-herdr-report"')
+
+        rendered = re.sub(r"\{\{[^}]*\}\}", managed_path,
                           HOOKS.read_text(encoding="utf-8"))
         configuration = json.loads(rendered)
         self.assertTrue(configuration["enabled"])
-        self.assertEqual(set(configuration["hooks"]), {
+        reporter_events = {
             "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop",
-            "PermissionRequest", "SessionEnd", "SubagentStart", "SubagentStop"})
+            "PermissionRequest", "SessionEnd", "SubagentStart", "SubagentStop"}
+        recorder_events = {"PermissionRequest", "PostToolUse", "Stop", "SessionEnd"}
+        self.assertEqual(set(configuration["hooks"]), reporter_events)
+        commands = {}
         for event, groups in configuration["hooks"].items():
             for group in groups:
                 for handler in group["hooks"]:
                     self.assertEqual(handler["type"], "command", event)
-                    self.assertEqual(handler["command"], "/managed/mcode-herdr-report", event)
                     self.assertEqual(handler["timeout"], 5, event)
+                    commands.setdefault(event, []).append(handler["command"])
+        for event in reporter_events:
+            self.assertEqual(commands[event].count("/managed/mcode-herdr-report"), 1, event)
+        for event in recorder_events:
+            self.assertEqual(commands[event].count("/managed/mcode-permission-record"), 1, event)
+            self.assertEqual(len(commands[event]), 2, event)
+        self.assertEqual(commands["PreToolUse"], ["/managed/mcode-herdr-report"])
+        self.assertNotIn("/managed/mcode-permission-record", commands["PreToolUse"])
 
 
 if __name__ == "__main__":

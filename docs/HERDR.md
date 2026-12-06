@@ -118,6 +118,11 @@ are invisible to the lifecycle hooks: a turn that ends while one is still
 running reports `idle`, and the session reports `working` again when the task
 notification resumes it.
 
+The permission recorder runs beside this reporter in the same managed hooks
+file, outside a Herdr pane as well, and keeps the device's permission history.
+See [MiniMax Code permission history](MCODE_PERMISSIONS.md) for its records,
+outcome mapping, secret policy, and the never-deny invariant.
+
 ## The generated Herdr skill
 
 Herdr ships its own skill for the agents it drives. When Herdr is present, the
