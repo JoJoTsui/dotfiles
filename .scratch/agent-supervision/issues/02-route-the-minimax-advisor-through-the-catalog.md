@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: Declare the supervision catalog.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `MAGPIE_MINIMAX_ADVISOR_TARGET` is resolved from the `minimax` row's `supervisor` value instead of a constant; the four scalars, the editor, the fail-closed rules, the backup, the forced rewire, the selection gate, and the apply summary are byte-identical in behaviour.
-- [ ] A `minimax` row whose mechanism is not `native-advisor`, or whose `enabled` is `no`, leaves the advisor step out and prints no advisor line.
-- [ ] A `minimax` row whose `supervisor` is not the declared advisor route fails catalog validation, the way an undeclared group does today.
-- [ ] The existing `tests/test_magpie.py` advisor tests pass unchanged except where they assert the constant.
+- [x] `MAGPIE_MINIMAX_ADVISOR_TARGET` is resolved from the `minimax` row's `supervisor` value instead of a constant; the four scalars, the editor, the fail-closed rules, the backup, the forced rewire, the selection gate, and the apply summary are byte-identical in behaviour.
+- [x] A `minimax` row whose mechanism is not `native-advisor`, or whose `enabled` is `no`, leaves the advisor step out and prints no advisor line.
+- [x] A `minimax` row whose `supervisor` is not the declared advisor route fails catalog validation, the way an undeclared group does today.
+- [x] The existing `tests/test_magpie.py` advisor tests pass unchanged except where they assert the constant.
 

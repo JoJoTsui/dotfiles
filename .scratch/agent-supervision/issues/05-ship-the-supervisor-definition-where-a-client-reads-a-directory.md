@@ -2,7 +2,7 @@
 
 **What to build:** Claude Code, Kimi Code, and Qoder get the same supervisor definition as a file in the directory each client documents, through a managed payload kind that preserves a device entry of the same name.
 
-**Blocked by:** 03: State the supervision policy once; 04: Give OpenCode a supervisor subagent.
+**Blocked by:** 03: State the supervision policy once.
 
 **Status:** ready-for-agent
 

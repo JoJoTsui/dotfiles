@@ -2,7 +2,7 @@
 
 **What to build:** OpenCode's repository-owned configuration declares a `supervisor` child agent on the strong route, and the supervisor side of its row is enabled. Its executor keeps whatever the wiring row selects; this ticket does not flip it.
 
-**Blocked by:** 03: State the supervision policy once.
+**Blocked by:** 03: State the supervision policy once; and a wiring row, which OpenCode does not have yet.
 
 **Status:** ready-for-agent
 
@@ -13,3 +13,13 @@
 - [ ] A test renders the template twice and proves the record is stable and the rest of the file is unchanged; a second test proves a device `supervisor` is preserved and reported.
 - [ ] The catalog row is `enabled=yes` in the same change, and `status` reports it as `on`.
 
+
+## Comments
+
+OpenCode is not wired to the gateway: `magpie agents` reports its model as `—`,
+`wiring.tsv` has no `opencode` row, and its `visible.tsv` and `picked.tsv` rows
+do not exist. A supervisor agent whose `model` is `group/conductor` would point
+at a route its sessions cannot reach, so this ticket now starts from wiring the
+agent: a `wiring.tsv` row, `magpie opencode <group>`, the visibility and picked
+rows, and the executor model Magpie writes into the repository-owned
+`opencode.jsonc`. Only then does the `supervisor` agent record mean anything.

@@ -22,7 +22,7 @@ The clients do not offer the same mechanism for it. Three shapes exist:
 | --- | --- | --- |
 | MiniMax Code | native advisor on the live session | `advisor.*` and `defaultAdvisor.*` keys in its own `config.yaml` |
 | Claude Code | named child agent with its own model | `--agents <json-or-file>`; agent definitions on disk |
-| OpenCode | agent record with `mode` and `model` | the pinned binary carries `mode: ["subagent","primary","all"]` and a per-agent `model`, and a subagent returns its reply to the parent |
+| OpenCode | agent record with `mode` and `model` | the pinned binary carries `mode: ["subagent","primary","all"]` and a per-agent `model`, and a subagent returns its reply to the parent — but OpenCode is not wired to the gateway, so a supervisor route is unreachable today |
 | Kimi Code | agent profile | `--agent <name>`, "custom profiles are discovered from agent directories or loaded via `--agent-file`" |
 | Qoder | custom agent | `--agents <json>`, `--agent <name>`, `agents` subcommand |
 | Codex | `-p` profile carrying model and effort | `-p, --profile`; profiles live in `config.toml` |
@@ -42,7 +42,18 @@ catalog states the intent and the device states the truth; neither claims the
 other.
 
 MiniMax Code's advisor is the first adapter and does not change behaviour: its
-fixed target moves from a constant into the catalog.
+fixed target moves from a constant into the catalog. Claude Code is the second:
+`magpie claude advisor <group>` is a real field on the installed CLI, it has the
+same shape as the MiniMax Code advisor, and the file it edits is one the CLI
+already owns, so the deployment reads the result back instead of writing it.
+
+The clients without a mechanism this deployment can write stay disabled, and the
+catalog says why rather than implying otherwise. OpenCode, Kimi Code, and Qoder
+would need a child-agent definition *and* a gateway wiring row none of them has;
+Codex would need a second `-p` profile; Pi and DSH hold one model per session.
+Enabling one of those rows before its adapter exists stops the apply by name, and
+`status` reports the row as `unimplemented` so an operator sees the finding
+instead of a silent skip.
 
 ## User Stories
 
@@ -81,12 +92,18 @@ agent|executor|supervisor|mechanism|enabled
 - `enabled` is `yes` or `no`. A disabled row keeps its pair for `status` and
   the plan, writes nothing, and leaves whatever an earlier apply wrote.
 
-First rows: `minimax` (workhorse → advisor, `native-advisor`, yes), `opencode`
-(workhorse → conductor, `subagent`, no until ticket 04 lands), `claude`,
-`kimi`, and `qoder` (`subagent`, no until ticket 05), `codex` (`profile`, no
-until ticket 06),
-`pi` and `dsh` (`route-only`, no). Every row starts `enabled=no` except
-`minimax`, whose behaviour already exists.
+Shipped rows: `minimax|group/workhorse|group/advisor|native-advisor|yes`,
+`claude|group/conductor|group/advisor|native-advisor|yes`,
+`opencode|group/workhorse|group/advisor|subagent|no`,
+`codex|group/openai-stack|group/conductor|profile|no`, `kimi` and `qoder`
+(`subagent`, no), `pi` and `dsh` (`route-only`, no).
+
+The `executor` column is a constraint, not a wish: an enabled row must name the
+group its `wiring.tsv` row names, so the pair cannot drift from what the client
+actually runs on. That is why `claude` shows `group/conductor` — enabling its
+pair adds a reviewer without moving its main model — and why `codex` shows
+`group/openai-stack` rather than the workhorse route its ticket would migrate it
+to. Making sessions cheaper is a separate wiring edit.
 
 ### Validation
 
@@ -99,7 +116,10 @@ until ticket 06),
 - `mechanism=route-only` and `mechanism=none` must carry `supervisor=-`, and
   `enabled` must be `no` for them.
 - An `enabled=yes` row whose mechanism has no adapter in the running adapter
-  fails the apply by name rather than silently skipping.
+  fails the apply by name rather than silently skipping. The catalog validator
+  accepts the row — an operator may declare a mechanism before it is built — and
+  the apply runs a separate adapter check before anything is written, so `status`
+  can report the same row as `unimplemented` instead of dying at validation.
 - Catalog validation runs before the backup, with the other catalogs.
 
 ### Adapters
@@ -107,9 +127,14 @@ until ticket 06),
 One adapter per mechanism, each owning only the keys or files ADR 0020 already
 entitles the deployment to own:
 
-- `native-advisor` — MiniMax Code. Its fixed target becomes the catalog's
-  `supervisor` value; the four scalars, the editor, the backup, the forced
-  rewire, and the status line are unchanged.
+- `native-advisor` — MiniMax Code and Claude Code. MiniMax Code's fixed target
+  becomes the catalog's `supervisor` value; the four scalars, the editor, the
+  backup, the forced rewire, and the status line are unchanged. Claude Code's
+  advisor is written only through `magpie claude advisor <group>`, which
+  validates the route against the live gateway, and is verified by reading
+  `advisorModel` back with one trailing context suffix (`[1m]`) stripped, so the
+  same route under another suffix is not a change. Ticket 07 records the
+  evidence.
 - `subagent` — a child agent whose `model` is the supervisor route. OpenCode
   takes it inside the repository-owned `opencode.jsonc`; Claude Code, Kimi
   Code, and Qoder take it as a definition file in the directory their client
