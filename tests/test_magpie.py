@@ -791,6 +791,247 @@ class MagpieVisibilityTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "workhorse,openai")
 
 
+class MagpieMinimaxEditorTests(unittest.TestCase):
+    """The MiniMax Code editor: line based, standard library only.
+
+    The advisor step is the only writer of the four scalars it owns. Its seam
+    is the small plan/write program the engine runs, so every shape it must
+    refuse is exercised without an apply.
+    """
+
+    ENTRY = (
+        "custom_provider:\n"
+        "  magpie:\n"
+        "    api: anthropic-messages\n"
+        "    options:\n"
+        "      baseURL: http://127.0.0.1:3425\n"
+        "      apiKey: magpie\n"
+        "    models:\n"
+        "      group~workhorse:\n"
+        "        enabled: true\n"
+        "      group~advisor:\n"
+        "        enabled: true\n"
+        "defaultModel: custom_provider:magpie/group~workhorse\n")
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="dotfiles-magpie-minimax-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.data = self.root / "minimax"
+        self.data.mkdir()
+        self.config = self.data / "config.yaml"
+
+    def run_editor(self, mode="write"):
+        script = self.root / "editor.sh"
+        script.write_text(
+            "source " + repr(str(ENGINE)) + "\n"
+            "magpie_minimax_config_run " + mode + "\n", encoding="utf-8")
+        environ = {
+            "HOME": str(self.root / "home"),
+            "PATH": "/usr/bin:/bin",
+            "MAGPIE_PYTHON": sys.executable,
+            "MINIMAX_DATA_DIR": str(self.data),
+        }
+        return subprocess.run(["/bin/bash", str(script)], env=environ,
+                              capture_output=True, text=True, timeout=60)
+
+    def seed(self, text):
+        self.config.write_text(text, encoding="utf-8")
+
+    def assert_refused(self, text=None, mode="write", message=None, raw=None):
+        if raw is not None:
+            self.config.write_bytes(raw)
+        else:
+            self.seed(text)
+        before = self.config.read_bytes()
+        result = self.run_editor(mode)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        if message:
+            self.assertIn(message, result.stdout)
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_the_editor_sets_the_four_advisor_scalars(self):
+        self.seed(self.ENTRY + "provider:\n  minimax:\n    apiKey: device-owned\n")
+        result = self.run_editor()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "changed")
+        text = self.config.read_text(encoding="utf-8")
+        self.assertIn("advisor:\n  enabled: true\n  mode: proactive\n", text)
+        self.assertIn("defaultAdvisor:\n  enabled: true\n"
+                      "  model: custom_provider:magpie/group~advisor\n", text)
+        # Magpie's entry and the device's own provider block are untouched.
+        self.assertIn(self.ENTRY, text)
+        self.assertIn("provider:\n  minimax:\n    apiKey: device-owned\n", text)
+
+    def test_the_editor_keeps_the_device_keys_comments_and_order(self):
+        device = (
+            "# the device's own configuration\n"
+            "provider:\n"
+            "  minimax:\n"
+            "    apiKey: device-owned\n"
+            "beta:\n"
+            "  advisor: false\n"
+            "advisor:\n"
+            "  reviewEverySteps: 4\n"
+            "\n"
+            "defaultAdvisor:\n"
+            "  thinking:\n"
+            "    effort: high\n"
+            "  contextWindow: 200000\n"
+            "# the end\n")
+        self.seed(device + self.ENTRY)
+        result = self.run_editor()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = self.config.read_text(encoding="utf-8")
+        self.assertIn("# the device's own configuration\n", text)
+        self.assertIn("beta:\n  advisor: false\n", text)
+        # The owned scalars join their block at the end, keeping the keys the
+        # deployment does not own.
+        self.assertIn("advisor:\n  reviewEverySteps: 4\n"
+                      "  enabled: true\n  mode: proactive\n", text)
+        self.assertIn("defaultAdvisor:\n  thinking:\n    effort: high\n"
+                      "  contextWindow: 200000\n  enabled: true\n"
+                      "  model: custom_provider:magpie/group~advisor\n", text)
+        # Order is kept: the comment that closed the file stays after the
+        # block it followed, and Magpie's entry stays last.
+        self.assertLess(text.index("# the device's own configuration"),
+                        text.index("provider:\n"))
+        self.assertLess(text.index("provider:\n"), text.index("beta:\n"))
+        self.assertLess(text.index("advisor:\n  reviewEverySteps: 4"),
+                        text.index("# the end"))
+        self.assertLess(text.index("# the end"), text.index("custom_provider:\n"))
+
+    def test_the_editor_appends_a_missing_block_at_the_end(self):
+        self.seed(self.ENTRY)
+        result = self.run_editor()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = self.config.read_text(encoding="utf-8")
+        self.assertTrue(text.endswith(
+            "advisor:\n  enabled: true\n  mode: proactive\n"
+            "\ndefaultAdvisor:\n  enabled: true\n"
+            "  model: custom_provider:magpie/group~advisor\n"), text)
+
+    def test_an_inline_comment_on_a_replaced_scalar_survives(self):
+        self.seed(self.ENTRY + "advisor:\n  enabled: false  # keep me\n  mode: tool\n")
+        result = self.run_editor()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = self.config.read_text(encoding="utf-8")
+        self.assertIn("  enabled: true # keep me\n", text)
+        self.assertIn("  mode: proactive\n", text)
+
+    def test_the_editor_writes_nothing_when_the_bytes_already_match(self):
+        self.seed(self.ENTRY +
+                  "advisor:\n  enabled: true\n  mode: proactive\n"
+                  "defaultAdvisor:\n  enabled: true\n"
+                  "  model: custom_provider:magpie/group~advisor\n")
+        before = self.config.read_bytes()
+        os.utime(self.config, (1000000000, 1000000000))
+        result = self.run_editor()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "unchanged")
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.config.stat().st_mtime_ns, 1000000000 * 10 ** 9)
+
+    def test_the_editor_keeps_the_mode_and_leaves_no_temporary_file(self):
+        self.seed(self.ENTRY)
+        self.config.chmod(0o640)
+        (self.data / "sentinel").write_text("device state\n", encoding="utf-8")
+        result = self.run_editor()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(sorted(path.name for path in self.data.iterdir()),
+                         ["config.yaml", "sentinel"])
+
+    def test_the_plan_accepts_a_missing_file_without_creating_it(self):
+        result = self.run_editor("plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "changed")
+        self.assertFalse(self.config.exists())
+
+    def test_the_editor_refuses_a_missing_file(self):
+        result = self.run_editor("write")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("the MiniMax Code configuration is missing", result.stdout)
+        self.assertFalse(self.config.exists())
+
+    def test_the_editor_refuses_a_symlink(self):
+        target = self.root / "device.yaml"
+        target.write_text(self.ENTRY, encoding="utf-8")
+        self.config.symlink_to(target)
+        result = self.run_editor()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not a regular file", result.stdout)
+        self.assertEqual(target.read_text(encoding="utf-8"), self.ENTRY)
+        self.assertTrue(self.config.is_symlink())
+
+    def test_the_editor_refuses_a_directory(self):
+        self.config.mkdir()
+        result = self.run_editor()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not a regular file", result.stdout)
+
+    def test_the_editor_refuses_a_file_that_is_not_utf8(self):
+        self.assert_refused(raw=b"advisor:\n  mode: \xff\n", message="is not UTF-8")
+
+    def test_the_editor_refuses_a_duplicate_managed_block(self):
+        self.assert_refused(
+            self.ENTRY + "advisor:\n  enabled: true\nadvisor:\n  mode: proactive\n",
+            message="the advisor block appears more than once")
+
+    def test_the_editor_refuses_a_duplicate_owned_scalar(self):
+        self.assert_refused(
+            self.ENTRY + "advisor:\n  enabled: true\n  enabled: false\n",
+            message="advisor.enabled appears more than once")
+
+    def test_the_editor_refuses_an_inline_block(self):
+        for inline in ("advisor: {}\n", "advisor: null\n", "defaultAdvisor: []\n"):
+            with self.subTest(inline=inline):
+                self.assert_refused(self.ENTRY + inline,
+                                    message="carries an inline value")
+
+    def test_the_editor_refuses_a_block_scalar(self):
+        self.assert_refused(
+            self.ENTRY + "advisor:\n  mode: |\n    proactive\n",
+            message="advisor.mode carries a block scalar")
+
+    def test_the_plan_refuses_a_shape_the_write_would_refuse(self):
+        self.assert_refused(self.ENTRY + "advisor: {}\n", mode="plan",
+                            message="carries an inline value")
+
+    def test_the_editor_refuses_a_missing_advisor_route(self):
+        entry = self.ENTRY.replace(
+            "      group~advisor:\n        enabled: true\n", "")
+        self.assert_refused(entry,
+                            message="does not list the advisor model: "
+                                    "custom_provider.magpie.models.group~advisor")
+
+    def test_the_editor_refuses_a_disabled_advisor_route(self):
+        entry = self.ENTRY.replace(
+            "      group~advisor:\n        enabled: true\n",
+            "      group~advisor:\n        enabled: false\n")
+        self.assert_refused(entry,
+                            message="does not list the advisor model: "
+                                    "custom_provider.magpie.models.group~advisor")
+
+    def test_a_quoted_model_key_still_names_the_advisor_route(self):
+        entry = self.ENTRY.replace(
+            "      group~advisor:\n", "      \"group~advisor\":\n")
+        self.seed(entry)
+        result = self.run_editor()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("advisor:\n  enabled: true\n  mode: proactive\n",
+                      self.config.read_text(encoding="utf-8"))
+
+    def test_the_default_model_is_reported_unquoted(self):
+        self.seed(self.ENTRY.replace(
+            "defaultModel: custom_provider:magpie/group~workhorse",
+            "defaultModel: \"custom_provider:magpie/group~workhorse\""))
+        result = self.run_editor("default-model")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(),
+                         "value|custom_provider:magpie/group~workhorse")
+
+
 class MagpieApplyTests(unittest.TestCase):
     """The apply engine drives the gateway through a fake Magpie CLI."""
 
@@ -1670,6 +1911,116 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("minimax-code magpie/group/workhorse", self.commands())
         self.assertNotIn("minimax-code group/workhorse", self.commands())
+
+    def test_the_apply_writes_the_advisor_keys_and_preserves_the_device_configuration(self):
+        device = (
+            "# The device's own MiniMax Code configuration.\n"
+            "provider:\n"
+            "  minimax:\n"
+            "    apiKey: device-owned-not-a-secret\n"
+            "beta:\n"
+            "  advisor: false\n"
+            "advisor:\n"
+            "  reviewEverySteps: 4\n"
+            "\n"
+            "defaultAdvisor:\n"
+            "  thinking:\n"
+            "    effort: high\n"
+            "  contextWindow: 200000\n"
+            "# The end of the device's own file.\n")
+
+        def setup():
+            config = self.minimax_config()
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(device, encoding="utf-8")
+
+        result = self.apply(setup=setup)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = self.minimax_config().read_text(encoding="utf-8")
+        # Every device line survives in its order; the owned scalars join
+        # their blocks. Magpie's entry is generated last.
+        self.assertTrue(text.startswith(device.split("advisor:\n")[0]), text)
+        self.assertIn("# The end of the device's own file.\n\ncustom_provider:\n", text)
+        position = -1
+        for line in device.splitlines():
+            if not line or line in ("advisor:", "  enabled: true", "  mode: proactive",
+                                    "defaultAdvisor:"):
+                continue
+            index = text.find(line + "\n", position + 1)
+            self.assertGreater(index, position, line)
+            position = index
+        self.assertIn("advisor:\n  reviewEverySteps: 4\n"
+                      "  enabled: true\n  mode: proactive\n", text)
+        self.assertIn("defaultAdvisor:\n  thinking:\n    effort: high\n"
+                      "  contextWindow: 200000\n  enabled: true\n"
+                      "  model: custom_provider:magpie/group~advisor\n", text)
+        self.assertIn("beta:\n  advisor: false\n", text)
+        self.assertIn("apiKey: device-owned-not-a-secret\n", text)
+
+    def test_the_apply_replaces_the_advisor_scalars_it_owns(self):
+        def setup():
+            config = self.minimax_config()
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(
+                "advisor:\n  enabled: false\n  mode: tool\n  reviewEverySteps: 6\n"
+                "defaultAdvisor:\n  enabled: false\n  contextWindow: 100000\n"
+                "  model: minimax/MiniMax-M4\n", encoding="utf-8")
+
+        result = self.apply(setup=setup)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = self.minimax_config().read_text(encoding="utf-8")
+        self.assertIn("advisor:\n  enabled: true\n  mode: proactive\n"
+                      "  reviewEverySteps: 6\n", text)
+        self.assertIn("defaultAdvisor:\n  enabled: true\n  contextWindow: 100000\n"
+                      "  model: custom_provider:magpie/group~advisor\n", text)
+
+    def test_a_second_apply_leaves_the_advisor_configuration_alone(self):
+        self.assertEqual(self.apply().returncode, 0)
+        config = self.minimax_config()
+        before = config.read_bytes()
+        os.utime(config, (1000000000, 1000000000))
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(config.read_bytes(), before)
+        self.assertEqual(config.stat().st_mtime_ns, 1000000000 * 10 ** 9)
+        self.assertIn("the MiniMax Code advisor already uses "
+                      "custom_provider:magpie/group~advisor", result.stdout)
+
+    def test_an_aliased_minimax_configuration_is_refused_and_left_untouched(self):
+        target = self.root / "device-minimax.yaml"
+        target.write_text("advisor:\n  enabled: false\n", encoding="utf-8")
+
+        def setup():
+            config = self.minimax_config()
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.symlink_to(target)
+
+        result = self.apply(setup=setup)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not a regular file", result.stderr)
+        self.assertEqual(target.read_text(encoding="utf-8"),
+                         "advisor:\n  enabled: false\n")
+        self.assertTrue(self.minimax_config().is_symlink())
+
+    def test_the_apply_refuses_an_entry_without_the_advisor_route(self):
+        result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_SKIP_ADVISOR": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not list the advisor model: "
+                      "custom_provider.magpie.models.group~advisor", result.stderr)
+
+    def test_the_apply_refuses_a_disabled_advisor_route(self):
+        result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_DISABLE_ADVISOR": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not list the advisor model: "
+                      "custom_provider.magpie.models.group~advisor", result.stderr)
+
+    def test_the_apply_resolves_minimax_data_dir_when_it_is_set(self):
+        data = self.root / "device-minimax"
+        result = self.apply(environment={"MINIMAX_DATA_DIR": str(data)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = (data / "config.yaml").read_text(encoding="utf-8")
+        self.assertIn("advisor:\n  enabled: true\n  mode: proactive\n", text)
+        self.assertFalse((self.home / ".minimax").exists())
 
     def test_a_minimax_code_getter_that_answers_another_model_fails_the_apply(self):
         result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_GET_OUTPUT": "minimax/MiniMax-M4"})

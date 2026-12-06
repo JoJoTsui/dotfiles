@@ -57,6 +57,11 @@ MAGPIE_CLAUDE_AUX_MODEL="group/workhorse"
 # the session to the conductor tier must not drag background summarisation up
 # with it. The wiring row is only a gate, never the value.
 MAGPIE_DSH_COMPACT_TARGET="group/workhorse"
+# MiniMax Code's advisor is a fixed route too. The enabled, Magpie-owned
+# `minimax-code` wiring row and the bootstrap selection are its gates, never
+# its value: every device reviews on the same strong route, and the group
+# drains to its second member when the first is unavailable.
+MAGPIE_MINIMAX_ADVISOR_TARGET="group/advisor"
 
 magpie_fail() {
     # The deployment owns the failure vocabulary; a standalone run reports the
@@ -2397,7 +2402,8 @@ magpie_dsh_compact_current() {
 
 # The MiniMax Code data directory: the deployment's MINIMAX_DATA_DIR when it
 # is set, otherwise the account home's .minimax. The directory itself may be a
-# link, because the client and Magpie resolve the same path.
+# link, because the client and Magpie resolve the same path; the configuration
+# file inside it may not.
 magpie_minimax_data_dir() {
     if [ -n "${MINIMAX_DATA_DIR:-}" ]; then
         printf '%s' "$MINIMAX_DATA_DIR"
@@ -2409,6 +2415,18 @@ magpie_minimax_data_dir() {
 # The client's configuration file.
 magpie_minimax_config() {
     printf '%s/config.yaml' "$(magpie_minimax_data_dir)"
+}
+
+# Magpie's flat model key: every slash of an id becomes a tilde.
+magpie_minimax_flat() {
+    printf '%s' "$1" | tr '/' '~'
+}
+
+# The client's name for one Magpie model. The client reads a custom provider's
+# model as custom_provider:<id>, and Magpie keys its own models mapping by the
+# id's flat spelling.
+magpie_minimax_client_model() {
+    printf 'custom_provider:magpie/%s' "$(magpie_minimax_flat "$MAGPIE_MINIMAX_ADVISOR_TARGET")"
 }
 
 # Whether the bootstrap selection leaves MiniMax Code out. The agent provider
@@ -2426,6 +2444,528 @@ magpie_minimax_code_skipped() {
     return 0
 }
 
+# Whether the advisor step applies: the wiring row is enabled and
+# Magpie-owned, and the selection includes the agent. The row is a gate, never
+# the value; the advisor target is fixed.
+magpie_minimax_advisor_enabled() {
+    local index
+    for (( index=0; index<${#MAGPIE_WIRING_AGENT[@]}; index++ )); do
+        [ "${MAGPIE_WIRING_AGENT[index]}" = minimax-code ] || continue
+        [ "${MAGPIE_WIRING_OWNER[index]}" = magpie ] || return 1
+        [ "${MAGPIE_WIRING_ENABLED[index]}" = yes ] || return 1
+        magpie_minimax_code_selected
+        return $?
+    done
+    return 1
+}
+
+# Fail with the reason one editor answer carries.
+magpie_minimax_config_fail() {
+    local answer=$1 fallback=$2
+    case "$answer" in
+        error\|*) magpie_fail "${answer#error|}" ;;
+        *) magpie_fail "$fallback" ;;
+    esac
+}
+
+# Run the MiniMax Code configuration editor. The deployment's Python has no
+# YAML library and this file is partly device-owned, so one
+# standard-library-only program owns the parse: it keeps order, comments, and
+# blank lines, edits only the scalars the deployment owns, and fails closed on
+# every shape it cannot edit safely. The mode names what the caller needs:
+#
+#   plan           the editor's four scalars would change (changed/unchanged)
+#   write          verify the advisor route, then write what plan found
+#   default-model  the file's defaultModel (value|<id>, absent, unreadable)
+magpie_minimax_config_run() {
+    local mode=$1 python
+    python=$(magpie_python) ||
+        { printf 'error|editing the MiniMax Code configuration needs a python3\n'; return 1; }
+    "$python" - "$mode" "$(magpie_minimax_config)" "$MAGPIE_MINIMAX_ADVISOR_TARGET" <<'PYTHON'
+import os
+import stat
+import sys
+import tempfile
+
+OWNED = (
+    ("advisor", "enabled", "true"),
+    ("advisor", "mode", "proactive"),
+    ("defaultAdvisor", "enabled", "true"),
+    ("defaultAdvisor", "model", None),
+)
+
+
+def emit(token):
+    sys.stdout.write(token + "\n")
+
+
+def fail(reason):
+    emit("error|" + reason)
+    raise SystemExit(1)
+
+
+def content(line):
+    body = line.rstrip("\r\n")
+    return body, line[len(body):]
+
+
+def split_key(text):
+    """One mapping line, split into its key and its inline value."""
+    if text[:1] in "\"'":
+        quote = text[0]
+        index = 1
+        while index < len(text):
+            char = text[index]
+            if quote == "'":
+                if char == "'":
+                    if index + 1 < len(text) and text[index + 1] == "'":
+                        index += 2
+                        continue
+                    break
+            else:
+                if char == "\\":
+                    index += 2
+                    continue
+                if char == quote:
+                    break
+            index += 1
+        if index >= len(text):
+            return None
+        rest = text[index + 1:]
+        if not rest.startswith(":"):
+            return None
+        tail = rest[1:]
+        if tail and tail[0] not in " \t":
+            return None
+        return text[1:index], tail.strip()
+    index = text.find(":")
+    if index < 0:
+        return None
+    rest = text[index + 1:]
+    if rest and rest[0] not in " \t":
+        return None
+    key = text[:index].strip()
+    if not key:
+        return None
+    return key, rest.strip()
+
+
+class Entry:
+    __slots__ = ("index", "indent", "key", "value", "path")
+
+    def __init__(self, index, indent, key, value, path):
+        self.index = index
+        self.indent = indent
+        self.key = key
+        self.value = value
+        self.path = path
+
+
+def parse(text):
+    """Every mapping line with its path. A sequence item hides its children."""
+    lines = text.splitlines(keepends=True)
+    entries = []
+    by_path = {}
+    stack = []
+    for index, line in enumerate(lines):
+        body, _ = content(line)
+        stripped = body.lstrip(" \t")
+        indent = len(body) - len(stripped)
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped in ("---", "..."):
+            stack = []
+            continue
+        if stripped == "-" or stripped.startswith("- "):
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            stack.append((indent, "-"))
+            continue
+        parsed = split_key(stripped)
+        if parsed is None:
+            continue
+        key, value = parsed
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        path = tuple(item for _, item in stack) + (key,)
+        entry = Entry(index, indent, key, value, path)
+        entries.append(entry)
+        by_path.setdefault(path, []).append(entry)
+        if not value:
+            stack.append((indent, key))
+    return lines, entries, by_path
+
+
+def unquote(value):
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        inner = value[1:-1]
+        if value[0] == "'":
+            return inner.replace("''", "'")
+        return inner.replace('\\"', '"').replace("\\\\", "\\")
+    return value
+
+
+def disabled(value):
+    return unquote(value).strip().lower() in ("false", "no", "off")
+
+
+def block_scalar(value):
+    return value[:1] in ("|", ">")
+
+
+def flow_fields(value):
+    """The fields of one flow mapping, or None for another shape."""
+    text = value.strip()
+    if not (text.startswith("{") and text.endswith("}")):
+        return None
+    inner = text[1:-1]
+    fields = {}
+    parts = []
+    depth = 0
+    quote = None
+    start = 0
+    for index, char in enumerate(inner):
+        if quote:
+            if char == quote:
+                quote = None
+            continue
+        if char in "\"'":
+            quote = char
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(inner[start:index])
+            start = index + 1
+    parts.append(inner[start:])
+    for part in parts:
+        parsed = split_key(part.strip())
+        if parsed is None:
+            continue
+        key, entry_value = parsed
+        fields[key] = entry_value
+    return fields
+
+
+def flat_of(target):
+    return target.replace("/", "~")
+
+
+def problems(by_path):
+    """The shapes this editor refuses to touch."""
+    issues = []
+    for key in ("advisor", "defaultAdvisor"):
+        tops = by_path.get((key,), [])
+        if len(tops) > 1:
+            issues.append("the %s block appears more than once" % key)
+        elif tops and tops[0].value:
+            issues.append("the %s block carries an inline value" % key)
+    for parent, child, _ in OWNED:
+        found = by_path.get((parent, child), [])
+        if len(found) > 1:
+            issues.append("%s.%s appears more than once" % (parent, child))
+        elif found and block_scalar(found[0].value):
+            issues.append("%s.%s carries a block scalar" % (parent, child))
+    for path in (("custom_provider",), ("custom_provider", "magpie", "models")):
+        if len(by_path.get(path, [])) > 1:
+            issues.append("%s appears more than once" % ".".join(path))
+    return issues
+
+
+def route_state(by_path, target):
+    flat = flat_of(target)
+    models = by_path.get(("custom_provider", "magpie", "models"), [])
+    if not models:
+        return "absent"
+    entry = models[0]
+    if entry.value:
+        fields = flow_fields(entry.value)
+        if fields is None or flat not in fields:
+            return "absent"
+        nested = flow_fields(fields[flat])
+        if nested is not None and disabled(nested.get("enabled", "")):
+            return "disabled"
+        return "present"
+    found = by_path.get(entry.path + (flat,), [])
+    if not found:
+        return "absent"
+    if len(found) > 1:
+        return "ambiguous"
+    child = found[0]
+    if not child.value:
+        enabled = by_path.get(child.path + ("enabled",), [])
+        if len(enabled) > 1:
+            return "ambiguous"
+        if enabled and disabled(enabled[0].value):
+            return "disabled"
+        return "present"
+    if child.value.startswith("{"):
+        fields = flow_fields(child.value)
+        if fields is not None and disabled(fields.get("enabled", "")):
+            return "disabled"
+    return "present"
+
+
+def default_model(by_path):
+    found = by_path.get(("defaultModel",), [])
+    if len(found) != 1:
+        return None
+    return unquote(found[0].value)
+
+
+def key_colon(body):
+    stripped = body.lstrip(" \t")
+    indent = len(body) - len(stripped)
+    if stripped[:1] in "\"'":
+        quote = stripped[0]
+        index = 1
+        while index < len(stripped):
+            char = stripped[index]
+            if quote == "'":
+                if char == "'":
+                    if index + 1 < len(stripped) and stripped[index + 1] == "'":
+                        index += 2
+                        continue
+                    break
+            else:
+                if char == "\\":
+                    index += 2
+                    continue
+                if char == quote:
+                    break
+            index += 1
+        return indent + index + 1
+    return indent + stripped.index(":")
+
+
+def inline_comment(rest):
+    quote = None
+    index = 0
+    while index < len(rest):
+        char = rest[index]
+        if quote:
+            if quote == "'" and char == "'":
+                quote = None
+            elif quote == '"':
+                if char == "\\":
+                    index += 1
+                elif char == '"':
+                    quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or rest[index - 1] in " \t"):
+            return rest[index:].rstrip()
+        index += 1
+    return ""
+
+
+def rewrite(line, value):
+    """One scalar line with its indentation, key, and comment kept."""
+    body, newline = content(line)
+    colon = key_colon(body)
+    rest = body[colon + 1:]
+    result = body[:colon + 1] + " " + value
+    comment = inline_comment(rest)
+    if comment:
+        result += " " + comment
+    return result + newline
+
+
+def block_end(lines, top):
+    """The last content line of one top-level block."""
+    end = top.index
+    for index in range(top.index + 1, len(lines)):
+        body, _ = content(lines[index])
+        stripped = body.lstrip(" \t")
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(body) - len(stripped)
+        if indent <= top.indent:
+            break
+        end = index
+    return end
+
+
+def child_indent(entries, top):
+    for entry in entries:
+        if (entry.index > top.index and entry.indent > top.indent
+                and len(entry.path) == 2 and entry.path[0] == top.key):
+            return entry.indent
+    return top.indent + 2
+
+
+def edit(text, target, model):
+    """The file with only the four owned scalars added or corrected."""
+    lines, entries, by_path = parse(text)
+    replacements = {}
+    insertions = {}
+    appended = []
+    for parent in ("advisor", "defaultAdvisor"):
+        children = [item for item in OWNED if item[0] == parent]
+        tops = by_path.get((parent,), [])
+        if not tops:
+            appended.append((parent, children))
+            continue
+        top = tops[0]
+        for _, child, value in children:
+            expected = model if value is None else value
+            found = by_path.get((parent, child), [])
+            if found:
+                entry = found[0]
+                if unquote(entry.value).strip() == expected:
+                    continue
+                replacements[entry.index] = rewrite(lines[entry.index], expected)
+            else:
+                insertions.setdefault(block_end(lines, top), []).append(
+                    " " * child_indent(entries, top) + child + ": " + expected + "\n")
+    out = []
+    for index, line in enumerate(lines):
+        out.append(replacements.get(index, line))
+        out.extend(insertions.get(index, []))
+    if appended:
+        if out and not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        for parent, children in appended:
+            if out and out[-1].strip():
+                out.append("\n")
+            out.append(parent + ":\n")
+            for _, child, value in children:
+                expected = model if value is None else value
+                out.append("  " + child + ": " + expected + "\n")
+    return "".join(out)
+
+
+def load(path, required):
+    """The file's text and mode, or None when a plan may create it."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        if required:
+            fail("the MiniMax Code configuration is missing: " + path)
+        return None
+    except OSError:
+        fail("cannot inspect the MiniMax Code configuration: " + path)
+    if not stat.S_ISREG(info.st_mode):
+        fail("the MiniMax Code configuration is not a regular file: " + path)
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        fail("cannot read the MiniMax Code configuration: " + path)
+    try:
+        return raw.decode("utf-8"), info
+    except UnicodeDecodeError:
+        fail("the MiniMax Code configuration is not UTF-8: " + path)
+
+
+def store(path, text, info):
+    """Write through a temporary file beside the target and rename it."""
+    folder = os.path.dirname(path) or "."
+    descriptor, temporary = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, stat.S_IMODE(info.st_mode))
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def main(argv):
+    if len(argv) != 4:
+        fail("usage: config <mode> <path> <target>")
+    mode, path, target = argv[1], argv[2], argv[3]
+    model = "custom_provider:magpie/" + flat_of(target)
+    if mode == "plan":
+        loaded = load(path, required=False)
+        if loaded is None:
+            emit("changed")
+            return
+        text, _ = loaded
+        _, _, by_path = parse(text)
+        issues = problems(by_path)
+        if issues:
+            fail("the MiniMax Code configuration cannot be edited safely: "
+                 + "; ".join(issues))
+        emit("changed" if edit(text, target, model) != text else "unchanged")
+        return
+    if mode == "write":
+        text, info = load(path, required=True)
+        _, _, by_path = parse(text)
+        issues = problems(by_path)
+        if issues:
+            fail("the MiniMax Code configuration cannot be edited safely: "
+                 + "; ".join(issues))
+        if route_state(by_path, target) != "present":
+            fail("the MiniMax Code entry does not list the advisor model: "
+                 "custom_provider.magpie.models." + flat_of(target))
+        updated = edit(text, target, model)
+        if updated == text:
+            emit("unchanged")
+            return
+        store(path, updated, info)
+        emit("changed")
+        return
+    if mode == "default-model":
+        loaded = load(path, required=False)
+        if loaded is None:
+            emit("absent")
+            return
+        text, _ = loaded
+        _, _, by_path = parse(text)
+        value = default_model(by_path)
+        emit("unreadable" if value is None else "value|" + value)
+        return
+    fail("unknown mode: " + mode)
+
+
+try:
+    main(sys.argv)
+except SystemExit:
+    raise
+except Exception as problem:  # a parser bug is a refusal, never a partial write
+    fail("cannot read the MiniMax Code configuration: %s" % problem)
+PYTHON
+}
+
+# Whether the advisor step would change the client's configuration. The plan
+# runs before the backup, so the pre-change bytes reach it. A missing file is
+# not an error here: the wiring that runs first creates it on a fresh device,
+# and a device whose entry does not list the advisor is rewired for the same
+# reason. Every other shape the editor cannot edit safely fails here, before
+# anything is written.
+magpie_minimax_advisor_plan() {
+    local answer
+    answer=$(magpie_minimax_config_run plan) ||
+        { magpie_minimax_config_fail "$answer" 'cannot read the MiniMax Code configuration'; return 1; }
+    case "$answer" in
+        changed|unchanged) printf '%s' "$answer"; return 0 ;;
+    esac
+    magpie_fail 'cannot read the MiniMax Code configuration'
+    return 1
+}
+
+# Write the four advisor scalars the deployment owns. The generated entry must
+# really list the advisor route: an advisor pointed at a model the client
+# cannot resolve is the silent failure this check refuses.
+magpie_minimax_advisor_write() {
+    local answer
+    answer=$(magpie_minimax_config_run write) ||
+        { magpie_minimax_config_fail "$answer" 'cannot write the MiniMax Code advisor'; return 1; }
+    case "$answer" in
+        changed|unchanged) printf '%s' "$answer"; return 0 ;;
+    esac
+    magpie_fail 'cannot write the MiniMax Code advisor'
+    return 1
+}
+
 # Magpie is the only writer of its own entry. The getter must answer the exact
 # route, and the file's default model must stay Magpie's: a bare id makes the
 # pinned CLI delete its entry and write that id instead.
@@ -2440,10 +2980,9 @@ magpie_minimax_verify_wiring() {
         magpie_fail "the MiniMax Code getter answers $answer instead of magpie/$group"
         return 1
     }
-    default=$(sed -n 's/^defaultModel:[[:space:]]*//p' "$(magpie_minimax_config)" 2>/dev/null |
-        sed -n '1p')
+    default=$(magpie_minimax_config_run default-model) || default=''
     case "$default" in
-        custom_provider:magpie/*) ;;
+        value\|custom_provider:magpie/*) ;;
         *) magpie_fail 'the MiniMax Code configuration does not select a Magpie default model'; return 1 ;;
     esac
 }
@@ -2897,6 +3436,8 @@ magpie_apply() {
     local fatal='' missing='' manual='' manual_fatal='' guard='unchanged' backup='' codex_before codex_after codex_auth_before codex_auth_after forced profile_failed
     local id recorded names name version plugin_state state status client_migration=no policies='' report=''
     local MAGPIE_DSH_COMPACT_GROUP='' MAGPIE_DSH_COMPACT_BEFORE=''
+    # The advisor target the state records when the step is not gated.
+    local MAGPIE_MINIMAX_ADVISOR='' planned='' written=''
     # The scope the separate Codex profile is selected under, set by the
     # scope preflight before the gateway changes.
     MAGPIE_CODEX_SCOPE=''
@@ -3306,6 +3847,29 @@ wiring:$agent:$group"
         printf 'dotfiles: magpie: the agent %s will be wired to %s\n' "$agent" "$group"
     done
 
+    DEPLOY_STEP=magpie-apply.minimax-advisor
+    # The advisor keys live in the client's own configuration, beside Magpie's
+    # generated entry. The step is planned before the backup, so the
+    # pre-change bytes are kept, and it runs after the wiring, because the
+    # entry it verifies is the one Magpie writes in this same apply. The row
+    # and the selection are gates; the target is fixed.
+    if magpie_minimax_advisor_enabled; then
+        if planned=$(magpie_minimax_advisor_plan); then
+            MAGPIE_MINIMAX_ADVISOR=$MAGPIE_MINIMAX_ADVISOR_TARGET
+            if [ "$planned" = changed ]; then
+                change="$change
+minimax-advisor"
+                printf 'dotfiles: magpie: the MiniMax Code advisor will use %s\n' \
+                    "$(magpie_minimax_client_model)"
+            else
+                printf 'dotfiles: magpie: the MiniMax Code advisor already uses %s\n' \
+                    "$(magpie_minimax_client_model)"
+            fi
+        else
+            return 1
+        fi
+    fi
+
     DEPLOY_STEP=magpie-apply.dsh-compact
     # Lightweight DSH summaries use the fixed workhorse route, not the group
     # the enabled DSH wiring row starts sessions on. The row only gates whether
@@ -3505,6 +4069,20 @@ client-settings"
             fi
             printf 'dotfiles: magpie: the agent %s is wired to %s\n' "$agent" "$group"
         done <<< "$change"
+
+        DEPLOY_STEP=magpie-apply.minimax-advisor
+        # The advisor runs after the wiring loop, because the entry it
+        # verifies is the one Magpie wrote in this apply.
+        if printf '%s\n' "$change" | grep -qx 'minimax-advisor'; then
+            if written=$(magpie_minimax_advisor_write); then
+                [ "$written" = changed ] ||
+                    printf 'dotfiles: magpie: the MiniMax Code advisor needed no change\n'
+                printf 'dotfiles: magpie: the MiniMax Code advisor uses %s\n' \
+                    "$(magpie_minimax_client_model)"
+            else
+                return 1
+            fi
+        fi
 
         DEPLOY_STEP=magpie-apply.dsh-compact
         if printf '%s\n' "$change" | grep -qx 'dsh-compact'; then
