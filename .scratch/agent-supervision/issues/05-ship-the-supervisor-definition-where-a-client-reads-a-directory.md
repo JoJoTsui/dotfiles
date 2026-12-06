@@ -1,0 +1,15 @@
+# 05: Ship the supervisor definition where a client reads a directory
+
+**What to build:** Claude Code, Kimi Code, and Qoder get the same supervisor definition as a file in the directory each client documents, through a managed payload kind that preserves a device entry of the same name.
+
+**Blocked by:** 03: State the supervision policy once; 04: Give OpenCode a supervisor subagent.
+
+**Status:** ready-for-agent
+
+- [ ] The payload copier gains one kind that writes a directory of single-file agent definitions, with the ownership rules the skill copier already uses: a device entry of the same name is preserved and reported, the deployment's own entry is replaced as a unit, and the replaced bytes reach the recovery batch.
+- [ ] The default definition is written once, in the deployment's source, and rendered into each client's directory in that client's own format: Claude Code and Qoder take the frontmatter their pinned versions read, Kimi Code takes its agent profile file.
+- [ ] Each definition names the supervisor model from the catalog, and a test proves a client whose row is gated gets no file.
+- [ ] The definition's prompt points at the shared policy; it does not restate the checkpoints.
+- [ ] On the pinned client versions, one real round trip proves the definition's model reaches the gateway as the supervisor route; the result is recorded in the ticket and a client that refuses the model id is reported rather than forced.
+- [ ] The executor flip for each client is a separate catalog or wiring edit and is not part of this ticket.
+
