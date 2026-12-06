@@ -26,6 +26,10 @@ unresolved instead of failing. The operator chose to keep the history without
 rotation; it stays on the device with owner-only permissions and is never
 synced.
 
+Amended on 2026-12-06 by [ADR 0021](0021-match-permission-prompts-that-carry-no-tool-call-id.md):
+the ordinary permission prompt carries no `tool_use_id`, so a prompt without
+one is matched by session, turn, tool name and input digest.
+
 The recorder never writes to standard output, never answers a prompt, and
 always exits 0. A hook that exits 2 on `PreToolUse` denies the tool call, and a
 recorder that could deny a call could stop every session on the device.
