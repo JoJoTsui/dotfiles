@@ -1,0 +1,389 @@
+#!/usr/bin/python3
+"""Record MiniMax Code permission prompts in a device-owned history.
+
+MiniMax Code runs this as a client hook for `PermissionRequest`, so every
+prompt carries the tool, the subject the client's rule matcher compares, and
+the `tool_use_id` that later events use. The history is append-only JSON lines
+under the device state directory; the pending index remembers the prompts that
+do not have an outcome yet.
+
+The hook never answers a prompt and never denies a tool call. It writes nothing
+to standard output and exits 0 on every path, including malformed input, an
+unwritable state directory, and an internal error. A hook that exits 2 on
+`PreToolUse` denies the call, so this recorder never subscribes to that event
+and its exit status can never stop an agent.
+
+It reads only its standard-input payload and, when an outcome is resolved, the
+client's own tool-call database read-only. It writes only inside its state
+directory and never writes the client's own state.
+
+State lives in the device state directory's `mcode-permissions` folder:
+`history.jsonl` is append-only, and `pending/` holds one index per session,
+replaced atomically under a lock. Owner-only permissions apply to every file
+this hook creates, and nothing is ever rotated.
+"""
+import contextlib
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+from urllib.parse import quote, urlsplit
+
+try:
+    import fcntl
+except ImportError:  # native Windows has no advisory flock in the standard library
+    fcntl = None
+
+try:
+    import sqlite3
+except ImportError:  # a client database lookup degrades to unresolved
+    sqlite3 = None
+
+REDACTED = "<redacted>"
+STATE_FOLDER = "mcode-permissions"
+HISTORY_FILE = "history.jsonl"
+ENTROPY_MINIMUM = 4.2
+ENTROPY_LENGTH = 24
+
+PEM_BLOCK = re.compile(
+    r"-----BEGIN [A-Z0-9 ]+-----.*?-----END [A-Z0-9 ]+-----", re.DOTALL)
+PEM_HEADER = re.compile(r"-----BEGIN [A-Z0-9 ]+-----")
+URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")
+AUTHORIZATION = re.compile(
+    r"(?i)\b(authorization\s*[:=]\s*)"
+    r"(\"[^\"]*\"|'[^']*'|(?:bearer\s+)?[^\s,;]+)")
+BEARER = re.compile(
+    r"(?i)\b(bearer)\s+(\"[^\"]*\"|'[^']*'|[A-Za-z0-9._~+/=-]{6,})")
+CREDENTIAL_NAME = (
+    r"(?:[A-Za-z_][A-Za-z0-9_.-]*)?"
+    r"(?:key|token|secret|password|passwd|credential|auth)[A-Za-z0-9_.-]*")
+ASSIGNMENT = re.compile(
+    r"(?i)(?<![\w.-])(" + CREDENTIAL_NAME + r")(\s*[:=]\s*)"
+    r"(\"[^\"]*\"|'[^']*'|[^\s,;]+)")
+OPTION = re.compile(
+    r"(?i)(--[a-z0-9-]*(?:key|token|secret|password|passwd|credential|auth)[a-z0-9-]*)"
+    r"(=|\s+)(\"[^\"]*\"|'[^']*'|[^\s,;]+)")
+PREFIXED_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:sk-[A-Za-z0-9_-]{10,}"
+    r"|gh[pousr]_[A-Za-z0-9]{16,}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}"
+    r"|glmfix_[A-Za-z0-9_-]{8,})")
+ENTROPY_CANDIDATE = re.compile(
+    r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_=-]{24,}(?![A-Za-z0-9+/_=-])")
+
+
+def account_home():
+    return os.environ.get("HOME") or os.path.expanduser("~")
+
+
+def state_directory():
+    """The device state directory owns the permission history."""
+    base = os.environ.get("XDG_STATE_HOME")
+    if not base:
+        base = os.path.join(account_home(), ".local", "state")
+    return os.path.join(base, "dotfiles", STATE_FOLDER)
+
+
+def pending_directory():
+    return os.path.join(state_directory(), "pending")
+
+
+def history_path():
+    return os.path.join(state_directory(), HISTORY_FILE)
+
+
+def client_database_path():
+    """MiniMax Code's data directory holds its read-only tool-call record."""
+    data = os.environ.get("MINIMAX_DATA_DIR")
+    if not data:
+        data = os.path.join(account_home(), ".minimax")
+    return os.path.join(data, "v2", "sqlite", "runtime-state.sqlite")
+
+
+def stamp(epoch=None):
+    moment = datetime.fromtimestamp(epoch if epoch is not None else time.time(),
+                                    timezone.utc)
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def text(value):
+    return value if isinstance(value, str) and value else None
+
+
+def canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
+
+
+def input_digest(tool_input):
+    return hashlib.sha256(canonical_json(tool_input).encode("utf-8")).hexdigest()
+
+
+def subject_of(tool_input):
+    """The string the client's rule matcher compares, in its own order."""
+    if isinstance(tool_input, dict):
+        for key, kind in (("command", "command"), ("path", "path"),
+                          ("filePath", "file_path"), ("file_path", "file_path"),
+                          ("pattern", "pattern")):
+            value = tool_input.get(key)
+            if isinstance(value, str) and value.strip():
+                return value, kind
+        url = tool_input.get("url")
+        if isinstance(url, str) and url.strip():
+            try:
+                host = urlsplit(url).hostname
+            except ValueError:
+                host = None
+            if host:
+                return host, "url_host"
+        cmd = tool_input.get("cmd")
+        if isinstance(cmd, str) and cmd.strip():
+            return cmd, "cmd"
+    return canonical_json(tool_input), "json"
+
+
+def placeholder(value):
+    """A replacement that keeps the quoting style of the original value."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[0] + REDACTED + value[0]
+    return REDACTED
+
+
+def entropy(value):
+    counts = {}
+    for character in value:
+        counts[character] = counts.get(character, 0) + 1
+    length = len(value)
+    return -sum((count / length) * math.log2(count / length)
+                for count in counts.values())
+
+
+def high_entropy(value):
+    return len(value) >= ENTROPY_LENGTH and entropy(value) >= ENTROPY_MINIMUM
+
+
+def redact(value):
+    """Replace credential values while keeping the rest of the subject."""
+    if not isinstance(value, str) or not value:
+        return value
+    value = PEM_BLOCK.sub(REDACTED, value)
+    value = URL_CREDENTIALS.sub(r"\1", value)
+    value = AUTHORIZATION.sub(
+        lambda match: match.group(1) + placeholder(match.group(2)), value)
+    value = BEARER.sub(
+        lambda match: match.group(1) + " " + placeholder(match.group(2)), value)
+    value = OPTION.sub(
+        lambda match: match.group(1) + match.group(2) + placeholder(match.group(3)),
+        value)
+    value = ASSIGNMENT.sub(
+        lambda match: match.group(1) + match.group(2) + placeholder(match.group(3)),
+        value)
+    value = PREFIXED_TOKEN.sub(REDACTED, value)
+    value = ENTROPY_CANDIDATE.sub(
+        lambda match: REDACTED if high_entropy(match.group(0)) else match.group(0),
+        value)
+    return value
+
+
+def is_placeholder(value):
+    return value.strip().strip("\"'") == REDACTED
+
+
+def looks_like_secret(value):
+    """Whether a credential still survives in an already redacted string."""
+    if not isinstance(value, str) or not value:
+        return False
+    if PEM_HEADER.search(value) or URL_CREDENTIALS.search(value):
+        return True
+    for pattern in (AUTHORIZATION, BEARER, OPTION, ASSIGNMENT):
+        for match in pattern.finditer(value):
+            if not is_placeholder(match.group(match.lastindex)):
+                return True
+    if PREFIXED_TOKEN.search(value):
+        return True
+    return any(high_entropy(match.group(0))
+               for match in ENTROPY_CANDIDATE.finditer(value))
+
+
+def sanitize(value):
+    """Redact the optional client fields, dropping anything still secret."""
+    if isinstance(value, str):
+        redacted = redact(value)
+        return None if looks_like_secret(redacted) else redacted
+    if isinstance(value, list):
+        result = []
+        for item in value:
+            cleaned = sanitize(item)
+            if cleaned is not None:
+                result.append(cleaned)
+        return result
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                continue
+            cleaned = sanitize(item)
+            if cleaned is not None:
+                result[key] = cleaned
+        return result
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return None
+
+
+def ensure_directory(path):
+    os.makedirs(path, mode=0o700, exist_ok=True)
+
+
+def append_history(record):
+    """Append one complete JSON line with a single append-only write."""
+    directory = state_directory()
+    ensure_directory(directory)
+    line = canonical_json(record) + "\n"
+    descriptor = os.open(history_path(),
+                         os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(descriptor, line.encode("utf-8"))
+    finally:
+        os.close(descriptor)
+
+
+@contextlib.contextmanager
+def pending_lock():
+    """Serialize the read-modify-replace of one session's pending index."""
+    directory = pending_directory()
+    ensure_directory(directory)
+    descriptor = os.open(os.path.join(directory, ".lock"),
+                         os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if fcntl is not None:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def pending_path(session_id):
+    digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:32]
+    return os.path.join(pending_directory(), digest + ".json")
+
+
+def load_pending(session_id):
+    path = pending_path(session_id)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            document = json.load(handle)
+    except (OSError, ValueError):
+        return {"session_id": session_id, "prompts": {}}
+    prompts = document.get("prompts") if isinstance(document, dict) else None
+    if not isinstance(prompts, dict):
+        prompts = {}
+    return {"session_id": session_id,
+            "prompts": {key: value for key, value in prompts.items()
+                        if isinstance(key, str) and isinstance(value, dict)}}
+
+
+def save_pending(session_id, prompts):
+    path = pending_path(session_id)
+    if not prompts:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return
+    temporary = f"{path}.{os.getpid()}"
+    descriptor = os.open(temporary,
+                         os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(canonical_json({"session_id": session_id,
+                                         "prompts": prompts}))
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    os.replace(temporary, path)
+
+
+def remember_request(payload):
+    session_id = text(payload.get("session_id"))
+    tool_use_id = text(payload.get("tool_use_id"))
+    if not session_id or not tool_use_id:
+        return
+    tool_input = payload.get("tool_input")
+    subject, subject_kind = subject_of(tool_input)
+    stored_subject = redact(subject)
+    if not isinstance(stored_subject, str) or not stored_subject.strip():
+        return
+    if looks_like_secret(stored_subject):
+        return
+    now = time.time()
+    record = {
+        "kind": "request",
+        "at": stamp(now),
+        "session_id": session_id,
+        "turn_id": text(payload.get("turn_id")),
+        "cwd": text(payload.get("cwd")),
+        "model": text(payload.get("model")),
+        "permission_mode": text(payload.get("permission_mode")),
+        "tool_name": text(payload.get("tool_name")),
+        "tool_use_id": tool_use_id,
+        "subject": stored_subject,
+        "subject_kind": subject_kind,
+        "input_sha256": input_digest(tool_input),
+    }
+    for key in ("agent_id", "agent_type"):
+        value = text(payload.get(key))
+        if value:
+            record[key] = value
+    reason = sanitize(payload.get("reason"))
+    if reason is not None:
+        record["reason"] = reason
+    rules = sanitize(payload.get("rule_contents"))
+    if rules is not None:
+        record["rule_contents"] = rules
+
+    append_history(record)
+    with pending_lock():
+        pending = load_pending(session_id)
+        pending["prompts"][tool_use_id] = {
+            "tool_use_id": tool_use_id,
+            "tool_name": record["tool_name"],
+            "prompt_epoch": int(now),
+        }
+        save_pending(session_id, pending["prompts"])
+
+
+def main():
+    try:
+        try:
+            payload = json.loads(sys.stdin.read())
+        except (OSError, ValueError):
+            payload = None
+        if not isinstance(payload, dict):
+            return 0
+        event = payload.get("hook_event_name")
+        if event == "PermissionRequest":
+            remember_request(payload)
+        return 0
+    except Exception:
+        return 0
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException:
+        pass
+    sys.exit(0)
