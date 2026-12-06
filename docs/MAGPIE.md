@@ -16,9 +16,9 @@ remain device-owned; the deployment guards both files against changes.
 
 | Owner | Owns | Never owns |
 | --- | --- | --- |
-| The repository | the eight catalogs, Claude Code's settings, Pi's default provider and model, the bootstrap switch, the Codex content guard | any credential, any generated agent file |
-| Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json` | the intent: which models a group holds, Codex's base config and authentication |
-| Neither | `~/.codex/config.toml` and `~/.codex/auth.json`, the official OpenCode, Kimi Code, and MiniMax Code configurations | — |
+| The repository | the eight catalogs, Claude Code's settings, Pi's default provider and model, the bootstrap switch, the Codex content guard, MiniMax Code's four advisor scalars | any credential, any generated agent entry, any configuration key it does not name |
+| Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json`, MiniMax Code's `custom_provider.magpie` entry and default model | the intent: which models a group holds, Codex's base config and authentication, MiniMax Code's other configuration |
+| Neither | `~/.codex/config.toml` and `~/.codex/auth.json`, the official OpenCode and Kimi Code configurations, and the rest of MiniMax Code's configuration | — |
 
 ## Install and adopt
 
@@ -201,10 +201,14 @@ must be published under.
 `owner` is `repo` when the deployment writes the agent's configuration by
 hand, `magpie` when Magpie generates it, and `inherited` when the agent
 follows another agent. Codex is wired only through Magpie's separate-profile
-mode; Claude Code's settings remain repo-owned. An explicit bootstrap agent
-selection excluding Codex preserves its profile, visibility, and picked models.
-A standalone `dotfiles-magpie apply` has no selection and uses the enabled
-catalog rows.
+mode; Claude Code's settings remain repo-owned. The `agent` is the name
+Magpie uses for the agent, which is also what `magpie visible` and
+`pickedModels` use: MiniMax Code is `minimax-code` here and `minimax` in the
+agent provider catalog, which is the name a bootstrap selection carries. An
+explicit bootstrap agent selection excluding Codex preserves its profile,
+visibility, and picked models; one excluding MiniMax Code leaves its
+visibility, picked models, wiring, and advisor alone. A standalone
+`dotfiles-magpie apply` has no selection and uses the enabled catalog rows.
 
 ### `visible.tsv` — `agent|names`
 
@@ -288,8 +292,9 @@ app, the agents, and the client settings exist before the gateway is wired.
    configuration and authentication content digests are compared after the
    selection whether the command succeeded or failed, and the run reports a
    change rather than claiming the ordinary integration was preserved.
-5. Back up client files and register a missing credential-free ChatGPT account
-   provider, then check that Codex's configuration is unchanged.
+5. Back up client files (including MiniMax Code's `config.yaml`) and register a
+   missing credential-free ChatGPT account provider, then check that Codex's
+   configuration is unchanged.
 6. Resolve the model roles against `GET /v1/models`. If this fails after the
    account provider was registered, the provider and backup remain; client
    wiring and recorded deployment state have not been changed.
@@ -314,16 +319,24 @@ app, the agents, and the client settings exist before the gateway is wired.
 12. Wire selected Magpie-owned agents. For Codex, create a private profile
     placeholder before Magpie writes it, and verify the resulting profile and
     unchanged base config/authentication. Pi uses `magpie pi group/workhorse`;
-    DSH uses `magpie dsh group/workhorse` only when selected.
-13. Migrate the repo-owned client settings through the client-settings
+    DSH uses `magpie dsh group/workhorse` only when selected; MiniMax Code
+    uses `magpie minimax-code magpie/<group>`, and the getter and the file's
+    `defaultModel` are verified before the run continues.
+13. Write MiniMax Code's four advisor scalars, when the enabled Magpie-owned
+    `minimax-code` row is in the selection. The step was planned with the
+    other client changes, so the backup holds the pre-change configuration,
+    and it runs right after the wiring because the entry it verifies is the
+    one Magpie wrote in this apply. A file it cannot edit safely fails the
+    run and keeps the backup.
+14. Migrate the repo-owned client settings through the client-settings
     merger: Claude Code's gateway environment and `opus` alias, Pi's default
     provider and model. The step asks the merger whether the wiring would
     change a file before it backs up anything, so the backup holds the
     originals and a current device keeps its files and their modification
     times. The merge runs only after the gateway changes succeed.
-14. Verify that DSH's official `llm-deepseek` row is unchanged and that both
+15. Verify that DSH's official `llm-deepseek` row is unchanged and that both
     Codex's base configuration and authentication still hold the same content.
-15. Write `~/.local/state/dotfiles/magpie/state.tsv` through a temporary file.
+16. Write `~/.local/state/dotfiles/magpie/state.tsv` through a temporary file.
 
 A run with nothing to change writes no files and keeps every modification
 time.
@@ -576,6 +589,83 @@ Primary sources: [Magpie's pinned profile adapter](https://github.com/yetone/mag
 [Codex resume configuration](https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/app-server/src/config_manager.rs#L521-L594),
 and the Codex 0.172.0 runtime harness recorded by this audit.
 
+## MiniMax Code: Magpie's entry and the advisor
+
+MiniMax Code is installed as the agent `minimax` and is Magpie's agent
+`minimax-code`. The apply wires it to `group/workhorse` with:
+
+```bash
+magpie minimax-code magpie/group/workhorse
+```
+
+The value always carries the `magpie/` prefix. A bare group id is read as a
+model that is not Magpie's: the pinned CLI deletes its own
+`custom_provider.magpie` entry and writes the bare id as `defaultModel`. The
+engine therefore never passes one, and after the command it verifies the
+result. The getter `magpie minimax-code` must answer `magpie/group/workhorse`,
+and the file's `defaultModel` must start with `custom_provider:magpie/`. Either
+failure fails the apply and keeps the backup.
+
+Magpie writes one `custom_provider.magpie` entry into the client's
+`<data dir>/config.yaml`. Its API is `anthropic-messages`, `options.baseURL` is
+the gateway, `options.apiKey` is the fixed loopback token, and `models` is a
+mapping of the models the client may pick, keyed by the id's **flat model
+key**: every slash becomes a tilde, so `group/workhorse` is `group~workhorse`
+and `group/advisor` is `group~advisor`. The client names a Magpie model as
+`custom_provider:<id>`, so the default model is
+`custom_provider:magpie/group~workhorse`. The step resolves the data directory
+from `MINIMAX_DATA_DIR` when the deployment set it, otherwise from the account
+home's `.minimax`.
+
+Magpie owns that entry. The deployment owns exactly four scalars beside it:
+
+| Key | Value |
+| --- | --- |
+| `advisor.enabled` | `true` |
+| `advisor.mode` | `proactive` |
+| `defaultAdvisor.enabled` | `true` |
+| `defaultAdvisor.model` | `custom_provider:magpie/group~advisor` |
+
+The advisor route is the fixed `group/advisor`: MiniMax M4 first, then Kimi
+K3.1 Pro. The step is planned before the backup and runs right after the wiring
+loop. A standard-library-only, line-based editor keeps every other key,
+comment, blank line and order, appends a missing block at the end, writes
+through a temporary file beside the target at the file's own mode, and writes
+nothing when the bytes already match. It fails closed and leaves the file
+untouched when the file is missing, not a regular file, or not UTF-8; when a
+block it owns appears twice or carries an inline value or a block scalar; and
+when `custom_provider.magpie.models` does not hold `group~advisor` or holds it
+with `enabled: false`. An entry that does not list the route forces a rewire
+before the advisor runs, so a device that lost the entry — or the whole file —
+heals on the next apply.
+
+The gates are the enabled, Magpie-owned `wiring.tsv` row and the bootstrap
+selection, which carries the agent provider catalog's name `minimax`. A parked
+or repo-owned row, and a selection that does not contain `minimax`, leave the
+client's visibility, picked models, wiring and advisor alone; the state
+records `selection|minimax-code|excluded` and keeps the last recorded wiring.
+
+The deployment does not own `advisor.reviewEverySteps` (the client's default of
+ten steps applies), `defaultAdvisor.thinking.effort`,
+`defaultAdvisor.contextWindow`, `defaultModelContextWindow`,
+`defaultModelThinking`, `defaultModelVariant`, `beta.*`, or the official
+`provider.minimax` block. To roll the advisor back, restore
+`minimax/config.yaml` from the backup, or remove Magpie's entry with
+`magpie minimax-code default` and turn `advisor.enabled` off. The client reads
+the file at start-up and does not watch it, so running sessions keep their
+model and advisor; new sessions pick up the new default.
+
+Proactive review sends the session's context to the advisor every ten steps.
+The advisor route drains the same MiniMax M4 and Kimi accounts
+`group/conductor` falls back to, so a busy advisor can exhaust the account
+Claude Code would use next; the route then stays on K3.1 Pro until the
+gateway's stay rule lets it return. `status` prints
+`advisor|minimax-code|on|custom_provider:magpie/group~advisor` when the live
+file matches, `advisor|minimax-code|drift (<key paths>)` or
+`advisor|minimax-code|unreadable` otherwise (both fail the status), and no line
+when the row or the selection is gated. It prints key paths only, never a value
+from the configuration, which holds the official provider's key.
+
 ## Provider credentials
 
 Magpie owns provider accounts and keys. The apply uses an existing provider
@@ -656,6 +746,12 @@ on this Mac reached that route through Magpie; verify the route on each device
 before applying, because an unavailable classifier causes checked actions to be
 denied.
 
+`group/advisor` is MiniMax Code's reviewer: `conductor.minimax` (M4), then
+`conductor.kimi:max` (K3.1 Pro). `conductor.minimax` is optional, so a gateway
+that does not serve M4 writes the group with K3.1 Pro alone. The route drains
+the same accounts `group/conductor` falls back to, so a busy advisor can spend
+the account Claude Code would use next.
+
 `group/openai-stack` is the manual OpenAI stack that keeps Terra:
 `group/chatgpt` (Codex Sol medium, Terra high), `openai/gpt-6.1-sol` medium,
 `openai/gpt-6.1-terra` high, then Kimi max. `group/workhorse` is the Pi and
@@ -687,7 +783,7 @@ The Luna route holds members Codex, OpenAI and OpenCode Go do not currently
 expose. The deployment does not own that route, so it neither repairs nor
 reports its membership; the status reports the route itself, and reports a
 group that holds an unserved member when the deployment owns that group. The
-remaining groups are available to the catalog's four agents; only the default
+remaining groups are available to the catalog's five agents; only the default
 differs. The picked list puts the preferred provider-prefixed models beside
 the groups, so a failed route can be replaced by an exact provider/model on
 the spot. A group member's `:effort` fixes the reasoning for that route; a
@@ -766,6 +862,7 @@ retained:
 - `~/.codex/auth.json`
 - `~/.codex/magpie.config.toml` and `~/.codex/magpie-models.json`, when present
 - every `~/.dsh/profiles/*/cordis.patch.yml`
+- `minimax/config.yaml`, MiniMax Code's configuration
 - `dsh-compact-model.txt`, the previous compaction model (0600)
 
 To roll back a compaction choice, read `dsh-compact-model.txt` first. The
@@ -775,6 +872,10 @@ setter clears it. For a blank record run `magpie dsh compact_model default`
 to clear the override; for a non-blank record pass the recorded
 `<provider-or-group>/<model>` ID to `magpie dsh compact_model
 <provider-or-group>/<model>`. The DSH profile itself is never rewritten.
+To roll the advisor back, restore `minimax/config.yaml` from the backup. For a
+device that had no configuration before the apply, remove Magpie's entry with
+`magpie minimax-code default` and turn `advisor.enabled` off. Magpie's entry is
+its own: the deployment never rewrites it and the rollback never edits it.
 To roll back other files, restore the affected file from its protected backup,
 retaining private permissions. A newly created Magpie Codex profile has no prior
 file to restore: reconcile only the deployment-created profile/catalog and its
@@ -831,7 +932,10 @@ dotfiles-magpie install     # install the pinned native CLI release
 
 `status` is read-only and exits non-zero when a required piece is missing.
 It reports the ChatGPT allowance as `allowance|chatgpt|<share> left|resets
-<time>`, and reports a routing defect as a finding: a group the gateway does
+<time>`, the live MiniMax Code advisor as
+`advisor|minimax-code|on|custom_provider:magpie/group~advisor` (or a drift
+with the key paths that differ, or `unreadable`; both fail), and reports a
+routing defect as a finding: a group the gateway does
 not publish as `group/<id>`, a group that holds a member the gateway does not
 serve, and a gateway route the deployment offers under an id the gateway does
 not publish. Each finding fails the status, because a picker that offers a

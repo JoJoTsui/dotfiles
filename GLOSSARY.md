@@ -337,6 +337,20 @@ Pointing a coding agent's configuration at the model gateway and one routing
 group. It is distinct from installing the agent.
 _Avoid_: Agent setup, agent install
 
+**MiniMax Code advisor**:
+The second model that reviews a MiniMax Code session, running proactively on
+the fixed `group/advisor` route. The deployment owns only its four scalars
+(`advisor.enabled`, `advisor.mode`, `defaultAdvisor.enabled`,
+`defaultAdvisor.model`); Magpie owns the generated provider entry, and every
+other key belongs to the device.
+_Avoid_: Reviewer model, subagent
+
+**Flat model key**:
+The spelling Magpie uses for a model id inside its own `models` mapping: every
+slash becomes a tilde, so `group/advisor` is `group~advisor`. The client names
+the same model as `custom_provider:magpie/group~advisor`.
+_Avoid_: Model key, alias
+
 **Model catalog**:
 The repository-owned list of model providers, model ids and routing groups the
 deployment applies to the gateway. It never carries a credential.

@@ -522,8 +522,21 @@ explains every changed pair.
   agent daemons; `status` checks the same contract read-only. Direct Magpie
   commands keep the native account-home guard and then follow only a proven
   `.local` alias to their physical install root. Magpie owns the provider keys,
-  the accounts, the usage store, Pi's generated `~/.pi/agent/models.json`, and
-  DSH's Magpie route and compaction field; none of them is ever committed.
+  the accounts, the usage store, Pi's generated `~/.pi/agent/models.json`,
+  DSH's Magpie route and compaction field, and MiniMax Code's generated
+  `custom_provider.magpie` entry and default model; none of them is ever
+  committed. MiniMax Code is Magpie's agent `minimax-code`; the agent
+  provider catalog names it `minimax`. The deployment owns exactly four
+  advisor scalars beside that entry — `advisor.enabled`, `advisor.mode`,
+  `defaultAdvisor.enabled`, `defaultAdvisor.model` — through a
+  standard-library-only, line-based editor that keeps every other key,
+  comment, and order and fails closed. The engine wires the agent as
+  `magpie minimax-code magpie/<group>` (never a bare id, which makes the
+  pinned CLI delete its entry), verifies the getter and `defaultModel`,
+  forces a rewire when the entry does not list `group~advisor`, and leaves a
+  parked, repo-owned, or unselected agent alone. `status` reports
+  `advisor|minimax-code|on|custom_provider:magpie/group~advisor`, a drift
+  with key paths, or `unreadable`, and never a value from the file.
   Magpie's CLI owns the compaction field: the apply reads and sets it only
   through `dsh compact_model`, never by editing the DSH profile, and uses a
   fixed workhorse route independent of the group the DSH session's main
