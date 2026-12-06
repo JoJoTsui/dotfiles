@@ -22,9 +22,12 @@ when behavior matters.
 ## Theme and agent rows
 
 Herdr uses fixed Catppuccin Mocha. The custom surface tokens are mantle
-`#181825`, surface0 `#313244`, surface1 `#45475a`, and mauve `#cba6f7`.
+`#181825` for the sidebar, surface1 `#45475a` for `active_row_bg`, surface2
+`#585b70` for `selection_bg`, and mauve `#cba6f7` for the accent.
 `active_row_bg` highlights the focused agent/workspace row; `selection_bg`
-highlights the Navigate-mode cursor. Agent status uses distinct symbols, and the
+highlights the Navigate-mode cursor. Each therefore sits one step lighter than
+the row it replaces, so the selected row reads at a glance instead of blending
+into the list. Agent status uses distinct symbols, and the
 sidebar shows agent kind plus state on the first row and workspace/tab on the
 second. This styling belongs to Herdr's chrome; pane applications keep their own
 colors.
@@ -54,6 +57,23 @@ The kind of each agent is a column of the provider catalog
 lists the kinds a record may name. `qoder` uses the kind `qodercli`; MiniMax
 Code and CodeGraph have no kind and are never passed to Herdr.
 
+How each managed agent reaches Herdr:
+
+| Agent | Herdr kind | State source |
+| --- | --- | --- |
+| kimi | `kimi` | its integration reports `working`, `blocked`, and `idle` |
+| pi | `pi` | its extension reports state and the session path |
+| opencode | `opencode` | its plugin reports state and the session id |
+| claude | `claude` | Herdr reads the screen; the hook reports the session |
+| codex | `codex` | Herdr reads the screen; the hook reports the session |
+| qoder | `qodercli` | Herdr reads the screen; the hook reports the session |
+| minimax | none | the managed `mcode-herdr-report` hook |
+| dsh, dsh-tui, codegraph | none | no Herdr support; the pane stays a plain terminal |
+
+DSH can import Claude Code or Codex hook configurations through experimental
+plugins, so a reporter for `dsh-tui` would build on those; the deployment does
+not enable them today.
+
 `~/.local/bin/dotfiles-herdr-status` owns Herdr's status vocabulary. It reads
 `herdr integration status` once and prints one `<kind>|<state>` line per
 requested kind, where the state is `current`, `outdated`, `missing`,
@@ -69,6 +89,34 @@ resume, not launch.
 
 The deployment records the observed state in
 `~/.local/state/dotfiles/herdr.tsv` as `agent|kind|state` rows.
+
+## MiniMax Code under Herdr
+
+Herdr has no integration kind for MiniMax Code, so the managed
+`~/.local/bin/mcode-herdr-report` hook reports it as a custom agent, following
+Herdr's own guide for agents that support Herdr themselves:
+
+- It holds the pane under the source `mcode`, which is not one of Herdr's own
+  `herdr:` sources, so the reported agent is `mcode` in the sidebar and in
+  `herdr agent list`.
+- It reports `working`, `blocked`, and `idle` only when the state changes.
+- `idle` is reported only after the session settles. A queued message, a
+  resumed turn, or a running subagent keeps the session working, so a turn that
+  continues does not raise a finished notification.
+- A permission request reports `blocked` with the tool that needs the
+  decision, and the next tool or prompt returns it to `working`.
+- Every state report carries `mcode --session <id>`, so a Herdr server restart
+  reopens the same MiniMax Code session in the same pane.
+- Logging out releases the pane; a cleared or resumed session is replaced in
+  place.
+
+The hook environment is sanitized, so the reporter reads `HERDR_PANE_ID` and
+`HERDR_SOCKET_PATH` from the session process that spawned it and reads nothing
+else from that environment. Each invocation appends one line to
+`~/.minimax/v2/hook-data/user/mcode-herdr-report.log`. Background shell tasks
+are invisible to the lifecycle hooks: a turn that ends while one is still
+running reports `idle`, and the session reports `working` again when the task
+notification resumes it.
 
 ## The generated Herdr skill
 

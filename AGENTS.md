@@ -217,7 +217,12 @@ explains every changed pair.
   the agent step and before the final client-settings merge, and never writes
   an integration file itself. The kind comes from the provider catalog, so an
   agent outside the selection is never passed to Herdr, and MiniMax Code and
-  CodeGraph have no kind at all. A missing or outdated integration is
+  CodeGraph have no kind at all. MiniMax Code reports through the managed
+  `mcode-herdr-report` hook instead: it holds the pane under a source outside
+  Herdr's own prefix, reports a state only when it changes, reports `idle` only
+  after the session settles, attaches `mcode --session <id>` as the resume
+  command, and releases the pane when the user logs out. A missing or outdated
+  integration is
   installed, a current one is left alone, and a host without Herdr completes
   the deployment with nothing to do. Every codex install or reinstall is
   followed by `dotfiles-codex-herdr install`, so the managed resume hook stays

@@ -220,8 +220,8 @@ class AgentHerdrTests(unittest.TestCase):
         self.assertEqual(parsed["theme"]["name"], "catppuccin")
         self.assertEqual(parsed["theme"]["custom"], {
             "sidebar_bg": "#181825",
-            "active_row_bg": "#313244",
-            "selection_bg": "#45475a",
+            "active_row_bg": "#45475a",
+            "selection_bg": "#585b70",
             "accent": "#cba6f7",
         })
         self.assertEqual(parsed["ui"]["status_indicators"], "symbols")

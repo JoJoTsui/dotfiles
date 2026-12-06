@@ -61,6 +61,30 @@
         ]
       }
     ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "Herdr working (subagent)",
+            "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-herdr-report" | toJson }},
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "name": "Herdr subagent done",
+            "command": {{ joinPath .chezmoi.homeDir ".local" "bin" "mcode-herdr-report" | toJson }},
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PermissionRequest": [
       {
         "hooks": [

@@ -5,11 +5,14 @@ auto_switch = false
 light_name = "catppuccin-latte"
 dark_name = "catppuccin"
 
-# Catppuccin Mocha surfaces: mantle, surface0, surface1, and mauve.
+# Catppuccin Mocha surfaces: mantle, surface1, surface2, and mauve. The
+# focused agent or workspace row and the Navigate-mode cursor each sit one
+# step lighter than the row they replace, so the selected row reads at a
+# glance instead of blending into the list.
 [theme.custom]
 sidebar_bg = "#181825"
-active_row_bg = "#313244"
-selection_bg = "#45475a"
+active_row_bg = "#45475a"
+selection_bg = "#585b70"
 accent = "#cba6f7"
 
 [terminal]
