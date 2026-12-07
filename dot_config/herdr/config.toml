@@ -5,14 +5,16 @@ auto_switch = false
 light_name = "catppuccin-latte"
 dark_name = "catppuccin"
 
-# Catppuccin Mocha surfaces: crust, surface2, overlay0, and mauve. The sidebar
-# canvas is the darkest surface, so the focused agent or workspace row
-# (surface2) and the Navigate-mode cursor (overlay0) each read as a bright band
-# instead of blending into the list.
+# Catppuccin Mocha surfaces: crust, surface2, overlay0, rosewater, and mauve.
+# The sidebar canvas is the darkest surface, so the focused agent or workspace
+# row (surface2) and the Navigate-mode cursor (overlay0) each read as a bright
+# band, and the focused name (rosewater) is warm where an unselected one
+# (subtext0) is cool gray.
 [theme.custom]
 sidebar_bg = "#11111b"
 active_row_bg = "#585b70"
 selection_bg = "#6c7086"
+text = "#f5e0dc"
 accent = "#cba6f7"
 
 [terminal]
