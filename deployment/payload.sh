@@ -72,7 +72,7 @@ validate_agent_payload() {
     local payload="$DEPLOY_SOURCE/deployment/agent-payload" kind source target value origin
     [ ! -L "$payload/targets.tsv" ] || fail 'agent payload catalog is a symlink'
     while IFS=$'|\r' read -r kind source target; do
-        case "$kind" in ''|\#*) continue ;; tree|file|block|retire) ;; *) fail "unknown agent payload kind: $kind" ;; esac
+        case "$kind" in ''|\#*) continue ;; tree|file|block|retire|agent-def) ;; *) fail "unknown agent payload kind: $kind" ;; esac
         for value in "$source" "$target"; do
             case "$value" in ''|/*|..|../*|*/../*|*/..) fail "agent payload catalog path must be relative: $value" ;; esac
         done
@@ -86,6 +86,19 @@ validate_agent_payload() {
             continue
         fi
         origin=$(payload_source_path "$source")
+        if [ "$kind" = agent-def ]; then
+            # The source directory is named for the client whose supervision
+            # row decides whether its definitions are written at all.
+            payload_definition_selected "${source##*/}" || continue
+            [ -d "$origin" ] || fail "agent payload definitions are missing: $source"
+            for value in "$origin"/*; do
+                [ -e "$value" ] || [ -L "$value" ] || continue
+                [ ! -d "$value" ] || fail "agent payload definition is a directory: $value"
+                payload_validate_source "$value"
+            done
+            payload_safe_destination "$DEPLOY_HOME/$target"
+            continue
+        fi
         if [ "$kind" = tree ]; then
             [ -d "$origin" ] || fail "agent payload tree is missing: $source"
         else
@@ -307,6 +320,165 @@ payload_copy_skills() {
         skill_selected "$name" "$selection" || continue
         payload_copy_skill "$entry" "$target/$name" "$name" "$root"
     done
+}
+
+# The managed agent-definition inventory: the single-file definitions the
+# deployment wrote into each client's directory.
+payload_managed_definitions_state() {
+    printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/managed-agent-definitions.tsv"
+}
+
+# The definitions this run wrote, and the directories it managed. A row of a
+# directory this run did not touch keeps its record.
+PAYLOAD_DEFINITION_WRITTEN=()
+PAYLOAD_DEFINITION_ROOTS=$'\n'
+# The recovery batch of replaced definitions, created on first use.
+PAYLOAD_DEFINITION_BATCH=''
+
+# Whether the previous inventory recorded a managed definition in a directory.
+# The copy reads that record before the inventory is rewritten, so it knows
+# which destinations the deployment owns.
+payload_previous_managed_definition() {
+    local state name=$1 root=$2
+    state=$(payload_managed_definitions_state)
+    [ -f "$state" ] || return 1
+    PAYLOAD_DEFINITION_NAME=$name PAYLOAD_DEFINITION_ROOT=$root awk -F '|' '
+        BEGIN { name = ENVIRON["PAYLOAD_DEFINITION_NAME"]; root = ENVIRON["PAYLOAD_DEFINITION_ROOT"] }
+        !/^#/ && NF >= 2 && $1 == name && $2 == root { found = 1 }
+        END { exit !found }
+    ' "$state"
+}
+
+# Report a device entry that carries the name of a selected definition. The
+# deployment preserves it and never writes through it.
+payload_report_definition_collision() {
+    local name=$1 root=$2 reason=$3
+    printf 'dotfiles: preserved agent definition %s in %s; %s\n' "$name" "$root" "$reason" >&2
+}
+
+# Move a definition the deployment owns out of the way before replacing it.
+# The batch keeps the bytes and a restore record, so the replacement is
+# reversible.
+payload_definition_recover() {
+    local definition=$1 root=$2 name=$3 family batch
+    if [ -z "$PAYLOAD_DEFINITION_BATCH" ]; then
+        family=$(payload_managed_definitions_state)
+        family="${family%/*}/agent-definitions"
+        batch="$family/$(date +%Y%m%d-%H%M%S)"
+        [ ! -L "$family" ] || fail 'the agent definition recovery directory is a symlink'
+        mkdir -p "$batch" || fail 'cannot create the agent definition recovery batch'
+        printf '# name|root|recovered\n' > "$batch/restore.tsv" ||
+            fail 'cannot write the agent definition restore record'
+        PAYLOAD_DEFINITION_BATCH=$batch
+    fi
+    mkdir -p "$PAYLOAD_DEFINITION_BATCH/$root" ||
+        fail "cannot create the agent definition recovery directory for $root"
+    mv "$definition" "$PAYLOAD_DEFINITION_BATCH/$root/$name" ||
+        fail "cannot recover the managed agent definition $name"
+    printf '%s|%s|%s\n' "$name" "$root" "$PAYLOAD_DEFINITION_BATCH/$root/$name" \
+        >> "$PAYLOAD_DEFINITION_BATCH/restore.tsv" ||
+        fail 'cannot write the agent definition restore record'
+}
+
+# Copy one definition into a managed directory. The destination decides what
+# happens, as it does for a skill: a device entry is preserved and reported, an
+# entry the deployment wrote earlier is replaced as a unit with its bytes
+# recovered, and a file that already holds these bytes is adopted without a
+# rewrite.
+payload_copy_definition() {
+    local staged=$1 destination=$2 name=$3 root=$4
+    if [ -L "$destination" ]; then
+        payload_report_definition_collision "$name" "$root" 'a device symlink has that name'
+        return 0
+    fi
+    if [ -e "$destination" ] && [ ! -f "$destination" ]; then
+        payload_report_definition_collision "$name" "$root" 'a device entry has that name'
+        return 0
+    fi
+    if [ -f "$destination" ]; then
+        if cmp -s "$staged" "$destination"; then
+            PAYLOAD_DEFINITION_WRITTEN+=("$name|$root")
+            return 0
+        fi
+        if payload_previous_managed_definition "$name" "$root"; then
+            payload_definition_recover "$destination" "$root" "$name"
+        else
+            payload_report_definition_collision "$name" "$root" \
+                'a device file has that name and its bytes differ'
+            return 0
+        fi
+    fi
+    cp "$staged" "$destination" || fail "cannot copy the agent definition $name into $root"
+    chmod 644 "$destination" || fail "cannot set the permissions of the agent definition $name"
+    PAYLOAD_DEFINITION_WRITTEN+=("$name|$root")
+}
+
+# Whether the client's supervision row is enabled. A gated client gets no
+# definition file: the catalog states the intent, the file follows it.
+payload_definition_selected() {
+    local client=$1 catalog="$DEPLOY_SOURCE/deployment/magpie/supervision.tsv"
+    [ -f "$catalog" ] || return 1
+    awk -F '|' -v client="$client" '
+        !/^#/ && $1 == client { found = ($5 == "yes") }
+        END { exit !found }
+    ' "$catalog"
+}
+
+# Copy a client's definition directory. The source directory is named for the
+# client, and every entry in it is one single-file definition.
+payload_copy_definitions() {
+    local origin=$1 target=$2 root=$3 client entry name
+    client=${origin##*/}
+    payload_definition_selected "$client" || return 0
+    [ -d "$origin" ] || return 0
+    payload_safe_destination "$target"
+    mkdir -p "$target"
+    PAYLOAD_DEFINITION_ROOTS="$PAYLOAD_DEFINITION_ROOTS$root"$'\n'
+    for entry in "$origin"/*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        name=${entry##*/}
+        payload_copy_definition "$entry" "$target/$name" "$name" "$root"
+    done
+}
+
+# Record the definitions this run manages. A directory this run did not deploy
+# keeps its previous rows.
+payload_write_definition_inventory() {
+    local state previous written kept inventory staged row name root
+    state=$(payload_managed_definitions_state)
+    validate_skill_state "$state"
+    previous=$(mktemp "$TMPDIR/definition-inventory-previous.XXXXXX") ||
+        fail 'cannot create the agent definition inventory'
+    written=$(mktemp "$TMPDIR/definition-inventory-written.XXXXXX") ||
+        fail 'cannot create the agent definition inventory'
+    kept=$(mktemp "$TMPDIR/definition-inventory-kept.XXXXXX") ||
+        fail 'cannot create the agent definition inventory'
+    if [ -f "$state" ]; then
+        grep -v '^#' "$state" > "$previous" || true
+    else
+        : > "$previous"
+    fi
+    for row in ${PAYLOAD_DEFINITION_WRITTEN[@]+"${PAYLOAD_DEFINITION_WRITTEN[@]}"}; do
+        printf '%s\n' "$row" >> "$written"
+    done
+    while IFS='|' read -r name root; do
+        [ -n "$name" ] && [ -n "$root" ] || continue
+        case "$PAYLOAD_DEFINITION_ROOTS" in
+            *$'\n'"$root"$'\n'*) continue ;;
+        esac
+        printf '%s|%s\n' "$name" "$root" >> "$kept"
+    done < "$previous"
+    inventory=$(mktemp "$TMPDIR/definition-inventory.XXXXXX") ||
+        fail 'cannot write the agent definition inventory'
+    {
+        printf '# name|root\n'
+        cat "$written" "$kept" | sort -u
+    } > "$inventory"
+    mkdir -p "${state%/*}" || fail 'cannot create the agent definition state directory'
+    staged=$(mktemp "$state.XXXXXX") || fail 'cannot write the agent definition inventory'
+    cat "$inventory" > "$staged"
+    mv -f "$staged" "$state"
+    rm -f "$previous" "$written" "$kept" "$inventory"
 }
 
 # A generated skill owns one file. A device directory that holds exactly
@@ -568,6 +740,9 @@ deploy_agent_payload() {
     local payload="$DEPLOY_SOURCE/deployment/agent-payload" kind source target origin
     validate_agent_payload
     payload_quarantine_disabled
+    PAYLOAD_DEFINITION_WRITTEN=()
+    PAYLOAD_DEFINITION_ROOTS=$'\n'
+    PAYLOAD_DEFINITION_BATCH=''
     while IFS=$'|\r' read -r kind source target; do
         case "$kind" in
             ''|\#*) continue ;;
@@ -587,8 +762,15 @@ deploy_agent_payload() {
                 ;;
             block) payload_instruction "$HOME/$target" "$payload/$source" ;;
             retire) payload_retire_block "$HOME/$target" ;;
+            agent-def)
+                origin=$(payload_source_path "$source")
+                payload_copy_definitions "$origin" "$HOME/$target" "$target"
+                ;;
         esac
     done < "$payload/targets.tsv"
+    if [ "$PAYLOAD_DEFINITION_ROOTS" != $'\n' ]; then
+        payload_write_definition_inventory
+    fi
     report_skill_collisions
 }
 

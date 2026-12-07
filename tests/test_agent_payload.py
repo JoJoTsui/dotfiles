@@ -356,6 +356,56 @@ class AgentPayloadTests(unittest.TestCase):
                 block = self.managed_instruction_block((self.home / relative).read_text())
                 self.assertEqual(block.count("## Supervision"), 1)
 
+    def test_agent_definitions_follow_the_skill_ownership_rules(self):
+        # The tracked catalog is read-only in a test, so one source copy carries
+        # the new kind: an enabled client and a gated one.
+        source = self.root / "source"
+        shutil.copytree(SOURCE, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        definitions = source / "deployment/agent-payload/agent-definitions/claude"
+        gated = source / "deployment/agent-payload/agent-definitions/kimi"
+        definitions.mkdir(parents=True)
+        gated.mkdir(parents=True)
+        (definitions / "supervisor.md").write_text("---\nname: supervisor\n---\nfirst\n")
+        (gated / "supervisor.md").write_text("---\nname: supervisor\n---\nfirst\n")
+        with (source / "deployment/agent-payload/targets.tsv").open("a") as handle:
+            handle.write("agent-def|agent-definitions/claude|.claude/agents\n"
+                         "agent-def|agent-definitions/kimi|.kimi-code/agents\n")
+        inventory = self.home / ".local/state/dotfiles/managed-agent-definitions.tsv"
+        target = self.home / ".claude/agents/supervisor.md"
+
+        result = self.deploy("--agents", "none", source=source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text(), "---\nname: supervisor\n---\nfirst\n")
+        self.assertFalse((self.home / ".kimi-code/agents/supervisor.md").exists(),
+                         "a gated client gets no definition file")
+        self.assertIn("supervisor.md|.claude/agents", inventory.read_text())
+
+        # An entry the deployment recorded is replaced as a unit, and the
+        # replaced bytes stay recoverable.
+        (definitions / "supervisor.md").write_text("---\nname: supervisor\n---\nsecond\n")
+        result = self.deploy("--agents", "none", source=source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text(), "---\nname: supervisor\n---\nsecond\n")
+        batch = next((self.home / ".local/state/dotfiles/agent-definitions").iterdir())
+        recovered = [row.split("|")[2] for row in (batch / "restore.tsv").read_text().splitlines()
+                     if not row.startswith("#")]
+        self.assertEqual([Path(row).read_text() for row in recovered],
+                         ["---\nname: supervisor\n---\nfirst\n"])
+
+        # Unchanged bytes keep the file and its modification time.
+        before = target.stat().st_mtime_ns
+        result = self.deploy("--agents", "none", source=source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.stat().st_mtime_ns, before)
+
+        # A device file of the same name is preserved and reported.
+        inventory.unlink()
+        target.write_text("device bytes\n")
+        result = self.deploy("--agents", "none", source=source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text(), "device bytes\n")
+        self.assertIn("preserved agent definition supervisor.md in .claude/agents", result.stderr)
+
     def test_rtk_stays_instruction_only(self):
         catalog = (SOURCE / "deployment/skills.tsv").read_text().splitlines()
         names = {line.split("|")[0] for line in catalog if line and not line.startswith("#")}

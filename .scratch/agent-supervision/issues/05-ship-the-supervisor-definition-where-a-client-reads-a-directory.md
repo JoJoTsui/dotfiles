@@ -13,3 +13,20 @@
 - [ ] On the pinned client versions, one real round trip proves the definition's model reaches the gateway as the supervisor route; the result is recorded in the ticket and a client that refuses the model id is reported rather than forced.
 - [ ] The executor flip for each client is a separate catalog or wiring edit and is not part of this ticket.
 
+
+## Comments
+
+The copier half is done: `deployment/payload.sh` understands the `agent-def`
+kind - a directory of single-file definitions, gated by the client's
+`supervision.tsv` row, with the skill copier's ownership rules (a device entry
+is preserved and reported, a recorded entry is replaced as a unit, and the
+replaced bytes reach a recovery batch with a restore record). The written
+definitions are inventoried in
+`~/.local/state/dotfiles/managed-agent-definitions.tsv`, and
+`tests/test_agent_payload.py` proves the gated path, the preserved device file,
+the recoverable replacement, and idempotence.
+
+Still open: no target uses the kind yet. The default definition, each client's
+directory and format, and the real round trip need a host with the pinned
+Claude Code, Kimi Code, and Qoder clients; this host has none of them, so the
+definition content was not guessed.
