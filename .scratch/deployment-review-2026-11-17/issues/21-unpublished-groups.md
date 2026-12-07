@@ -1,6 +1,6 @@
 # 21: Three routing groups exist in the gateway but are not published as models
 
-Status: ready-for-agent — closed on 2026-11-20: the ids the pickers offer
+Status: done — closed on 2026-11-20: the ids the pickers offer
 are served ids, the apply re-asserts the routing, and the status reports an
 unpublished group as a finding
 Blocked by: none — found while reading the live gateway's model list on

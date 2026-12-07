@@ -196,3 +196,11 @@ The branches were deleted only after the tags were verified to resolve.
 
 The repository keeps the untracked tracker `.scratch/deployment-review-2026-11-17/`
 with the evidence and these notes. Nothing is pushed.
+
+## Local verification (2026-12-07, Linux x86-64)
+
+Both documented simulated-home profiles applied successfully with `--apply-only` and the fixture skill library: `linux-remote-compute` via `--class t9k` and `linux-workstation` via `--class linux`, each exit 0 with `config.nu` present. The Nushell startup check printed `nu-ok`. These cover the simulated-home and syntax items only; the native macOS gate and real-device application remain outstanding.
+
+## Waiting (2026-12-07)
+
+Tickets 09 and 10 are done; ticket 11 is ready for the operator on the Mac. This gate waits for the macOS host: the native macOS aarch64 workload, the redacted existing-device rehearsal, and the authorized real-home application cannot run on the Linux host. The Linux host finished its local layer (both simulated-home profiles and the Nushell startup check).

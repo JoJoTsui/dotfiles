@@ -1,6 +1,6 @@
 # 11: Rehearse existing Mac settings without copying secrets
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: None (can start immediately)
 
 **What to build:** a reviewed local rehearsal helper that proves managed-setting migration/preservation against a private, redacted, explicitly allow-listed projection of the existing Mac, with the live source left unchanged.
@@ -22,3 +22,7 @@ The user explicitly authorized the redacted allow-listed real-device projection 
 Supervisor checkpoint: persistent Pi implementation worktree `/Users/joey/SHELL/dotfiles.fix-macos-settings-rehearsal` on `fix/macos-settings-rehearsal`, based on committed profile checkpoint `37dc127`. Initial attempts stopped before edits when Pi startup requested real-home trust/settings/auth lock directories. Rather than permitting those writes, the current attempt uses task-owned Pi runtime state. The user explicitly approved the supported `--no-approve` flag, which distrusts project-local resource discovery; the native write/network sandbox remains in place. Only fabricated device inputs are authorized for the implementer; the supervisor will review the helper before the real redacted rehearsal.
 
 First implementation returned without a real-device run. Supervisor review rejected it pending fixes: three fabricated TOML cases (multiline credential, credential in an inline table, credential comment) returned success with the marker retained, and a pre-existing hard-linked report overwrote its source-home alias. Independent focused tests under ordinary macOS TMPDIR had 14 failures of 17 because their fixture paths used the `/var` symlink alias. Pi's 17-test result used custom canonical scratch and did not establish ordinary fixture portability. The first report's deliberate mutation checks are not evidence of chronological red-before-green TDD. Pi is implementing public-seam regressions/fixes in the same worktree; no ticket commit, merge, or real-device projection is accepted yet.
+
+## Verification (2026-12-07)
+
+`python3 -m unittest discover -s tests -p 'test_existing_settings_rehearsal.py'` ran 42 tests: OK. The fabricated-device, redaction, confinement and completeness checks pass. The remaining step is the user-authorized real-device redacted projection and its supervisor review, which needs the operator's Mac; this Linux host cannot perform it.

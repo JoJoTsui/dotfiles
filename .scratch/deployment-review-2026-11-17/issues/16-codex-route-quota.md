@@ -1,6 +1,6 @@
 # 16: The Codex route through the gateway stopped answering after the apply
 
-Status: ready-for-agent — closed on 2026-11-20: the apply measures the
+Status: done — closed on 2026-11-20: the apply measures the
 allowance before it wires a group that drains the account
 Blocked by: none — found while executing the authorized apply of 2026-11-19
 

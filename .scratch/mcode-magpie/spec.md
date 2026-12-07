@@ -1,6 +1,6 @@
 # MiniMax Code on Magpie, with the advisor on by default
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Problem Statement
 

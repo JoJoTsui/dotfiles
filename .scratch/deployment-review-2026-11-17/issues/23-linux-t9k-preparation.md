@@ -1,6 +1,6 @@
 # 23: The Linux T9K deployment is prepared, and the incremental path is recorded
 
-Status: ready-for-agent — the preparation is done on 2026-11-20; the native
+Status: done — the preparation is done on 2026-11-20; the native
 Windows gate is deferred by the operator
 Blocked by: none
 Related: 06 — the cross-platform verification carries the gate runs

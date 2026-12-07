@@ -1,6 +1,6 @@
 # 18: The Codex profile drifted after the apply, and the status says so
 
-Status: ready-for-agent — closed on 2026-11-20: the cause is identified and
+Status: done — closed on 2026-11-20: the cause is identified and
 the drift no longer reproduces
 Blocked by: none — found in the live verification of 2026-11-19
 

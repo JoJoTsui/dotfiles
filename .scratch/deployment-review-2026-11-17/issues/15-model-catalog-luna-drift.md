@@ -1,6 +1,6 @@
 # 15: The model catalog names three models the gateway no longer serves
 
-Status: ready-for-agent — closed on 2026-11-20: the Luna group and its
+Status: done — closed on 2026-11-20: the Luna group and its
 four roles are retired
 Blocked by: none — found while executing the authorized apply of 2026-11-19
 

@@ -1,6 +1,6 @@
 # 22: The docs and the catalog spell the same four routing sets two ways
 
-Status: ready-for-agent — closed on 2026-11-20: one spelling per routing
+Status: done — closed on 2026-11-20: one spelling per routing
 set, and the catalog offers the gateway's routes under the ids it publishes
 Blocked by: none — found while reading `docs/MAGPIE.md` against
 `deployment/magpie/groups.tsv` on 2026-11-20

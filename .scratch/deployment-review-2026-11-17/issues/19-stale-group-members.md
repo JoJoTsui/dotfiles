@@ -1,6 +1,6 @@
 # 19: The gateway keeps a group whose members it no longer serves
 
-Status: ready-for-agent — closed on 2026-11-20: the status reports an
+Status: done — closed on 2026-11-20: the status reports an
 unserved member as a finding, and the group that had them is retired
 Blocked by: 15 — the catalog decision comes first
 

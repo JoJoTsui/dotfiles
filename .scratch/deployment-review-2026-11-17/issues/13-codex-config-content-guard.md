@@ -1,6 +1,6 @@
 # 13: Compare the Codex configuration guard by content, not by bytes
 
-Status: ready-for-agent
+Status: done
 Blocked by: none — found while executing ticket 12's authorized apply
 
 **What to build:** the guard that proves the deployment did not change the

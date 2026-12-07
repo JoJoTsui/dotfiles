@@ -4,8 +4,12 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Missing, empty, malformed, and mismatched selected lock entries fail before remote fetch.
-- [ ] Valid locked remote sources and the explicit offline-library override work.
-- [ ] Behavior tests cover success and failure without relying on live downloads.
+- [x] Missing, empty, malformed, and mismatched selected lock entries fail before remote fetch.
+- [x] Valid locked remote sources and the explicit offline-library override work.
+- [x] Behavior tests cover success and failure without relying on live downloads.
+
+## Verification
+
+Passed on 2026-12-07: `tests/test_skill_copy_roots.py` (Unix copy roots, 8 tests) and the Windows boundary tests under PowerShell 7.7.0 on Linux (`DOTFILES_TEST_POWERSHELL`): generated-skill collision/adoption/refresh, skill-lock gate, skill collisions, dangling-link and unsafe-parent cases (11 tests).

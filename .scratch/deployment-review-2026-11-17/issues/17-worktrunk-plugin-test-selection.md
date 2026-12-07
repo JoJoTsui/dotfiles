@@ -1,6 +1,6 @@
 # 17: The Worktrunk plugin test selected its clients with a stale variable
 
-Status: ready-for-agent — closed on 2026-11-20, the test is green and the fix
+Status: done — closed on 2026-11-20, the test is green and the fix
 is committed as `7ce7b90`
 Blocked by: none — found while classifying the whole-suite failures of
 2026-11-19

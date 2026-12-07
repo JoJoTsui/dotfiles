@@ -1,6 +1,6 @@
 # 20: The safety classifier is pinned to one provider's route
 
-Status: ready-for-agent — closed on 2026-11-20: the change is committed as
+Status: done — closed on 2026-11-20: the change is committed as
 `1c2e309`, the suite is green, and the device carries the new route
 Blocked by: none — found while the same outage blocked the review itself
 Related: 21 and 22 — the group's id may collide with the gateway's own

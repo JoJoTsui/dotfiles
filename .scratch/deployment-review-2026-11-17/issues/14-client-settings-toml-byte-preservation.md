@@ -1,6 +1,6 @@
 # 14: Keep the device's Codex configuration bytes when the merge changes nothing
 
-Status: ready-for-agent
+Status: done
 Blocked by: none — found while diagnosing ticket 13
 
 **What to build:** the client-settings merge must leave a client's file

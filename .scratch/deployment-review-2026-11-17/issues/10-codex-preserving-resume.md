@@ -1,6 +1,6 @@
 # 10: Resume Codex threads without changing providers
 
-Status: ready-for-agent
+Status: done
 Blocked by: None (09 is merged as `011f302`)
 
 **What to build:** one interactive resume entry point across working directories and providers that restores the selected thread's saved provider/model/effort, leaving subscription defaults and session metadata unchanged.
@@ -12,14 +12,14 @@ Design facts established from the 0.169.0 primary source and the installed CLI, 
 - `codex resume --all` removes the working-directory filter and `--include-non-interactive` adds resumable Exec/AppServer threads. Archived threads are not resumable and are not promised.
 - `codex exec resume` always sends resolved settings and is not a mixed-provider substitute.
 
-- [ ] In a fresh synthetic Codex home, create two threads through distinct fake loopback providers and show the current mixed-provider resume failure before fixing it.
-- [ ] A neutral provider-definitions-only layer supplies Magpie alongside base-config providers without selecting a model, provider, or effort for resume. Plain new-session Codex and the separate new-session Magpie profile retain their respective defaults.
-- [ ] The entry point includes resumable non-interactive threads and all working directories; archived or intrinsically non-resumable threads are documented accurately rather than promised.
-- [ ] Actual interactive discovery/resumed turns use each saved endpoint/model/effort; a list/help/exec-resume-only result is not acceptance. Real sessions and paid model calls remain unused.
-- [ ] Reject explicit model/provider overrides that would defeat preservation. Protect generated credential-bearing artifacts, existing device collisions, exclusions, and missing prerequisites through the approved public boundaries.
-- [ ] Verify against the repository Codex pin and the installed Codex version, both of which are now 0.169.0. The user directed the version directly (use 0.169.0, not 0.166.0), so the catalog pin, the frozen lock, and the registry digests already carry 0.169.0; the two-version runtime comparison is no longer a version gate, but the 0.169.0 mixed-provider resume behavior is still the acceptance evidence. Preserve the results and rerun the matching deployment checks. Any other version change remains a separate decision.
-- [ ] Update commands, ownership, backup/rollback, limitations, and automated tests together. Keep the solution small; do not inject provider selections into the base config or retag sessions.
-- [ ] Commit the reviewed logical fix with required attribution and report reproducible runtime evidence.
+- [x] In a fresh synthetic Codex home, create two threads through distinct fake loopback providers and show the current mixed-provider resume failure before fixing it.
+- [x] A neutral provider-definitions-only layer supplies Magpie alongside base-config providers without selecting a model, provider, or effort for resume. Plain new-session Codex and the separate new-session Magpie profile retain their respective defaults.
+- [x] The entry point includes resumable non-interactive threads and all working directories; archived or intrinsically non-resumable threads are documented accurately rather than promised.
+- [x] Actual interactive discovery/resumed turns use each saved endpoint/model/effort; a list/help/exec-resume-only result is not acceptance. Real sessions and paid model calls remain unused.
+- [x] Reject explicit model/provider overrides that would defeat preservation. Protect generated credential-bearing artifacts, existing device collisions, exclusions, and missing prerequisites through the approved public boundaries.
+- [x] Verify against the repository Codex pin and the installed Codex version, both of which are now 0.169.0. The user directed the version directly (use 0.169.0, not 0.166.0), so the catalog pin, the frozen lock, and the registry digests already carry 0.169.0; the two-version runtime comparison is no longer a version gate, but the 0.169.0 mixed-provider resume behavior is still the acceptance evidence. Preserve the results and rerun the matching deployment checks. Any other version change remains a separate decision.
+- [x] Update commands, ownership, backup/rollback, limitations, and automated tests together. Keep the solution small; do not inject provider selections into the base config or retag sessions.
+- [x] Commit the reviewed logical fix with required attribution and report reproducible runtime evidence.
 
 ## Decisions (supervisor, 2026-11-19)
 
@@ -144,3 +144,7 @@ The evidence report is preserved at
 `.scratch/deployment-review-2026-11-17/evidence/ticket10-report.md`; it is
 local evidence and is not part of the commit. The documented limitation (the
 layer carries no model catalog) is recorded in `docs/MAGPIE.md` and ADR 0015.
+
+## Verification (2026-12-07)
+
+The accepted implementation is commit `6de16eb` on main. `python3 -m unittest discover -s tests -p 'test_codex_resume.py'` ran 56 tests: OK, 10 skipped (the opt-in runtime class).
