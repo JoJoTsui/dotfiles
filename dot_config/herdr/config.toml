@@ -21,10 +21,6 @@ shell_mode = "non_login"
 
 [ui]
 status_indicators = "symbols"
-# Frame every pane, not only split ones, and name the agent on the border:
-# the focused pane's frame and the agent row describe the same thing.
-pane_borders = "always"
-show_agent_labels_on_pane_borders = true
 
 [ui.sidebar.agents]
 row_gap = 0
