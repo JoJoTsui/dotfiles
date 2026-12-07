@@ -328,6 +328,34 @@ class AgentPayloadTests(unittest.TestCase):
                 self.assertNotIn("the same client with its configured default", section)
                 self.assertNotIn("Use each client's configured default model", section)
 
+    def test_supervision_policy_states_the_checkpoints_once(self):
+        block = (SOURCE / "deployment/agent-payload/AGENTS.md").read_text()
+        section = block.split("## Supervision", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("executor", section)
+        for checkpoint in (
+            "Before committing to a plan that touches more than one file.",
+            "Before declaring a change verified.",
+            "When a gate fails twice.",
+        ):
+            self.assertIn(checkpoint, section)
+        self.assertIn("review to act on rather than a command", section)
+        self.assertIn("Never\nconsult the supervisor about a supervisor answer", section)
+        # The policy names no client and no model: each client's own wiring
+        # supplies the routes, so the sentence stays true without supervision.
+        self.assertNotRegex(section, r"\b(OpenCode|Codex|Claude|Kimi|Qoder|MiniMax|Pi|DSH)\b")
+        self.assertNotIn("group/", section)
+
+    def test_supervision_policy_reaches_every_client_once(self):
+        result = self.deploy("--agents", "none")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        destinations = [destination for kind, _, destination in self.payload_targets()
+                        if kind == "block"]
+        self.assertTrue(destinations)
+        for relative in destinations:
+            with self.subTest(destination=relative):
+                block = self.managed_instruction_block((self.home / relative).read_text())
+                self.assertEqual(block.count("## Supervision"), 1)
+
     def test_rtk_stays_instruction_only(self):
         catalog = (SOURCE / "deployment/skills.tsv").read_text().splitlines()
         names = {line.split("|")[0] for line in catalog if line and not line.startswith("#")}

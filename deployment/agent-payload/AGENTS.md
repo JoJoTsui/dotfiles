@@ -272,6 +272,23 @@ Transports beyond the one-shot table:
 - Inside a terminal multiplexer or agent manager: follow its own CLI/skill and
   device-local instructions; do not attach from outside.
 
+## Supervision
+
+Work on the executor route: you do the task, and a supervisor reviews it. The
+routes come from the client's own wiring, so a client without a supervisor has
+no checkpoint to consult and loses nothing by reading this.
+
+Consult the supervisor at these checkpoints:
+
+1. Before committing to a plan that touches more than one file.
+2. Before declaring a change verified.
+3. When a gate fails twice.
+
+Treat a supervisor answer as review to act on rather than a command: keep the
+context and the decision, and say why when you follow or overrule it. Never
+consult the supervisor about a supervisor answer; the loop stops at the first
+review.
+
 ## Worktree persistence
 
 Create task worktrees under the device's persistent worktree root (the
