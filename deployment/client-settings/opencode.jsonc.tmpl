@@ -11,6 +11,21 @@
     "ignore": {{ if eq .role "remote-compute" }}["**"]{{ else }}["node_modules/**", "dist/**", ".git/**"]{{ end }}
   },
   "plugins": [],
+{{- if and (has .platform (list "macos" "linux" "wsl")) (eq (env "DOTFILES_SETTINGS_MAGPIE") "true") }}
+  // The supervisor is a child agent on the strong route. It is written only
+  // when the gateway migration runs; an ordinary source apply leaves the
+  // device's own agent records alone. The route is the supervision catalog's
+  // opencode row, and the prompt points at the shared policy instead of
+  // restating its checkpoints.
+  "agent": {
+    "supervisor": {
+      "mode": "subagent",
+      "model": "magpie/group/advisor",
+      "description": "Reviews the executor's plan and diff at checkpoints and returns a verdict.",
+      "prompt": "You are the supervisor. Follow the Supervision section of the shared instructions: review the plan of a multi-file change, a claim that a change is verified, and a gate that failed twice. Name concrete risks and give a verdict. Do not edit files; return your review to the parent."
+    }
+  },
+{{- end }}
   "mcp": {
     "servers": {
       "codegraph": {

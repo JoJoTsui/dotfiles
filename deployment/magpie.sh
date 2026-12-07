@@ -754,6 +754,7 @@ magpie_picked_write() {
         for (( index=0; index<${#MAGPIE_PICKED_AGENT[@]}; index++ )); do
             if [ "${MAGPIE_PICKED_AGENT[index]}" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
             if magpie_minimax_code_skipped "${MAGPIE_PICKED_AGENT[index]}"; then continue; fi
+            if magpie_opencode_skipped "${MAGPIE_PICKED_AGENT[index]}"; then continue; fi
             if magpie_codex_profile_skipped "${MAGPIE_PICKED_AGENT[index]}"; then continue; fi
             printf '%s|%s\n' "${MAGPIE_PICKED_AGENT[index]}" "${MAGPIE_PICKED_MODELS[index]}"
         done
@@ -1310,11 +1311,12 @@ magpie_supervision_index() {
     return 1
 }
 
-# The mechanisms this adapter implements. A mechanism the catalog names and no
-# adapter implements writes nothing and reports `unimplemented`.
+# The mechanisms this adapter implements, per client. A mechanism the catalog
+# names and no adapter implements writes nothing and reports `unimplemented`.
 magpie_supervision_implemented() {
-    case "$1" in
-        native-advisor) return 0 ;;
+    local agent=$1 mechanism=$2
+    case "$agent:$mechanism" in
+        minimax:native-advisor|claude:native-advisor|opencode:subagent) return 0 ;;
     esac
     return 1
 }
@@ -1344,7 +1346,7 @@ magpie_supervision_gate() {
     local agent=$1 index
     index=$(magpie_supervision_index "$agent") || { printf 'gated'; return 0; }
     [ "${MAGPIE_SUPERVISION_ENABLED[index]}" = yes ] || { printf 'gated'; return 0; }
-    magpie_supervision_implemented "${MAGPIE_SUPERVISION_MECHANISM[index]}" ||
+    magpie_supervision_implemented "$agent" "${MAGPIE_SUPERVISION_MECHANISM[index]}" ||
         { printf 'unimplemented'; return 0; }
     magpie_wiring_enabled "$(magpie_supervision_wiring_agent "$agent")" ||
         { printf 'gated'; return 0; }
@@ -1359,7 +1361,7 @@ magpie_supervision_check_adapters() {
     local index
     for (( index=0; index<${#MAGPIE_SUPERVISION_AGENT[@]}; index++ )); do
         [ "${MAGPIE_SUPERVISION_ENABLED[index]}" = yes ] || continue
-        magpie_supervision_implemented "${MAGPIE_SUPERVISION_MECHANISM[index]}" && continue
+        magpie_supervision_implemented "${MAGPIE_SUPERVISION_AGENT[index]}" "${MAGPIE_SUPERVISION_MECHANISM[index]}" && continue
         magpie_fail "supervision agent ${MAGPIE_SUPERVISION_AGENT[index]} names the mechanism ${MAGPIE_SUPERVISION_MECHANISM[index]}, which this deployment does not implement"
         return 1
     done
@@ -1497,7 +1499,7 @@ magpie_catalog_validate() {
                 continue ;;
         esac
         [ "$enabled" = yes ] || continue
-        magpie_supervision_implemented "$mechanism" || continue
+        magpie_supervision_implemented "$agent" "$mechanism" || continue
         wired=$(magpie_wiring_group "$(magpie_supervision_wiring_agent "$agent")" || true)
         if [ -z "$wired" ]; then
             magpie_fail "supervision agent $agent is enabled but has no wiring row"
@@ -2409,7 +2411,7 @@ magpie_snapshot_clients() (
     for file in "$HOME/.claude/settings.json" "$HOME/.pi/agent/settings.json" \
         "$HOME/.pi/agent/models.json" "$HOME/.codex/config.toml" \
         "$HOME/.codex/auth.json" "$HOME/.codex/magpie.config.toml" \
-        "$HOME/.codex/magpie-models.json" \
+        "$HOME/.codex/magpie-models.json" "$HOME/.config/opencode/opencode.jsonc" \
         "$HOME"/.dsh/profiles/*/cordis.patch.yml; do
         [ -f "$file" ] || continue
         rel=${file#"$HOME/"}
@@ -2444,7 +2446,7 @@ magpie_backup_create() (
     for file in "$source_home/.claude/settings.json" "$source_home/.pi/agent/settings.json" \
         "$source_home/.pi/agent/models.json" "$source_home/.codex/config.toml" \
         "$source_home/.codex/auth.json" "$source_home/.codex/magpie.config.toml" \
-        "$source_home/.codex/magpie-models.json"; do
+        "$source_home/.codex/magpie-models.json" "$source_home/.config/opencode/opencode.jsonc"; do
         [ -f "$file" ] || continue
         rel=${file#"$source_home/"}
         mkdir -p "$root/$(dirname "$rel")"
@@ -2653,6 +2655,13 @@ magpie_minimax_code_selected() {
 magpie_minimax_code_skipped() {
     [ "${1:-}" = minimax-code ] || return 1
     magpie_minimax_code_selected && return 1
+    return 0
+}
+
+# Whether an OpenCode row is left alone by an explicit agent selection.
+magpie_opencode_skipped() {
+    [ "${1:-}" = opencode ] || return 1
+    magpie_agent_selected opencode && return 1
     return 0
 }
 
@@ -3342,6 +3351,97 @@ magpie_claude_advisor_state() {
     fi
 }
 
+# The OpenCode configuration that holds its supervisor agent record.
+magpie_opencode_settings() {
+    printf '%s/.config/opencode/opencode.jsonc' "$HOME"
+}
+
+# The live OpenCode supervisor route, read from the subagent record. OpenCode
+# reads JSONC, so the parser strips comments outside strings before parsing.
+# Magpie's provider prefix and one trailing context suffix are not the route.
+# Prints the route or `default`; fails when the file cannot be read.
+magpie_opencode_supervisor_current() {
+    local file python
+    file=$(magpie_opencode_settings)
+    [ -f "$file" ] || { printf 'default'; return 0; }
+    python=$(magpie_python) || return 1
+    "$python" - "$file" <<'PYTHON'
+import json
+import re
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        text = handle.read()
+except Exception:
+    raise SystemExit(1)
+kept = []
+index = 0
+length = len(text)
+in_string = False
+escaped = False
+while index < length:
+    character = text[index]
+    if in_string:
+        kept.append(character)
+        if escaped:
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == '"':
+            in_string = False
+        index += 1
+        continue
+    if character == '"':
+        in_string = True
+        kept.append(character)
+        index += 1
+        continue
+    if character == "/" and index + 1 < length and text[index + 1] == "/":
+        index += 2
+        while index < length and text[index] not in "\r\n":
+            index += 1
+        continue
+    if character == "/" and index + 1 < length and text[index + 1] == "*":
+        index += 2
+        while index + 1 < length and not (text[index] == "*" and text[index + 1] == "/"):
+            index += 1
+        index = min(index + 2, length)
+        continue
+    kept.append(character)
+    index += 1
+try:
+    data = json.loads("".join(kept))
+except Exception:
+    raise SystemExit(1)
+agent = data.get("agent") if isinstance(data, dict) else None
+record = agent.get("supervisor") if isinstance(agent, dict) else None
+model = record.get("model") if isinstance(record, dict) else None
+if not isinstance(model, str) or not model:
+    print("default")
+else:
+    model = re.sub(r"\[[^\[\]]*\]$", "", model)
+    if model.startswith("magpie/"):
+        model = model[len("magpie/"):]
+    print(model)
+PYTHON
+}
+
+# The live state status reports for the OpenCode pair.
+magpie_opencode_supervisor_state() {
+    local current route
+    [ "$(magpie_supervision_gate opencode)" = on ] || { printf 'gated|'; return 0; }
+    route=$(magpie_supervision_route opencode) || { printf 'unreadable|'; return 0; }
+    current=$(magpie_opencode_supervisor_current) || { printf 'unreadable|'; return 0; }
+    if [ "$current" = "$route" ]; then
+        printf 'matched|'
+    elif [ "$current" = default ]; then
+        printf 'drifted|absent'
+    else
+        printf 'drifted|%s' "$current"
+    fi
+}
+
 # The state the apply records: the providers, the groups with their model
 # order, the wiring, the proxy, the DSH compaction group, the MiniMax Code
 # advisor, and the guard result.
@@ -3383,6 +3483,12 @@ magpie_state_content() {
                 fi
                 continue
             fi
+            if magpie_opencode_skipped "$agent"; then
+                if recorded=$(magpie_recorded_wiring "$(magpie_state_dir)/state.tsv" opencode); then
+                    printf 'wiring|opencode|%s\n' "$recorded"
+                fi
+                continue
+            fi
             printf 'wiring|%s|%s\n' "$agent" "${MAGPIE_WIRING_GROUP[index]}"
         done
         if ! magpie_dsh_compact_selected; then
@@ -3396,6 +3502,9 @@ magpie_state_content() {
         fi
         if ! magpie_agent_selected claude; then
             printf 'selection|claude|excluded\n'
+        fi
+        if ! magpie_agent_selected opencode; then
+            printf 'selection|opencode|excluded\n'
         fi
         printf 'proxy|current|%s\n' "$MAGPIE_PROXY"
         if [ -n "$MAGPIE_DSH_COMPACT_GROUP" ]; then
@@ -4162,6 +4271,7 @@ group-add:$group"
         MAGPIE_VISIBLE_NAMES[index]=$desired
         if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
         if magpie_minimax_code_skipped "$agent"; then continue; fi
+        if magpie_opencode_skipped "$agent"; then continue; fi
         if magpie_codex_profile_skipped "$agent"; then continue; fi
         current=$(magpie_visible_names "$agent" || true)
         if [ "$(magpie_names_sorted "$current")" = "$(magpie_names_sorted "$desired")" ]; then
@@ -4178,6 +4288,7 @@ visible:$agent"
         agent=${MAGPIE_PICKED_AGENT[index]}; desired=${MAGPIE_PICKED_MODELS[index]}
         if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
         if magpie_minimax_code_skipped "$agent"; then continue; fi
+        if magpie_opencode_skipped "$agent"; then continue; fi
         if magpie_codex_profile_skipped "$agent"; then continue; fi
         current=$(magpie_picked_current "$agent") ||
             { magpie_fail "cannot read the picked models for $agent"; return 1; }
@@ -4196,6 +4307,7 @@ picked:$agent"
         owner=${MAGPIE_WIRING_OWNER[index]}; enabled=${MAGPIE_WIRING_ENABLED[index]}
         if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
         if magpie_minimax_code_skipped "$agent"; then continue; fi
+        if magpie_opencode_skipped "$agent"; then continue; fi
         if magpie_codex_profile_skipped "$agent"; then continue; fi
         [ "$enabled" = yes ] || continue
         [ "$owner" = magpie ] || continue
@@ -4233,6 +4345,23 @@ picked:$agent"
                 printf 'dotfiles: magpie: the MiniMax Code entry does not list the advisor; the agent %s will be wired again\n' "$agent"
             fi
         fi
+        # The recorded state is intent from the last successful apply, not the
+        # client's live wiring. A client the device (or another tool) rewired
+        # since then is repaired even when the record still names the group.
+        case "$agent" in
+            pi|dsh|opencode|minimax-code)
+                if live=$(magpie_agent_live_route "$agent"); then
+                    if [ "$live" != "$group" ]; then
+                        forced=yes
+                        printf 'dotfiles: magpie: the live %s wiring is %s, not %s; the agent will be wired again\n' \
+                            "$agent" "${live:-absent}" "$group"
+                    fi
+                else
+                    forced=yes
+                    printf 'dotfiles: magpie: cannot read the live %s wiring; the agent will be wired again\n' "$agent"
+                fi
+                ;;
+        esac
         if [ "$recorded" = "$group" ] && [ "$forced" = no ]; then
             printf 'dotfiles: magpie: the agent %s is already wired to %s\n' "$agent" "$group"
             continue
@@ -4611,6 +4740,10 @@ magpie_apply_summary() {
             printf 'dotfiles: magpie: the agent minimax-code is outside the selection and is left alone\n'
             continue
         fi
+        if magpie_opencode_skipped "$agent"; then
+            printf 'dotfiles: magpie: the agent opencode is outside the selection and is left alone\n'
+            continue
+        fi
         printf 'dotfiles: magpie: the agent %s uses %s\n' "$agent" "${MAGPIE_WIRING_GROUP[index]}"
     done
     for (( index=0; index<${#MAGPIE_VISIBLE_AGENT[@]}; index++ )); do
@@ -4826,6 +4959,26 @@ magpie_wiring_enabled() {
     return 1
 }
 
+# The route one Magpie-owned agent reports now, in the catalog's spelling.
+# The CLI prints one line, "<Name>  <model>  · ..."; the model is the first
+# route-shaped field, and Magpie prefixes the routes it writes with "magpie/".
+# An empty answer means the agent has no Magpie model. Fails when the getter
+# fails, so a caller never reads a broken getter as "not wired".
+magpie_agent_live_route() {
+    local agent=$1 output model
+    output=$(magpie_run "$agent" 2>/dev/null) || return 1
+    # The agent name may be several words ("MiniMax Code", "DeepSeek
+    # Harness"), so the model is the first route-shaped field, not a fixed
+    # column. A file path is not a route: it starts with ~ or /.
+    model=$(printf '%s\n' "$output" |
+        awk 'NR == 1 { for (i = 1; i <= NF; i++) if ($i ~ /^(magpie\/)?[A-Za-z0-9._-]+\//) { print $i; exit } }')
+    case "$model" in
+        ''|-) printf '' ;;
+        magpie/*) printf '%s' "${model#magpie/}" ;;
+        *) printf '%s' "$model" ;;
+    esac
+}
+
 # The client settings file that holds one agent's repo-owned wiring. Only the
 # agents whose settings the deployment writes have one.
 magpie_client_settings_file() {
@@ -4951,6 +5104,7 @@ magpie_status() {
     local known guard='' missing='' state credential version name plugin_state current desired count
     local enabled report keys recovery dsh_compact_state dsh_excluded=no codex_excluded=no
     local minimax_excluded=no minimax_advisor_state claude_excluded=no
+    local opencode_excluded=no
     local supervised supervised_executor supervised_supervisor supervised_mechanism
     local supervised_state
     local state_dir state_file state_readable=no
@@ -4966,6 +5120,7 @@ magpie_status() {
         if grep -qx 'selection|codex|excluded' "$state_file" 2>/dev/null; then codex_excluded=yes; fi
         if grep -qx 'selection|minimax-code|excluded' "$state_file" 2>/dev/null; then minimax_excluded=yes; fi
         if grep -qx 'selection|claude|excluded' "$state_file" 2>/dev/null; then claude_excluded=yes; fi
+        if grep -qx 'selection|opencode|excluded' "$state_file" 2>/dev/null; then opencode_excluded=yes; fi
     fi
     magpie_catalog_validate "$(magpie_catalog_dir)" || return 1
     if magpie_gateway_ready; then
@@ -5094,6 +5249,10 @@ magpie_status() {
             printf 'wiring|minimax-code|excluded\n'
             continue
         fi
+        if [ "$agent" = opencode ] && [ "$opencode_excluded" = yes ]; then
+            printf 'wiring|opencode|excluded\n'
+            continue
+        fi
         # Claude's and Pi's settings are the deployment's own wiring, so the
         # status reads the live files instead of echoing the catalog intent.
         # A parked agent keeps the catalog row; its wiring is not required.
@@ -5122,6 +5281,40 @@ magpie_status() {
                         printf 'wiring|codex|%s\n' "$state"
                         missing="$missing wiring codex" ;;
                 esac
+                ;;
+            opencode)
+                if [ "$enabled" != yes ]; then
+                    printf 'wiring|%s|%s\n' "$agent" "$group"
+                    continue
+                fi
+                if live=$(magpie_agent_live_route opencode); then
+                    if [ "$live" = "$group" ]; then
+                        printf 'wiring|opencode|%s\n' "$group"
+                    else
+                        printf 'wiring|opencode|drift (%s)\n' "${live:-absent}"
+                        missing="$missing wiring opencode"
+                    fi
+                else
+                    printf 'wiring|opencode|unreadable\n'
+                    missing="$missing wiring opencode"
+                fi
+                ;;
+            dsh|minimax-code)
+                if [ "$enabled" != yes ]; then
+                    printf 'wiring|%s|%s\n' "$agent" "$group"
+                    continue
+                fi
+                if live=$(magpie_agent_live_route "$agent"); then
+                    if [ "$live" = "$group" ]; then
+                        printf 'wiring|%s|%s\n' "$agent" "$group"
+                    else
+                        printf 'wiring|%s|drift (%s)\n' "$agent" "${live:-absent}"
+                        missing="$missing wiring $agent"
+                    fi
+                else
+                    printf 'wiring|%s|unreadable\n' "$agent"
+                    missing="$missing wiring $agent"
+                fi
                 ;;
             claude|pi)
                 if [ "$enabled" != yes ]; then
@@ -5240,7 +5433,7 @@ magpie_status() {
         supervised_mechanism=${MAGPIE_SUPERVISION_MECHANISM[index]}
         if [ "${MAGPIE_SUPERVISION_ENABLED[index]}" != yes ]; then
             supervised_state='gated|'
-        elif ! magpie_supervision_implemented "$supervised_mechanism"; then
+        elif ! magpie_supervision_implemented "$supervised" "$supervised_mechanism"; then
             supervised_state='unimplemented|'
         else
             case "$supervised" in
@@ -5250,6 +5443,9 @@ magpie_status() {
                 claude)
                     if [ "$claude_excluded" = yes ]; then supervised_state='gated|'
                     else supervised_state=$(magpie_claude_advisor_state); fi ;;
+                opencode)
+                    if [ "$opencode_excluded" = yes ]; then supervised_state='gated|'
+                    else supervised_state=$(magpie_opencode_supervisor_state); fi ;;
                 *) supervised_state='unimplemented|' ;;
             esac
         fi

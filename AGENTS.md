@@ -540,10 +540,11 @@ explains every changed pair.
   `supervision.tsv` owns the pair each client runs — the executor route, the
   supervisor route, the mechanism, and whether it is enabled — and an enabled
   row must name the group its wiring row names, so the pair is the wiring
-  rather than a second opinion about it. Only `native-advisor` has an adapter
-  today, for MiniMax Code and Claude Code; a row naming another mechanism
-  stays `enabled=no`, an enabled row without an adapter stops the apply by
-  name, and `status` reports that row as `unimplemented`. Claude Code's
+  rather than a second opinion about it. Two mechanisms have adapters today:
+  `native-advisor` for MiniMax Code and Claude Code, and `subagent` for
+  OpenCode's merged `supervisor` record. A row naming another mechanism stays
+  `enabled=no`, an enabled row without an adapter stops the apply by name, and
+  `status` reports that row as `unimplemented`. Claude Code's
   advisor is written only through `magpie claude advisor <group>`, which
   validates the route against the gateway, records `advisorModel` beside the
   advisor tool flag, and removes both on `default`; the deployment reads the

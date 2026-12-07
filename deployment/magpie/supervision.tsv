@@ -29,7 +29,7 @@
 # catalog only decides who reviews them.
 minimax|group/workhorse|group/advisor|native-advisor|yes
 claude|group/conductor|group/advisor|native-advisor|yes
-opencode|group/workhorse|group/advisor|subagent|no
+opencode|group/workhorse|group/advisor|subagent|yes
 codex|group/openai-stack|group/conductor|profile|no
 kimi|group/workhorse|group/conductor|subagent|no
 qoder|group/workhorse|group/conductor|subagent|no

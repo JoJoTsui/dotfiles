@@ -57,12 +57,14 @@ the group catalogs. Writing each client's whole agent configuration was
 rejected for the reason ADR 0020 records: the deployment would become a second
 writer of files the clients and the gateway also edit.
 
-Two adapters exist today and both are native advisors: MiniMax Code's four
-scalars and Claude Code's `advisorModel`, written only through the CLI that
-owns the file. OpenCode, Kimi Code, and Qoder still need a gateway wiring row
-before a child agent could reach a route; Codex needs a second profile; Pi and
-DSH have no surface this deployment can write. Their rows are declared and
-disabled, so the catalog states the intent and the device states the truth.
+Three adapters exist today: MiniMax Code's four scalars and Claude Code's
+`advisorModel`, both native advisors written only through the CLI that owns the
+file, and OpenCode's `supervisor` subagent record, merged into its configuration
+when the gateway migration runs. Kimi Code and Qoder still need a gateway
+wiring row before a child agent could reach a route; Codex needs a second
+profile; Pi and DSH have no surface this deployment can write. Their rows are
+declared and disabled, so the catalog states the intent and the device states
+the truth.
 
 Rollback is a catalog edit: `enabled=no` stops the adapter from writing, the
 `status` line reports the row as gated, and the previously written keys stay

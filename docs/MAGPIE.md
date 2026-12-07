@@ -16,9 +16,9 @@ remain device-owned; the deployment guards both files against changes.
 
 | Owner | Owns | Never owns |
 | --- | --- | --- |
-| The repository | the nine catalogs, Claude Code's settings, Pi's default provider and model, the bootstrap switch, the Codex content guard, MiniMax Code's four advisor scalars, and the supervision pair every client runs | any credential, any generated agent entry, any configuration key it does not name |
-| Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json`, MiniMax Code's `custom_provider.magpie` entry and default model, Claude Code's `advisorModel` and its advisor tool flag | the intent: which models a group holds, Codex's base config and authentication, MiniMax Code's and Claude Code's other configuration |
-| Neither | `~/.codex/config.toml` and `~/.codex/auth.json`, the official OpenCode and Kimi Code configurations, and the rest of MiniMax Code's configuration | — |
+| The repository | the nine catalogs, Claude Code's settings, Pi's default provider and model, OpenCode's `supervisor` agent record, the bootstrap switch, the Codex content guard, MiniMax Code's four advisor scalars, and the supervision pair every client runs | any credential, any generated agent entry, any configuration key it does not name |
+| Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, OpenCode's Magpie model and `providers.magpie` block, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json`, MiniMax Code's `custom_provider.magpie` entry and default model, Claude Code's `advisorModel` and its advisor tool flag | the intent: which models a group holds, Codex's base config and authentication, MiniMax Code's and Claude Code's other configuration |
+| Neither | `~/.codex/config.toml` and `~/.codex/auth.json`, the rest of the official OpenCode and Kimi Code configurations, and the rest of MiniMax Code's configuration | — |
 
 ## Install and adopt
 
@@ -201,8 +201,10 @@ must be published under.
 `owner` is `repo` when the deployment writes the agent's configuration by
 hand, `magpie` when Magpie generates it, and `inherited` when the agent
 follows another agent. Codex is wired only through Magpie's separate-profile
-mode; Claude Code's settings remain repo-owned. The `agent` is the name
-Magpie uses for the agent, which is also what `magpie visible` and
+mode; Claude Code's settings remain repo-owned. OpenCode is Magpie-owned: the
+CLI writes its default model and the `providers.magpie` block beside the
+device's own providers, so the client's own models stay selectable. The `agent`
+is the name Magpie uses for the agent, which is also what `magpie visible` and
 `pickedModels` use: MiniMax Code is `minimax-code` here and `minimax` in the
 agent provider catalog, which is the name a bootstrap selection carries. An
 explicit bootstrap agent selection excluding Codex preserves its profile,
@@ -723,20 +725,26 @@ route did not take. Magpie appends its context suffix to a model value
 group: the same route under another suffix is not a change, and it writes
 nothing when the route already matches.
 
-The remaining clients have no mechanism this deployment can write. OpenCode,
-Kimi Code, and Qoder could carry a supervisor as a child agent, but none of
-them is wired to the gateway today, so enabling a pair for them would point at
-a route their sessions cannot reach. Codex needs a second `-p` profile. Pi and
-DSH hold one model per session. Their rows stay `enabled=no`, and the catalog
-does not pretend otherwise: an enabled row whose mechanism has no adapter stops
-the apply by name before anything is written, and `status` reports it as
+The remaining clients have no mechanism this deployment can write. Kimi Code
+and Qoder could carry a supervisor as a child agent, but neither is wired to
+the gateway today, so enabling a pair for them would point at a route their
+sessions cannot reach. Codex needs a second `-p` profile. Pi and DSH hold one
+model per session. Their rows stay `enabled=no`, and the catalog does not
+pretend otherwise: an enabled row whose mechanism has no adapter stops the
+apply by name before anything is written, and `status` reports it as
 `unimplemented`.
+
+OpenCode carries its supervisor as a child agent in the `supervisor` record of
+`~/.config/opencode/opencode.jsonc`, written by the client-settings merge only
+when the gateway migration runs. Its executor is wired to `group/workhorse`, and
+its own providers and model choice stay beside Magpie's provider.
 
 `status` prints one line per catalog row:
 
 ```text
 supervision|claude|group/conductor|group/advisor|native-advisor|on
 supervision|minimax|group/workhorse|group/advisor|native-advisor|on
+supervision|opencode|group/workhorse|group/advisor|subagent|on
 supervision|codex|group/openai-stack|group/conductor|profile|gated
 supervision|pi|group/workhorse|-|route-only|gated
 ```

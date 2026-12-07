@@ -38,6 +38,14 @@ lives in the separate `cli.json`, not `opencode.jsonc`. Helix, Yazi, lazygit, an
 Zed use the same preservation boundary for their main settings files. See
 [Catppuccin Mocha](CATPPUCCIN.md) for the full matrix.
 
+OpenCode's Magpie wiring is not a template default: `magpie opencode
+<group>` writes its model and the `providers.magpie` block during the Magpie
+step, beside the device's own providers. The same step merges the `supervisor`
+subagent record into `opencode.jsonc` only when the gateway migration runs; an
+apply-only or `--no-magpie` run leaves the file without it. A device-owned
+`supervisor` record is preserved unless the recorded baseline proves the
+deployment wrote it.
+
 Private baselines under `~/.local/state/dotfiles/client-settings/` omit token,
 API-key, password, authorization, and secret fields; authentication is never
 used as a replacement baseline.

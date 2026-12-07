@@ -2,9 +2,10 @@
 # the already-required Chezmoi performs format-aware parsing and serialization.
 
 # The client settings policies the gateway migration owns: Claude Code's
-# settings and Pi's settings. The Magpie step merges these two files alone,
-# so the gateway step never rewrites another client's configuration.
-CLIENT_SETTINGS_MAGPIE_POLICIES='claude-settings pi-settings'
+# settings, Pi's settings, and OpenCode's agent record. The Magpie step merges
+# these files alone, so the gateway step never rewrites another client's
+# configuration.
+CLIENT_SETTINGS_MAGPIE_POLICIES='claude-settings pi-settings opencode'
 
 # Whether a policy is part of a merge. An empty list selects every policy in
 # the catalog; a named list selects only those, so a step can merge the files

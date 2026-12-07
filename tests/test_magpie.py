@@ -300,16 +300,44 @@ elif argv[:2] == ["dsh", "compact_model"]:
         save("dsh-compact.json", {"value": value})
         print("✓ DeepSeek Harness compaction model magpie/" + value)
 elif argv[:1] == ["dsh"]:
-    if os.environ.get("FAKE_MAGPIE_TOUCH_DSH") == "1":
-        patch = pathlib.Path(os.environ["HOME"]) / ".dsh/profiles/default/cordis.patch.yml"
-        patch.write_text(patch.read_text().replace('name: "official"', 'name: "changed"'))
-    print("ok")
+    if len(argv) == 1:
+        model = load("dsh.json", {"model": ""})["model"]
+        print("  DeepSeek Harness  " + (model or "\\u2014") + "  \\u00b7  thinking \\u2014")
+    else:
+        if os.environ.get("FAKE_MAGPIE_TOUCH_DSH") == "1":
+            patch = pathlib.Path(os.environ["HOME"]) / ".dsh/profiles/default/cordis.patch.yml"
+            patch.write_text(patch.read_text().replace('name: "official"', 'name: "changed"'))
+        save("dsh.json", {"model": argv[1]})
+        print("ok")
+elif argv[:1] == ["opencode"]:
+    data = load("opencode.json", {"model": "", "small": ""})
+    if len(argv) == 1:
+        print("  OpenCode  " + (data["model"] or "\\u2014") + "  \\u00b7  small " + (data["small"] or "\\u2014"))
+    elif len(argv) == 2:
+        if os.environ.get("FAKE_MAGPIE_FAIL_OPENCODE") == "1":
+            sys.exit(1)
+        model = argv[1]
+        if model.startswith("group/"):
+            model = "magpie/" + model
+        data["model"] = model
+        save("opencode.json", data)
+        print("\\u2713 OpenCode model " + model)
+    elif len(argv) == 3 and argv[1] == "small":
+        data["small"] = argv[2]
+        save("opencode.json", data)
+        print("\\u2713 OpenCode small model " + argv[2])
+    else:
+        sys.exit(2)
 elif argv[:1] == ["pi"] and len(argv) == 2:
     # Magpie generates the Pi model file when it wires the agent.
     models = pathlib.Path(os.environ["HOME"]) / ".pi/agent/models.json"
     models.parent.mkdir(parents=True, exist_ok=True)
     models.write_text(json.dumps({"providers": [{"id": "magpie", "name": "Magpie"}]}))
+    save("pi.json", {"model": argv[1] if argv[1].startswith("magpie/") else "magpie/" + argv[1]})
     print("ok")
+elif argv[:1] == ["pi"] and len(argv) == 1:
+    model = load("pi.json", {"model": ""})["model"]
+    print("  Pi  " + (model or "\\u2014") + "  \\u00b7  thinking \\u2014")
 elif argv[:2] == ["codex", "scope"] and len(argv) == 2:
     # The pinned CLI's read-only scope getter: "<Name> applies to <value>".
     # An empty value is the ordinary integration, shown as "default".
@@ -786,6 +814,14 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertIn(
             "workhorse|conductor.deepseek:max,workhorse.zed,workhorse.minimax:max|drain|auto|yes|"
             "Pi and dsh: deepseek flash, then zed luna, minimax flash", groups)
+
+    def test_opencode_is_wired_and_supervised(self):
+        self.assertEqual(self.catalog_rows("wiring.tsv")["opencode"],
+                         "group/workhorse|magpie|yes")
+        self.assertEqual(self.catalog_rows("supervision.tsv")["opencode"],
+                         "group/workhorse|group/advisor|subagent|yes")
+        for name in ("visible.tsv", "picked.tsv"):
+            self.assertIn("opencode", self.catalog_rows(name))
 
     def test_a_wiring_row_for_minimax_code_names_a_declared_group(self):
         self.catalog_copy()
@@ -1460,6 +1496,19 @@ class MagpieApplyTests(unittest.TestCase):
                            'experimental_bearer_token = "fixture-not-a-real-credential"\n', encoding="utf-8")
         profile.chmod(0o600)
         (self.home / ".codex/magpie-models.json").write_text('{"models":[]}\n', encoding="utf-8")
+        # The Magpie-owned agents report their live route through the CLI, so
+        # a healthy fixture seeds the same answers a wired device gives.
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "dsh.json").write_text(json.dumps({"model": "group/workhorse"}), encoding="utf-8")
+        (self.state / "minimax-code.json").write_text(
+            json.dumps({"value": "magpie/group/workhorse"}), encoding="utf-8")
+        (self.state / "opencode.json").write_text(
+            json.dumps({"model": "magpie/group/workhorse", "small": ""}), encoding="utf-8")
+        opencode = self.home / ".config/opencode/opencode.jsonc"
+        opencode.parent.mkdir(parents=True, exist_ok=True)
+        opencode.write_text(json.dumps({
+            "agent": {"supervisor": {"mode": "subagent", "model": "magpie/group/advisor"}},
+        }, indent=2) + "\n", encoding="utf-8")
 
     def apply(self, *, credentials=True, environment=None, setup=None, merger=False, premerge=False,
               platform="macos", shell=None):
@@ -2421,6 +2470,7 @@ class MagpieApplyTests(unittest.TestCase):
                      and command.startswith("visible ")]
         self.assertEqual(narrowing, ["visible claude " + names,
                                      "visible codex " + names,
+                                     "visible opencode " + names,
                                      "visible pi " + names,
                                      "visible dsh " + names,
                                      "visible minimax-code " + names + ",advisor"])
@@ -2475,14 +2525,15 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         after = sorted(path.name for path in backups.iterdir())
-        # The forced rewire rewrites Pi/DSH model lists, so it backs them up;
-        # the recorded provider/group/wiring state itself is unchanged.
+        # The forced rewire rewrites Pi/DSH/OpenCode model lists, so it backs
+        # them up; the recorded provider/group/wiring state itself is unchanged.
         self.assertEqual(len(after), len(before) + 1, after)
         self.assertEqual(state.stat().st_mtime_ns, state_mtime)
         self.assertEqual([command for command in self.commands() if len(command.split()) == 3
-                          and command.startswith("visible ")][-5:],
+                          and command.startswith("visible ")][-6:],
                          ["visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                           "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
+                          "visible opencode chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                           "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                           "visible minimax-code chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor"])
 
@@ -3284,6 +3335,73 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual([command for command in self.commands() if command == "pi group/workhorse"],
                          ["pi group/workhorse", "pi group/workhorse"])
         self.assertIn("wiring|pi|group/workhorse", self.state_file().read_text(encoding="utf-8"))
+
+    def test_the_reapply_repairs_opencode_wiring_drift(self):
+        self.assertEqual(self.apply().returncode, 0)
+        state = self.state / "opencode.json"
+        data = json.loads(state.read_text())
+        data["model"] = "magpie/group/chatgpt"
+        state.write_text(json.dumps(data))
+        status = self.run_command("status")
+        self.assertNotEqual(status.returncode, 0)
+        self.assertIn("wiring|opencode|drift (group/chatgpt)", status.stdout)
+        recorded = self.state_file().read_text(encoding="utf-8")
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # The recorded state still named the group; only the live getter proved
+        # the wiring was gone, so the reapply has to wire it again.
+        self.assertEqual([command for command in self.commands()
+                          if command == "opencode group/workhorse"],
+                         ["opencode group/workhorse", "opencode group/workhorse"])
+        self.assertEqual(self.state_file().read_text(encoding="utf-8"), recorded)
+        self.assertEqual(json.loads(state.read_text())["model"], "magpie/group/workhorse")
+
+    def test_the_gateway_migration_writes_the_opencode_supervisor_and_keeps_device_state(self):
+        if not self.chezmoi:
+            self.skipTest("client settings merge requires chezmoi")
+        config = self.home / ".config/opencode/opencode.jsonc"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({
+            "model": "opencode-go/deepseek-v4.1-flash",
+            "providers": {"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}},
+            "agent": {"device": {"mode": "primary"}},
+        }), encoding="utf-8")
+        result = self.apply(merger=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("opencode group/workhorse", self.commands())
+        data = json.loads(config.read_text(encoding="utf-8"))
+        # Magpie adds its provider and the supervisor beside the device's own
+        # provider and agent record; it does not replace them. The default
+        # model is Magpie's route, while the device's own models stay
+        # selectable in the client.
+        self.assertEqual(data["providers"], {"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}})
+        self.assertEqual(data["agent"]["device"], {"mode": "primary"})
+        self.assertEqual(data["agent"]["supervisor"]["mode"], "subagent")
+        self.assertEqual(data["agent"]["supervisor"]["model"], "magpie/group/advisor")
+        # The pre-migration bytes are in the backup the Magpie step made.
+        backups = list((self.home / ".local/state/dotfiles/magpie/backups").iterdir())
+        self.assertEqual(len(backups), 1)
+        self.assertIn('"opencode-go"', (backups[0] / ".config/opencode/opencode.jsonc").read_text())
+        status = self.run_command("status")
+        self.assertIn("supervision|opencode|group/workhorse|group/advisor|subagent|on",
+                      status.stdout)
+
+    def test_a_device_opencode_supervisor_is_preserved_and_reported(self):
+        if not self.chezmoi:
+            self.skipTest("client settings merge requires chezmoi")
+        config = self.home / ".config/opencode/opencode.jsonc"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({
+            "agent": {"supervisor": {"mode": "subagent", "model": "magpie/group/chatgpt"}},
+        }), encoding="utf-8")
+        result = self.apply(merger=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = json.loads(config.read_text(encoding="utf-8"))
+        self.assertEqual(data["agent"]["supervisor"]["model"], "magpie/group/chatgpt")
+        status = self.run_command("status")
+        self.assertNotEqual(status.returncode, 0)
+        self.assertIn("supervision|opencode|group/workhorse|group/advisor|subagent|"
+                      "drift (group/chatgpt)", status.stdout)
 
     def test_the_apply_routes_dsh_compaction_to_workhorse(self):
         result = self.apply()
@@ -4298,6 +4416,9 @@ class MagpieClientSettingsTests(unittest.TestCase):
         self.assertNotIn("ANTHROPIC_AUTH_TOKEN", settings["env"])
         self.assertNotIn("model", settings)
         self.assertNotIn("glm", json.dumps(settings))
+        opencode = json.loads((self.home / ".config/opencode/opencode.jsonc").read_text())
+        self.assertNotIn("agent", opencode)
+        self.assertNotIn("model", opencode)
 
     def test_an_enforced_path_missing_from_the_template_leaves_the_device_value(self):
         if not self.chezmoi:
