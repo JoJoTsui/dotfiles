@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: State the supervision policy once.
 
-**Status:** ready-for-agent
+**Status:** wontfix
 
 - [ ] The payload copier gains one kind that writes a directory of single-file agent definitions, with the ownership rules the skill copier already uses: a device entry of the same name is preserved and reported, the deployment's own entry is replaced as a unit, and the replaced bytes reach the recovery batch.
 - [ ] The default definition is written once, in the deployment's source, and rendered into each client's directory in that client's own format: Claude Code and Qoder take the frontmatter their pinned versions read, Kimi Code takes its agent profile file.
@@ -30,3 +30,22 @@ Still open: no target uses the kind yet. The default definition, each client's
 directory and format, and the real round trip need a host with the pinned
 Claude Code, Kimi Code, and Qoder clients; this host has none of them, so the
 definition content was not guessed.
+
+## Client formats (2026-12-07, read-only inspection of the installed clients)
+
+| Client | Global directory | Extension | Required frontmatter | Model field |
+| --- | --- | --- | --- | --- |
+| Claude Code 2.1.337 | `~/.claude/agents/` (recursive) | `.md` | `name`, `description` | `model` accepted |
+| Kimi Code 2.9.0 | `~/.kimi-code/agents/` and `~/.agents/agents/` (depth 8) | `.md` | `description` (`name` optional) | **none** |
+| Qoder CLI 1.1.82 | `~/.qoder/agents/` (top level) | `.md` | `name`, `description` | `model` accepted |
+
+The formats do not carry the same contract. Kimi's agent file has no model
+field at all, so a definition there cannot name the supervisor route; the route
+would have to be chosen when the agent is launched. Kimi and Qoder also have no
+Magpie wiring row, so their supervision rows are gated and the copier
+deliberately writes nothing for them today. A uniform "each definition names
+the supervisor model" needs a product decision, not another copy adapter.
+
+## Decision (2026-12-07)
+
+The operator chose to ignore the Kimi Code and Qoder supervisor definitions. The `subagent` rows for those clients stay `enabled=no`; no definition files are shipped for them. OpenCode is the only `subagent` adapter.
