@@ -416,6 +416,8 @@ prepare_shell() { :; }
         self.assertIn('"pip" = "==' + common_pin("pip") + '"', desired)
         self.assertIn('[envs."codex"]', desired)
         self.assertIn('"codex" = "==' + common_pin("codex") + '"', desired)
+        self.assertIn('[envs."herdr"]', desired)
+        self.assertIn('"herdr" = "==' + common_pin("herdr") + '"', desired)
         for specialist in ("samtools", "nvtop", "zed", "firefox"):
             self.assertNotIn(f'[envs."{specialist}"]', desired)
 

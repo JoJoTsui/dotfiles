@@ -3,27 +3,31 @@
 Herdr is a terminal workspace manager for coding agents: persistent sessions,
 workspaces, panes, and recognized agent state over a socket API. It is one
 transport among several; the one-shot CLI is the default, and tmux or zellij
-cover most interactive needs without a socket API. Herdr is optional and
-self-managed.
+cover most interactive needs without a socket API. Herdr is optional; when the
+deployment installs it, the binary is managed as a common tool.
 
 ## Install and update
 
+Herdr is a managed common tool: `deployment/common-tools.tsv` pins `herdr` and
+the deployment installs it through Pixi with the other common tools. An
+ordinary apply repairs the accepted installation; an explicit deployment
+update advances the pin. Do not run `herdr update` on a managed host: it would
+replace the Pixi-owned binary behind the deployment's back.
+
 ```bash
-curl -fsSL https://herdr.dev/install.sh | sh
 herdr --version
-herdr update            # self-updating, stable channel by default
-herdr channel set preview
+herdr status            # the running server is observed separately
 ```
 
-The installer writes `~/.local/bin/herdr`. There is no version pin here because
-`herdr update` owns upgrades; record the installed version in the session report
-when behavior matters.
+The running server is not restarted by an ordinary apply or update. Its panes
+and sessions stay alive; `herdr server stop` is an explicit operator action.
 
 ## Theme and agent rows
 
-Herdr uses fixed Catppuccin Mocha. The custom surface tokens are mantle
-`#181825` for the sidebar, surface1 `#45475a` for `active_row_bg`, surface2
-`#585b70` for `selection_bg`, and mauve `#cba6f7` for the accent.
+Herdr uses fixed Catppuccin Mocha. The custom surface tokens are crust
+`#11111b` for the sidebar, surface2 `#585b70` for `active_row_bg`, overlay0
+`#6c7086` for `selection_bg`, rosewater `#f5e0dc` for the focused text, and
+mauve `#cba6f7` for the accent.
 `active_row_bg` highlights the focused agent/workspace row; `selection_bg`
 highlights the Navigate-mode cursor. Each therefore sits one step lighter than
 the row it replaces, so the selected row reads at a glance instead of blending

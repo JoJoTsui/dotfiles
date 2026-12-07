@@ -219,9 +219,10 @@ class AgentHerdrTests(unittest.TestCase):
         parsed = tomllib.loads(config.read_text(encoding="utf-8"))
         self.assertEqual(parsed["theme"]["name"], "catppuccin")
         self.assertEqual(parsed["theme"]["custom"], {
-            "sidebar_bg": "#181825",
-            "active_row_bg": "#45475a",
-            "selection_bg": "#585b70",
+            "sidebar_bg": "#11111b",
+            "active_row_bg": "#585b70",
+            "selection_bg": "#6c7086",
+            "text": "#f5e0dc",
             "accent": "#cba6f7",
         })
         self.assertEqual(parsed["ui"]["status_indicators"], "symbols")

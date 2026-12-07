@@ -20,6 +20,7 @@ git-lfs|git-lfs==3.8.1|git-lfs=git-lfs|all|yes
 git-delta|git-delta==0.20.1|delta=delta|all|yes
 gh|gh==2.103.3|gh=gh|all|yes
 worktrunk|worktrunk==0.80.0|wt=wt|unix|yes
+herdr|herdr==0.9.5|herdr=herdr|unix|yes
 starship|starship==1.27.0|starship=starship|all|yes
 direnv|direnv==2.38.2|direnv=direnv|all|yes
 micromamba|micromamba==2.10.0|micromamba=micromamba|all|yes
