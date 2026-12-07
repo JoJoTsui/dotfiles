@@ -2,62 +2,90 @@
   "minimax-cn": {
     "models": [
       {
-        "id": "MiniMax-M2.7",
-        "name": "MiniMax-M2.7",
         "api": "anthropic-messages",
-        "provider": "minimax-cn",
         "baseUrl": "https://api.minimaxi.com/anthropic",
-        "reasoning": true,
-        "input": [
-          "text"
-        ],
-        "cost": {
-          "input": 0.3,
-          "output": 1.2,
-          "cacheRead": 0.06,
-          "cacheWrite": 0.375
+        "compat": {
+          "forceAdaptiveThinking": true
         },
-        "contextWindow": 204800,
-        "maxTokens": 131072
-      },
-      {
-        "id": "MiniMax-M2.7-highspeed",
-        "name": "MiniMax-M2.7-highspeed",
-        "api": "anthropic-messages",
-        "provider": "minimax-cn",
-        "baseUrl": "https://api.minimaxi.com/anthropic",
-        "reasoning": true,
-        "input": [
-          "text"
-        ],
+        "contextWindow": 1000000,
         "cost": {
-          "input": 0.6,
-          "output": 2.4,
-          "cacheRead": 0.06,
-          "cacheWrite": 0.375
+          "cacheRead": 0.0149,
+          "cacheWrite": 0,
+          "input": 0.1494,
+          "output": 0.5976
         },
-        "contextWindow": 204800,
-        "maxTokens": 131072
-      },
-      {
-        "id": "MiniMax-M3",
-        "name": "MiniMax-M3",
-        "api": "anthropic-messages",
-        "provider": "minimax-cn",
-        "baseUrl": "https://api.minimaxi.com/anthropic",
-        "reasoning": true,
+        "id": "MiniMax-M3.1-Flash",
         "input": [
           "text",
           "image"
         ],
-        "cost": {
-          "input": 0.3,
-          "output": 1.2,
-          "cacheRead": 0.06,
-          "cacheWrite": 0
+        "inputLimits": {
+          "images": {
+            "resize": {
+              "jpegQuality": 80,
+              "maxBytes": 4718592,
+              "maxHeight": 2000,
+              "maxWidth": 2000
+            }
+          }
         },
-        "contextWindow": 1048576,
-        "maxTokens": 512000
+        "maxTokens": 524288,
+        "name": "MiniMax-M3.1-Flash",
+        "provider": "minimax-cn",
+        "reasoning": true,
+        "thinkingLevelMap": {
+          "high": "high",
+          "low": "low",
+          "max": "max",
+          "medium": "medium",
+          "minimal": null,
+          "off": null,
+          "xhigh": "xhigh"
+        },
+        "type": "chat"
+      },
+      {
+        "api": "anthropic-messages",
+        "baseUrl": "https://api.minimaxi.com/anthropic",
+        "compat": {
+          "forceAdaptiveThinking": true
+        },
+        "contextWindow": 1000000,
+        "cost": {
+          "cacheRead": 0.0449,
+          "cacheWrite": 0,
+          "input": 0.7491,
+          "output": 2.9963
+        },
+        "id": "MiniMax-M4",
+        "input": [
+          "text",
+          "image"
+        ],
+        "inputLimits": {
+          "images": {
+            "resize": {
+              "jpegQuality": 80,
+              "maxBytes": 4718592,
+              "maxHeight": 2000,
+              "maxWidth": 2000
+            }
+          }
+        },
+        "maxTokens": 262144,
+        "name": "MiniMax-M4",
+        "provider": "minimax-cn",
+        "reasoning": true,
+        "thinkingLevelMap": {
+          "high": "high",
+          "low": "low",
+          "max": "max",
+          "medium": "medium",
+          "minimal": null,
+          "off": null,
+          "xhigh": "xhigh"
+        },
+        "type": "chat"
       }
     ],
     "checkedAt": 1789371590081,
