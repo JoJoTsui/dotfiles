@@ -144,6 +144,18 @@ Add new state roots to the appropriate group and keep the file limited to
 top-level home entries. The agent group deliberately includes the Qoder,
 MiniMax Code, and MiniMax install-log roots.
 
+## DeepSomatic runtime refresh
+
+A link pass also refreshes the DeepSomatic runtime when the target home carries
+`.local/bin/deepsomatic-install`, the command the legacy apply installs from
+this checkout. The installer copies its source tree (default
+`/t9k/mnt/joey/bio_utilities/deepvariant_opt`) into its prefix (default `/opt`)
+with an idempotent `rsync`, so a reboot that keeps `/opt` transfers nothing and
+a reset layer is reinstalled. `--links-only` skips it, `--dry-run` only
+previews the transfer, and `--check`/`--list` never run it. A prefix the user
+cannot write is installed through `sudo`, exactly like the `--system` Bash rc
+action. See [legacy apply](LEGACY_APPLY.md) for the installer's own deployment.
+
 ## System Bash opt-in
 
 The old live script always replaced `/etc/bash.bashrc` with a symlink to

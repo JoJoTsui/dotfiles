@@ -110,6 +110,29 @@ class LegacyLinkTests(unittest.TestCase):
         self.assertIn("do not attach remote Herdr yet", result.stderr)
         self.assertTrue((self.home / ".env_core").is_symlink())
 
+    def test_link_pass_refreshes_the_home_deepsomatic_installer(self):
+        self.make_sources([("config", ".bashrc")])
+        self.make_source_file(".bashrc", "new\n")
+        installer = self.home / ".local/bin/deepsomatic-install"
+        installer.parent.mkdir(parents=True)
+        log = self.root / "installer.log"
+        log.write_text("", encoding="utf-8")
+        installer.write_text('#!/bin/sh\nprintf "%s\\n" "${*:-install}" >> "$INSTALL_LOG"\n')
+        installer.chmod(0o755)
+        self.env["INSTALL_LOG"] = str(log)
+
+        dry = self.run_link("--dry-run", groups="config")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(log.read_text(encoding="utf-8"), "--dry-run\n")
+
+        links_only = self.run_link("--links-only", groups="config")
+        self.assertEqual(links_only.returncode, 0, links_only.stderr)
+        self.assertEqual(log.read_text(encoding="utf-8"), "--dry-run\n")
+
+        real = self.run_link(groups="config")
+        self.assertEqual(real.returncode, 0, real.stderr)
+        self.assertEqual(log.read_text(encoding="utf-8"), "--dry-run\ninstall\n")
+
     def test_manifest_is_well_formed_and_covers_agent_roots(self):
         rows = manifest_rows()
         groups = {group for group, _path in rows}

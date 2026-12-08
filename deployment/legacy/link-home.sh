@@ -81,6 +81,9 @@ Examples:
 
 The utility is never run by bootstrap. On a chezmoi-managed host use
 bootstrap.sh instead of converting the home directory to symlinks.
+
+A link pass (except --links-only) also refreshes the home's DeepSomatic
+runtime through .local/bin/deepsomatic-install when that command exists.
 EOF
 }
 
@@ -538,6 +541,21 @@ if [ "$SYSTEM" = true ]; then
         fi
         LINK_COUNT=$((LINK_COUNT + 1))
         log_success "linked: $SYSTEM_TARGET -> $SYSTEM_SOURCE"
+    fi
+fi
+
+# Refresh the DeepSomatic runtime after the links exist. The installer is a
+# home command, so a partial or simulated home without it keeps the old
+# linking-only behavior; --links-only deliberately skips preparation.
+if [ "$MODE" = link ] && [ "$LINKS_ONLY" = false ] &&
+    [ -x "$TARGET_HOME/.local/bin/deepsomatic-install" ]; then
+    log_info "installing the DeepSomatic/DeepVariant runtime"
+    if [ "$DRY_RUN" = true ]; then
+        "$TARGET_HOME/.local/bin/deepsomatic-install" --dry-run ||
+            die "DeepSomatic installation preview failed"
+    else
+        "$TARGET_HOME/.local/bin/deepsomatic-install" ||
+            die "DeepSomatic installation failed"
     fi
 fi
 
