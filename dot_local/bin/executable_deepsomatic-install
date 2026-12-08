@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# deepsomatic-install - install the DeepSomatic runtime tree under a prefix.
+#
+# The default layout is the one run_deepsomatic expects:
+#   /opt/deepvariant/bin/deepsomatic/run_deepsomatic
+#   /opt/models/deepsomatic/
+# The copy is an idempotent rsync without --delete, so a rerun updates the
+# installed tree in place. The default action installs; --dry-run previews it
+# and --check only verifies it.
+#
+# Environment:
+#   DEEPSOMATIC_SOURCE  source tree (default /t9k/mnt/joey/bio_utilities/deepvariant_opt)
+#   DEEPSOMATIC_PREFIX  destination prefix (default /opt)
+
+set -euo pipefail
+
+source_dir="${DEEPSOMATIC_SOURCE:-/t9k/mnt/joey/bio_utilities/deepvariant_opt}"
+prefix="${DEEPSOMATIC_PREFIX:-/opt}"
+mode=install
+
+usage() {
+    cat <<'EOF'
+usage: deepsomatic-install [--source DIR] [--prefix DIR] [--dry-run | --check]
+
+Copy the DeepSomatic/DeepVariant runtime tree into a prefix. The default
+install is /opt, the layout run_deepsomatic expects:
+  /opt/deepvariant/bin/deepsomatic/run_deepsomatic
+  /opt/models/deepsomatic/
+
+The copy is an idempotent rsync without --delete: a rerun updates the tree in
+place and keeps files the source no longer carries. The default action
+installs; --dry-run previews it and --check only reports drift.
+
+  -s, --source DIR   source tree (default $DEEPSOMATIC_SOURCE or
+                     /t9k/mnt/joey/bio_utilities/deepvariant_opt)
+  -p, --prefix DIR   destination prefix (default $DEEPSOMATIC_PREFIX or /opt)
+  -n, --dry-run      show what would be copied, write nothing
+  -c, --check        verify the installed tree matches the source, write nothing
+  -h, --help         show this help
+
+A prefix the current user cannot write is installed through sudo. Without a
+terminal, sudo runs with -n and fails instead of waiting for a password.
+EOF
+}
+
+while (($# > 0)); do
+    case "$1" in
+        -n|--dry-run) mode=dry-run ;;
+        -c|--check) mode=check ;;
+        -s|--source)
+            [[ $# -ge 2 ]] || { echo "deepsomatic-install: --source needs a directory" >&2; exit 64; }
+            source_dir=$2
+            shift
+            ;;
+        -p|--prefix)
+            [[ $# -ge 2 ]] || { echo "deepsomatic-install: --prefix needs a directory" >&2; exit 64; }
+            prefix=$2
+            shift
+            ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "deepsomatic-install: unknown argument: $1" >&2; usage >&2; exit 64 ;;
+    esac
+    shift
+done
+
+command -v rsync >/dev/null 2>&1 || { echo "deepsomatic-install: rsync is required" >&2; exit 69; }
+[[ -d $source_dir ]] || { echo "deepsomatic-install: source directory not found: $source_dir" >&2; exit 66; }
+source_real=$(cd -- "$source_dir" && pwd -P)
+[[ $source_real != / ]] || { echo "deepsomatic-install: refusing to copy the filesystem root" >&2; exit 64; }
+[[ -n $(ls -A "$source_dir") ]] || { echo "deepsomatic-install: source directory is empty: $source_dir" >&2; exit 66; }
+
+# rsync copies the contents of the source only when it ends with a slash.
+source_dir="${source_dir%/}/"
+[[ $prefix != / ]] || { echo "deepsomatic-install: refusing to install into /" >&2; exit 64; }
+prefix="${prefix%/}"
+[[ -n $prefix ]] || { echo "deepsomatic-install: prefix is empty" >&2; exit 64; }
+
+if [[ $mode == check ]]; then
+    changes=$(rsync -a --dry-run --itemize-changes "$source_dir" "$prefix/") || {
+        echo "deepsomatic-install: cannot compare $prefix with $source_dir" >&2
+        exit 1
+    }
+    if [[ -n $changes ]]; then
+        printf '%s\n' "$changes"
+        echo "deepsomatic-install: $prefix does not match $source_dir" >&2
+        exit 1
+    fi
+    echo "deepsomatic-install: $prefix matches $source_dir"
+    exit 0
+fi
+
+# Escalate only when installing and the destination (or its nearest existing
+# parent) is not writable by this user; a container running as root installs
+# directly.
+check_path=$prefix
+while [[ ! -e $check_path ]]; do
+    check_path=$(dirname -- "$check_path")
+done
+
+runner=()
+if [[ $mode == install ]] && [[ ! -w $check_path ]]; then
+    command -v sudo >/dev/null 2>&1 ||
+        { echo "deepsomatic-install: $prefix is not writable and sudo is unavailable" >&2; exit 77; }
+    if [[ -t 0 ]]; then
+        runner=(sudo)
+    else
+        runner=(sudo -n)
+    fi
+fi
+
+args=(-a --partial --info=progress2 --stats)
+[[ $mode == dry-run ]] && args+=(--dry-run)
+
+echo "deepsomatic-install: $source_dir -> $prefix/" >&2
+if ((${#runner[@]} > 0)); then
+    exec "${runner[@]}" rsync "${args[@]}" "$source_dir" "$prefix/"
+fi
+exec rsync "${args[@]}" "$source_dir" "$prefix/"
