@@ -43,6 +43,7 @@ grilling|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e522
 gtars|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 guizang-ppt-skill|git|https://github.com/op7418/guizang-ppt-skill|93d21bf4a73a851907a6eb00acbf30618236667a|auto
 handoff|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
+hugging-science|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 humanizer|git|https://github.com/blader/humanizer|0ef9fe5bc3572734fd3ae6c448fe00a30cd5dcf0|auto
 humanizer-zh|git|https://github.com/op7418/Humanizer-zh|f4518a8eab97b8bfebc66a89d34320a89bef6930|auto
 impeccable|git|https://github.com/pbakaus/impeccable|d41d9860b0094dcb68030657da63461212835aaa|auto
@@ -50,6 +51,7 @@ implement|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52
 implement-spec|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
 improve-codebase-architecture|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
 investigate-first|git|https://github.com/JuliusBrussee/caveman|9b68f7ed12b05e7efaff18e65c5a3fc2849fd0a4|auto
+lamindb|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 lark-approval|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-approval.tar.gz|cae764fd6dbebb486520f84929f51215c03f5d56c444e804312398c91ed55c04|lark
 lark-apps|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-apps.tar.gz|31c131edb26dcc4fcdca598f292c5330af02ff7c777ef2f93c2ef4b9fa0be515|lark
 lark-attendance|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-attendance.tar.gz|7b08493c9c9ebf446262458abf754c5a11aff7992457995e2d6c342ed20a132a|lark
@@ -83,7 +85,9 @@ loop-me|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e5225
 megacave|git|https://github.com/JuliusBrussee/caveman|9b68f7ed12b05e7efaff18e65c5a3fc2849fd0a4|caveman
 migrate-to-shoehorn|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|optional
 migration|git|https://github.com/JuliusBrussee/caveman|9b68f7ed12b05e7efaff18e65c5a3fc2849fd0a4|auto
+optimize-for-gpu|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 pacsomatic|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
+polars-bio|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 pr|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
 prototype|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
 pysam|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
@@ -95,6 +99,7 @@ retro|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255a
 safe-refactor|git|https://github.com/JuliusBrussee/caveman|9b68f7ed12b05e7efaff18e65c5a3fc2849fd0a4|auto
 scaffold-exercises|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|optional
 scanpy|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
+scientific-visualization|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 scvelo|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 scvi-tools|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 setup-matt-pocock-skills|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
@@ -109,6 +114,7 @@ teach|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255a
 to-questionnaire|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
 to-spec|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
 to-tickets|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
+transformers|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 triage|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|auto
 ultracave|git|https://github.com/JuliusBrussee/caveman|9b68f7ed12b05e7efaff18e65c5a3fc2849fd0a4|caveman
 verify-and-stop|git|https://github.com/JuliusBrussee/caveman|9b68f7ed12b05e7efaff18e65c5a3fc2849fd0a4|optional
@@ -121,3 +127,4 @@ writing-for-agents|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b6
 writing-fragments|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|optional
 writing-shape|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|optional
 wt-switch-create|git|https://github.com/max-sixty/worktrunk|78e1357583f1cc6bdfd29ae34f177430244b5e9c|auto
+zarr-python|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto

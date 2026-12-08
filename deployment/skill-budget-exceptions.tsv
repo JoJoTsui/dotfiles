@@ -39,9 +39,11 @@ gget|436|185|yes|the upstream description enumerates the package workflows, mode
 git-guardrails-claude-code|243|95|no|the upstream description names the commands the hooks block; the bytes are upstream's and are not rewritten
 graphify|353|795|yes|the upstream description names the query path and the graph tools; the root document is long and the skill ships eight reference files
 guizang-ppt-skill|247|636|yes|the upstream description names both visual styles and the web-PPT routes; the bytes are upstream's and are not rewritten
+hugging-science|428|166|yes|the upstream description names the catalog's scientific domains and routed resources; the root ships references and the bytes are upstream's
 humanizer|341|397|no|the upstream description lists the writing tells the skill removes and the root document carries the full guide without a reference file
 humanizer-zh|82|408|no|the root document carries the upstream Chinese guide and the skill ships no reference file; the bytes are upstream's and are not rewritten
 impeccable|589|88|yes|the upstream description names the interface surfaces and the design operations; the pinned root gained two lines and the bytes are upstream's
+lamindb|293|154|yes|the upstream description names the artifact, lineage, and ontology workflows; the root ships references and the bytes are upstream's
 lark-apps|619|164|yes|the upstream description enumerates the app lifecycle, local and cloud development, design, observability, permissions, automation triggers, and routing exclusions; the root ships references and the bytes are upstream's
 lark-base|241|286|yes|the upstream description names the Base objects and the hand-offs to the other lark skills; the pinned root gained one line
 lark-doc|241|49|yes|the upstream description names the Docx and Wiki operations and the routing exceptions; the bytes are upstream's and are not rewritten
@@ -50,13 +52,17 @@ lark-event|561|160|yes|the upstream description names the covered event domains,
 lark-sheets|464|139|yes|the upstream description names the sheet operations, formulas, and hand-offs; the bytes are upstream's and are not rewritten
 lark-slides|265|310|yes|the upstream description names the slide operations and the routing rules; the bytes are upstream's and are not rewritten
 lark-wiki|303|118|yes|the upstream description names the wiki spaces, members, and nodes; the bytes are upstream's and are not rewritten
+optimize-for-gpu|574|207|yes|the upstream description lists the scientific workloads it accelerates; the root ships references and the bytes are upstream's
 pacsomatic|387|114|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
+polars-bio|313|226|yes|the upstream description enumerates the interval operations and formats; the root ships references and the bytes are upstream's
 pytorch-lightning|303|208|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
 pyzotero|433|158|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
 scanpy|398|360|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
+scientific-visualization|279|307|yes|the upstream description names the figure audits and the plotting libraries; the root ships references and the bytes are upstream's
 scvelo|410|219|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
 scvi-tools|349|194|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
 sr-screener|1015|516|yes|the upstream description names the screening modes, inputs, and multilingual triggers; the root ships references and the bytes are upstream's
 to-tickets|247|105|no|the upstream description names the ticket shape and the tracker the tickets reach; the bytes are upstream's and are not rewritten
+transformers|285|214|yes|the upstream description enumerates the model, pipeline, and training surfaces; the root ships references and the bytes are upstream's
 wizard|313|44|no|the upstream description names the steps only a human can perform; the bytes are upstream's and are not rewritten
 worktrunk|503|166|yes|the upstream description names every hook and configuration path the skill covers; the bytes are upstream's and are not rewritten

@@ -48,6 +48,7 @@ grilling|git|https://github.com/mattpocock/skills|main|skills/productivity/grill
 gtars|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/gtars|auto
 guizang-ppt-skill|git|https://github.com/op7418/guizang-ppt-skill|main|.|auto
 handoff|git|https://github.com/mattpocock/skills|main|skills/productivity/handoff|auto
+hugging-science|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/hugging-science|auto
 humanizer|git|https://github.com/blader/humanizer|main|.|auto
 humanizer-zh|git|https://github.com/op7418/Humanizer-zh|main|.|auto
 impeccable|git|https://github.com/pbakaus/impeccable|main|.agents/skills/impeccable|auto
@@ -55,6 +56,7 @@ implement|git|https://github.com/mattpocock/skills|main|skills/engineering/imple
 implement-spec|git|https://github.com/mattpocock/skills|main|skills/engineering/implement-spec|auto
 improve-codebase-architecture|git|https://github.com/mattpocock/skills|main|skills/engineering/improve-codebase-architecture|auto
 investigate-first|git|https://github.com/JuliusBrussee/caveman|main|skills/investigate-first|auto
+lamindb|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/lamindb|auto
 lark-approval|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-approval.tar.gz|||lark
 lark-apps|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-apps.tar.gz|||lark
 lark-attendance|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-attendance.tar.gz|||lark
@@ -88,7 +90,9 @@ loop-me|git|https://github.com/mattpocock/skills|main|skills/in-progress/loop-me
 megacave|git|https://github.com/JuliusBrussee/caveman|main|skills/megacave|caveman
 migrate-to-shoehorn|git|https://github.com/mattpocock/skills|main|skills/misc/migrate-to-shoehorn|optional
 migration|git|https://github.com/JuliusBrussee/caveman|main|skills/migration|auto
+optimize-for-gpu|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/optimize-for-gpu|auto
 pacsomatic|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/pacsomatic|auto
+polars-bio|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/polars-bio|auto
 pr|git|https://github.com/mattpocock/skills|main|skills/engineering/pr|auto
 prototype|git|https://github.com/mattpocock/skills|main|skills/engineering/prototype|auto
 pysam|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/pysam|auto
@@ -100,6 +104,7 @@ retro|git|https://github.com/mattpocock/skills|main|skills/engineering/retro|aut
 safe-refactor|git|https://github.com/JuliusBrussee/caveman|main|skills/safe-refactor|auto
 scaffold-exercises|git|https://github.com/mattpocock/skills|main|skills/misc/scaffold-exercises|optional
 scanpy|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/scanpy|auto
+scientific-visualization|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/scientific-visualization|auto
 scvelo|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/scvelo|auto
 scvi-tools|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/scvi-tools|auto
 setup-matt-pocock-skills|git|https://github.com/mattpocock/skills|main|skills/engineering/setup-matt-pocock-skills|auto
@@ -114,6 +119,7 @@ teach|git|https://github.com/mattpocock/skills|main|skills/productivity/teach|au
 to-questionnaire|git|https://github.com/mattpocock/skills|main|skills/productivity/to-questionnaire|auto
 to-spec|git|https://github.com/mattpocock/skills|main|skills/engineering/to-spec|auto
 to-tickets|git|https://github.com/mattpocock/skills|main|skills/engineering/to-tickets|auto
+transformers|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/transformers|auto
 triage|git|https://github.com/mattpocock/skills|main|skills/engineering/triage|auto
 ultracave|git|https://github.com/JuliusBrussee/caveman|main|skills/ultracave|caveman
 verify-and-stop|git|https://github.com/JuliusBrussee/caveman|main|skills/verify-and-stop|optional
@@ -126,3 +132,4 @@ writing-for-agents|git|https://github.com/mattpocock/skills|main|skills/producti
 writing-fragments|git|https://github.com/mattpocock/skills|main|skills/in-progress/writing-fragments|optional
 writing-shape|git|https://github.com/mattpocock/skills|main|skills/in-progress/writing-shape|optional
 wt-switch-create|git|https://github.com/max-sixty/worktrunk|main|skills/wt-switch-create|auto
+zarr-python|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/zarr-python|auto

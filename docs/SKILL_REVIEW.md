@@ -75,7 +75,9 @@ enters a managed root, and it is never pruned.
 `auto` is the reviewed core: the daily engineering and productivity workflows,
 graphify, worktrunk, the humanizers, `show-me`, `pr` and `research`, the caveman
 mode with its compress skill, `investigate-first`, `migration`, `safe-refactor`,
-the four design skills, and the lark documentation
+the four design skills, the `bioxai` research set (`transformers`,
+`hugging-science`, `zarr-python`, `polars-bio`, `scientific-visualization`,
+`optimize-for-gpu`, `lamindb`), and the lark documentation
 cluster (`lark-doc`, `lark-sheets`, `lark-shared`, `lark-drive`,
 `lark-whiteboard`, `lark-base`, `lark-wiki`, `lark-markdown`).
 `lark-openapi-explorer` is optional under the `lark` tag: ordinary document

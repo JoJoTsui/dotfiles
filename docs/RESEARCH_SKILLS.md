@@ -2,7 +2,7 @@
 
 The shared skill tree carries a deliberately small slice of
 [K-Dense scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills):
-17 skills out of 177, selected for three research axes. The other 160 stay out of
+24 skills out of 177, selected for four research axes. The other 153 stay out of
 discovery on purpose — a package-level skill that never matches the user's work
 still competes for selection on every task.
 
@@ -13,6 +13,7 @@ still competes for selection on every task.
 | Single-cell | `scanpy`, `anndata`, `scvi-tools`, `cellxgene-census`, `scvelo`, `arboreto` |
 | Variant calling and interpretation | `pysam`, `gtars`, `genomic-coordinates`, `alphagenome`, `genomic-intelligence`, `folklore-variant-evidence`, `gget`, `pacsomatic` |
 | Bioinformatics × AI/deep learning | `scvi-tools`, `alphagenome`, `genomic-intelligence`, `pytorch-lightning`, `shap` |
+| Bio × AI default set (`bioxai`) | `transformers`, `hugging-science`, `zarr-python`, `polars-bio`, `scientific-visualization`, `optimize-for-gpu`, `lamindb` |
 | Local literature | `pyzotero` |
 
 `scvi-tools` serves single-cell and deep learning at once: it is the probabilistic
@@ -27,6 +28,15 @@ and needs Nextflow, Java, and a container runtime outside the skill layer.
 attachments. Reference validation, citation formatting, and the citation gate
 stay with the academic research skills.
 
+The `bioxai` set is the default selection for training and evaluating biology
+models: `transformers` for Hub models and fine-tuning, `hugging-science` for
+scientific dataset/model discovery, `zarr-python` for chunked training tensors,
+`polars-bio` for coordinate-aware genomic frames, `scientific-visualization` for
+publication figures, `optimize-for-gpu` for moving numerical work onto the GPU,
+and `lamindb` for dataset and model lineage. Their runtime packages are not in
+the three environments above; create a project environment for them (or extend
+`ensure_envs.sh`) instead of mixing them into an existing stack.
+
 Not selected, on purpose: `deepchem` (chemistry/ADMET), `tiledbvcf` (variant
 storage), `pathogen-variant-surveillance` (viral epidemiology), `geniml`
 (BED-interval embeddings), and the general literature/writing skills
@@ -34,12 +44,12 @@ storage), `pathogen-variant-surveillance` (viral epidemiology), `geniml`
 `scholar-evaluation`, `paper-lookup`) that duplicate the academic research
 skills. Duplicate function is what makes a unified loader route unpredictably.
 
-The catalog pins one commit for all 17 rows. `deployment/skills.tsv` names
+The catalog pins one commit for all 24 rows. `deployment/skills.tsv` names
 `main` and `deployment/skills.lock.tsv` holds the reviewed commit, so an update
 is a deliberate lock refresh, not a moving target. The reviewed snapshot is
 `c21d13b3cc2894680229ba9959a53281acb9200e` (2026-11-23).
 
-`deployment/skill-budget-exceptions.tsv` records the 14 upstream descriptions
+`deployment/skill-budget-exceptions.tsv` records the 20 upstream descriptions
 above the 240-character budget, with their measured values and the reason the
 bytes are not rewritten.
 
