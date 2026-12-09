@@ -9,6 +9,9 @@ source "$DEPLOY_SOURCE/deployment/overrides.sh"
 
 INSTALLER_CATALOG="$DEPLOY_SOURCE/deployment/installer-tools.tsv"
 DEPLOY_INSTALLER_TOOLS=()
+# Commands a selected agent exposes. The agent launcher stays primary, so
+# common exposure leaves these names alone; agents.sh fills this in.
+DEPLOY_AGENT_TOOLS=()
 
 installer_selected() {
     [ "$1" = common ] || bundle_selected "$1"
@@ -171,7 +174,25 @@ installer_common_version_compatible() {
 }
 
 installer_owned_launcher() {
-    LC_ALL=C head -c 80 "$1" 2>/dev/null | LC_ALL=C grep -Fq '# Managed by dotfiles common installer.'
+    local header
+    header=$(LC_ALL=C head -c 80 "$1" 2>/dev/null) || return 1
+    # The agent launcher is managed too: a command an agent owns keeps the
+    # agent's launcher primary, and a deselected agent's launcher is replaced
+    # rather than reported as a device file.
+    case $header in
+        *'# Managed by dotfiles common installer.'*|*'# Managed by dotfiles;'*) return 0 ;;
+    esac
+    return 1
+}
+
+# Whether a selected agent exposes this command. agents.sh records the
+# commands of the selected provider, so common exposure does not shadow them.
+installer_agent_owns_command() {
+    local command=$1 owned
+    for owned in ${DEPLOY_AGENT_TOOLS[@]+"${DEPLOY_AGENT_TOOLS[@]}"}; do
+        [ "$owned" = "$command" ] && return 0
+    done
+    return 1
 }
 
 # Resolve every exposure together. Formula libexec/bin contains Python's
@@ -274,6 +295,9 @@ installer_expose_common() {
         saved_ifs=$IFS; IFS=,
         for mapping in $mappings; do
             [ -x "$PIXI_HOME/bin/${mapping%%=*}" ] || fail "required command not exposed by Pixi: ${mapping%%=*}"
+            # An agent owns its command's launcher; the Pixi binary stays an
+            # independent fallback under PIXI_HOME/bin instead of a PATH winner.
+            installer_agent_owns_command "${mapping%%=*}" && continue
             installer_common_launcher "${mapping%%=*}" "$PIXI_HOME/bin/${mapping%%=*}"
         done
         IFS=$saved_ifs

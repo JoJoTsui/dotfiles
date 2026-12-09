@@ -52,6 +52,11 @@ class CommonProviderTests(unittest.TestCase):
         binary.chmod(0o755)
         return binary
 
+    def write_tool(self, path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        path.chmod(0o755)
+
     def run_installer(self, body="install_installer_tools", *, native=True, account=False):
         script = self.root / "run.sh"
         script.write_text(
@@ -95,6 +100,30 @@ class CommonProviderTests(unittest.TestCase):
         result = self.run_installer()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.state.read_text(), "")
+
+    def test_agent_owned_command_is_not_exposed_again_by_the_common_installer(self):
+        pixi_bin = self.home / ".pixi/bin"
+        pixi_bin.mkdir(parents=True)
+        for command in ("uv", "uvx"):
+            self.binary(pixi_bin, command, "uv 1.0.0")
+        result = self.run_installer(
+            "DEPLOY_AGENT_TOOLS=(uv uvx)\ninstall_installer_tools\ninstaller_expose_common")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.home / ".local/bin/uv").exists())
+        self.assertFalse((self.home / ".local/bin/uvx").exists())
+        self.assertTrue((self.state.parent / "common-tools.ready").is_file())
+
+    def test_agent_launcher_is_replaced_when_no_agent_owns_the_command(self):
+        pixi_bin = self.home / ".pixi/bin"
+        pixi_bin.mkdir(parents=True)
+        self.binary(pixi_bin, "uv", "uv 1.0.0")
+        self.binary(pixi_bin, "uvx", "uv 1.0.0")
+        self.write_tool(self.home / ".local/bin/uv",
+                        "#!/bin/sh\n# Managed by dotfiles; earlier agent launcher.\n")
+        result = self.run_installer("install_installer_tools\ninstaller_expose_common")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = subprocess.check_output([str(self.home / ".local/bin/uv"), "--version"], text=True)
+        self.assertEqual(output.strip(), "uv 1.0.0")
 
     def test_formula_libexec_adoption_and_transition_back_to_pixi(self):
         self.brew.write_text(

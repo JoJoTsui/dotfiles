@@ -72,7 +72,13 @@ install_common() {
         common_target_matches "$targets" || continue
         saved_ifs=$IFS; IFS=,
         for mapping in $mappings; do
-            [ -x "$DOTFILES_COMMON_BIN/${mapping%%=*}" ] || fail "required common command missing: ${mapping%%=*}"
+            # An agent-owned command keeps its launcher for the agent stage;
+            # the Pixi copy is the verified fallback until then.
+            if installer_agent_owns_command "${mapping%%=*}"; then
+                [ -x "$PIXI_HOME/bin/${mapping%%=*}" ] || fail "required common command missing: ${mapping%%=*}"
+            else
+                [ -x "$DOTFILES_COMMON_BIN/${mapping%%=*}" ] || fail "required common command missing: ${mapping%%=*}"
+            fi
         done
         IFS=$saved_ifs
     done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"

@@ -298,6 +298,18 @@ class MacosBrewFirstTests(unittest.TestCase):
         return [json.loads(line)[1] for line in self.log.read_text().splitlines()
                 if json.loads(line)[0] == "bun"]
 
+    def test_bun_install_takes_over_the_managed_common_launcher(self):
+        # Codex also has a parallel Pixi copy. The common installer may have
+        # exposed the command first, but the provider launcher is primary.
+        common = "#!/bin/sh\n# Managed by dotfiles common installer.\nexec /bin/true \"$@\"\n"
+        self.write_tool(self.home / ".local/bin/codex", common)
+
+        result = self.install(selection="codex", homebrew=False)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("# Managed by dotfiles;", self.launcher("codex"))
+        self.assertNotIn("common installer", self.launcher("codex"))
+
     def test_bun_install_preserves_device_launcher(self):
         launcher = self.home / ".bun/bin/kimi"
         original = "#!/bin/sh\necho device-launcher\n"

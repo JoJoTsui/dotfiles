@@ -13,7 +13,9 @@ Codex also has a parallel Pixi-managed installation declared in
 `deployment/common-tools.tsv`. The provider catalog owns the version; the common
 catalog mirrors it and the version checker rejects drift. The selected provider
 launcher remains primary, so the Pixi copy is an independent fallback and
-diagnostic installation rather than a second PATH winner. Use
+diagnostic installation rather than a second PATH winner: the common installer
+does not expose a launcher for a command a selected agent owns, and it keeps the
+Pixi binary under `$PIXI_HOME/bin` as the fallback. Use
 `dotfiles-agents update codex` to move both managed pins; `codex update` or a
 manual `npm install -g @openai/codex` changes only device-local npm state and is
 not the repository update path.

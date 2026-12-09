@@ -449,6 +449,7 @@ resolve_agent_selection() {
         agent_row_split "$row"
         IFS=, read -r -a requested_agents <<< "${AGENT_ROW[6]}"
         DEPLOY_TOOLS+=("${requested_agents[@]}")
+        DEPLOY_AGENT_TOOLS+=("${requested_agents[@]}")
     done
 }
 
@@ -742,14 +743,22 @@ agent_launcher_needs_adoption() {
 }
 
 agent_validate_launcher() {
-    local launcher=$1 package=${2:-}
+    local launcher=$1 package=${2:-} header
     if [ -L "$launcher" ]; then
         agent_launcher_needs_adoption "$launcher" "$package" && return 0
         fail "agent launcher is a symlink: $launcher"
     fi
-    if [ -e "$launcher" ] && { [ ! -f "$launcher" ] ||
-        ! LC_ALL=C head -c 160 "$launcher" 2>/dev/null | LC_ALL=C grep -Fq '# Managed by dotfiles;'; }; then
-        fail "agent launcher would replace a device file: $launcher"
+    if [ -e "$launcher" ]; then
+        [ -f "$launcher" ] || fail "agent launcher would replace a device file: $launcher"
+        header=$(LC_ALL=C head -c 160 "$launcher" 2>/dev/null) || header=''
+        case $header in
+            *'# Managed by dotfiles;'*) ;;
+            # The common installer may have exposed the command first, for
+            # example Codex's parallel Pixi copy. The agent launcher is
+            # primary, so taking that managed file over is not a collision.
+            *'# Managed by dotfiles common installer.'*) ;;
+            *) fail "agent launcher would replace a device file: $launcher" ;;
+        esac
     fi
 }
 
