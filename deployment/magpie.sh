@@ -3237,7 +3237,9 @@ magpie_minimax_advisor_route() {
 # pinned CLI delete its entry and write that id instead.
 magpie_minimax_verify_wiring() {
     local group=$1 answer default
-    answer=$(magpie_run minimax-code 2>/dev/null) || {
+    # The table getter ends with the configuration path; the model field ends
+    # with the route this check compares.
+    answer=$(magpie_run minimax-code model 2>/dev/null) || {
         magpie_fail "cannot read the MiniMax Code wiring back; the entry does not name $group"
         return 1
     }

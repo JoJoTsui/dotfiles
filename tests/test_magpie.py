@@ -473,6 +473,10 @@ elif argv[:1] == ["minimax-code"]:
     if len(argv) == 1:
         print(os.environ.get("FAKE_MAGPIE_MINIMAX_GET_OUTPUT")
               or load("minimax-code.json", {"value": "minimax/MiniMax-M4"})["value"])
+    elif len(argv) == 2 and argv[1] == "model":
+        print("MiniMax Code model "
+              + (os.environ.get("FAKE_MAGPIE_MINIMAX_GET_OUTPUT")
+                 or load("minimax-code.json", {"value": "minimax/MiniMax-M4"})["value"]))
     elif len(argv) == 2 and argv[1].startswith("magpie/"):
         minimax_write(argv[1])
         save("minimax-code.json", {"value": argv[1]})
@@ -795,8 +799,11 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertEqual(self.catalog_rows("wiring.tsv")["minimax-code"],
                          "group/workhorse|magpie|yes")
         # The agent sees everything the other agents see, plus its advisor
-        # route; the advisor route is also one of its picks.
-        for agent in ("claude", "codex", "pi", "dsh"):
+        # route; the advisor route is also one of its picks. Claude Code runs
+        # the advisor too, so it already carries that route.
+        self.assertEqual(self.catalog_rows("visible.tsv")["minimax-code"],
+                         self.catalog_rows("visible.tsv")["claude"])
+        for agent in ("codex", "pi", "dsh"):
             with self.subTest(kind="visible", agent=agent):
                 self.assertEqual(self.catalog_rows("visible.tsv")["minimax-code"],
                                  self.catalog_rows("visible.tsv")[agent] + ",advisor")
@@ -2453,7 +2460,7 @@ class MagpieApplyTests(unittest.TestCase):
         order = ["codex scope profile", "provider add codex", "settings set proxy",
                  "plugin add npm:@magpie-community/opencode-zed-auth@0.1.19",
                  "group add chatgpt", "group add openai-stack", "group add conductor", "group add workhorse",
-                 "visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
+                 "visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor", "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                  "codex group/openai-stack", "pi group/workhorse", "dsh group/workhorse"]
         positions = []
         for command in order:
@@ -2468,7 +2475,7 @@ class MagpieApplyTests(unittest.TestCase):
         names = "chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn"
         narrowing = [command for command in self.commands() if len(command.split()) == 3
                      and command.startswith("visible ")]
-        self.assertEqual(narrowing, ["visible claude " + names,
+        self.assertEqual(narrowing, ["visible claude " + names + ",advisor",
                                      "visible codex " + names,
                                      "visible opencode " + names,
                                      "visible pi " + names,
@@ -2531,7 +2538,7 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(state.stat().st_mtime_ns, state_mtime)
         self.assertEqual([command for command in self.commands() if len(command.split()) == 3
                           and command.startswith("visible ")][-6:],
-                         ["visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
+                         ["visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor",
                           "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                           "visible opencode chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                           "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",

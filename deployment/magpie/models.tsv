@@ -25,7 +25,7 @@ conductor.codex-sol|codex/gpt-6.2-sol,codex/gpt-6.1-sol|yes
 conductor.openai-sol|openai/gpt-6.2-sol,openai/gpt-6.1-sol|yes
 openai.terra|openai/gpt-6.1-terra|yes
 openai.astra|openai/gpt-6.2-astra,openai/gpt-6-astra?|yes
-zed.sol|zed/gpt-6.1-sol|yes
+zed.sol|zed/gpt-6.1-sol|no
 conductor.kimi|kimi-code-cn/k3.1-pro|yes
 conductor.minimax|minimax-cn/MiniMax-M4?|no
 conductor.deepseek|opencode-go/deepseek-v4.1-flash|yes
