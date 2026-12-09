@@ -332,9 +332,29 @@ def check_dsh_adapter(home, installed_version, env):
     return capability_status(result.stdout, installed_version)
 
 
+def recorded_agent_versions(home):
+    """The version and floor an install recorded for each agent.
+
+    A Bun install may resolve the newest published release, so the catalog pin
+    is the recorded floor rather than the version the launcher must report.
+    """
+    path = home / ".local/state/dotfiles/agents.lock.tsv"
+    rows = {}
+    if not path.is_file():
+        return rows
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("|")
+        if len(fields) >= 4:
+            rows[fields[0]] = (fields[2], fields[3])
+    return rows
+
+
 def check_pinned_tools(home, plan, report):
     env = managed_environment(home)
     versions = {}
+    recorded = recorded_agent_versions(home)
     tools = {exposed for package in plan["packages"] for exposed in package["exposed"]}
     tools.update(("pixi", "rustup"))
     for command in sorted(tools):
@@ -369,7 +389,14 @@ def check_pinned_tools(home, plan, report):
                 require(version_at_least(output, package["version"]),
                         f"installer-owned agent version: {command}")
             else:
-                require(package["version"] in output, f"pinned agent version: {command}")
+                # A resolution row may install the newest published release.
+                # The device record names what was installed and the floor it
+                # was installed against, so the check does not re-resolve.
+                installed = recorded.get(package["name"])
+                require(installed is not None, f"recorded agent version: {command}")
+                require(installed[1] == package["version"],
+                        f"recorded agent floor: {command}")
+                require(installed[0] in output, f"installed agent version: {command}")
             versions[command] = output.strip().splitlines()[0]
     report["versions"] = versions
     dsh = next((package for package in plan["agentPackages"] if package["name"] == "dsh"), None)

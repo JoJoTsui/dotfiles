@@ -333,6 +333,10 @@ class NativeVerifierDshAdapterTests(unittest.TestCase):
                 target = home / ".local/bin" / command
                 target.write_bytes((home / ".bun/bin" / command).read_bytes())
                 target.chmod(0o755)
+            state = home / ".local/state/dotfiles/agents.lock.tsv"
+            state.parent.mkdir(parents=True, exist_ok=True)
+            state.write_text("dsh|bun|0.2.2-rc.1|0.2.2-rc.1\n"
+                             "dsh-tui|bun|0.20.1|0.20.1\n")
             plan = {"packages": [], "agentPackages": [
                 {"name": "dsh", "manager": "bun", "commands": ["dsh"],
                  "version": "0.2.2-rc.1", "policy": "exact"},
@@ -371,6 +375,46 @@ class NativeVerifierDshAdapterTests(unittest.TestCase):
             report = {}
             native_macos.check_pinned_tools(home, {"packages": [], "agentPackages": plan["agentPackages"][:1]}, report)
             self.assertEqual(report["dsh_adapter"], {"status": "not-selected"})
+
+
+class NativeVerifierRecordedVersionTests(unittest.TestCase):
+    def test_a_resolved_install_is_checked_against_the_recorded_version(self):
+        with tempfile.TemporaryDirectory(prefix="dotfiles-recorded-version-") as temporary:
+            home = Path(temporary) / "device with spaces"
+            for relative in (".bun/bin/demo", ".local/bin/demo"):
+                target = home / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("#!/bin/sh\nprintf 'demo 1.2.4\\n'\n")
+                target.chmod(0o755)
+            for relative, body in ((".pixi/bin/pixi", "pixi 0.83.0"),
+                                   (".cargo/bin/rustup", "rustup 1.29.2")):
+                target = home / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(f"#!/bin/sh\nprintf '{body}\\n'\n")
+                target.chmod(0o755)
+            history = home / ".local/bin/dotfiles-history"
+            history.write_text("#!/bin/sh\nprintf 'pending activation\\n'\n")
+            history.chmod(0o755)
+            state = home / ".local/state/dotfiles/agents.lock.tsv"
+            state.parent.mkdir(parents=True, exist_ok=True)
+            state.write_text("demo|bun|1.2.4|1.2.3\n")
+            plan = {"packages": [], "agentPackages": [
+                {"name": "demo", "manager": "bun", "commands": ["demo"],
+                 "version": "1.2.3", "policy": "exact"}]}
+            report = {}
+            native_macos.check_pinned_tools(home, plan, report)
+            self.assertEqual(report["versions"]["demo"], "demo 1.2.4")
+
+            for relative in (".bun/bin/demo", ".local/bin/demo"):
+                (home / relative).write_text("#!/bin/sh\nprintf 'demo 1.2.3\\n'\n")
+            with self.assertRaisesRegex(RuntimeError, "installed agent version: demo"):
+                native_macos.check_pinned_tools(home, plan, {})
+
+            state.write_text("demo|bun|1.2.4|1.2.2\n")
+            for relative in (".bun/bin/demo", ".local/bin/demo"):
+                (home / relative).write_text("#!/bin/sh\nprintf 'demo 1.2.4\\n'\n")
+            with self.assertRaisesRegex(RuntimeError, "recorded agent floor: demo"):
+                native_macos.check_pinned_tools(home, plan, {})
 
 
 if __name__ == "__main__":
