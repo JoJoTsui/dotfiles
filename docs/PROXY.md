@@ -196,6 +196,17 @@ helper measures the remaining nodes and pins the lowest-latency working one,
 printing that it fell back. Groups are never candidates, since pinning a
 selector to another group would measure that group's choice rather than a node.
 
+A node's name states a region; it does not state where the traffic leaves.
+`MIHOMO_EXIT_COUNTRY` makes that a requirement: the helper asks an outside
+service, through the proxy, which country the exit is in, and rejects a node
+whose exit answers another country. The country is checked after the route
+answers, so an outage at that service leaves the exit unverified instead of
+calling a working route dead. `MIHOMO_PREFER_NODES` names the nodes to try
+first, in order, and a named node wins over latency: a device may need one
+egress for its traffic. The route probe is retried once, because the
+supervisor acts on it every few minutes and one dropped request must not
+replace a working route with an unmeasured one.
+
 The instance builds **its own** profile. The long-standing service keeps its
 own profile untouched, and the deployment never overwrites it.
 
@@ -294,6 +305,36 @@ launcher applies them in a POSIX environment.
 The routing policy follows the source project: local and China destinations go
 direct, advertising domains are rejected, and everything
 else uses the pinned US leaf. Loopback traffic never reaches the proxy.
+
+### A client that keeps its own service
+
+OpenCode v2 keeps its model traffic in a background service
+(`opencode serve --service`) that inherits the environment of the process
+that started it. A service started without the proxy variables keeps a direct
+route for every model request, so a model whose free tier is region-gated
+answers with a country error even when the client itself is proxied.
+
+`dotfiles-opencode` resolves the endpoint through `with-proxy` and runs the
+client through it, so the service the client starts inherits the proxied
+route:
+
+```bash
+dotfiles-opencode                      # the interactive client
+dotfiles-opencode run --standalone "task"
+```
+
+The launcher asks `with-proxy` whether it answers `--if-available` and uses
+that option only when the answer is yes, the way every other adapter does.
+A launcher that does not know the option would exec it as a command, so a
+legacy tree keeps the plain proxied route instead of failing. With the
+managed launcher, a host with no healthy endpoint runs the client direct
+and clears the inherited proxy variables, which is the same fallback every
+other adapter gets.
+
+A service that is already running keeps the route it was started with. The
+launcher says so when the host can answer the question — a Linux host, whose
+`/proc` carries the service's environment — and names the command that
+restarts it under the proxied environment.
 
 The policy rewriter accepts block collections (including indentless rule lists)
 and empty inline `rules: []` / `rule-providers: {}`, with optional header comments.

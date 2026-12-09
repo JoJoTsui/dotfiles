@@ -4,6 +4,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import signal
 import subprocess
 import unittest
 from unittest import mock
@@ -46,16 +47,20 @@ class ProxyControllerTests(unittest.TestCase):
         wait.assert_called_once_with("http://127.0.0.1:9090")
         request.assert_called_once_with("PATCH", "http://127.0.0.1:9090", "/configs", {"mode": "rule", "ipv6": True})
 
-    def run_selection(self, healthy):
+    def run_selection(self, healthy, preferred="", required_countries="", delays=None):
         """Run main() against a fake controller; return the pin order and result."""
+        delays = delays or {}
         proxies = {
-            "GLOBAL": {"type": "Selector", "now": "JP1", "all": ["US1", "US2", "JP1", "♻️自动选择"]},
+            # The held node is not a candidate, so the last pin can only be it
+            # when a round put the selector back.
+            "GLOBAL": {"type": "Selector", "now": "HELD1", "all": ["US1", "US2", "JP1", "♻️自动选择"]},
             "US1": {"type": "SS"},
             "US2": {"type": "VMess"},
             "JP1": {"type": "Trojan"},
             "♻️自动选择": {"type": "URLTest"},
         }
         pinned = []
+        clock = {"value": 0.0}
 
         def fake_http(method, base, path, payload=None, timeout=10.0):
             return {"proxies": proxies} if method == "GET" else {}
@@ -64,16 +69,26 @@ class ProxyControllerTests(unittest.TestCase):
             pinned.append(name)
 
         def fake_health(proxy_url):
-            return (bool(pinned) and pinned[-1] in healthy, "203.0.113.9" if pinned and pinned[-1] in healthy else "")
+            node = pinned[-1] if pinned else ""
+            clock["value"] += delays.get(node, 0.0)
+            ok = bool(pinned) and node in healthy
+            return (ok, "203.0.113.9" if ok else "")
+
+        def fake_country(proxy_url):
+            # The exit belongs to the node that is pinned while it is measured.
+            return "CN" if pinned and pinned[-1] == "JP1" else "US"
 
         environment = {"STARTUP_ENV": "/nonexistent", "MIHOMO_PREFER_REGION": "us",
-                       "MIHOMO_PREFER_SELECTOR": "GLOBAL", "PROXY_HTTP": "http://127.0.0.1:7892"}
+                       "MIHOMO_PREFER_SELECTOR": "GLOBAL", "PROXY_HTTP": "http://127.0.0.1:7892",
+                       "MIHOMO_PREFER_NODES": preferred, "MIHOMO_EXIT_COUNTRY": required_countries}
         with mock.patch.dict(os.environ, environment, clear=True), \
                 mock.patch.object(self.controller, "wait_for_controller"), \
                 mock.patch.object(self.controller, "http", side_effect=fake_http), \
                 mock.patch.object(self.controller, "pin_node", side_effect=fake_pin), \
                 mock.patch.object(self.controller, "route_health", side_effect=fake_health), \
+                mock.patch.object(self.controller, "exit_country", side_effect=fake_country), \
                 mock.patch.object(self.controller.time, "sleep"), \
+                mock.patch.object(self.controller.time, "monotonic", side_effect=lambda: clock["value"]), \
                 mock.patch.object(self.controller.sys, "argv", [str(SCRIPT)]), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             result = self.controller.main()
@@ -92,3 +107,101 @@ class ProxyControllerTests(unittest.TestCase):
         self.assertIn("falling back to other regions", output)
         # A group is never pinned: its own choice would be measured, not a node.
         self.assertNotIn("♻️自动选择", pinned)
+
+    def test_a_named_node_is_tried_before_the_region_choice(self):
+        result, pinned, output = self.run_selection(healthy={"US1", "US2", "JP1"},
+                                                    preferred="US2")
+        self.assertEqual(result, 0)
+        self.assertEqual(pinned[0], "US2")
+        self.assertIn("preferred", output)
+
+    def test_a_named_node_that_does_not_serve_falls_back_to_the_region(self):
+        result, pinned, output = self.run_selection(healthy={"US1"}, preferred="US2")
+        self.assertEqual(result, 0)
+        self.assertIn("no preferred node served traffic", output)
+        self.assertIn("US1", pinned)
+
+    def test_a_node_whose_exit_is_a_foreign_country_is_rejected(self):
+        result, _, output = self.run_selection(healthy={"JP1"}, required_countries="US")
+        self.assertEqual(result, 0)
+        self.assertIn("exit country CN is not US", output)
+
+    def test_the_selector_returns_to_the_node_it_held_when_nothing_serves(self):
+        result, pinned, _ = self.run_selection(healthy=set())
+        self.assertEqual(result, 0)
+        # Measuring pins each candidate, so the selector must be put back. The
+        # held node is not a candidate, so no measurement can pin it.
+        self.assertEqual(pinned[-1], "HELD1")
+
+    def test_a_named_node_keeps_its_order_over_a_faster_one(self):
+        result, pinned, _ = self.run_selection(healthy={"US1", "US2"},
+                                               preferred="US1,US2",
+                                               delays={"US1": 0.05})
+        self.assertEqual(result, 0)
+        # The named order wins: the second name answers faster, and a
+        # selection by latency would pin it last instead of the first name.
+        self.assertEqual(pinned[-1], "US1")
+
+    def test_the_probe_is_retried_once_before_a_route_is_called_dead(self):
+        completed = subprocess.CompletedProcess([], 0, "203.0.113.8\n", "")
+        with mock.patch.object(self.controller.subprocess, "run",
+                               side_effect=[subprocess.CalledProcessError(7, "curl"), completed]) as run, \
+                mock.patch.object(self.controller.time, "sleep"):
+            self.assertEqual(self.controller.route_health("http://127.0.0.1:7892"),
+                             (True, "203.0.113.8"))
+        self.assertEqual(run.call_count, 2)
+
+    def test_liveness_does_not_depend_on_the_country_service(self):
+        with mock.patch.object(self.controller, "route_health", return_value=(False, "")), \
+                mock.patch.object(self.controller, "exit_country", return_value="US") as country:
+            ok, _, reason = self.controller.observe_route("http://127.0.0.1:7892", "US")
+        self.assertFalse(ok)
+        self.assertEqual(reason, "no exit")
+        country.assert_not_called()
+
+    def test_an_unanswerable_country_leaves_the_exit_unverified(self):
+        with mock.patch.object(self.controller, "route_health", return_value=(True, "203.0.113.9")), \
+                mock.patch.object(self.controller, "exit_country", return_value=""):
+            ok, ip, reason = self.controller.observe_route("http://127.0.0.1:7892", "US")
+        self.assertTrue(ok)
+        self.assertEqual(ip, "203.0.113.9")
+        self.assertEqual(reason, "exit country unverified")
+
+    def test_the_run_guards_the_selector_against_a_termination(self):
+        guarded = []
+        with mock.patch.dict(os.environ, {"STARTUP_ENV": "/nonexistent",
+                                          "MIHOMO_PREFER_REGION": "us",
+                                          "MIHOMO_PREFER_SELECTOR": "GLOBAL",
+                                          "PROXY_HTTP": "http://127.0.0.1:7892"}, clear=True), \
+                mock.patch.object(self.controller, "wait_for_controller"), \
+                mock.patch.object(self.controller, "http",
+                                  side_effect=lambda method, base, path, payload=None, timeout=10.0:
+                                  {"proxies": {"GLOBAL": {"type": "Selector", "now": "HELD1",
+                                                          "all": ["US1"]},
+                                               "US1": {"type": "SS"}}}
+                                  if method == "GET" else {}), \
+                mock.patch.object(self.controller, "install_restore_handler",
+                                  side_effect=lambda base, selector, name: guarded.append((base, selector, name))), \
+                mock.patch.object(self.controller, "route_health", return_value=(True, "203.0.113.9")), \
+                mock.patch.object(self.controller.time, "sleep"), \
+                mock.patch.object(self.controller.sys, "argv", [str(SCRIPT)]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.controller.main()
+        self.assertEqual(guarded, [("http://127.0.0.1:9090", "GLOBAL", "HELD1")])
+
+    def test_a_terminated_run_returns_the_selector_to_its_node(self):
+        restored = []
+        previous = {}
+        for received in (signal.SIGTERM, signal.SIGINT):
+            previous[received] = signal.getsignal(received)
+        try:
+            with mock.patch.object(self.controller, "restore_node",
+                                   side_effect=lambda base, selector, name: restored.append(name)), \
+                    mock.patch.object(self.controller.sys, "exit") as exit_code:
+                self.controller.install_restore_handler("http://127.0.0.1:9090", "GLOBAL", "US1")
+                os.kill(os.getpid(), signal.SIGTERM)
+        finally:
+            for received, handler in previous.items():
+                signal.signal(received, handler)
+        self.assertEqual(restored, ["US1"])
+        exit_code.assert_called_once_with(1)

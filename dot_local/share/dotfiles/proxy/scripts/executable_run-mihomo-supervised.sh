@@ -76,7 +76,7 @@ while [[ -z "$SHUTDOWN" ]]; do
 
     if wait_for_controller; then
         if [[ -z "$SHUTDOWN" ]]; then
-            timeout 30 ./scripts/configure-mihomo.py \
+            timeout 120 ./scripts/configure-mihomo.py \
                 || echo "[supervisor] configure-mihomo.py failed or timed out; continuing" >&2
         fi
     else
@@ -88,7 +88,7 @@ while [[ -z "$SHUTDOWN" ]]; do
         while [[ -z "$SHUTDOWN" ]]; do
             sleep "$HEALTH_INTERVAL"
             [[ -z "$SHUTDOWN" ]] || break
-            timeout 60 ./scripts/configure-mihomo.py --check \
+            timeout 180 ./scripts/configure-mihomo.py --check \
                 || echo "[supervisor] no healthy node available" >&2
         done
     ) &

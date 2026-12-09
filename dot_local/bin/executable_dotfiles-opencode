@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# dotfiles-opencode — run OpenCode through the managed proxy endpoint.
+#
+# OpenCode v2 keeps its model traffic in a background service
+# ("opencode serve --service") that inherits the environment of the process
+# that started it. A service started without the proxy variables keeps a
+# direct route for every model request, so a model whose free tier is
+# region-gated answers with a country error even when the client itself is
+# proxied.
+#
+# This launcher lets with-proxy own the endpoint decision, the way every
+# other adapter does: it asks the launcher whether it answers --if-available
+# and uses that option only when the answer is yes. A launcher that does not
+# know the option would exec it as a command, so a legacy tree keeps the
+# plain proxied route instead of failing.
+#
+# Arguments and exit status pass through.
+
+set -euo pipefail
+
+command_name="${DOTFILES_OPENCODE_COMMAND:-opencode}"
+proc_root="${DOTFILES_PROC_ROOT:-/proc}"
+
+if ! command -v with-proxy >/dev/null 2>&1; then
+    printf 'dotfiles-opencode: with-proxy is not installed\n' >&2
+    exit 127
+fi
+
+if ! command -v "$command_name" >/dev/null 2>&1; then
+    printf 'dotfiles-opencode: %s is not installed\n' "$command_name" >&2
+    exit 127
+fi
+
+# A service that is already running keeps the route it was started with. When
+# that service runs without the proxy, the client is proxied but the service
+# is not, and the model calls still leave directly. Only a host whose
+# /proc can answer this knows it.
+service_pid=""
+self_path="${BASH_SOURCE[0]:-$0}"
+if command -v pgrep >/dev/null 2>&1; then
+    for pid in $(pgrep -f "serve --service" 2>/dev/null); do
+        case "$pid" in
+            "$$") continue ;;
+        esac
+        cmdline=$(tr "\0" " " < "$proc_root/$pid/cmdline" 2>/dev/null || true)
+        case "$cmdline" in
+            # This launcher, or a shell that carries its own command line,
+            # mentions the service string in a task; it is not the service.
+            *"$self_path"*) continue ;;
+            *dotfiles-opencode*) continue ;;
+            *opencode*serve*) service_pid=$pid; break ;;
+        esac
+    done
+fi
+if [ -n "$service_pid" ] && [ -r "$proc_root/$service_pid/environ" ]; then
+    if ! tr '\0' '\n' < "$proc_root/$service_pid/environ" | grep -qiE '^https?_proxy='; then
+        printf 'dotfiles-opencode: the shared service (pid %s) runs without the proxy and keeps that route. Stop it with "pkill -f %s" and start it again through this command so it inherits the proxied route.\n' "$service_pid" "'serve --service'" >&2
+    fi
+fi
+
+if with-proxy --if-available true >/dev/null 2>&1; then
+    exec with-proxy --if-available "$command_name" "$@"
+fi
+exec with-proxy "$command_name" "$@"

@@ -222,15 +222,18 @@ bounded task.
 | Codex | `codex exec -C . "<task>"` |
 | Kimi | `kimi -p "<task>"` |
 | Pi | `pi -p "<task>"` |
-| OpenCode | `opencode run --standalone "<task>"` |
+| OpenCode | `dotfiles-opencode run --standalone "<task>"` |
 | Qoder | `qoder -p "<task>"` |
 | MiniMax Code | `mcode exec "<task>"` |
 
 Where the host requires an outbound proxy, prefix Codex with the managed
 `with-proxy` launcher; the exact route belongs in device-local instructions.
-Confirm the routes a client offers with `opencode models`, `pi --list-models`,
-or `qoder --list-models`. Codex and Kimi resolve models from their own
-configuration, so pass one only when you know its name.
+Run OpenCode through the managed `dotfiles-opencode` launcher: it resolves the
+same endpoint decision and gives the client, and the background service the
+client starts, one proxied route. Confirm the routes a client offers with
+`opencode models`, `pi --list-models`, or `qoder --list-models`. Codex and
+Kimi resolve models from their own configuration, so pass one only when you
+know its name.
 
 Use the **conductor** for planning, review, and supervision; prefer a
 **workhorse** for bounded lightweight tasks. On a Magpie host these are

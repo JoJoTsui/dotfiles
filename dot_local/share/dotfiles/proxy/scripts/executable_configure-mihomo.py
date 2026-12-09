@@ -22,6 +22,7 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -37,6 +38,16 @@ REGION_PATTERNS = {
 }
 
 STRUCTURAL_NODES = {"DIRECT", "REJECT", "GLOBAL"}
+
+# The outside service that answers with the exit IP and its country. The
+# request travels through the proxy, so the answer describes where the
+# traffic leaves rather than where this host is.
+DEFAULT_EXIT_GEO_URL = "https://ifconfig.co/json"
+
+# A dropped probe is retried once before a route is called dead: the
+# supervisor acts on this answer every few minutes, and one transient
+# failure must not replace a working route with an unmeasured one.
+PROBE_RETRY_DELAY = 1.5
 
 
 def load_defaults(path: Path) -> None:
@@ -101,13 +112,13 @@ def probe_delay(base: str, name: str) -> int | None:
         return None
 
 
-def get_exit_ip(proxy_url: str) -> str:
+def get_exit_ip(proxy_url: str, max_time: int = 8) -> str:
     """Check the selected route even when the caller inherited NO_PROXY."""
     result = subprocess.run(
         ["curl", "--fail", "--silent", "--show-error", "--proxy", proxy_url,
-         "--noproxy", "", "--connect-timeout", "3", "--max-time", "8",
+         "--noproxy", "", "--connect-timeout", "3", "--max-time", str(max_time),
          "https://api.ipify.org"],
-        check=True, capture_output=True, text=True, timeout=12,
+        check=True, capture_output=True, text=True, timeout=max_time + 4,
     )
     return str(ipaddress.ip_address(result.stdout.strip()))
 
@@ -118,14 +129,76 @@ def route_health(proxy_url: str) -> tuple[bool, str]:
     The controller's delay probe is not a health signal: some nodes answer
     the probe URL and still fail every real request, and some working nodes
     cannot reach the probe URL at all.
+
+    The probe is retried once. A single dropped request must not discard a
+    working node, because the supervisor acts on this answer and would
+    replace a healthy route with an unmeasured one.
     """
     if not proxy_url:
         return False, ""
+    for attempt in range(2):
+        try:
+            # The first attempt may wait out a slow node; the retry asks a
+            # shorter question, so a dead node costs little of the
+            # supervisor's measurement window.
+            ip = get_exit_ip(proxy_url, 8 if attempt == 0 else 4)
+        except Exception:
+            ip = ""
+        if ip:
+            return True, ip
+        if attempt == 0:
+            time.sleep(PROBE_RETRY_DELAY)
+    return False, ""
+
+
+def exit_country(proxy_url: str) -> str:
+    """The country the traffic leaves in, as an outside service sees it.
+
+    The request goes through the proxy, so the answer describes where the
+    traffic leaves rather than where this host is. A node's name states a
+    region; only this answer states the country. A service that cannot
+    answer leaves the exit unverified and returns an empty country.
+    """
+    url = os.environ.get("MIHOMO_EXIT_GEO_URL", DEFAULT_EXIT_GEO_URL)
     try:
-        ip = get_exit_ip(proxy_url)
+        result = subprocess.run(
+            ["curl", "--fail", "--silent", "--show-error", "--proxy", proxy_url,
+             "--noproxy", "", "--connect-timeout", "3", "--max-time", "8", url],
+            check=True, capture_output=True, text=True, timeout=12,
+        )
+        payload = json.loads(result.stdout)
     except Exception:
-        return False, ""
-    return bool(ip), ip or ""
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    country = str(payload.get("country_iso") or payload.get("country_code") or "")
+    if not country:
+        named = str(payload.get("country") or "").strip()
+        country = named if len(named) == 2 else ""
+    return country.strip().upper()
+
+
+def observe_route(proxy_url: str, required_countries: str = "") -> tuple[bool, str, str]:
+    """(usable, exit IP, reason) for the route the proxy currently offers.
+
+    Liveness is answered by the plain probe, so an outage at the country
+    service cannot call a working route dead. The exit country is an extra
+    requirement: a node whose traffic leaves somewhere else is not the route
+    the device asked for, whatever its name says. A country the service
+    cannot answer leaves the exit unverified rather than failed.
+    """
+    ok, ip = route_health(proxy_url)
+    if not ok:
+        return False, "", "no exit"
+    countries = [c.strip().upper() for c in required_countries.split(",") if c.strip()]
+    if not countries:
+        return True, ip, ""
+    country = exit_country(proxy_url)
+    if not country:
+        return True, ip, "exit country unverified"
+    if country not in countries:
+        return False, ip, f"exit country {country} is not {', '.join(countries)}"
+    return True, ip, ""
 
 
 def pin_node(base: str, selector: str, name: str) -> None:
@@ -133,29 +206,60 @@ def pin_node(base: str, selector: str, name: str) -> None:
     http("PUT", base, f"/proxies/{encoded}", {"name": name})
 
 
+def restore_node(base: str, selector: str, name: str | None) -> None:
+    """Put the selector back where it was.
+
+    Measuring a node pins it, so a round that finds nothing usable would
+    otherwise leave the selector on the last node it tried.
+    """
+    if name:
+        pin_node(base, selector, name)
+
+
+def install_restore_handler(base: str, selector: str, name: str | None) -> None:
+    """Return the selector to its node when the run is terminated.
+
+    The supervisor measures the nodes under a timeout. A measurement cut
+    short never reaches the end of the round, so the selector would keep the
+    last node it pinned — a node the run had already found unusable.
+    """
+    def handler(signum, frame):
+        # A second signal must not re-enter the restore.
+        for received in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(received, signal.SIG_IGN)
+        restore_node(base, selector, name)
+        sys.exit(1)
+
+    for received in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(received, handler)
+
+
 # Group types answer /proxies like nodes do, but pinning a selector to another
 # group would measure that group's own choice, not a node.
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay", "Compatible"}
 
 
-def measure_nodes(base: str, selector: str, candidates: list[str], proxy_url: str) -> list[tuple[int, str]]:
+def measure_nodes(base: str, selector: str, candidates: list[str], proxy_url: str,
+                 required_countries: str = "") -> list[tuple[int, str]]:
     """Pin each candidate and keep the ones that actually serve traffic."""
     working: list[tuple[int, str]] = []
     for name in candidates:
         pin_node(base, selector, name)
         time.sleep(0.4)
         started = time.monotonic()
-        ok, ip = route_health(proxy_url)
+        ok, ip, reason = observe_route(proxy_url, required_countries)
         if not ok and not working:
             # The first candidates can fail while the proxy is still warming up.
             time.sleep(1.5)
-            ok, ip = route_health(proxy_url)
+            ok, ip, reason = observe_route(proxy_url, required_countries)
         if ok:
             elapsed = int((time.monotonic() - started) * 1000)
-            print(f"  {elapsed:>5} ms  {name}  exit {ip}")
+            suffix = f"  ({reason})" if reason else ""
+            print(f"  {elapsed:>5} ms  {name}  exit {ip}{suffix}")
             working.append((elapsed, name))
         else:
-            print(f"  no exit    {name}")
+            label = "no exit" if reason == "no exit" else "rejected"
+            print(f"  {label:<9} {name}  ({reason})")
     return working
 
 
@@ -183,6 +287,14 @@ def main() -> int:
     proxy_url = os.environ.get("PROXY_HTTP", "http://127.0.0.1:7890")
     region = os.environ.get("MIHOMO_PREFER_REGION", "").strip()
     selector = os.environ.get("MIHOMO_PREFER_SELECTOR", "GLOBAL").strip()
+    # The exit country is a requirement when it is set: a node whose traffic
+    # leaves somewhere else is not the route this device asked for, whatever
+    # its name says. The region above stays a preference.
+    required_countries = os.environ.get("MIHOMO_EXIT_COUNTRY", "").strip()
+    # Named nodes are tried first, in the order they are named. An explicit
+    # choice beats latency: a device may need one egress for its traffic.
+    preferred = [name.strip() for name in
+                 os.environ.get("MIHOMO_PREFER_NODES", "").split(",") if name.strip()]
 
     if mode not in ("rule", "global", "direct"):
         print(f"invalid MIHOMO_MODE: {mode}", file=sys.stderr)
@@ -197,11 +309,11 @@ def main() -> int:
     if check_only:
         prime_rule_sets(base)
 
-    if not region:
+    if not region and not preferred:
         print("MIHOMO_PREFER_REGION not set; skipping node selection")
         return 0
 
-    if region not in REGION_PATTERNS:
+    if region and region not in REGION_PATTERNS:
         print(f"unsupported region: {region}", file=sys.stderr)
         return 1
 
@@ -211,47 +323,69 @@ def main() -> int:
         return 1
 
     members = proxies[selector].get("all", [])
-    pattern = REGION_PATTERNS[region]
+    pattern = REGION_PATTERNS.get(region)
     nodes = [n for n in members
              if n not in STRUCTURAL_NODES
              and proxies.get(n, {}).get("type") not in GROUP_TYPES]
-    candidates = [n for n in nodes if pattern.search(n)]
-
-    if not candidates:
-        print(f"no {region} nodes in {selector}")
-
     current = proxies[selector].get("now")
+    install_restore_handler(base, selector, current)
+
     if check_only:
-        ok, ip = route_health(proxy_url)
+        ok, ip, reason = observe_route(proxy_url, required_countries)
         if ok:
-            print(f"route is healthy through {current}: exit {ip}")
+            suffix = f" ({reason})" if reason else ""
+            print(f"route is healthy through {current}: exit {ip}{suffix}")
             return 0
-        print("route is not serving traffic; looking for a working node")
+        print(f"route is not usable ({reason}); looking for a working node")
+
+    # Named nodes are tried first, in the order they are named: an explicit
+    # choice beats latency, because a device may need one egress.
+    named = [n for n in preferred if n in nodes]
+    unknown = [n for n in preferred if n not in nodes]
+    if unknown:
+        print("preferred node not in the selector: " + ", ".join(unknown))
+    if named:
+        print(f"testing {len(named)} preferred nodes in {selector} through the proxy...")
+        working = measure_nodes(base, selector, named, proxy_url, required_countries)
+        if working:
+            elapsed, name = working[0]
+            print(f"selecting {name} (preferred, {elapsed} ms) into {selector}")
+            pin_node(base, selector, name)
+            return 0
+        print("no preferred node served traffic; falling back to the region choice")
+        restore_node(base, selector, current)
+
+    candidates = [n for n in nodes if pattern and pattern.search(n) and n not in named]
+    if region and not candidates:
+        print(f"no {region} nodes in {selector}")
 
     if candidates:
         print(f"testing {len(candidates)} {region} nodes in {selector} through the proxy...")
-        working = measure_nodes(base, selector, candidates, proxy_url)
+        working = measure_nodes(base, selector, candidates, proxy_url, required_countries)
         if working:
             elapsed, name = min(working)
             print(f"selecting {name} ({elapsed} ms) into {selector}")
             pin_node(base, selector, name)
             return 0
         print(f"no {region} node served traffic; falling back to other regions")
+        restore_node(base, selector, current)
 
     # Preference, not a restriction: only now consider nodes outside the region.
-    others = [n for n in nodes if not pattern.search(n)]
+    others = [n for n in nodes if not (pattern and pattern.search(n)) and n not in named]
     if not others:
         print(f"no other node in {selector}; leaving selector unchanged")
         return 1 if check_only else 0
 
     print(f"testing {len(others)} other nodes in {selector} through the proxy...")
-    working = measure_nodes(base, selector, others, proxy_url)
+    working = measure_nodes(base, selector, others, proxy_url, required_countries)
     if not working:
         print("no node served traffic through the proxy; leaving selector unchanged")
+        restore_node(base, selector, current)
         return 1 if check_only else 0
 
     elapsed, name = min(working)
-    print(f"selecting {name} ({elapsed} ms) into {selector} (no {region} node was available)")
+    print(f"selecting {name} ({elapsed} ms) into {selector} "
+          f"(no {region or 'preferred'} node was available)")
     pin_node(base, selector, name)
     return 0
 
