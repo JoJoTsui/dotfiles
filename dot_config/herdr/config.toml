@@ -31,6 +31,11 @@ rows = [
   ["workspace", "tab"],
 ]
 
+# Forward background agent notifications to the outer terminal (Ghostty)
+# so it can badge the tab or raise a desktop notification.
+[ui.toast]
+delivery = "terminal"
+
 [session]
 resume_agents_on_restore = true
 
