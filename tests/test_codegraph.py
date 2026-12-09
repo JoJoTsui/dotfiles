@@ -349,6 +349,16 @@ class CodeGraphTests(unittest.TestCase):
         self.assertEqual(self.deploy().returncode, 0)
         project = self.root / "unindexed-client-project"
         project.mkdir()
+        # Claude Code does not start a user-scoped MCP server in a folder it
+        # has not trusted, so the fixture trusts the project the way the
+        # device's own dialog would. Trust is device state, not a deployment
+        # setting.
+        trust = self.home / ".claude.json"
+        settings = json.loads(trust.read_text()) if trust.is_file() else {}
+        # Claude keys projects by their canonical path; the temporary fixture
+        # sits behind macOS's /var -> /private/var symlink.
+        settings.setdefault("projects", {})[str(project.resolve())] = {"hasTrustDialogAccepted": True}
+        trust.write_text(json.dumps(settings))
         environment = self.diagnostic_env()
         codex = subprocess.run([binaries["codex"], "mcp", "get", "codegraph", "--json"],
                                cwd=project, env=environment, capture_output=True, text=True, timeout=30)
