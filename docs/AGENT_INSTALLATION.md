@@ -25,8 +25,10 @@ The two DeepSeek Harness agents are ordinary managed agents. Their package
 pins, Node floors, exposed commands, and lockfiles come from
 `deployment/agents/providers.tsv`; do not duplicate those versions in this
 document. Neither agent has a Herdr integration kind or trusts a lifecycle
-script. The TUI bootstraps its own profile on first run, so the common-tool
-catalog supplies `pnpm` without a Homebrew dependency.
+script. The TUI bootstraps its own profile on first run, delegating profile
+plugin installs to pnpm, so the provider catalog installs a real `pnpm` from
+a frozen Bun project (its trusted postinstall installs the native binary);
+no Pixi or Homebrew pnpm is needed.
 
 On Unix, only the `dsh-tui` and `dst` launchers prepend the managed DSH
 project's `~/.bun/managed/dsh/node_modules/.bin` to PATH, ahead of the managed
@@ -317,6 +319,7 @@ mechanism; a filtered monolithic manifest is not used.
 | qoder (native) | verified release manifest | `qoder`, `qodercli` |
 | independent default | `@colbymchenry/codegraph` | `codegraph` |
 | independent default | `@el4cteo/fast-anything` | `fast-anything` |
+| independent default | `pnpm` | `pnpm` |
 
 Exact versions and floors have one owner: `deployment/agents/providers.tsv`.
 The table above names packages and commands, not a second version catalog.

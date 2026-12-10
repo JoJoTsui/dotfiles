@@ -206,13 +206,14 @@ def require_shared_plan(plan: dict[str, Any], platform: str, arch: str, role: st
 
     selected_agents = list(plan.get("agents", ()))
     packages = {entry["name"]: entry for entry in plan.get("agentPackages", ())}
-    expected_agent_names = set(selected_agents) | {"codegraph", "fast-anything"}
+    expected_agent_names = set(selected_agents) | {"codegraph", "fast-anything", "pnpm"}
     require(set(packages) == expected_agent_names,
             f"agent packages do not match selection on {platform}-{arch}-{role}: {sorted(packages)}")
     require(all(item.get("manager") in ("bun", "native", "homebrew") for item in packages.values()),
             "an agent or CodeGraph package has an unknown installation manager")
     require(packages["codegraph"]["manager"] == "bun", "CodeGraph is not assigned to Bun")
     require(packages["fast-anything"]["manager"] == "bun", "fast-anything is not assigned to Bun")
+    require(packages["pnpm"]["manager"] == "bun", "pnpm is not assigned to Bun")
     # Every entry describes its own provider: an installer-owned entry names
     # the Homebrew package and carries no deployment-owned lock.
     for name, item in packages.items():
@@ -325,7 +326,7 @@ def verify_local_matrix(root: Path) -> dict[str, Any]:
             require(not base.get("bundles"), "optional bundles must be absent from the default plan")
             none = public_plan(root, platform, arch, role, (("--agents", "none"),))
             require_shared_plan(none, platform, arch, role)
-            require(none["agents"] == [] and {item["name"] for item in none["agentPackages"]} == {"codegraph", "fast-anything"},
+            require(none["agents"] == [] and {item["name"] for item in none["agentPackages"]} == {"codegraph", "fast-anything", "pnpm"},
                     f"--agents none did not retain only the independent defaults on {platform}-{arch}-{role}")
             plans += 1
             selected = public_plan(root, platform, arch, role, (("--agents", "codex,kimi"),))

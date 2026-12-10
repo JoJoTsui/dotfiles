@@ -113,10 +113,10 @@ class ProviderCatalogTests(unittest.TestCase):
         providers = {
             "macos": {"kimi": "homebrew", "pi": "homebrew", "opencode": "homebrew",
                       "claude": "homebrew", "codex": "homebrew", "minimax": "bun",
-                      "codegraph": "bun", "fast-anything": "bun", "qoder": "native", "dsh": "bun", "dsh-tui": "bun",
+                      "codegraph": "bun", "fast-anything": "bun", "pnpm": "bun", "qoder": "native", "dsh": "bun", "dsh-tui": "bun",
                       "commandcode": "bun"},
             "linux": {"kimi": "bun", "pi": "bun", "opencode": "bun", "claude": "bun",
-                      "codex": "bun", "minimax": "bun", "codegraph": "bun", "fast-anything": "bun",
+                      "codex": "bun", "minimax": "bun", "codegraph": "bun", "fast-anything": "bun", "pnpm": "bun",
                       "qoder": "native", "dsh": "bun", "dsh-tui": "bun", "commandcode": "bun"},
         }
         providers["wsl"] = providers["linux"]
@@ -126,7 +126,7 @@ class ProviderCatalogTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 plan = json.loads(result.stdout)
                 packages = {entry["name"]: entry for entry in plan["agentPackages"]}
-                self.assertEqual(set(packages), set(plan["agents"]) | {"codegraph", "fast-anything"})
+                self.assertEqual(set(packages), set(plan["agents"]) | {"codegraph", "fast-anything", "pnpm"})
                 for name, entry in packages.items():
                     provider = providers[platform][name]
                     record = next(item for item in self.catalog_records()
@@ -220,7 +220,7 @@ class ProviderCatalogTests(unittest.TestCase):
                 self.assertEqual(record[8], "1")
         # The clients Homebrew does not ship stay with the deployment-owned
         # provider alone.
-        for name in ("minimax", "codegraph", "fast-anything", "qoder", "dsh", "dsh-tui"):
+        for name in ("minimax", "codegraph", "fast-anything", "pnpm", "qoder", "dsh", "dsh-tui"):
             with self.subTest(agent=name):
                 self.assertNotIn(name, expected)
 
@@ -383,7 +383,7 @@ class WindowsProviderCatalogTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
         packages = {entry["name"]: entry for entry in plan["agentPackages"]}
-        self.assertEqual(set(packages), set(plan["agents"]) | {"codegraph", "fast-anything"})
+        self.assertEqual(set(packages), set(plan["agents"]) | {"codegraph", "fast-anything", "pnpm"})
         for name, entry in packages.items():
             with self.subTest(agent=name):
                 self.assertIn(entry["provider"], ("bun", "native", "homebrew"))

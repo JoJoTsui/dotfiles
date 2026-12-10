@@ -1,0 +1,10 @@
+{
+  "name": "dotfiles-managed-pnpm",
+  "private": true,
+  "dependencies": {
+    "pnpm": "12.21.0"
+  },
+  "trustedDependencies": [
+    "pnpm"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "dotfiles-managed-pnpm",
+      "dependencies": {
+        "pnpm": "12.21.0",
+      },
+    },
+  },
+  "trustedDependencies": [
+    "pnpm",
+  ],
+  "packages": {
+    "@pnpm/exe.android-arm64": ["@pnpm/exe.android-arm64@12.21.0", "", { "os": "android", "cpu": "arm64" }, "sha512-iaWidxR5B9NUBpwMznCQu1yUpKB6BjTY5BYX2lORj76VsfINdj8Z8XWSzSNrGI8qlxa28Jzdp5fiaspzOaJZlA=="],
+
+    "@pnpm/exe.android-x64": ["@pnpm/exe.android-x64@12.21.0", "", { "os": "android", "cpu": "x64" }, "sha512-35e5v3wlwjIYxDywq+R6/z8CE4gLOEgRxt18yqz1tMRLmx2mnW+CFJI2Q8+srTNjn7gykXUC0x1k195JNikC5A=="],
+
+    "@pnpm/exe.darwin-arm64": ["@pnpm/exe.darwin-arm64@12.21.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-F5OyMX/6zLSowpTZEQRojbCmPS1Pq+fyRaIinslsIe6Glh3qbyQ52u+Fe0eEzSaRuIbWZkXmAAXSWh6Q5Wrlgg=="],
+
+    "@pnpm/exe.darwin-x64": ["@pnpm/exe.darwin-x64@12.21.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-EzpvcsaE6hrrgYeEiAFYd2rSgFybYyxXhkAY7K3y6Hg3loVfcyJ81hHczpFzi8lW5RXtUlFECRPZ8ZAMRFQYYg=="],
+
+    "@pnpm/exe.freebsd-x64": ["@pnpm/exe.freebsd-x64@12.21.0", "", { "os": "freebsd", "cpu": "x64" }, "sha512-wNjuEnmdLks4aayPu/QZWQ5tQM9Jn+odUp/vwQM8BXRYoulkTZhtZTHoD60N6mUdLWef1hgUeUh8llNGEUsimw=="],
+
+    "@pnpm/exe.linux-arm64": ["@pnpm/exe.linux-arm64@12.21.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-4Oj/iF2TDCe2lcH0n4TupPR5sSdrNLclJB6xBElLMPCUOAvBhdf2rRlSaO5M4erJ6g4Fyy7YTXTpcmfFsKyxEA=="],
+
+    "@pnpm/exe.linux-arm64-musl": ["@pnpm/exe.linux-arm64-musl@12.21.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-Ceit9zn4g5ZqCJtx1fV8eJE7p8aeXMrGZ+Dc01vRqZLIUNgNeI+Ur0ruyqxtsnJx6rGADyXzohumxPLHjaJ5AQ=="],
+
+    "@pnpm/exe.linux-ppc64": ["@pnpm/exe.linux-ppc64@12.21.0", "", { "os": "linux", "cpu": "ppc64", "libc": "glibc" }, "sha512-s2o7rdSDeUTBFsNqxptpZXlTgT6cojmMVUOvTQvFNSv6Easian02ha4tR32fwwD97Au4YzIIjMCwywCF4D82Sw=="],
+
+    "@pnpm/exe.linux-riscv64": ["@pnpm/exe.linux-riscv64@12.21.0", "", { "os": "linux", "cpu": "none", "libc": "glibc" }, "sha512-EYv3GzxeBTITCuM3yGHHbpRFpUvyulkXpQ6LsjKAQNL3iaba1E6h9iDmlouLb3Io4AMMsfdk0/uG6poQ41uewA=="],
+
+    "@pnpm/exe.linux-s390x": ["@pnpm/exe.linux-s390x@12.21.0", "", { "os": "linux", "cpu": "s390x", "libc": "glibc" }, "sha512-8VXGNGVNEfs7pL9GTZOzFxjFEnMt4WL3rLOADR5/kPQ7ROTV9GfpVI2DPO/zArXFSkvfc9Zad/WypHLbvzoaTQ=="],
+
+    "@pnpm/exe.linux-x64": ["@pnpm/exe.linux-x64@12.21.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-8eufCjHXspKbNS/kh8q4Q0gqJoOuvC4Q5pgos6XS8By/nAMtP+jf8F1Cw9er840kfAX+PJ/ts+A9qnLE91rvXQ=="],
+
+    "@pnpm/exe.linux-x64-musl": ["@pnpm/exe.linux-x64-musl@12.21.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-MnC5vpIXYubhDZCgCwlfJMg7Cg6HupN2IuouT9gD/tUmOfVdQYqeyYccWbthyo/Jeto8de1oQlxeRN1+1Hl2DQ=="],
+
+    "@pnpm/exe.netbsd-x64": ["@pnpm/exe.netbsd-x64@12.21.0", "", { "os": "none", "cpu": "x64" }, "sha512-eyh1M8hQZCkLWxuva7S/fc1SbFbgqg0/5di0dgWmyiuc2Io3dbWVihDun8X+XM8zsR5uhIDvvZpbS9aZQbCovg=="],
+
+    "@pnpm/exe.win32-arm64": ["@pnpm/exe.win32-arm64@12.21.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-7xTxxUXo/grRLivSeIl6B21gnsz7ooe5EMPcJmQqwxc8WLJVReN8MzrlHru8bqXfVr4X3+6ZGZscntKenlCBqQ=="],
+
+    "@pnpm/exe.win32-x64": ["@pnpm/exe.win32-x64@12.21.0", "", { "os": "win32", "cpu": "x64" }, "sha512-9TpkJemVApxJ1Z1w0ZFGN+AuSx4nJOqXSJUqMqDvaXTYwGOzvBiiWdFP9GN0ketiWCQS1Q0/pza2E7I3pP0OBQ=="],
+
+    "pnpm": ["pnpm@12.21.0", "", { "optionalDependencies": { "@pnpm/exe.android-arm64": "12.21.0", "@pnpm/exe.android-x64": "12.21.0", "@pnpm/exe.darwin-arm64": "12.21.0", "@pnpm/exe.darwin-x64": "12.21.0", "@pnpm/exe.freebsd-x64": "12.21.0", "@pnpm/exe.linux-arm64": "12.21.0", "@pnpm/exe.linux-arm64-musl": "12.21.0", "@pnpm/exe.linux-ppc64": "12.21.0", "@pnpm/exe.linux-riscv64": "12.21.0", "@pnpm/exe.linux-s390x": "12.21.0", "@pnpm/exe.linux-x64": "12.21.0", "@pnpm/exe.linux-x64-musl": "12.21.0", "@pnpm/exe.netbsd-x64": "12.21.0", "@pnpm/exe.win32-arm64": "12.21.0", "@pnpm/exe.win32-x64": "12.21.0" }, "hasInstallScript": true, "bin": { "pn": "pn", "pnx": "pnx", "pnpm": "pnpm", "pnpx": "pnpx" } }, "sha512-Zv2CeO4ok1zpUXktNDZ/869cQyonVkRYIwKVM4NbjaUpu+C+UTCv1W7QcT+4eJ5Hutgtk71a4v5UsVVi1idu8A=="],
+  }
+}

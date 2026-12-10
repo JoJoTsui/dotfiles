@@ -68,14 +68,14 @@ def native_runtime_available():
 def require_default_agents(plan):
     """The public all-agent selection, with CodeGraph as the independent default."""
     require(set(plan["agents"]) == DEFAULT_AGENTS and len(plan["agents"]) == len(DEFAULT_AGENTS)
-            and {item["name"] for item in plan["agentPackages"]} == DEFAULT_AGENTS | {"codegraph", "fast-anything"},
+            and {item["name"] for item in plan["agentPackages"]} == DEFAULT_AGENTS | {"codegraph", "fast-anything", "pnpm"},
             f"plan does not include all {len(DEFAULT_AGENTS)} default agents and the independent defaults")
 
 
 def require_selected_agents(plan, selection):
     """The requested agent selection, with CodeGraph as the independent default."""
     require(set(plan["agents"]) == set(selection) and len(plan["agents"]) == len(selection)
-            and {item["name"] for item in plan["agentPackages"]} == set(selection) | {"codegraph", "fast-anything"},
+            and {item["name"] for item in plan["agentPackages"]} == set(selection) | {"codegraph", "fast-anything", "pnpm"},
             "plan does not match the requested agent selection and the independent defaults")
 
 
