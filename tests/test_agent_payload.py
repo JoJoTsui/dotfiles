@@ -56,7 +56,10 @@ def verify_codex_discovery(case, codex, environment):
         case.assertIn("- " + name + ":", text)
     case.assertNotIn("- clinical-trials-database:", text)
     case.assertNotIn("- show-me:", text)
-    case.assertIn("are for explicit user requests", text)
+    # Codex 0.174 lists a disable-model-invocation skill in Available skills
+    # with its fixture description; only an agents/openai.yaml policy (show-me
+    # above) removes a skill from implicit invocation.
+    case.assertIn("- implement-spec: explicit", text)
 
 
 def verify_pi_discovery(case, node, module, environment, expected_skills):
