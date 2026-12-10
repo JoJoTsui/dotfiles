@@ -167,6 +167,20 @@ class CatalogTaggingTests(unittest.TestCase):
                      "pstack-models.mdc"):
             self.assertNotIn(slug, text)
 
+    def test_typescript_best_practices_registers_in_claude_code(self):
+        # Upstream scopes the skill with a paths: frontmatter line. Claude
+        # Code does not register a paths-scoped user skill at all (neither
+        # the Skill tool nor the slash command sees it), so the derived root
+        # drops only that line and keeps every rule and the references.
+        overlay = SOURCE / "deployment/skill-overlays/typescript-best-practices/SKILL.md"
+        text = overlay.read_text(encoding="utf-8")
+        layouts = (SOURCE / "deployment/skill-layouts.tsv").read_text()
+        self.assertIn("typescript-best-practices|SKILL.md|SKILL.md|repo", layouts)
+        self.assertIn("typescript-best-practices|references|references|upstream", layouts)
+        self.assertNotRegex(text, r"(m)^paths:")
+        self.assertIn("disable-model-invocation: true", text)
+        self.assertIn("unknown` over `any`", text)
+
     def test_the_design_skills_and_lark_doc_cluster_are_automatic(self):
         selections = catalog_selections()
         for name in DESIGN_GROUP:

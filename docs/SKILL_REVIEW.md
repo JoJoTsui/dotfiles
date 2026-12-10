@@ -116,6 +116,10 @@ slugs and a `poteto-agent` type, so the derived document points at the mapping
 and spawns a general-purpose subagent. The rest of the suite keeps upstream
 bytes, and the shared instruction block maps pstack's model roles onto each
 client's advisor or supervisor so a Cursor slug never reaches a client.
+`typescript-best-practices` also carries a repo-owned root: the derived
+document drops only upstream's `paths:` line, because Claude Code does not
+register a paths-scoped user skill at all, so the skill could not be invoked
+there until the line was removed.
 
 ### Optional workflows
 

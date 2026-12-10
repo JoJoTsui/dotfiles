@@ -138,9 +138,12 @@ catalog's `setup-pstack` and `poteto-mode` rows are derived documents:
 `skill-layouts.tsv` replaces their root documents with repo-owned ones, so
 `setup-pstack` reports the live `supervision|` status line and writes no model
 rule, and `poteto-mode` points its Subagents section at the mapping instead of
-Cursor slugs and the `poteto-agent` type. The remaining pstack skills keep
-their upstream defaults; the shared block overrides them at invocation instead
-of editing them.
+Cursor slugs and the `poteto-agent` type. `typescript-best-practices` is a
+third derived root: only its upstream `paths:` line is removed, because
+Claude Code does not register a paths-scoped user skill (verified live: the
+Skill tool and the slash command both miss it, and removing the line
+registers it). The remaining pstack skills keep their upstream defaults; the
+shared block overrides them at invocation instead of editing them.
 
 `deployment/disabled-skills.tsv` excludes the complete Google DeepMind group:
 36 catalog skills and the installed `scienceskillscommon` helper. They cannot

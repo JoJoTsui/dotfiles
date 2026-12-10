@@ -274,7 +274,9 @@ no rule; the derived `poteto-mode` points its Subagents section at this
 mapping and keeps its playbooks, references, scripts, and worker brief as
 upstream bytes. The rest of the pstack suite stays upstream too, and the
 shared block maps its model roles at invocation so no Cursor slug reaches a
-client.
+client. `typescript-best-practices` is a third derived root: only its
+upstream `paths:` line is removed, because Claude Code does not register a
+paths-scoped user skill, verified live against the pinned client.
 
 ### `visible.tsv` — `agent|names`
 
