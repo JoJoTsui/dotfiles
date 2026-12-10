@@ -62,6 +62,10 @@ changing selection, planning, state isolation, or installer adapters.
    must run before claiming application passed. That suite assumes Linux x86_64;
    on macOS run `python tests/native_macos.py --arch aarch64 --role workstation --report <path>`
    instead and treat Linux-suite failures as host scope.
+   For fast local iteration on piloted modules only,
+   `python3 tests/parallel_unittest.py --jobs 8 tests.test_magpie` shards
+   test ids across workers (pilots and exclusions in its docstring).
+   Serial discover stays the canonical gate above.
 
 Done when: simulated applies succeed, the nushell check passes if touched,
 `git status` shows no secret files, and the commit body explains every changed pair.
