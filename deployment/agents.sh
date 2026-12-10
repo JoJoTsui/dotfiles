@@ -1528,6 +1528,11 @@ install_agents() {
     if [ -z "${DEPLOY_TARGET_AGENT:-}" ] || [ -n "$DEPLOY_TARGET_POLICIES" ]; then
         deploy_client_settings "$claude_keep_plain_opus" 0 "${DEPLOY_TARGET_POLICIES:-}"
     fi
+    # Retire common-installer launchers for commands the catalog no longer
+    # exposes, so a narrowed mapping (npm/npx, pnpm) leaves no stale shim.
+    if declare -F installer_retire_common_launchers >/dev/null 2>&1; then
+        installer_retire_common_launchers
+    fi
 }
 
 agent_catalog_load

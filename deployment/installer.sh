@@ -282,6 +282,33 @@ installer_resolve_common() {
     done
 }
 
+# Retire launchers this installer wrote for commands the catalog no longer
+# exposes (for example npm/npx after the nodejs mapping narrowed to node).
+# Only files carrying the common-installer header are removed; agent
+# launchers and device files are never touched.
+installer_retire_common_launchers() {
+    local environment specifications mappings targets t9k mapping saved_ifs candidate command header exposed=' '
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
+        case "$environment" in ''|\#*) continue ;; esac
+        common_t9k_excluded "$t9k" && continue
+        common_target_matches "$targets" || continue
+        saved_ifs=$IFS; IFS=,
+        for mapping in $mappings; do
+            exposed="$exposed${mapping%%=*} "
+        done
+        IFS=$saved_ifs
+    done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
+    for candidate in "$HOME/.local/bin"/*; do
+        [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
+        command=${candidate##*/}
+        case "$exposed" in *" $command "*) continue ;; esac
+        header=$(LC_ALL=C head -c 80 "$candidate" 2>/dev/null) || continue
+        case "$header" in
+            *'# Managed by dotfiles common installer.'*) rm -f "$candidate" ;;
+        esac
+    done
+}
+
 # Fallback commands use the same macOS launcher paths as adopted commands.
 # Existing Pixi registry entries remain available for rollback and device aliases.
 installer_expose_common() {
@@ -302,6 +329,7 @@ installer_expose_common() {
         done
         IFS=$saved_ifs
     done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
+    installer_retire_common_launchers
     ready="$XDG_STATE_HOME/dotfiles/common-tools.ready"
     [ ! -L "$ready" ] || fail 'common readiness marker is a symlink'
     temporary=$(mktemp "$ready.XXXXXX")

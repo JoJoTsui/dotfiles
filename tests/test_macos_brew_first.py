@@ -310,6 +310,22 @@ class MacosBrewFirstTests(unittest.TestCase):
         self.assertIn("# Managed by dotfiles;", self.launcher("codex"))
         self.assertNotIn("common installer", self.launcher("codex"))
 
+    def test_common_exposure_retires_launchers_for_removed_commands(self):
+        # npm/npx left the nodejs mapping; their managed common launchers are
+        # retired, while a device file of an unrelated name is preserved.
+        common = "#!/bin/sh\n# Managed by dotfiles common installer.\nexec /bin/true \"$@\"\n"
+        self.write_tool(self.home / ".local/bin/npm", common)
+        self.write_tool(self.home / ".local/bin/npx", common)
+        device = "#!/bin/sh\necho device-launcher\n"
+        self.write_tool(self.home / ".local/bin/zzdevice", device)
+
+        result = self.install(selection="codex", homebrew=False)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.home / ".local/bin/npm").exists())
+        self.assertFalse((self.home / ".local/bin/npx").exists())
+        self.assertEqual((self.home / ".local/bin/zzdevice").read_text(), device)
+
     def test_bun_install_preserves_device_launcher(self):
         launcher = self.home / ".bun/bin/kimi"
         original = "#!/bin/sh\necho device-launcher\n"
