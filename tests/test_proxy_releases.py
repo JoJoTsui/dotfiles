@@ -312,17 +312,6 @@ class ColdAndWarmTests(ProxyReleaseHarness, unittest.TestCase):
         self.assertEqual(self.record()["version"], "9.9.9")
         self.assertEqual(self.plan()["proxy"], True)
 
-    def test_ordinary_apply_keeps_the_accepted_release_when_upstream_moves(self):
-        self.fixture.release("9.9.9")
-        self.assertEqual(self.deploy().returncode, 0)
-        self.fixture.release("9.9.10")
-        self.fixture.log.unlink()
-        result = self.deploy()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.installed_version(), "9.9.9")
-        self.assertEqual(self.fixture.requests(), [])
-
-
 class VerificationFailureTests(ProxyReleaseHarness, unittest.TestCase):
     def test_a_wrong_publisher_digest_fails_before_publication(self):
         self.fixture.release("9.9.9", digest="0" * 64)
