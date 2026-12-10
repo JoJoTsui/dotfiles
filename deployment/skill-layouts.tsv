@@ -75,3 +75,9 @@ humanizer|agents/openai.yaml|agents/openai.yaml
 humanizer|LICENSE|LICENSE
 humanizer-zh|SKILL.md|SKILL.md
 humanizer-zh|LICENSE|LICENSE
+poteto-mode|SKILL.md|SKILL.md|repo
+poteto-mode|worker.md|worker.md|upstream
+poteto-mode|playbooks|playbooks|upstream
+poteto-mode|references|references|upstream
+poteto-mode|scripts|scripts|upstream
+setup-pstack|SKILL.md|SKILL.md|repo

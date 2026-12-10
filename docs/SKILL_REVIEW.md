@@ -101,9 +101,18 @@ playbooks and worker brief, `statechart`'s scripts, and the 24 `principle-`
 leaves. Every pstack skill sets `disable-model-invocation: true`, so it is
 deployed for explicit invocation rather than model auto-invocation, and its
 Cursor-only references (`poteto-agent`, the model slugs, `cursor-team-kit`)
-stay in the pinned bytes while the clients that lack them skip that step.
+stay in the upstream bytes of the rows that keep them while the clients that
+lack them skip that step.
 `fast-anything` is one row from its own repository; it supplies instructions
 for a CLI the device installs separately, not a bundled runtime.
+`setup-pstack` and `poteto-mode` carry repo-owned root documents through a
+`repo` row in `skill-layouts.tsv`. Upstream's `setup-pstack` writes a Cursor
+model rule this deployment does not serve, so the derived document reports the
+supervision pair and writes no rule; upstream's `poteto-mode` names Cursor
+slugs and a `poteto-agent` type, so the derived document points at the mapping
+and spawns a general-purpose subagent. The rest of the suite keeps upstream
+bytes, and the shared instruction block maps pstack's model roles onto each
+client's advisor or supervisor so a Cursor slug never reaches a client.
 
 ### Optional workflows
 

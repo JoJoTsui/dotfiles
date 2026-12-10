@@ -130,8 +130,17 @@ workflows, and one discovery root holds one skill per name. The pstack skills
 name Cursor subagent types, model slugs, and sibling plugins such as
 `cursor-team-kit`; those references stay in the pinned bytes, and a step that
 needs a Cursor-only feature is skipped on the other clients, matching the
-upstream Claude adapter. `setup-pstack` writes its model-role rule in the
-invoking client's own configuration, never through the deployment.
+upstream Claude adapter. pstack's model roles follow the deployment's
+supervision pair instead: the shared instruction block runs executor roles on
+the session route and sends review, judge, and verification roles to the
+client's advisor or `supervisor` agent, and it refuses a Cursor slug. The
+catalog's `setup-pstack` and `poteto-mode` rows are derived documents:
+`skill-layouts.tsv` replaces their root documents with repo-owned ones, so
+`setup-pstack` reports the live `supervision|` status line and writes no model
+rule, and `poteto-mode` points its Subagents section at the mapping instead of
+Cursor slugs and the `poteto-agent` type. The remaining pstack skills keep
+their upstream defaults; the shared block overrides them at invocation instead
+of editing them.
 
 `deployment/disabled-skills.tsv` excludes the complete Google DeepMind group:
 36 catalog skills and the installed `scienceskillscommon` helper. They cannot

@@ -128,6 +128,45 @@ class CatalogTaggingTests(unittest.TestCase):
                 self.assertEqual(pins[name][1:3], rows[name][1:3])
                 self.assertRegex(pins[name][3], r"^[a-f0-9]{40}$")
 
+    def test_setup_pstack_reports_the_magpie_mapping(self):
+        overlay = SOURCE / "deployment/skill-overlays/setup-pstack/SKILL.md"
+        text = overlay.read_text(encoding="utf-8")
+        self.assertIn("setup-pstack|SKILL.md|SKILL.md|repo",
+                      (SOURCE / "deployment/skill-layouts.tsv").read_text())
+        # The upstream document's job is a Cursor model rule this deployment
+        # does not serve; the derived one reports the gateway routes instead.
+        self.assertIn("dotfiles-magpie status", text)
+        self.assertIn("supervision|", text)
+        self.assertIn("No `~/.cursor/rules/pstack-models.mdc`", text)
+        self.assertNotIn("Write `~/.cursor/rules/pstack-models.mdc`", text)
+        self.assertIn("never writes a model rule", text)
+        sys.path.insert(0, str(SOURCE))
+        from deployment.skill_review import measure_skill
+        measurement = measure_skill(overlay.parent)
+        self.assertLessEqual(measurement.description_length, 240)
+        self.assertLessEqual(measurement.root_lines, 200)
+
+    def test_poteto_mode_spawns_general_subagents_on_the_client_routes(self):
+        overlay = SOURCE / "deployment/skill-overlays/poteto-mode/SKILL.md"
+        text = overlay.read_text(encoding="utf-8")
+        layouts = (SOURCE / "deployment/skill-layouts.tsv").read_text()
+        for row in ("poteto-mode|SKILL.md|SKILL.md|repo",
+                    "poteto-mode|worker.md|worker.md|upstream",
+                    "poteto-mode|playbooks|playbooks|upstream",
+                    "poteto-mode|references|references|upstream",
+                    "poteto-mode|scripts|scripts|upstream"):
+            self.assertIn(row, layouts)
+        self.assertIn("pstack model roles section of the shared instructions", text)
+        self.assertIn("native advisor on Claude Code and MiniMax Code", text)
+        self.assertIn("supervisor` subagent on OpenCode", text)
+        self.assertIn("supervisor` agent on Codex", text)
+        self.assertIn("never pass a Cursor slug", text)
+        # A Cursor-only agent type or slug never reaches the deployed root.
+        self.assertNotIn("poteto-agent", text)
+        for slug in ("claude-opus-5-5", "claude-fable-5-2", "gemini-4-neon",
+                     "pstack-models.mdc"):
+            self.assertNotIn(slug, text)
+
     def test_the_design_skills_and_lark_doc_cluster_are_automatic(self):
         selections = catalog_selections()
         for name in DESIGN_GROUP:

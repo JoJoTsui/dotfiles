@@ -77,7 +77,6 @@ scanpy|398|360|yes|the upstream description enumerates the package workflows, mo
 scientific-visualization|279|307|yes|the upstream description names the figure audits and the plotting libraries; the root ships references and the bytes are upstream's
 scvelo|410|219|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
 scvi-tools|349|194|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
-setup-pstack|275|80|no|the upstream description names the triggers and the workflow boundary; the bytes are upstream's and are not rewritten
 show-me-your-work|322|82|no|the upstream description names the triggers and the workflow boundary; the bytes are upstream's and are not rewritten
 sr-screener|1015|516|yes|the upstream description names the screening modes, inputs, and multilingual triggers; the root ships references and the bytes are upstream's
 technical-writing|249|70|no|the upstream description names the triggers and the workflow boundary; the bytes are upstream's and are not rewritten

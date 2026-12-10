@@ -167,6 +167,26 @@ context and the decision, and say why when you follow or overrule it. Never
 consult the supervisor about a supervisor answer; the loop stops at the first
 review.
 
+## pstack model roles
+
+The pstack skills name Cursor model slugs, and this deployment serves none of
+them. Use the client's own routes instead.
+
+- Executor roles (feature, bug-fix, refactor, perf, prose, judgment, workers)
+  run on the session route.
+- Claude Code and MiniMax Code: review, judge, and verification roles use the
+  native advisor on `group/advisor`.
+- OpenCode: those roles use the `supervisor` subagent on
+  `magpie/group/advisor`.
+- Codex: those roles use the `supervisor` agent on `group/conductor`.
+- Kimi Code, Qoder, Pi, and DSH: no enabled supervisor route, so those roles
+  run on the parent model.
+- A device without the gateway wired has no supervisor either; every review
+  role runs on the parent model there.
+
+Never pass a Cursor slug; omit `model` when the client cannot name a route.
+`/setup-pstack` reports this mapping and writes no model rule of its own.
+
 ## Worktree persistence
 
 Create task worktrees under the device's persistent worktree root, never `/tmp`

@@ -356,6 +356,43 @@ class AgentPayloadTests(unittest.TestCase):
                 block = self.managed_instruction_block((self.home / relative).read_text())
                 self.assertEqual(block.count("## Supervision"), 1)
 
+    def test_pstack_model_roles_reach_every_client_once(self):
+        result = self.deploy("--agents", "none")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        destinations = [destination for kind, _, destination in self.payload_targets()
+                        if kind == "block"]
+        for relative in destinations:
+            with self.subTest(destination=relative):
+                block = self.managed_instruction_block((self.home / relative).read_text())
+                self.assertEqual(block.count("## pstack model roles"), 1)
+
+    def test_pstack_model_roles_match_the_supervision_catalog(self):
+        block = (SOURCE / "deployment/agent-payload/AGENTS.md").read_text()
+        raw = block.split("## pstack model roles", 1)[1].split("\n## ", 1)[0]
+        bullets = [" ".join(part.split()) for part in ("\n" + raw).split("\n- ")[1:]]
+        names = {"minimax": "MiniMax Code", "claude": "Claude Code",
+                 "opencode": "OpenCode", "codex": "Codex", "kimi": "Kimi Code",
+                 "qoder": "Qoder", "pi": "Pi", "dsh": "DSH"}
+        rows = []
+        for line in (SOURCE / "deployment/magpie/supervision.tsv").read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            agent, executor, supervisor, mechanism, enabled = line.split("|")
+            rows.append((agent, executor, supervisor, mechanism, enabled))
+        self.assertEqual({row[0] for row in rows}, set(names))
+        self.assertIn("Never pass a Cursor slug", " ".join(raw.split()))
+        for agent, executor, supervisor, mechanism, enabled in rows:
+            with self.subTest(agent=agent):
+                bullet = next(item for item in bullets if names[agent] in item)
+                if enabled == "yes" and supervisor != "-":
+                    # The executor half is the wiring row, and the review half
+                    # is the supervisor route the catalog names.
+                    self.assertEqual(executor, "group/workhorse")
+                    self.assertIn(supervisor, bullet)
+                    self.assertNotIn("parent model", bullet)
+                else:
+                    self.assertIn("parent model", bullet)
+
     def test_agent_definitions_follow_the_skill_ownership_rules(self):
         # The tracked catalog is read-only in a test, so one source copy carries
         # the new kind: an enabled client and a gated one.

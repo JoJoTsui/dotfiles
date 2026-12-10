@@ -255,6 +255,27 @@ carry `group/conductor`; they stay `enabled=no` with no adapter and no live
 supervisor record because neither client is wired to the gateway, so the
 route their sessions cannot reach must not be enabled.
 
+### pstack model roles
+
+The pstack skills name Cursor model slugs, so the shared instruction block
+maps their roles onto the supervision pair. Executor roles run on the client's
+session route, and review, judge, and verification roles use the client's
+supervisor: the native advisor on Claude Code and MiniMax Code, OpenCode's
+`supervisor` subagent, or Codex's `supervisor` agent. Kimi Code, Qoder, Pi,
+and DSH have no enabled supervisor row and use the parent model. The block
+never lets a pstack role spend beside the gateway routes, and a payload test
+reads `supervision.tsv` and fails when the two disagree by name.
+
+`setup-pstack` and `poteto-mode` carry repo-owned root documents through
+`skill-layouts.tsv`, because the upstream documents name a Cursor model rule
+and a `poteto-agent` subagent type this deployment does not serve. The
+derived `setup-pstack` reports the live `supervision|` status line and writes
+no rule; the derived `poteto-mode` points its Subagents section at this
+mapping and keeps its playbooks, references, scripts, and worker brief as
+upstream bytes. The rest of the pstack suite stays upstream too, and the
+shared block maps its model roles at invocation so no Cursor slug reaches a
+client.
+
 ### `visible.tsv` — `agent|names`
 
 `names` is a comma-separated list of declared group ids, Magpie provider
