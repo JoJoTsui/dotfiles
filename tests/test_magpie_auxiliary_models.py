@@ -20,13 +20,13 @@ SMALL_FAST = "ANTHROPIC_SMALL_FAST_MODEL"
 AUXILIARY = frozenset((HAIKU, SMALL_FAST))
 AUXILIARY_ROUTE = "group/workhorse"
 CONDUCTOR = "group/conductor"
-# Aliases this slice deliberately leaves alone: the three tier aliases keep the
-# conductor group and the permission classifier keeps the cheap group, which
-# carries two providers rather than one provider's model.
+# The three tier aliases and the permission classifier share the cheap
+# executor group with the auxiliary aliases: every Claude tier runs
+# workhorse, and review comes from the native advisor route instead.
 UNCHANGED = {
-    "ANTHROPIC_DEFAULT_FABLE_MODEL": CONDUCTOR,
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": CONDUCTOR,
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": CONDUCTOR,
+    "ANTHROPIC_DEFAULT_FABLE_MODEL": AUXILIARY_ROUTE,
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": AUXILIARY_ROUTE,
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": AUXILIARY_ROUTE,
     "CLAUDE_CODE_AUTO_MODE_MODEL": AUXILIARY_ROUTE,
 }
 

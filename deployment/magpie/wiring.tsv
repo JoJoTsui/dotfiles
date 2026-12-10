@@ -11,8 +11,8 @@
 # enabled  yes when the wiring applies, no when it is parked.
 #
 # Codex uses Magpie's separate profile; Claude Code's settings stay repo-owned.
-claude|group/conductor|repo|yes
-codex|group/openai-stack|magpie|yes
+claude|group/workhorse|repo|yes
+codex|group/workhorse|magpie|yes
 opencode|group/workhorse|magpie|yes
 pi|group/workhorse|magpie|yes
 dsh|group/workhorse|magpie|yes

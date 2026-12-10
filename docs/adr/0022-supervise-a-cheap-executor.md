@@ -66,6 +66,33 @@ profile; Pi and DSH have no surface this deployment can write. Their rows are
 declared and disabled, so the catalog states the intent and the device states
 the truth.
 
+Amendment (2026-12-09): Codex gained a fourth adapter, and it is not the
+profile pair. A synthetic run against Codex 0.175.0 in a fresh `CODEX_HOME`
+showed that a custom agent definition (`~/.codex/agents/supervisor.toml`)
+registers a `supervisor` role in the spawn surface with its model pinned,
+that a spawned child really runs on that model under the parent session's
+provider, and that a `model_provider` key in the definition is ignored. The
+profile pair is still blocked by the credential-ownership finding in ticket
+06 — a second `-p` profile would need a second copy of the gateway credential
+Magpie owns — but the definition file needs no credential, so Codex's row is
+now `subagent|yes` on its wiring executor, written by the payload copier's
+agent-definition kind. The limits stand as recorded for every adapter: the
+supervisor route resolves only where the parent's provider serves it, so the
+pair is effective in `codex -p magpie` sessions, and making the executor
+cheaper remains the separate wiring edit this decision already reserved.
+
+Amendment (2026-12-09, executor flip): the operator goal then took that
+reserved decision for the two clients whose main loops still ran strong.
+Claude Code's tiers and Codex's magpie profile now run `group/workhorse` —
+wiring rows, supervision executor columns, and Claude's tier templates moved
+together, so every enabled pair is a cheap executor reviewed by its strong
+route (`group/advisor` native for Claude Code and MiniMax Code, the
+`group/conductor` spawn for Codex, the advisor subagent for OpenCode). The
+cost is the one this decision already stated: ordinary turns are now bound
+by the cheap model's quality everywhere, and the strong model is spent only
+where the mechanism consults it. `group/conductor` and `group/openai-stack`
+stay picked and visible as manual routes; neither is a default any more.
+
 Rollback is a catalog edit: `enabled=no` stops the adapter from writing, the
 `status` line reports the row as gated, and the previously written keys stay
 until an operator removes them or restores the backup the adapter took.

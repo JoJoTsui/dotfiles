@@ -406,6 +406,25 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertEqual(target.read_text(), "device bytes\n")
         self.assertIn("preserved agent definition supervisor.md in .claude/agents", result.stderr)
 
+    def test_the_codex_supervisor_definition_is_shipped(self):
+        # The shipped catalog carries the codex agent-def target, and the
+        # enabled supervision row lets the copier write the definition
+        # whose model is the row's supervisor route.
+        self.assertIn("agent-def|agent-definitions/codex|.codex/agents",
+                      (SOURCE / "deployment/agent-payload/targets.tsv").read_text().splitlines())
+        result = self.deploy("--agents", "none")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        target = self.home / ".codex/agents/supervisor.toml"
+        self.assertTrue(target.is_file())
+        self.assertEqual(target.read_text(),
+                         (SOURCE / "deployment/agent-payload/agent-definitions/codex/supervisor.toml").read_text())
+        if tomllib is not None:
+            data = tomllib.loads(target.read_text())
+            self.assertEqual(data["name"], "supervisor")
+            self.assertEqual(data["model"], "group/conductor")
+        inventory = self.home / ".local/state/dotfiles/managed-agent-definitions.tsv"
+        self.assertIn("supervisor.toml|.codex/agents", inventory.read_text())
+
     def test_rtk_stays_instruction_only(self):
         catalog = (SOURCE / "deployment/skills.tsv").read_text().splitlines()
         names = {line.split("|")[0] for line in catalog if line and not line.startswith("#")}

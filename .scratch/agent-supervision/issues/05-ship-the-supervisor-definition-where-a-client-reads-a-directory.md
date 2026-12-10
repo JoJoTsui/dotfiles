@@ -49,3 +49,9 @@ the supervisor model" needs a product decision, not another copy adapter.
 ## Decision (2026-12-07)
 
 The operator chose to ignore the Kimi Code and Qoder supervisor definitions. The `subagent` rows for those clients stay `enabled=no`; no definition files are shipped for them. OpenCode is the only `subagent` adapter.
+
+Addendum (2026-12-09): Codex joined the `subagent` adapters through this
+copier — `agent-def|agent-definitions/codex|.codex/agents` with the row
+enabled — after a synthetic Codex 0.175.0 run proved the pinned-model spawn.
+Kimi Code and Qoder stay parked for the reasons above; Claude Code keeps its
+native advisor instead of a definition file.

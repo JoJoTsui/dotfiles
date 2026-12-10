@@ -1316,7 +1316,7 @@ magpie_supervision_index() {
 magpie_supervision_implemented() {
     local agent=$1 mechanism=$2
     case "$agent:$mechanism" in
-        minimax:native-advisor|claude:native-advisor|opencode:subagent) return 0 ;;
+        minimax:native-advisor|claude:native-advisor|opencode:subagent|codex:subagent) return 0 ;;
     esac
     return 1
 }
@@ -3444,6 +3444,57 @@ magpie_opencode_supervisor_state() {
     fi
 }
 
+# The Codex configuration that holds its supervisor agent definition.
+magpie_codex_agents_settings() {
+    printf '%s/.codex/agents/supervisor.toml' "$HOME"
+}
+
+# The live Codex supervisor route, read from the agent definition the
+# payload copier wrote. Codex spawns the role on the model the file
+# names, under the parent session's provider, so the file's `model` is
+# the whole contract. Prints the route or `default`; fails when the
+# file cannot be read, is a symlink, or is not a regular file.
+magpie_codex_supervisor_current() {
+    local file python
+    file=$(magpie_codex_agents_settings)
+    [ -f "$file" ] || { printf 'default'; return 0; }
+    [ ! -L "$file" ] || return 1
+    python=$(magpie_python) || return 1
+    "$python" - "$file" <<'PYTHON'
+import sys
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    raise SystemExit(1)
+try:
+    with open(sys.argv[1], "rb") as handle:
+        data = tomllib.load(handle)
+except Exception:
+    raise SystemExit(1)
+value = data.get("model") if isinstance(data, dict) else None
+if not isinstance(value, str) or not value:
+    print("default")
+else:
+    print(value)
+PYTHON
+}
+
+# The live state status reports for the Codex pair.
+magpie_codex_supervisor_state() {
+    local current route
+    [ "$(magpie_supervision_gate codex)" = on ] || { printf 'gated|'; return 0; }
+    route=$(magpie_supervision_route codex) || { printf 'unreadable|'; return 0; }
+    current=$(magpie_codex_supervisor_current) || { printf 'unreadable|'; return 0; }
+    if [ "$current" = "$route" ]; then
+        printf 'matched|'
+    elif [ "$current" = default ]; then
+        printf 'drifted|absent'
+    else
+        printf 'drifted|%s' "$current"
+    fi
+}
+
 # The state the apply records: the providers, the groups with their model
 # order, the wiring, the proxy, the DSH compaction group, the MiniMax Code
 # advisor, and the guard result.
@@ -5448,6 +5499,9 @@ magpie_status() {
                 opencode)
                     if [ "$opencode_excluded" = yes ]; then supervised_state='gated|'
                     else supervised_state=$(magpie_opencode_supervisor_state); fi ;;
+                codex)
+                    if [ "$codex_excluded" = yes ]; then supervised_state='gated|'
+                    else supervised_state=$(magpie_codex_supervisor_state); fi ;;
                 *) supervised_state='unimplemented|' ;;
             esac
         fi

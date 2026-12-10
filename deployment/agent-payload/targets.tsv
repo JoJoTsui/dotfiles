@@ -12,3 +12,4 @@ block|AGENTS.md|.pi/agent/AGENTS.md
 block|AGENTS.md|.config/opencode/AGENTS.md
 block|AGENTS.md|.minimax/AGENTS.md
 block|AGENTS.md|.qoder/AGENTS.md
+agent-def|agent-definitions/codex|.codex/agents

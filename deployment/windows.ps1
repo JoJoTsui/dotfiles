@@ -206,9 +206,13 @@ function Assert-OwnedState {
     foreach ($row in (Read-Catalog 'deployment/agent-payload/targets.tsv')) {
         Assert-Relative $row.columns[1]; Assert-Relative $row.columns[2]
         $destination = Join-Path -Path $TargetHome -ChildPath ([string]$row.columns[2])
-        if ($row.columns[0] -notin @('tree', 'file', 'block', 'retire')) { Stop-Deployment 'unknown agent payload kind' }
+        if ($row.columns[0] -notin @('tree', 'file', 'block', 'retire', 'agent-def')) { Stop-Deployment 'unknown agent payload kind' }
         Assert-SafePath $destination
         if ($row.columns[0] -eq 'retire') { continue }
+        # Agent definitions follow the supervision catalog, which the
+        # native adapter does not wire: it installs the gateway CLI only,
+        # and a native home carries no catalog for the gate to read.
+        if ($row.columns[0] -eq 'agent-def') { continue }
         if ($row.columns[1] -eq 'skills') {
             # Skills are fetched after this preflight. The library the
             # deployment copies from is validated now, and the destination
@@ -949,6 +953,7 @@ function Copy-AgentPayload {
             }
         }
         elseif ($row.columns[0] -in @('file', 'tree')) { Copy-RegularTree $from $to }
+        elseif ($row.columns[0] -eq 'agent-def') { continue }
         else { Stop-Deployment 'unknown agent payload kind' }
     }
     Copy-GeneratedSkills

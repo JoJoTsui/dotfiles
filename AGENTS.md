@@ -542,7 +542,11 @@ explains every changed pair.
   row must name the group its wiring row names, so the pair is the wiring
   rather than a second opinion about it. Two mechanisms have adapters today:
   `native-advisor` for MiniMax Code and Claude Code, and `subagent` for
-  OpenCode's merged `supervisor` record. A row naming another mechanism stays
+  OpenCode's merged `supervisor` record and Codex's `supervisor` agent
+  definition in `~/.codex/agents/`, which the payload copier writes only
+  while the codex row is enabled (a spawned child inherits the parent
+  session's provider, so the route resolves in `codex -p magpie` sessions).
+  A row naming another mechanism stays
   `enabled=no`, an enabled row without an adapter stops the apply by name, and
   `status` reports that row as `unimplemented`. Claude Code's
   advisor is written only through `magpie claude advisor <group>`, which

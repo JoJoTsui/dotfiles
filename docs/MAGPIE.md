@@ -16,7 +16,7 @@ remain device-owned; the deployment guards both files against changes.
 
 | Owner | Owns | Never owns |
 | --- | --- | --- |
-| The repository | the nine catalogs, Claude Code's settings, Pi's default provider and model, OpenCode's `supervisor` agent record, the bootstrap switch, the Codex content guard, MiniMax Code's four advisor scalars, and the supervision pair every client runs | any credential, any generated agent entry, any configuration key it does not name |
+| The repository | the nine catalogs, Claude Code's settings, Pi's default provider and model, OpenCode's `supervisor` agent record, the bootstrap switch, the Codex content guard, Codex's supervisor agent definition, MiniMax Code's four advisor scalars, and the supervision pair every client runs | any credential, any generated agent entry, any configuration key it does not name |
 | Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, OpenCode's Magpie model and `providers.magpie` block, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json`, MiniMax Code's `custom_provider.magpie` entry and default model, Claude Code's `advisorModel` and its advisor tool flag | the intent: which models a group holds, Codex's base config and authentication, MiniMax Code's and Claude Code's other configuration |
 | Neither | `~/.codex/config.toml` and `~/.codex/auth.json`, the rest of the official OpenCode and Kimi Code configurations, and the rest of MiniMax Code's configuration | — |
 
@@ -223,8 +223,8 @@ is one of:
 | Mechanism | Client | What the deployment writes |
 | --- | --- | --- |
 | `native-advisor` | MiniMax Code, Claude Code | the client's own advisor keys or field |
-| `subagent` | OpenCode, Kimi Code, Qoder | a named child agent carrying the strong model |
-| `profile` | Codex | a second `-p` profile |
+| `subagent` | OpenCode, Codex, Kimi Code, Qoder | a named child agent carrying the strong model |
+| `profile` | none enabled | a second `-p` profile (Codex's pair as two profiles stays unbuilt: see the supervision section) |
 | `route-only` | Pi, DSH | nothing: one model per session, so the pair is two routes an operator switches between |
 
 An enabled row must run on the group its `wiring.tsv` row names, that row must
@@ -381,7 +381,8 @@ configuration. Start a **new** gateway session with:
 codex -p magpie
 ```
 
-The selected default is `group/openai-stack`; this is a separate invocation,
+The selected default is `group/workhorse`, the cheap executor its
+supervision pair names; this is a separate invocation,
 not a combined subscription/Magpie model picker. Magpie generates
 `~/.codex/magpie.config.toml` and `~/.codex/magpie-models.json`. The profile
 contains a gateway bearer credential and stays mode 0600. Keep its contents
@@ -689,7 +690,7 @@ model and advisor; new sessions pick up the new default.
 Proactive review sends the session's context to the advisor every ten steps.
 The advisor route drains the same MiniMax M4 and Kimi accounts
 `group/conductor` falls back to, so a busy advisor can exhaust the account
-Claude Code would use next; the route then stays on K3.1 Pro until the
+Codex's supervisor route would use next; the route then stays on K3.1 Pro until the
 gateway's stay rule lets it return. `status` prints
 `advisor|minimax-code|on|custom_provider:magpie/group~advisor` when the live
 file matches, `advisor|minimax-code|drift (<key paths>)` or
@@ -728,24 +729,62 @@ nothing when the route already matches.
 The remaining clients have no mechanism this deployment can write. Kimi Code
 and Qoder could carry a supervisor as a child agent, but neither is wired to
 the gateway today, so enabling a pair for them would point at a route their
-sessions cannot reach. Codex needs a second `-p` profile. Pi and DSH hold one
-model per session. Their rows stay `enabled=no`, and the catalog does not
-pretend otherwise: an enabled row whose mechanism has no adapter stops the
-apply by name before anything is written, and `status` reports it as
-`unimplemented`.
+sessions cannot reach. Pi and DSH hold one model per session. Their rows stay
+`enabled=no`, and the catalog does not pretend otherwise: an enabled row whose
+mechanism has no adapter stops the apply by name before anything is written,
+and `status` reports it as `unimplemented`.
 
 OpenCode carries its supervisor as a child agent in the `supervisor` record of
 `~/.config/opencode/opencode.jsonc`, written by the client-settings merge only
 when the gateway migration runs. Its executor is wired to `group/workhorse`, and
 its own providers and model choice stay beside Magpie's provider.
 
+Codex has no native advisor: a synthetic run against Codex 0.175.0 in a fresh
+`CODEX_HOME` found no advisor setting or command, and the guardian reviews
+approval requests rather than the session's work. What Codex does have is the
+same checkpoint shape as OpenCode's: a custom agent definition in
+`~/.codex/agents/supervisor.toml` registers a `supervisor` role whose `model`
+the spawn pins (`group/conductor` here), and the executor consults it at the
+shared checkpoints. The payload copier writes that one file, under the
+supervisor-definition ownership rules, only while the codex row is enabled;
+the deployment writes nothing into `~/.codex/config.toml`, so its content
+guard still passes. Two limits are the client's, verified in the same run. A
+spawned child inherits its parent session's provider, and a `model_provider`
+key in the definition is ignored, so the supervisor route resolves only in a
+session whose provider serves it — a `codex -p magpie` session. In a plain
+subscription session the spawn would carry `group/conductor` to that provider
+and fail upstream. The pair's executor is the wiring row's `group/workhorse`:
+the magpie profile's main loop is the cheap route, and the strong model is
+consulted only as the spawned supervisor. The profile
+pair stays unbuilt for the reason ticket 06 recorded: a second `-p` profile
+would need a second copy of the gateway credential Magpie owns, and the
+deployment does not invent one.
+
+The cost direction was verified live for every enabled pair, because the
+names alone invite the wrong reading: `group/advisor` (MiniMax M4, then Kimi
+K3.1 Pro) sits below `group/conductor` (Sol first, then the same M4 and Kimi),
+and both sit above `group/workhorse` (DeepSeek V4.1 Flash, Zed Luna, MiniMax
+M3.1 Flash). No pair is inverted: each executor is the cheap flash group and
+each supervisor is a heavier route — `group/advisor` for MiniMax Code, Claude
+Code and OpenCode, `group/conductor` for Codex. The serving side has one
+further condition, also verified live: the supervisor route must be in the
+agent's `visible.tsv` row and its `picked.tsv` list, or the client cannot
+resolve it. OpenCode's supervisor failed live with `Model unavailable:
+magpie/group/advisor` while the record pointed at the route, because the
+advisor group was in neither list; after both catalogs gained it (and the
+same picked entry for Claude Code, whose server-side advisor had answered
+with visible coverage alone), OpenCode's build agent received a real
+supervisor verdict and the stored child session ran on `group/advisor`
+under the `magpie` provider, Claude Code's advisor tool returned its check,
+and Codex's spawned supervisor child ran on `group/conductor`.
+
 `status` prints one line per catalog row:
 
 ```text
-supervision|claude|group/conductor|group/advisor|native-advisor|on
+supervision|claude|group/workhorse|group/advisor|native-advisor|on
 supervision|minimax|group/workhorse|group/advisor|native-advisor|on
 supervision|opencode|group/workhorse|group/advisor|subagent|on
-supervision|codex|group/openai-stack|group/conductor|profile|gated
+supervision|codex|group/workhorse|group/conductor|subagent|on
 supervision|pi|group/workhorse|-|route-only|gated
 ```
 
@@ -756,7 +795,7 @@ value read from a client configuration.
 
 Two costs are worth stating. A proactive advisor reviews every tenth step and
 drains the same MiniMax M4 and Kimi accounts `group/conductor` falls back to,
-so a busy advisor can spend the account Claude Code would use next. And a
+so a busy advisor can spend the account Codex's supervisor would use next. And a
 supervisor is only cheaper while the strong model is consulted rarely: on a
 client that asks on every turn, the executor's tokens are added to the
 supervisor's instead of replacing them. The pair is declared per agent, so
@@ -829,11 +868,13 @@ the apply writes it into the gateway like any other device proxy.
 
 ## Group semantics
 
-`group/conductor` is the Claude Code group: `codex/gpt-6.2-sol` at medium,
+`group/conductor` is the strong route: `codex/gpt-6.2-sol` at medium,
 then `openai/gpt-6.2-sol` at medium, then `kimi-code-cn/k3.1-pro` at max. Each
 Sol provider falls back to its 6.1 Sol when 6.2 is not served. It
-does not contain GPT-6.1 Terra. Claude Code's auto-mode classifier is configured
-separately as `group/workhorse`, the cheap group over two providers (MiniMax
+does not contain GPT-6.1 Terra. It is Codex's supervisor route, and every
+agent can still pick it manually beside the groups. No client's main loop
+runs on it any more: Claude Code's tiers and classifier, like every other
+executor, run `group/workhorse`, the cheap group over two providers (MiniMax
 M3.1 Flash, then DeepSeek V4.1 Flash). A classifier pinned to one provider's
 model denies every checked action when that account is exhausted, which is
 what happened on this Mac while the ChatGPT-plan quota was spent, so the
@@ -846,12 +887,13 @@ denied.
 `conductor.kimi:max` (K3.1 Pro). `conductor.minimax` is optional, so a gateway
 that does not serve M4 writes the group with K3.1 Pro alone. The route drains
 the same accounts `group/conductor` falls back to, so a busy advisor can spend
-the account Claude Code would use next.
+the account Codex's supervisor would use next.
 
 `group/openai-stack` is the manual OpenAI stack that keeps Terra:
 `group/chatgpt` (Codex Sol medium, Terra high), `openai/gpt-6.1-sol` medium,
-`openai/gpt-6.1-terra` high, then Kimi max. `group/workhorse` is the Pi and
-`dsh` group: MiniMax M3.1 Flash at max, then DeepSeek V4.1 Flash at max.
+`openai/gpt-6.1-terra` high, then Kimi max. `group/workhorse` is the cheap
+executor every wired client's main loop runs: MiniMax M3.1 Flash at max, then
+DeepSeek V4.1 Flash at max.
 `group/chatgpt` holds the ChatGPT plan models at Sol medium and Terra high.
 
 The four GPT routes are each named once. Three belong to the gateway and the
@@ -885,9 +927,10 @@ the groups, so a failed route can be replaced by an exact provider/model on
 the spot. A group member's `:effort` fixes the reasoning for that route; a
 directly picked model uses the agent's own thinking level.
 
-The template sets `model: opus` and maps the Fable, Opus, and Sonnet tiers to
-`group/conductor`. The Haiku tier, legacy small-model alias, and auto-mode
-classifier use `group/workhorse`; subagents inherit their parent model
+The template sets `model: opus` and maps every tier — Fable, Opus, Sonnet,
+Haiku, the legacy small-model alias, and the auto-mode classifier — to
+`group/workhorse`, the cheap executor; the strong model reviews through the
+native advisor on `group/advisor`. Subagents inherit their parent model
 unless the device sets its own override. Claude Code accepts the `opus` alias
 and resolves it through `ANTHROPIC_DEFAULT_OPUS_MODEL`, so the gateway receives
 the group.
@@ -895,7 +938,7 @@ Do not pick a bare `group/<id>` in `/model`: Claude Code rewrites an
 unrecognized main model to a bare alias. A bare alias without the tier
 mapping names an Anthropic model the gateway does not serve. Claude Code may
 save its own alias (`sonnet[1m]`) after a run and append `[1m]` to a tier; the
-sonnet tier still maps to `group/conductor`, and Magpie strips the marker.
+sonnet tier still maps to `group/workhorse`, and Magpie strips the marker.
 
 A model role contributes the first candidate the gateway serves. `group/<id>`
 stays a reference: the apply validates the referenced group's members but

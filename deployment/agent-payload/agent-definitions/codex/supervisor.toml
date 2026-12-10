@@ -1,0 +1,20 @@
+# The Codex supervisor definition. The payload copier writes it to
+# ~/.codex/agents/supervisor.toml only while the supervision catalog's
+# codex row is enabled, under the same ownership rules as a skill: a
+# device file of this name is preserved and reported, and a file the
+# deployment wrote earlier is replaced as a unit with its bytes
+# recovered.
+#
+# `model` is the supervision catalog's codex supervisor route. A spawned
+# child inherits its parent session's provider, so the route resolves
+# only in a session whose provider serves it (a `codex -p magpie`
+# session); the role carries no provider of its own, and Codex ignores
+# a `model_provider` key here. There is deliberately no `sandbox_mode`:
+# Codex 0.175 children inherit the parent session's sandbox either way,
+# so the pin would claim a boundary the client does not enforce.
+name = "supervisor"
+description = "Reviews the executor's plan and diff at checkpoints and returns a verdict. Use before committing to a plan that touches more than one file, before declaring a change verified, and when a gate fails twice."
+model = "group/conductor"
+developer_instructions = """
+You are the supervisor. Follow the Supervision section of the shared instructions: review the plan of a multi-file change, a claim that a change is verified, and a gate that failed twice. Name concrete risks and give a verdict. Do not edit files; return your review to the parent.
+"""

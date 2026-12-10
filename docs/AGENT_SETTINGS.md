@@ -75,9 +75,11 @@ so the route is a group that drains to its next member. Claude Code's
 documented environment variables
 (<https://code.claude.com/docs/en/env-vars>) name the Haiku variable as the
 Haiku alias and the background-functionality model, and the small-fast variable
-as its predecessor. The Fable, Opus and Sonnet aliases keep `group/conductor`,
-and `CLAUDE_CODE_AUTO_MODE_MODEL` keeps `group/workhorse` for the permission
-classifier. Pi selects the provider `magpie` and model `group/workhorse`.
+as its predecessor. The Fable, Opus and Sonnet aliases select
+`group/workhorse` too: Claude's main loop is the cheap executor, and the
+strong model reviews through the native advisor. `CLAUDE_CODE_AUTO_MODE_MODEL`
+also keeps `group/workhorse` for the permission classifier. Pi selects the
+provider `magpie` and model `group/workhorse`.
 Pi's `~/.pi/agent/models.json` is
 Magpie-owned: the repository never templates it, and the gateway generates the
 provider block and the group model entry. The official OpenCode, Kimi Code,
@@ -97,7 +99,7 @@ Claude keeps a declared plain `opus` default through client installation. The
 pinned client can change plain `opus` to `opus[1m]` while initializing plugins;
 the final merge restores plain `opus` only when it was selected immediately
 before that installation. Explicit `opus[1m]` and custom models survive. The
-Magpie wiring declares `group/conductor` instead, so that restoration does not
+Magpie wiring declares `group/workhorse` instead, so that restoration does not
 apply to it. Claude's own runtime metadata migrations remain client-owned.
 
 Claude Code's `env.CLAUDE_CODE_SUBAGENT_MODEL` is no longer a managed default or

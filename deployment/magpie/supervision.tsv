@@ -28,9 +28,9 @@
 # cheaper is a separate edit to wiring.tsv and the client's settings, and this
 # catalog only decides who reviews them.
 minimax|group/workhorse|group/advisor|native-advisor|yes
-claude|group/conductor|group/advisor|native-advisor|yes
+claude|group/workhorse|group/advisor|native-advisor|yes
 opencode|group/workhorse|group/advisor|subagent|yes
-codex|group/openai-stack|group/conductor|profile|no
+codex|group/workhorse|group/conductor|subagent|yes
 kimi|group/workhorse|group/conductor|subagent|no
 qoder|group/workhorse|group/conductor|subagent|no
 pi|group/workhorse|-|route-only|no

@@ -348,15 +348,14 @@ _Avoid_: Reviewer model, subagent
 **Executor route**:
 The routing group a client's own sessions run on, and the group its
 `supervision.tsv` row must name while that pair is enabled. Cheap by intent:
-`group/workhorse` for the agents that start there, `group/conductor` for the
-ones that do not yet.
+`group/workhorse`, the route every enabled pair's main loop runs on.
 _Avoid_: Main model, default model
 
 **Supervisor route**:
 The routing group the model that reviews an executor runs on. It is a second
 model on the same work, never a replacement: `group/advisor` for MiniMax Code
-and Claude Code, `group/conductor` for the pairs that are declared but not yet
-enabled.
+and Claude Code, `group/conductor` for Codex and for the pairs that are
+declared but not yet enabled (Kimi Code, Qoder).
 _Avoid_: Advisor model, reviewer (as a route)
 
 **Checkpoint supervision**:

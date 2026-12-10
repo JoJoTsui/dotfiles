@@ -607,7 +607,7 @@ class MagpieCatalogTests(unittest.TestCase):
             "chatgpt|chatgpt.sol:medium,chatgpt.terra:high|drain|auto|yes|weekly ChatGPT quota",
             "chatgpt|group/workhorse|drain|auto|no|nothing")
         text = text.replace(
-            "workhorse|conductor.deepseek:max,workhorse.zed,workhorse.minimax:max|drain|auto|yes|Pi and dsh: deepseek flash, then zed luna, minimax flash",
+            "workhorse|conductor.deepseek:max,workhorse.zed,workhorse.minimax:max|drain|auto|yes|cheap executor: deepseek flash, then zed luna, minimax flash",
             "workhorse|group/chatgpt|drain|auto|yes|nothing")
         self.write_catalog("groups.tsv", text)
         result = self.validate()
@@ -817,10 +817,10 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertIn(
             "conductor|conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max,"
             "conductor.openai-sol:medium|drain|auto|yes|"
-            "Claude Code: subscription Sol, then M4, K3.1 Pro, API Sol", groups)
+            "strong supervisor route: subscription Sol, then M4, K3.1 Pro, API Sol", groups)
         self.assertIn(
             "workhorse|conductor.deepseek:max,workhorse.zed,workhorse.minimax:max|drain|auto|yes|"
-            "Pi and dsh: deepseek flash, then zed luna, minimax flash", groups)
+            "cheap executor: deepseek flash, then zed luna, minimax flash", groups)
 
     def test_opencode_is_wired_and_supervised(self):
         self.assertEqual(self.catalog_rows("wiring.tsv")["opencode"],
@@ -829,6 +829,15 @@ class MagpieCatalogTests(unittest.TestCase):
                          "group/workhorse|group/advisor|subagent|yes")
         for name in ("visible.tsv", "picked.tsv"):
             self.assertIn("opencode", self.catalog_rows(name))
+        # The supervisor route must be visible to and picked for the agent
+        # or the gateway does not serve it to OpenCode's subagent: the
+        # lists carry advisor exactly as minimax-code's do.
+        self.assertEqual(self.catalog_rows("visible.tsv")["opencode"],
+                         self.catalog_rows("visible.tsv")["claude"])
+        self.assertEqual(self.catalog_rows("picked.tsv")["opencode"],
+                         self.catalog_rows("picked.tsv")["claude"])
+        self.assertTrue(self.catalog_rows("picked.tsv")["opencode"]
+                        .endswith(",group/advisor"))
 
     def test_a_wiring_row_for_minimax_code_names_a_declared_group(self):
         self.catalog_copy()
@@ -852,8 +861,10 @@ class MagpieCatalogTests(unittest.TestCase):
 
     def test_a_picked_advisor_group_must_be_visible_to_minimax_code(self):
         self.catalog_copy()
-        text = self.read_catalog("visible.tsv").replace(",minimax-cn,advisor\n", ",minimax-cn\n")
-        self.write_catalog("visible.tsv", text)
+        lines = self.read_catalog("visible.tsv").splitlines(keepends=True)
+        lines = [line.replace(",minimax-cn,advisor\n", ",minimax-cn\n")
+                 if line.startswith("minimax-code|") else line for line in lines]
+        self.write_catalog("visible.tsv", "".join(lines))
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("picked group is not visible to minimax-code: group/advisor", result.stderr)
@@ -872,9 +883,10 @@ if __name__ == "__main__":
     def test_the_catalog_declares_a_pair_per_client(self):
         rows = self.catalog_rows("supervision.tsv")
         self.assertEqual(rows["minimax"], "group/workhorse|group/advisor|native-advisor|yes")
-        self.assertEqual(rows["claude"], "group/conductor|group/advisor|native-advisor|yes")
-        self.assertEqual(rows["codex"], "group/openai-stack|group/conductor|profile|no")
-        for agent in ("opencode", "kimi", "qoder"):
+        self.assertEqual(rows["claude"], "group/workhorse|group/advisor|native-advisor|yes")
+        self.assertEqual(rows["codex"], "group/workhorse|group/conductor|subagent|yes")
+        self.assertEqual(rows["opencode"].split("|")[3], "yes")
+        for agent in ("kimi", "qoder"):
             self.assertEqual(rows[agent].split("|")[2], "subagent")
             self.assertEqual(rows[agent].split("|")[3], "no")
         for agent in ("pi", "dsh"):
@@ -899,8 +911,8 @@ if __name__ == "__main__":
         self.assertEqual(rows["claude"].split("|")[1], claude_route)
 
     def test_a_row_without_five_fields_is_rejected(self):
-        self.rewrite("claude|group/conductor|group/advisor|native-advisor|yes",
-                     "claude|group/conductor|group/advisor|yes")
+        self.rewrite("claude|group/workhorse|group/advisor|native-advisor|yes",
+                     "claude|group/workhorse|group/advisor|yes")
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("supervision row needs 5 fields", result.stderr)
@@ -920,15 +932,15 @@ if __name__ == "__main__":
         self.assertIn("supervision names the agent twice: minimax", result.stderr)
 
     def test_an_undeclared_executor_group_is_rejected(self):
-        self.rewrite("claude|group/conductor|", "claude|group/absent|")
+        self.rewrite("claude|group/workhorse|", "claude|group/absent|")
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("supervision agent claude names an undeclared executor group: absent",
                       result.stderr)
 
     def test_an_undeclared_supervisor_group_is_rejected(self):
-        self.rewrite("claude|group/conductor|group/advisor|",
-                     "claude|group/conductor|group/absent|")
+        self.rewrite("claude|group/workhorse|group/advisor|",
+                     "claude|group/workhorse|group/absent|")
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("supervision agent claude names an undeclared supervisor group: absent",
@@ -946,8 +958,8 @@ if __name__ == "__main__":
         return subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=60)
 
     def test_an_enabled_mechanism_without_an_adapter_is_refused_by_the_adapter_check(self):
-        self.rewrite("codex|group/openai-stack|group/conductor|profile|no",
-                     "codex|group/openai-stack|group/conductor|profile|yes")
+        self.rewrite("codex|group/workhorse|group/conductor|subagent|yes",
+                     "codex|group/workhorse|group/conductor|profile|yes")
         # The catalog itself accepts the intent, so an operator can declare a
         # mechanism before it is built; only an apply refuses to promise it.
         self.assertEqual(self.validate().returncode, 0)
@@ -957,12 +969,12 @@ if __name__ == "__main__":
                       "deployment does not implement", result.stderr)
 
     def test_an_enabled_pair_off_its_wiring_group_is_rejected(self):
-        self.rewrite("claude|group/conductor|group/advisor|native-advisor|yes",
-                     "claude|group/workhorse|group/advisor|native-advisor|yes")
+        self.rewrite("claude|group/workhorse|group/advisor|native-advisor|yes",
+                     "claude|group/conductor|group/advisor|native-advisor|yes")
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("supervision agent claude runs on group/workhorse but its wiring row "
-                      "names group/conductor", result.stderr)
+        self.assertIn("supervision agent claude runs on group/conductor but its wiring row "
+                      "names group/workhorse", result.stderr)
 
     def test_a_pair_without_a_supervisor_route_cannot_name_one(self):
         self.rewrite("pi|group/workhorse|-|route-only|no",
@@ -1405,6 +1417,14 @@ class MagpieApplyTests(unittest.TestCase):
             providers.write_text(json.dumps(["zed", "opencode-go", "kimi-code-cn", "minimax-cn", "openai"]), encoding="utf-8")
         (self.home / ".codex").mkdir(parents=True, exist_ok=True)
         (self.home / ".codex/config.toml").write_text('model = "gpt-6-luna"\n', encoding="utf-8")
+        # The payload copier's supervisor definition, as a wired device
+        # carries it; the magpie apply never writes it.
+        agents = self.home / ".codex/agents"
+        agents.mkdir(parents=True, exist_ok=True)
+        supervisor = agents / "supervisor.toml"
+        if not supervisor.exists():
+            supervisor.write_text('name = "supervisor"\nmodel = "group/conductor"\n',
+                                  encoding="utf-8")
         (self.home / ".claude").mkdir(parents=True, exist_ok=True)
         if not (self.home / ".claude/settings.json").exists():
             (self.home / ".claude/settings.json").write_text('{"model":"opus"}\n', encoding="utf-8")
@@ -1449,10 +1469,10 @@ class MagpieApplyTests(unittest.TestCase):
             "env": {
                 "ANTHROPIC_AUTH_TOKEN": "magpie",
                 "ANTHROPIC_BASE_URL": "http://127.0.0.1:3425",
-                "ANTHROPIC_DEFAULT_FABLE_MODEL": "group/conductor",
+                "ANTHROPIC_DEFAULT_FABLE_MODEL": "group/workhorse",
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL": "group/workhorse",
-                "ANTHROPIC_DEFAULT_OPUS_MODEL": "group/conductor",
-                "ANTHROPIC_DEFAULT_SONNET_MODEL": "group/conductor",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": "group/workhorse",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": "group/workhorse",
                 "ANTHROPIC_SMALL_FAST_MODEL": "group/workhorse",
                 "CLAUDE_CODE_AUTO_MODE_MODEL": "group/workhorse",
                 "CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL": "1",
@@ -1497,7 +1517,7 @@ class MagpieApplyTests(unittest.TestCase):
             "  model: custom_provider:magpie/group~advisor\n", encoding="utf-8")
         minimax.chmod(0o600)
         profile = self.home / ".codex/magpie.config.toml"
-        profile.write_text('model_provider = "magpie"\nmodel = "group/openai-stack"\n'
+        profile.write_text('model_provider = "magpie"\nmodel = "group/workhorse"\n'
                            'model_catalog_json = "magpie-models.json"\n'
                            '[model_providers.magpie]\nbase_url = "http://127.0.0.1:3425/v1"\n'
                            'experimental_bearer_token = "fixture-not-a-real-credential"\n', encoding="utf-8")
@@ -1516,6 +1536,10 @@ class MagpieApplyTests(unittest.TestCase):
         opencode.write_text(json.dumps({
             "agent": {"supervisor": {"mode": "subagent", "model": "magpie/group/advisor"}},
         }, indent=2) + "\n", encoding="utf-8")
+        codex_agents = self.home / ".codex/agents"
+        codex_agents.mkdir(parents=True, exist_ok=True)
+        (codex_agents / "supervisor.toml").write_text(
+            'name = "supervisor"\nmodel = "group/conductor"\n', encoding="utf-8")
 
     def apply(self, *, credentials=True, environment=None, setup=None, merger=False, premerge=False,
               platform="macos", shell=None):
@@ -1888,7 +1912,7 @@ class MagpieApplyTests(unittest.TestCase):
         profile = self.home / ".codex/magpie.config.toml"
         alias = self.home / "device-profile.toml"
         profile.write_text(profile.read_text(encoding="utf-8").replace(
-            'model = "group/openai-stack"', 'model = "group/conductor"'), encoding="utf-8")
+            'model = "group/workhorse"', 'model = "group/conductor"'), encoding="utf-8")
         alias.write_text(profile.read_text(encoding="utf-8"), encoding="utf-8")
         profile.unlink()
         os.link(alias, profile)
@@ -1941,12 +1965,12 @@ class MagpieApplyTests(unittest.TestCase):
                          '{"tokens":{"access_token":"fixture-not-a-real-credential"}}\n')
         commands = self.commands()
         self.assertIn("codex scope profile", commands)
-        self.assertIn("codex group/openai-stack", commands)
+        self.assertIn("codex group/workhorse", commands)
         self.assertLess(commands.index("codex scope profile"),
-                        commands.index("codex group/openai-stack"))
+                        commands.index("codex group/workhorse"))
         profile = self.home / ".codex/magpie.config.toml"
         self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
-        self.assertIn('model = "group/openai-stack"', profile.read_text(encoding="utf-8"))
+        self.assertIn('model = "group/workhorse"', profile.read_text(encoding="utf-8"))
         self.assertTrue((self.home / ".codex/magpie-models.json").is_file())
         backups = list((self.home / ".local/state/dotfiles/magpie/backups").iterdir())
         self.assertEqual(len(backups), 1)
@@ -1959,7 +1983,7 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         commands = self.commands()
         self.assertEqual(commands.count("codex scope profile"), 1)
-        self.assertEqual(commands.count("codex group/openai-stack"), 1)
+        self.assertEqual(commands.count("codex group/workhorse"), 1)
         self.assertEqual(profile.stat().st_mtime_ns, profile_mtime)
 
     def test_a_codex_auth_change_aborts_and_keeps_its_backup(self):
@@ -2028,7 +2052,7 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertTrue(self.state_file().is_file())
         self.assertFalse(self.state_file().with_name("codex-profile.pending").exists())
         status = self.run_command("status")
-        self.assertIn("wiring|codex|group/openai-stack", status.stdout)
+        self.assertIn("wiring|codex|group/workhorse", status.stdout)
         self.assertNotIn("wiring|codex|recoverable", status.stdout)
 
     def test_an_excluded_codex_selection_preserves_profile_and_gateway_lists(self):
@@ -2069,17 +2093,17 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(profile.read_bytes(), before)
-        self.assertEqual(self.commands().count("codex group/openai-stack"), 1)
+        self.assertEqual(self.commands().count("codex group/workhorse"), 1)
 
     def test_reapplication_repairs_codex_profile_drift(self):
         self.assertEqual(self.apply().returncode, 0)
         profile = self.home / ".codex/magpie.config.toml"
         profile.write_text(profile.read_text(encoding="utf-8").replace(
-            'model = "group/openai-stack"', 'model = "group/conductor"'))
+            'model = "group/workhorse"', 'model = "group/conductor"'))
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('model = "group/openai-stack"', profile.read_text(encoding="utf-8"))
-        self.assertEqual(self.commands().count("codex group/openai-stack"), 2)
+        self.assertIn('model = "group/workhorse"', profile.read_text(encoding="utf-8"))
+        self.assertEqual(self.commands().count("codex group/workhorse"), 2)
 
     def test_the_codex_profile_is_private_before_the_writer_runs(self):
         # A profile that a device chmod, a copy, or an older run left at
@@ -2461,7 +2485,7 @@ class MagpieApplyTests(unittest.TestCase):
                  "plugin add npm:@magpie-community/opencode-zed-auth@0.1.19",
                  "group add chatgpt", "group add openai-stack", "group add conductor", "group add workhorse",
                  "visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor", "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
-                 "codex group/openai-stack", "pi group/workhorse", "dsh group/workhorse"]
+                 "codex group/workhorse", "pi group/workhorse", "dsh group/workhorse"]
         positions = []
         for command in order:
             matches = [index for index, recorded in enumerate(commands) if recorded.startswith(command)]
@@ -2477,7 +2501,7 @@ class MagpieApplyTests(unittest.TestCase):
                      and command.startswith("visible ")]
         self.assertEqual(narrowing, ["visible claude " + names + ",advisor",
                                      "visible codex " + names,
-                                     "visible opencode " + names,
+                                     "visible opencode " + names + ",advisor",
                                      "visible pi " + names,
                                      "visible dsh " + names,
                                      "visible minimax-code " + names + ",advisor"])
@@ -2540,7 +2564,7 @@ class MagpieApplyTests(unittest.TestCase):
                           and command.startswith("visible ")][-6:],
                          ["visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor",
                           "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
-                          "visible opencode chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
+                          "visible opencode chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor",
                           "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                           "visible minimax-code chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor"])
 
@@ -3164,7 +3188,7 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual([command for command in commands if command.startswith("claude")],
                          ["claude advisor group/advisor"])
         self.assertEqual([command for command in commands if command.startswith("codex ")],
-                         ["codex scope", "codex scope profile", "codex group/openai-stack"])
+                         ["codex scope", "codex scope profile", "codex group/workhorse"])
         self.assertFalse(any(command.startswith("accounts add") for command in commands))
         self.assertFalse(any(command.startswith("accounts import") for command in commands))
         self.assertEqual([command for command in commands if command.startswith("accounts")],
@@ -3290,7 +3314,7 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(patch.read_bytes(), before)
         self.assertEqual([command for command in self.commands() if command.startswith("codex ")],
-                         ["codex scope", "codex scope profile", "codex group/openai-stack"])
+                         ["codex scope", "codex scope profile", "codex group/workhorse"])
 
     def test_a_changed_official_deepseek_row_aborts_the_apply(self):
         self.seed_home()
@@ -3645,8 +3669,8 @@ class MagpieApplyTests(unittest.TestCase):
 
     def test_a_parked_catalog_row_leaves_the_advisor_alone(self):
         self.rewrite_catalog("supervision.tsv",
-                             "claude|group/conductor|group/advisor|native-advisor|yes",
-                             "claude|group/conductor|group/advisor|native-advisor|no")
+                             "claude|group/workhorse|group/advisor|native-advisor|yes",
+                             "claude|group/workhorse|group/advisor|native-advisor|no")
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("claude advisor group/advisor", self.commands())
@@ -3665,8 +3689,8 @@ class MagpieApplyTests(unittest.TestCase):
 
     def test_an_enabled_mechanism_without_an_adapter_stops_the_apply(self):
         self.rewrite_catalog("supervision.tsv",
-                             "codex|group/openai-stack|group/conductor|profile|no",
-                             "codex|group/openai-stack|group/conductor|profile|yes")
+                             "codex|group/workhorse|group/conductor|subagent|yes",
+                             "codex|group/workhorse|group/conductor|profile|yes")
         result = self.apply()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("supervision agent codex names the mechanism profile", result.stderr)
@@ -3677,11 +3701,11 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         status = self.run_command("status")
-        self.assertIn("supervision|claude|group/conductor|group/advisor|native-advisor|on",
+        self.assertIn("supervision|claude|group/workhorse|group/advisor|native-advisor|on",
                       status.stdout)
         self.assertIn("supervision|minimax|group/workhorse|group/advisor|native-advisor|on",
                       status.stdout)
-        self.assertIn("supervision|codex|group/openai-stack|group/conductor|profile|gated",
+        self.assertIn("supervision|codex|group/workhorse|group/conductor|subagent|on",
                       status.stdout)
         self.assertIn("supervision|pi|group/workhorse|-|route-only|gated", status.stdout)
 
@@ -3693,14 +3717,24 @@ class MagpieApplyTests(unittest.TestCase):
         settings.write_text(json.dumps(device), encoding="utf-8")
         status = self.run_command("status")
         self.assertNotEqual(status.returncode, 0)
-        self.assertIn("supervision|claude|group/conductor|group/advisor|native-advisor|"
+        self.assertIn("supervision|claude|group/workhorse|group/advisor|native-advisor|"
+                      "drift (group/workhorse)", status.stdout)
+
+    def test_status_fails_on_a_drifted_codex_supervisor(self):
+        self.assertEqual(self.apply().returncode, 0)
+        definition = self.home / ".codex/agents/supervisor.toml"
+        definition.write_text('name = "supervisor"\nmodel = "group/workhorse"\n',
+                              encoding="utf-8")
+        status = self.run_command("status")
+        self.assertNotEqual(status.returncode, 0)
+        self.assertIn("supervision|codex|group/workhorse|group/conductor|subagent|"
                       "drift (group/workhorse)", status.stdout)
 
     def test_status_reports_an_excluded_pair_as_gated(self):
         result = self.apply(shell=["DEPLOY_AGENTS=(pi)"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         status = self.run_command("status")
-        self.assertIn("supervision|claude|group/conductor|group/advisor|native-advisor|gated",
+        self.assertIn("supervision|claude|group/workhorse|group/advisor|native-advisor|gated",
                       status.stdout)
         self.assertIn("supervision|minimax|group/workhorse|group/advisor|native-advisor|gated",
                       status.stdout)
@@ -3710,11 +3744,11 @@ class MagpieApplyTests(unittest.TestCase):
         self.run_command("status")
         managed = self.home / ".config/dotfiles/magpie/supervision.tsv"
         managed.write_text(managed.read_text(encoding="utf-8").replace(
-            "codex|group/openai-stack|group/conductor|profile|no",
-            "codex|group/openai-stack|group/conductor|profile|yes"), encoding="utf-8")
+            "codex|group/workhorse|group/conductor|subagent|yes",
+            "codex|group/workhorse|group/conductor|profile|yes"), encoding="utf-8")
         status = self.run_command("status")
         self.assertNotEqual(status.returncode, 0)
-        self.assertIn("supervision|codex|group/openai-stack|group/conductor|profile|unimplemented",
+        self.assertIn("supervision|codex|group/workhorse|group/conductor|profile|unimplemented",
                       status.stdout)
 
 class MagpieSwitchTests(unittest.TestCase):
@@ -3839,7 +3873,7 @@ class MagpieCommandTests(MagpieApplyTests):
         recorded = self.state_file()
         if not recorded.exists():
             recorded.parent.mkdir(parents=True, exist_ok=True)
-            recorded.write_text("wiring|codex|group/openai-stack\n", encoding="utf-8")
+            recorded.write_text("wiring|codex|group/workhorse\n", encoding="utf-8")
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "providers.json").write_text(
             json.dumps(["codex", "opencode-go", "kimi-code-cn", "minimax-cn", "openai", "zed"]),
@@ -3924,14 +3958,14 @@ class MagpieCommandTests(MagpieApplyTests):
         env = settings["env"]
         for key in ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
                     "ANTHROPIC_DEFAULT_SONNET_MODEL"):
-            self.assertEqual(env[key], "group/conductor", key)
+            self.assertEqual(env[key], "group/workhorse", key)
         for key in ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
                     "CLAUDE_CODE_AUTO_MODE_MODEL"):
             self.assertEqual(env[key], "group/workhorse", key)
         self.assertNotIn("CLAUDE_CODE_SUBAGENT_MODEL", env)
         result = self.run_command("status")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("wiring|claude|group/conductor", result.stdout)
+        self.assertIn("wiring|claude|group/workhorse", result.stdout)
         self.assertNotIn("drift", result.stdout)
         self.assertNotIn("wiring claude", result.stderr)
 
@@ -3984,7 +4018,7 @@ class MagpieCommandTests(MagpieApplyTests):
         self.healthy_gateway()
         claude = self.home / ".claude/settings.json"
         settings = json.loads(claude.read_text(encoding="utf-8"))
-        settings["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"] = "group/workhorse"
+        settings["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"] = "group/conductor"
         claude.write_text(json.dumps(settings), encoding="utf-8")
         pi = self.home / ".pi/agent/settings.json"
         settings = json.loads(pi.read_text(encoding="utf-8"))
@@ -4363,11 +4397,11 @@ class MagpieClientSettingsTests(unittest.TestCase):
         self.assertIn('"ANTHROPIC_AUTH_TOKEN": "magpie"', template)
         self.assertIn('"model": "opus"', template)
         self.assertNotIn('"ANTHROPIC_MODEL"', template)
-        # The work tiers keep the conductor group; the cheap background
-        # aliases and the auto-mode classifier route to Terra instead.
+        # Every tier runs the cheap executor group; the strong model
+        # reviews through the native advisor instead of the main loop.
         for tier in ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
                      "ANTHROPIC_DEFAULT_SONNET_MODEL"):
-            self.assertIn(f'"{tier}": "group/conductor"', template)
+            self.assertIn(f'"{tier}": "group/workhorse"', template)
         for tier in ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
                      "CLAUDE_CODE_AUTO_MODE_MODEL"):
             self.assertIn(f'"{tier}": "group/workhorse"', template)
