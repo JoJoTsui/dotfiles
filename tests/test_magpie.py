@@ -503,7 +503,7 @@ else:
 
 MODELS = ["codex/gpt-6.2-sol", "codex/gpt-6.1-sol", "codex/gpt-6.1-terra", "codex/gpt-6-luna", "codex/gpt-6.2-astra",
           "openai/gpt-6.2-sol", "openai/gpt-6.1-sol", "openai/gpt-6.1-terra", "openai/gpt-6-luna", "openai/gpt-6.2-astra",
-          "zed/gpt-6.1-sol", "zed/gpt-6-luna",
+          "zed/gpt-6-luna",
           "kimi-code-cn/k3.1-pro", "opencode-go/deepseek-v4.1-flash", "opencode-go/gpt-6-luna",
           "minimax-cn/MiniMax-M3.1-Flash", "minimax-cn/MiniMax-M4",
           # The gateway's own routes, published under their model id.
@@ -756,7 +756,7 @@ class MagpieCatalogTests(unittest.TestCase):
         self.write_catalog("visible.tsv", visible)
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("picked provider is not visible to pi: zed/gpt-6.1-sol", result.stderr)
+        self.assertIn("picked provider is not visible to pi: zed/gpt-6-luna", result.stderr)
 
     def test_a_plugin_source_that_looks_like_a_credential_is_rejected(self):
         self.catalog_copy()
@@ -838,6 +838,21 @@ class MagpieCatalogTests(unittest.TestCase):
                          self.catalog_rows("picked.tsv")["claude"])
         self.assertTrue(self.catalog_rows("picked.tsv")["opencode"]
                         .endswith(",group/advisor"))
+
+    def test_every_supervisor_route_is_a_magpie_group(self):
+        # A supervisor model must be a gateway group, never a model the
+        # agent specifies itself: group/advisor for the native-advisor and
+        # OpenCode pairs, group/conductor for Codex (and the gated Kimi and
+        # Qoder rows), or no supervisor at all.
+        for agent, row in self.catalog_rows("supervision.tsv").items():
+            supervisor = row.split("|")[1]
+            if supervisor != "-":
+                self.assertIn(supervisor, ("group/advisor", "group/conductor"), agent)
+
+    def test_the_codex_supervisor_definition_uses_the_catalog_route(self):
+        route = self.catalog_rows("supervision.tsv")["codex"].split("|")[1]
+        payload = (SOURCE / "deployment/agent-payload/agent-definitions/codex/supervisor.toml").read_text(encoding="utf-8")
+        self.assertIn('model = "' + route + '"', payload)
 
     def test_a_wiring_row_for_minimax_code_names_a_declared_group(self):
         self.catalog_copy()
@@ -945,6 +960,14 @@ if __name__ == "__main__":
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("supervision agent claude names an undeclared supervisor group: absent",
                       result.stderr)
+
+    def test_a_supervisor_route_other_than_advisor_or_conductor_is_rejected(self):
+        self.rewrite("claude|group/workhorse|group/advisor|",
+                     "claude|group/workhorse|group/chatgpt|")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent claude supervisor must be group/advisor or "
+                      "group/conductor: group/chatgpt", result.stderr)
 
     def check_adapters(self, catalog=None):
         """Run the adapter check an apply runs after catalog validation."""
@@ -3405,10 +3428,28 @@ class MagpieApplyTests(unittest.TestCase):
         # provider and agent record; it does not replace them. The default
         # model is Magpie's route, while the device's own models stay
         # selectable in the client.
-        self.assertEqual(data["providers"], {"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}})
+        self.assertEqual(data["providers"], {"opencode-go": {"models": {
+            "deepseek-v4.1-flash": {}, "qwen4-max": {"disabled": True}}}})
         self.assertEqual(data["agent"]["device"], {"mode": "primary"})
         self.assertEqual(data["agent"]["supervisor"]["mode"], "subagent")
         self.assertEqual(data["agent"]["supervisor"]["model"], "magpie/group/advisor")
+        # Every automatic model slot the deployment writes names only the
+        # cheap route or the supervisor route: a manually selected heavy
+        # session model may be picked by hand, but no automatic path (the
+        # default, title, summary, compaction, delegated subagents) may
+        # spend on a native heavy model. Build and Plan stay unpinned so
+        # they follow the session's manual choice.
+        for name in ("title", "summary", "compaction", "explore", "general"):
+            self.assertEqual(data["agent"][name], {"model": "magpie/group/workhorse"}, name)
+        # The top-level model slot is Magpie's own write on a real run (the
+        # fake CLI records it in state instead); the wiring catalog test
+        # pins that route. Here the deployment-written agent records are
+        # the automatic slots under test.
+        automatic = [record.get("model") for record in data["agent"].values()
+                     if isinstance(record, dict)]
+        for model in automatic:
+            if model is not None:
+                self.assertIn(model, ("magpie/group/workhorse", "magpie/group/advisor"))
         # The pre-migration bytes are in the backup the Magpie step made.
         backups = list((self.home / ".local/state/dotfiles/magpie/backups").iterdir())
         self.assertEqual(len(backups), 1)

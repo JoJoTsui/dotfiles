@@ -1259,7 +1259,11 @@ magpie_catalog_supervision() {
             -) ;;
             group/*)
                 magpie_list_contains "$MAGPIE_GROUP_IDS" "${supervisor#group/}" ||
-                    { magpie_fail "supervision agent $agent names an undeclared supervisor group: ${supervisor#group/}"; return 1; } ;;
+                    { magpie_fail "supervision agent $agent names an undeclared supervisor group: ${supervisor#group/}"; return 1; }
+                case "$supervisor" in
+                    group/advisor|group/conductor) ;;
+                    *) magpie_fail "supervision agent $agent supervisor must be group/advisor or group/conductor: $supervisor"; return 1 ;;
+                esac ;;
             *)
                 magpie_fail "invalid supervision supervisor: $supervisor"
                 return 1 ;;

@@ -203,7 +203,19 @@ hand, `magpie` when Magpie generates it, and `inherited` when the agent
 follows another agent. Codex is wired only through Magpie's separate-profile
 mode; Claude Code's settings remain repo-owned. OpenCode is Magpie-owned: the
 CLI writes its default model and the `providers.magpie` block beside the
-device's own providers, so the client's own models stay selectable. The `agent`
+device's own providers, so the client's own models stay selectable — with one
+forced exception owned by the repository: the client-settings template
+disables the native `opencode-go/qwen4-max` model (a forced policy leaf, so
+re-enabling it takes a repository edit). That model is in no picked list and
+the GUI exposes only DeepSeek V4.1 Flash for OpenCode Go, but the native
+provider's full catalog is reachable by any scripted `-m`, which spent
+subscription quota unnoticed in December 2026. Every other native model
+stays manually selectable; the template's automatic slots name only
+`magpie/group/workhorse` and `magpie/group/advisor` (the default model
+route is Magpie's write, declared identically in the gateway render):
+title, summary, compaction and the delegated
+subagents are pinned to the cheap route, while Build and Plan follow the
+session's manual choice. The `agent`
 is the name Magpie uses for the agent, which is also what `magpie visible` and
 `pickedModels` use: MiniMax Code is `minimax-code` here and `minimax` in the
 agent provider catalog, which is the name a bootstrap selection carries. An
@@ -234,7 +246,14 @@ on. A per-row `enabled=no` writes nothing and leaves whatever an earlier apply
 wrote, so turning supervision off is a catalog edit rather than a rewrite. The
 catalog never changes a wiring row: making an agent's own sessions cheaper is a
 separate edit, which is why the executor column has to match the wiring instead
-of overriding it.
+of overriding it. A supervisor route is always a Magpie group —
+`group/advisor` or `group/conductor` (catalog validation rejects any other
+group, and a catalog test pins the shipped rows) — never a
+model the client names itself, so no agent's native advisor/subagent model
+can spend beside the gateway routes. The Kimi Code and Qoder rows already
+carry `group/conductor`; they stay `enabled=no` with no adapter and no live
+supervisor record because neither client is wired to the gateway, so the
+route their sessions cannot reach must not be enabled.
 
 ### `visible.tsv` — `agent|names`
 
@@ -265,10 +284,11 @@ key when the operator ticks a model. `status` prints
 `picked|agent|<n> entries`.
 
 The shipped agent picks follow this Mac's provider selections: Codex and OpenAI
-6.2 Sol/Astra and 6.1 Sol/Terra; Zed 6.1 Sol and 6 Luna; Kimi Code K3.1 Pro
+6.2 Sol/Astra and 6.1 Sol/Terra; Zed 6 Luna; Kimi Code K3.1 Pro
 and Kimi for Coding; OpenCode Go DeepSeek V4.1 Flash; and MiniMax M3.1 Flash.
 The older GPT-6 Astra is not exposed by the currently selected providers, so
-the agent picks use GPT-6.2 Astra.
+the agent picks use GPT-6.2 Astra. The Zed provider delisted 6.1 Sol in the
+app, so the picks dropped `zed/gpt-6.1-sol` with it (2026-12-10 GUI audit).
 
 ### `plugins.tsv` — `name|source|version|enabled`
 

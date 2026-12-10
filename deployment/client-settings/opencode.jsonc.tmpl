@@ -11,19 +11,43 @@
     "ignore": {{ if eq .role "remote-compute" }}["**"]{{ else }}["node_modules/**", "dist/**", ".git/**"]{{ end }}
   },
   "plugins": [],
+  // The native opencode-go provider bypasses the gateway's picked list, so
+  // its catalog reaches every session. qwen4-max is never an intended model
+  // here (the GUI exposes only deepseek-v4.1-flash for opencode-go) and a
+  // scripted `-m opencode-go/qwen4-max` spent subscription quota unnoticed.
+  // The leaf is forced by the opencode client-settings policy: re-enabling
+  // it takes a repository edit, not a device edit. Every other native model
+  // stays selectable; nothing automatic below may reference one.
+  "providers": {
+    "opencode-go": {
+      "models": {
+        "qwen4-max": {"disabled": true}
+      }
+    }
+  },
 {{- if and (has .platform (list "macos" "linux" "wsl")) (eq (env "DOTFILES_SETTINGS_MAGPIE") "true") }}
-  // The supervisor is a child agent on the strong route. It is written only
-  // when the gateway migration runs; an ordinary source apply leaves the
-  // device's own agent records alone. The route is the supervision catalog's
-  // opencode row, and the prompt points at the shared policy instead of
-  // restating its checkpoints.
+  // Written only when the gateway migration runs; an ordinary source apply
+  // leaves the device's own records alone. The default model is the wiring
+  // catalog's opencode route, written again by Magpie's own wiring step.
+  // The supervisor is a child agent on the strong route (the supervision
+  // catalog's opencode row); the prompt points at the shared policy instead
+  // of restating its checkpoints. Title, summary, compaction and the
+  // delegated subagents are automatic paths: pin them to the cheap route so
+  // a manually selected heavy session model never spends on them. Build and
+  // Plan stay unpinned on purpose: they follow the session's manual choice.
+  "model": "magpie/group/workhorse",
   "agent": {
     "supervisor": {
       "mode": "subagent",
       "model": "magpie/group/advisor",
       "description": "Reviews the executor's plan and diff at checkpoints and returns a verdict.",
       "prompt": "You are the supervisor. Follow the Supervision section of the shared instructions: review the plan of a multi-file change, a claim that a change is verified, and a gate that failed twice. Name concrete risks and give a verdict. Do not edit files; return your review to the parent."
-    }
+    },
+    "title": {"model": "magpie/group/workhorse"},
+    "summary": {"model": "magpie/group/workhorse"},
+    "compaction": {"model": "magpie/group/workhorse"},
+    "explore": {"model": "magpie/group/workhorse"},
+    "general": {"model": "magpie/group/workhorse"}
   },
 {{- end }}
   "mcp": {

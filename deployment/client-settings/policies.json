@@ -89,6 +89,13 @@
     ],
     [
       "update"
+    ],
+    [
+      "providers",
+      "opencode-go",
+      "models",
+      "qwen4-max",
+      "disabled"
     ]
   ],
   "opencode-cli": [],

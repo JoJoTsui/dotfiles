@@ -874,6 +874,9 @@ class AgentTests(unittest.TestCase):
                          "Headroom is removed; neither its provider nor its MCP server may render")
         self.assertTrue(any(config.get("skills") == [str(self.home / ".agents/skills")] for config in configs),
                         "OpenCode config does not register the target home skill library")
+        self.assertTrue(any(config.get("providers", {}).get("opencode-go", {}).get("models", {}).get("qwen4-max", {}).get("disabled") is True
+                            for config in configs),
+                        "OpenCode config does not disable the native opencode-go/qwen4-max model")
 
     def test_selected_kimi_validates_configs_and_leaves_upgrades_to_repo(self):
         kimi = os.environ.get("DOTFILES_TEST_KIMI")
