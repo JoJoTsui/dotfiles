@@ -112,6 +112,76 @@ policy_journal_inventory() {
     policy_journal_state "$state" "$INVENTORY_RELATIVE"
 }
 
+# The managed agent-definition inventory records the single-file definitions
+# the deployment owns, in the same format the public copier writes. Its path
+# is resolved and confined exactly like the skill inventory, so a record
+# outside the live tree never authorizes an overwrite.
+DEFINITION_INVENTORY_STATE=''
+DEFINITION_INVENTORY_RELATIVE=''
+DEFINITION_INVENTORY_JOURNALED=''
+policy_definition_inventory_state() {
+    local raw canonical
+    raw=$(payload_managed_definitions_state)
+    payload_safe_destination "$raw"
+    canonical=$raw
+    if [ -L "$raw" ]; then
+        canonical=$(realpath_py "$raw") || fail 'cannot resolve the managed agent definition inventory'
+        case "$canonical" in "$LIVE_ROOT"/*) ;; *) fail "managed agent definition inventory escapes the live tree: $raw" ;; esac
+    fi
+    [ ! -e "$canonical" ] || [ -f "$canonical" ] ||
+        fail "managed agent definition inventory is not a regular file: $raw"
+    DEFINITION_INVENTORY_STATE=$canonical
+    case "$raw" in
+        "$HOME"/*) DEFINITION_INVENTORY_RELATIVE=${raw#"$HOME"/} ;;
+        *) DEFINITION_INVENTORY_RELATIVE=${raw##*/} ;;
+    esac
+}
+
+policy_previous_managed_definition() {
+    local name=$1 root=$2
+    policy_definition_inventory_state
+    [ -f "$DEFINITION_INVENTORY_STATE" ] || return 1
+    PAYLOAD_DEFINITION_NAME=$name PAYLOAD_DEFINITION_ROOT=$root awk -F '|' '
+        BEGIN { name = ENVIRON["PAYLOAD_DEFINITION_NAME"]; root = ENVIRON["PAYLOAD_DEFINITION_ROOT"] }
+        !/^#/ && NF >= 2 && $1 == name && $2 == root { found = 1 }
+        END { exit !found }
+    ' "$DEFINITION_INVENTORY_STATE"
+}
+
+policy_journal_definition_inventory() {
+    local state=$1
+    [ -z "$DEFINITION_INVENTORY_JOURNALED" ] || return 0
+    DEFINITION_INVENTORY_JOURNALED=1
+    policy_journal_state "$state" "$DEFINITION_INVENTORY_RELATIVE"
+}
+
+# Recording is additive, like the skill inventory: rows for definitions and
+# roots this run did not deploy are kept, and a row whose definition later
+# leaves the catalog is not pruned here.
+policy_record_definition() {
+    local name=$1 root=$2 state previous inventory staged
+    [ "$ACTION" = apply ] || return 0
+    policy_definition_inventory_state
+    state=$DEFINITION_INVENTORY_STATE
+    mkdir -p "$(dirname "$state")"
+    previous=$(mktemp "$TMPDIR/policy-definitions.XXXXXX") || fail 'cannot record the managed agent definition'
+    inventory=$(mktemp "$TMPDIR/policy-definitions.XXXXXX") || fail 'cannot record the managed agent definition'
+    if [ -f "$state" ]; then grep -v '^#' "$state" > "$previous" || true; else : > "$previous"; fi
+    {
+        printf '# name|root\n'
+        { grep -v -F -x "$name|$root" "$previous" || true; printf '%s|%s\n' "$name" "$root"; } | sort -u
+    } > "$inventory"
+    if [ -f "$state" ] && cmp -s "$inventory" "$state"; then
+        rm -f "$previous" "$inventory"
+        return 0
+    fi
+    policy_journal_definition_inventory "$state"
+    staged=$(mktemp "$state.XXXXXX") || fail 'cannot record the managed agent definition'
+    cat "$inventory" > "$staged"
+    mv -f "$staged" "$state"
+    rm -f "$previous" "$inventory"
+}
+
 # The managed skill inventory records the skill directories the deployment
 # owns. The adapter writes its own rows and keeps every row of another owner.
 policy_record_skill() {
@@ -223,6 +293,10 @@ publish_plan() {
         target=$HOME/$relative
         if [ "$mode" = tree ]; then
             apply_skill_tree "$relative" "$from"
+            continue
+        fi
+        if [ "$mode" = definition ]; then
+            apply_definition "$relative" "$from"
             continue
         fi
         if [ "$mode" = DELETE ]; then
@@ -358,6 +432,7 @@ payload_quarantine_disabled --validate
 # ownership read: an inventory outside the live tree never authorizes an
 # overwrite.
 policy_inventory_state
+policy_definition_inventory_state
 # A selected skill is copied as a unit. The public copier's ownership policy
 # decides what happens at the destination: a device entry keeps its own bytes,
 # a directory that already holds these bytes is adopted, and a directory the
@@ -377,6 +452,22 @@ plan_skill_tree() {
         printf '%s|%s|%s\n' "$relative/$name" "$entry" tree >> "$plan"
     done
 }
+# One agent definition is one file. The client's supervision row decides
+# whether its definitions are written at all; a gated client plans nothing.
+plan_definition_tree() {
+    local resource=$1 relative=$2 origin entry client
+    client=${resource##*/}
+    payload_definition_selected "$client" || return 0
+    origin="$ROOT/deployment/agent-payload/$resource"
+    [ -d "$origin" ] || fail "agent payload definitions are missing: $resource"
+    payload_safe_destination "$HOME/$relative"
+    for entry in "$origin"/*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        [ ! -d "$entry" ] || fail "agent payload definition is a directory: ${entry##*/}"
+        [ ! -L "$entry" ] || fail 'agent definition resource is a symlink'
+        printf '%s|%s|%s\n' "$relative/${entry##*/}" "$entry" definition >> "$plan"
+    done
+}
 i=0
 while IFS='|' read -r operation resource relative; do
     case "$operation" in ''|\#*) continue ;; esac
@@ -384,6 +475,7 @@ while IFS='|' read -r operation resource relative; do
     file=$stage/instruction.$i
     case "$operation" in
         tree) [ "$resource" = skills ] || fail 'unsupported legacy payload tree'; plan_skill_tree "$PAYLOAD_SKILLS_DIR" "$relative" ;;
+        agent-def) plan_definition_tree "$resource" "$relative" ;;
         file) plan_file "$ROOT/deployment/agent-payload/$resource" "$relative" 0644 ;;
         block|retire)
             if [ -f "$HOME/$relative" ]; then cp -p "$HOME/$relative" "$file"; else : > "$file"; fi
@@ -518,6 +610,48 @@ apply_skill_tree() {
     payload_safe_destination "$target"
     policy_stage_skill "$from" "$relative" "$resolved" "$name" "$root"
     policy_record_skill "$name" "$root"
+}
+
+# Copy one agent definition under the same ownership rules as a skill: a
+# device entry keeps its own bytes and is reported, a file that already holds
+# these bytes is adopted without a rewrite, and a file the definition
+# inventory records belongs to the deployment, so the staged copy replaces it
+# with its previous bytes in the recovery batch.
+apply_definition() {
+    local relative=$1 from=$2 target root name resolved temporary
+    target=$HOME/$relative
+    root=${relative%/*}
+    name=${relative##*/}
+    if [ -L "$target" ]; then
+        printf 'dotfiles: preserved agent definition %s in %s; a device symlink has that name\n' "$name" "$root" >&2
+        return 0
+    fi
+    if [ -e "$target" ] && [ ! -f "$target" ]; then
+        printf 'dotfiles: preserved agent definition %s in %s; a device entry has that name\n' "$name" "$root" >&2
+        return 0
+    fi
+    if [ -f "$target" ] && cmp -s "$from" "$target"; then
+        policy_record_definition "$name" "$root"
+        return 0
+    fi
+    if [ -f "$target" ] && ! policy_previous_managed_definition "$name" "$root"; then
+        printf 'dotfiles: preserved agent definition %s in %s; a device file has that name and its bytes differ\n' "$name" "$root" >&2
+        return 0
+    fi
+    drift=$((drift + 1))
+    if [ "$ACTION" = check ]; then printf 'DRIFT %s\n' "$relative"; return 0; fi
+    policy_batch
+    resolved=$(realpath_py "$target")
+    payload_safe_destination "$target"
+    policy_backup_file "$target" "$relative" "$resolved"
+    mkdir -p "$(dirname "$resolved")"
+    temporary=$(mktemp "$(dirname "$resolved")/.agent-policy.XXXXXX") ||
+        fail "cannot stage the agent definition $name in $root"
+    if ! cp "$from" "$temporary" || ! chmod 644 "$temporary" || ! mv -f "$temporary" "$resolved"; then
+        rm -f "$temporary"
+        fail "cannot install the agent definition $name in $root"
+    fi
+    policy_record_definition "$name" "$root"
 }
 
 publish_plan
