@@ -18,7 +18,7 @@ diagnostic installation rather than a second PATH winner: the common installer
 does not expose a launcher for a command a selected agent owns, and it keeps the
 Pixi binary under `$PIXI_HOME/bin` as the fallback. Use
 `dotfiles-agents update codex` to move both managed pins; `codex update` or a
-manual `npm install -g @openai/codex` changes only device-local npm state and is
+manual `bun install -g @openai/codex` changes only device-local Bun state and is
 not the repository update path.
 
 The two DeepSeek Harness agents are ordinary managed agents. Their package
@@ -54,7 +54,8 @@ does not establish profile initialization, Magpie routing, or a successful
 headless model request. See the upstream
 [DSH TUI repository](https://github.com/ccch1mneyyy/dsh-TUI).
 
-Ordinary bootstrap selects CodeGraph, including with `--agents none`.
+Ordinary bootstrap selects CodeGraph and fast-anything, including with
+`--agents none`.
 Installation never indexes a repository or uninstalls omitted clients.
 Ordinary source application deploys configuration, shared instructions, and
 portable skills independently of the agent selection. See
@@ -315,6 +316,7 @@ mechanism; a filtered monolithic manifest is not used.
 | commandcode | `command-code` | `commandcode`, `command-code`, `cmdc` |
 | qoder (native) | verified release manifest | `qoder`, `qodercli` |
 | independent default | `@colbymchenry/codegraph` | `codegraph` |
+| independent default | `@el4cteo/fast-anything` | `fast-anything` |
 
 Exact versions and floors have one owner: `deployment/agents/providers.tsv`.
 The table above names packages and commands, not a second version catalog.

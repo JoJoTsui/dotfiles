@@ -1,0 +1,8 @@
+{
+  "name": "dotfiles-managed-fast-anything",
+  "private": true,
+  "dependencies": {
+    "@el4cteo/fast-anything": "1.8.1"
+  },
+  "trustedDependencies": []
+}

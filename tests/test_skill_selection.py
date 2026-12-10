@@ -128,6 +128,25 @@ class CatalogTaggingTests(unittest.TestCase):
                 self.assertEqual(pins[name][1:3], rows[name][1:3])
                 self.assertRegex(pins[name][3], r"^[a-f0-9]{40}$")
 
+    def test_fast_anything_skill_pairs_with_the_bun_cli(self):
+        # The skill and its CLI ship together: the skill is automatic, and
+        # the provider catalog installs the CLI from a frozen Bun project on
+        # every run (selection=always, like CodeGraph), never through npm.
+        self.assertEqual(catalog_selections()["fast-anything"], "auto")
+        rows = {}
+        for line in (SOURCE / "deployment/agents/providers.tsv").read_text().splitlines():
+            if line and not line.startswith("#"):
+                fields = line.split("|")
+                rows[fields[0]] = fields
+        row = rows["fast-anything"]
+        self.assertEqual(row[1:7], ["bun", "@el4cteo/fast-anything", "-", "1.8.1", "exact", "fast-anything"])
+        self.assertEqual(row[9], "always")
+        project = SOURCE / "deployment/agents/fast-anything"
+        self.assertTrue((project / "package.json").is_file())
+        self.assertIn('"@el4cteo/fast-anything": "1.8.1"',
+                      (project / "package.json").read_text())
+        self.assertIn("@el4cteo/fast-anything@1.8.1", (project / "bun.lock").read_text())
+
     def test_setup_pstack_reports_the_magpie_mapping(self):
         overlay = SOURCE / "deployment/skill-overlays/setup-pstack/SKILL.md"
         text = overlay.read_text(encoding="utf-8")

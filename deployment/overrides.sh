@@ -8,7 +8,7 @@
 # repository default on the next apply.
 #
 # ~/.config/dotfiles/versions.tsv
-#   agent|<agent name>|<exact version>     coding client, npm or native
+#   agent|<agent name>|<exact version>     coding client, Bun or native
 #   tool|<conda package>|<exact version>    Pixi-managed command
 #   cli|<installer tool>|<minimum version>  installer-owned command
 #

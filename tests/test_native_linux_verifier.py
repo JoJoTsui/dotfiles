@@ -41,7 +41,7 @@ class LinuxDefaultAgentSelectionTests(unittest.TestCase):
         self.assertEqual(set(plan["agents"]), native_linux.DEFAULT_AGENTS)
         self.assertEqual(len(plan["agents"]), len(native_linux.DEFAULT_AGENTS))
         self.assertEqual({package["name"] for package in plan["agentPackages"]},
-                         native_linux.DEFAULT_AGENTS | {"codegraph"})
+                         native_linux.DEFAULT_AGENTS | {"codegraph", "fast-anything"})
 
     def test_scoped_plan_and_install_select_the_requested_eight_agents(self):
         selected = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "commandcode")

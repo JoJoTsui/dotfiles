@@ -107,7 +107,8 @@ Cursor-only references (`poteto-agent`, the model slugs, `cursor-team-kit`)
 stay in the upstream bytes of the rows that keep them while the clients that
 lack them skip that step.
 `fast-anything` is one row from its own repository; it supplies instructions
-for a CLI the device installs separately, not a bundled runtime.
+for a CLI the provider catalog installs paired with it, from a frozen Bun
+project (`selection=always`), not a bundled runtime.
 `setup-pstack` and `poteto-mode` carry repo-owned root documents through a
 `repo` row in `skill-layouts.tsv`. Upstream's `setup-pstack` writes a Cursor
 model rule this deployment does not serve, so the derived document reports the

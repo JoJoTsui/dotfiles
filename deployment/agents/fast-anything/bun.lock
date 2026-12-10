@@ -1,0 +1,26 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "dotfiles-managed-fast-anything",
+      "dependencies": {
+        "@el4cteo/fast-anything": "1.8.1",
+      },
+    },
+  },
+  "trustedDependencies": [],
+  "packages": {
+    "@el4cteo/fast-anything": ["@el4cteo/fast-anything@1.8.1", "", { "optionalDependencies": { "@el4cteo/fast-anything-darwin-arm64": "1.8.1", "@el4cteo/fast-anything-darwin-x64": "1.8.1", "@el4cteo/fast-anything-linux-arm64": "1.8.1", "@el4cteo/fast-anything-linux-x64": "1.8.1", "@el4cteo/fast-anything-win32-x64": "1.8.1" }, "bin": { "fast-anything": "bin/fast-anything.js" } }, "sha512-JaRUt7luuoNIUmcsArH+nHsMJLIDDfA5W+VvNWsYc4RHagqjpCLI20y0Z3BXl+ONCRjDOS7g+sMqNyNnQ+d45Q=="],
+
+    "@el4cteo/fast-anything-darwin-arm64": ["@el4cteo/fast-anything-darwin-arm64@1.8.1", "", { "os": "darwin", "cpu": "arm64" }, "sha512-0/tcU3E5uX1aNav0FSiGcL9DGh0lSLV2+bEY/pm2F5MSB+47j9n3q9RLO2xq5V+WubVqphN4RadIBRS13PNWPw=="],
+
+    "@el4cteo/fast-anything-darwin-x64": ["@el4cteo/fast-anything-darwin-x64@1.8.1", "", { "os": "darwin", "cpu": "x64" }, "sha512-KGqfgu+s3qC0tS0BSq8Yk4jPPC3gOyqLpT2bfj71gQJnKZNTyVbKZj83kK2U/LrBVWZWtMTnFBhb1qDskfHkuQ=="],
+
+    "@el4cteo/fast-anything-linux-arm64": ["@el4cteo/fast-anything-linux-arm64@1.8.1", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-4IEvj1gpUR+ZNT2TRtwfqaO1+HxZhOe9idrNVlXxRNROL+aQ+rlQ+TyKGhoJ9D/KQREgcvx6UdOicZaFABBkbw=="],
+
+    "@el4cteo/fast-anything-linux-x64": ["@el4cteo/fast-anything-linux-x64@1.8.1", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-R9QvvGQpjjoVUwZGgwO2yDPt6MeB05LhxnFrEo1Z4skLg8y2hSh9DC2JU+10bcYnDuJ50JzbdnaaEHlZpPpErg=="],
+
+    "@el4cteo/fast-anything-win32-x64": ["@el4cteo/fast-anything-win32-x64@1.8.1", "", { "os": "win32", "cpu": "x64" }, "sha512-6MQSY3IHr8VsucaORnzhLZfiafODMe8zZdrpz0y8+MYmWmNvtKSvLeHWUQqTcGN+Oc9E3njmoxSzV3tKu0pL1A=="],
+  }
+}

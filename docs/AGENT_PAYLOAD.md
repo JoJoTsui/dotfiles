@@ -109,13 +109,17 @@ outcome.
 
 `fast-anything` (EL4CTEO/fast-anything) adds the measure, port, and verify
 workflow for moving a hot function to Rust. The catalog pins the single
-`skills/fast-anything` skill and deploys it to all seven clients by default.
-The skill carries instructions only. It drives the `fast-anything` CLI, which
-the device installs separately with `npm i -g @el4cteo/fast-anything` or
-`cargo install fast-anything`; scanning needs the app's own runtime and
-porting needs Rust, and `fast-anything doctor` reports both. No binary, MCP
-server, or `sitecustomize` hook is vendored, and ports stay reversible with
-`fast-anything disable` or `FAST_ANYTHING_DISABLE=1`.
+`skills/fast-anything` skill and deploys it to all seven clients by default,
+paired with its CLI from the same deployment: `deployment/agents/providers.tsv`
+carries a Bun record (`selection=always`, like CodeGraph) backed by the frozen
+project in `deployment/agents/fast-anything/`, so the managed
+`fast-anything` launcher is installed with the skill on every run — never
+through npm and never by hand. Scanning needs the app's own runtime and
+porting needs Rust, and `fast-anything doctor` reports both. No MCP server or
+`sitecustomize` hook is vendored, and ports stay reversible with
+`fast-anything disable` or `FAST_ANYTHING_DISABLE=1`. The CLI pin is the
+latest published npm release (the skill pin tracks the git repository);
+`dotfiles-agents update fast-anything` moves both through the catalog.
 
 pstack (cursor/plugins) adds 58 automatic skills under `pstack/skills/`: the
 `poteto-mode` entry point with its playbooks and worker brief, the workflow

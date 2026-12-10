@@ -540,6 +540,10 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(selected["qoder"]["manager"], "native")
         self.assertEqual(selected["qoder"]["version"], native_agent_pins()["qoder"]["version"])
         self.assertEqual(selected["codegraph"]["version"], agent_pins()["codegraph"]["version"])
+        self.assertEqual(selected["fast-anything"]["package"], "@el4cteo/fast-anything")
+        self.assertEqual(selected["fast-anything"]["provider"], "bun")
+        self.assertEqual(selected["fast-anything"]["version"], agent_pins()["fast-anything"]["version"])
+        self.assertEqual(selected["fast-anything"]["commands"], ["fast-anything"])
         self.assertEqual(selected["dsh"]["package"], "@deepseek-ai/dsh")
         self.assertEqual(selected["dsh"]["commands"], ["dsh"])
         self.assertEqual(selected["dsh-tui"]["package"], "@deepseek-harness-tui/dsh-tui")
@@ -547,7 +551,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(selected["commandcode"]["package"], "command-code")
         self.assertEqual(selected["commandcode"]["version"], agent_pins()["commandcode"]["version"])
         self.assertEqual(selected["commandcode"]["commands"], ["commandcode", "command-code", "cmdc"])
-        self.assertEqual(len(selected), 11)
+        self.assertEqual(len(selected), 12)
         self.assertFalse(self.home.exists())
 
     def test_the_dsh_agents_install_their_launchers(self):
@@ -706,8 +710,9 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 plan = json.loads(result.stdout)
                 self.assertEqual(plan["agents"], expected)
-                self.assertEqual({item["name"] for item in plan["agentPackages"]}, set(expected) | {"codegraph"})
+                self.assertEqual({item["name"] for item in plan["agentPackages"]}, set(expected) | {"codegraph", "fast-anything"})
                 self.assertIn("codegraph", plan["tools"])
+                self.assertIn("fast-anything", plan["tools"])
                 if "qoder" in expected:
                     self.assertIn("qodercli", plan["tools"])
                 else:
