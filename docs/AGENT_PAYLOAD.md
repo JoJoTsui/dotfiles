@@ -107,6 +107,32 @@ setup. Their editing rules require preserving facts and protected file
 content; neither skill establishes authorship or guarantees an AI-detector
 outcome.
 
+`fast-anything` (EL4CTEO/fast-anything) adds the measure, port, and verify
+workflow for moving a hot function to Rust. The catalog pins the single
+`skills/fast-anything` skill and deploys it to all seven clients by default.
+The skill carries instructions only. It drives the `fast-anything` CLI, which
+the device installs separately with `npm i -g @el4cteo/fast-anything` or
+`cargo install fast-anything`; scanning needs the app's own runtime and
+porting needs Rust, and `fast-anything doctor` reports both. No binary, MCP
+server, or `sitecustomize` hook is vendored, and ports stay reversible with
+`fast-anything disable` or `FAST_ANYTHING_DISABLE=1`.
+
+pstack (cursor/plugins) adds 58 automatic skills under `pstack/skills/`: the
+`poteto-mode` entry point with its playbooks and worker brief, the workflow
+skills it routes to, and the 24 `principle-` leaves. Each row is the upstream
+skill directory, so `poteto-mode`'s `playbooks/` and `worker.md`,
+`statechart`'s scripts, and the other bundled resources ship unchanged. Every
+upstream skill sets `disable-model-invocation: true`; a client that honors the
+frontmatter lists the skill but invokes it only on request, and the deployment
+neither strips nor rewrites the field. The catalog omits the upstream `tdd`
+and `teach` skills: the catalog already owns those names with the mattpocock
+workflows, and one discovery root holds one skill per name. The pstack skills
+name Cursor subagent types, model slugs, and sibling plugins such as
+`cursor-team-kit`; those references stay in the pinned bytes, and a step that
+needs a Cursor-only feature is skipped on the other clients, matching the
+upstream Claude adapter. `setup-pstack` writes its model-role rule in the
+invoking client's own configuration, never through the deployment.
+
 `deployment/disabled-skills.tsv` excludes the complete Google DeepMind group:
 36 catalog skills and the installed `scienceskillscommon` helper. They cannot
 be selected from the active catalog, even by name. Deployment moves installed

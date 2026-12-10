@@ -97,6 +97,37 @@ class CatalogTaggingTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
 
+    def test_pstack_and_fast_anything_are_automatic_and_pinned(self):
+        rows = {}
+        for line in (SOURCE / "deployment/skills.tsv").read_text().splitlines():
+            if line and not line.startswith("#"):
+                fields = line.split("|")
+                rows[fields[0]] = fields
+        pstack = {name: fields for name, fields in rows.items()
+                  if fields[2] == "https://github.com/cursor/plugins"}
+        self.assertEqual(len(pstack), 58)
+        for name, fields in pstack.items():
+            with self.subTest(name=name):
+                self.assertEqual(fields[1:],
+                                 ["git", "https://github.com/cursor/plugins", "main",
+                                  f"pstack/skills/{name}", "auto"])
+        self.assertEqual(rows["fast-anything"][1:],
+                         ["git", "https://github.com/EL4CTEO/fast-anything", "main",
+                          "skills/fast-anything", "auto"])
+        # The catalog owns one skill name per discovery root, so the two names
+        # pstack also defines stay with the reviewed rows that already hold them.
+        self.assertEqual(rows["tdd"][2], "https://github.com/mattpocock/skills")
+        self.assertEqual(rows["teach"][2], "https://github.com/mattpocock/skills")
+        pins = {}
+        for line in (SOURCE / "deployment/skills.lock.tsv").read_text().splitlines():
+            if line and not line.startswith("#"):
+                fields = line.split("|")
+                pins[fields[0]] = fields
+        for name in (*pstack, "fast-anything"):
+            with self.subTest(name=name):
+                self.assertEqual(pins[name][1:3], rows[name][1:3])
+                self.assertRegex(pins[name][3], r"^[a-f0-9]{40}$")
+
     def test_the_design_skills_and_lark_doc_cluster_are_automatic(self):
         selections = catalog_selections()
         for name in DESIGN_GROUP:

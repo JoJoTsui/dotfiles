@@ -75,7 +75,8 @@ enters a managed root, and it is never pruned.
 `auto` is the reviewed core: the daily engineering and productivity workflows,
 graphify, worktrunk, the humanizers, `show-me`, `pr` and `research`, the caveman
 mode with its compress skill, `investigate-first`, `migration`, `safe-refactor`,
-the four design skills, the `bioxai` research set (`transformers`,
+the four design skills, the 58 pstack skills, `fast-anything`, the `bioxai`
+research set (`transformers`,
 `hugging-science`, `zarr-python`, `polars-bio`, `scientific-visualization`,
 `optimize-for-gpu`, `lamindb`), and the lark documentation
 cluster (`lark-doc`, `lark-sheets`, `lark-shared`, `lark-drive`,
@@ -91,6 +92,18 @@ examples, and templates, but not the repository-level `shared/` protocols or
 the plugin commands and hooks; the full plugin orchestration is a separate
 upstream install route. The other caveman-branded skills and the remaining
 Feishu skills stay behind their tags. `find-skills` is disabled.
+
+pstack ships 60 skills and the catalog takes 58 automatic rows. The upstream
+`tdd` and `teach` skills are not rows: the catalog already owns those names
+with the mattpocock workflows, and one discovery root holds one skill per
+name. The 58 rows ship as whole directories, including `poteto-mode`'s
+playbooks and worker brief, `statechart`'s scripts, and the 24 `principle-`
+leaves. Every pstack skill sets `disable-model-invocation: true`, so it is
+deployed for explicit invocation rather than model auto-invocation, and its
+Cursor-only references (`poteto-agent`, the model slugs, `cursor-team-kit`)
+stay in the pinned bytes while the clients that lack them skip that step.
+`fast-anything` is one row from its own repository; it supplies instructions
+for a CLI the device installs separately, not a bundled runtime.
 
 ### Optional workflows
 
