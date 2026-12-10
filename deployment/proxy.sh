@@ -933,7 +933,8 @@ deploy_proxy_ensure() {
     [ -n "$DEPLOY_PROXY_URL" ] && return 0
     root=$(proxy_root)
     # A detected user client keeps its own routing and profile. Only reuse a
-    # generic proxy when no such client is running.
+    # generic proxy when no such client is running; the subscription-missing
+    # fallback below is the one exception, and it is read-only.
     if ! deploy_proxy_client_running; then
         for port in $DEPLOY_PROXY_PORTS; do
             if ! deploy_proxy_port_free "$port" && deploy_proxy_answers "$port"; then
@@ -953,6 +954,22 @@ deploy_proxy_ensure() {
         return 0
     fi
     secret=$(deploy_proxy_subscription) || {
+        # Without a subscription there is no deployment profile to build.
+        # A proxy that already answers on a usual port is the route this
+        # device already chose (the same endpoint `with-proxy` resolves);
+        # reuse it read-only rather than stripping every proxy variable and
+        # sending the run direct, where a blocked or flaky direct route
+        # fails downloads a working proxy would have carried. Nothing is
+        # killed, configured, or pinned: DEPLOY_PROXY_PID stays empty, so
+        # teardown never touches the client's process.
+        for port in $DEPLOY_PROXY_PORTS; do
+            if ! deploy_proxy_port_free "$port" && deploy_proxy_answers "$port"; then
+                DEPLOY_PROXY_PORT="$port"
+                DEPLOY_PROXY_URL="http://127.0.0.1:$port"
+                deploy_proxy_report "no proxy subscription; a proxy is already running on 127.0.0.1:$port; the deployment uses it"
+                return 0
+            fi
+        done
         deploy_proxy_report 'no proxy subscription; the deployment downloads directly'
         return 0
     }

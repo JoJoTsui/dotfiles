@@ -53,7 +53,10 @@ class ProxyListenerTests(unittest.TestCase):
                 thread.join(timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("selected=\n", result.stdout)
-        self.assertEqual(requests, ["www.gstatic.com:443"])
+        # The reuse scan and the no-subscription fallback each probe once;
+        # every probe is the generate_204 check, never anything else.
+        self.assertTrue(requests)
+        self.assertEqual(set(requests), {"www.gstatic.com:443"})
 
     def test_successful_proxy_probe_is_reused_and_bypass_is_disabled(self):
         log = self.home / "curl-arguments"

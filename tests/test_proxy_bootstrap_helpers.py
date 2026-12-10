@@ -111,6 +111,44 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         self.assertTrue((self.home / "profile-built").exists())
         self.assertTrue((self.home / "us-node-selected").exists())
 
+    def test_detected_user_client_is_reused_only_without_a_subscription(self):
+        """No subscription, no deployment instance: reuse the answering proxy.
+
+        The detected client keeps its process and profile; the deployment
+        only routes through the port that already answers, and teardown
+        kills nothing because no deployment pid was ever recorded.
+        """
+        result = self.run_proxy(
+            'DEPLOY_PROXY_PORTS="7890 7891"\n'
+            'deploy_proxy_client_running() { return 0; }\n'
+            'deploy_proxy_port_free() { return 1; }\n'
+            'deploy_proxy_answers() { [ "$1" = 7891 ]; }\n'
+            'deploy_proxy_subscription() { return 1; }\n'
+            'install_proxy_binary() { touch "$HOME/binary-installed"; }\n'
+            'deploy_proxy_profile() { touch "$HOME/profile-built"; printf fixture.yaml; }\n'
+            'deploy_proxy_ensure\n'
+            'printf "selected=%s\\n" "$DEPLOY_PROXY_URL"\n'
+            'stop_deployment_proxy\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("selected=http://127.0.0.1:7891", result.stdout)
+        self.assertIn("no proxy subscription; a proxy is already running on 127.0.0.1:7891",
+                      result.stdout)
+        self.assertFalse((self.home / "binary-installed").exists())
+        self.assertFalse((self.home / "profile-built").exists())
+
+    def test_no_subscription_and_no_answering_proxy_downloads_directly(self):
+        result = self.run_proxy(
+            'DEPLOY_PROXY_PORTS="7890 7891"\n'
+            'deploy_proxy_client_running() { return 0; }\n'
+            'deploy_proxy_port_free() { return 1; }\n'
+            'deploy_proxy_answers() { return 1; }\n'
+            'deploy_proxy_subscription() { return 1; }\n'
+            'deploy_proxy_ensure\n'
+            'printf "selected=%s\\n" "$DEPLOY_PROXY_URL"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("selected=\n", result.stdout)
+        self.assertIn("no proxy subscription; the deployment downloads directly", result.stdout)
+
     def test_node_selection_probes_the_owned_http_port(self):
         python = self.tools / "python3"
         python.write_text('#!/bin/sh\nprintf "%s\\n%s\\n" "$PROXY_HTTP" "$MIHOMO_CONTROLLER" > "$HOME/selection-env"\n')

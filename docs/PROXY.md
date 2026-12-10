@@ -170,7 +170,8 @@ none is, it starts its own instance with the same managed binary and receipt
 as the service and a profile whose ports it owns. A proxy client the user
 already runs — Clash Verge is the common one — is detected and left alone:
 the deployment instance takes another port rather than competing for the
-usual one.
+usual one. The one reuse of a detected client is the fallback below, when no
+subscription exists to build the deployment instance at all.
 
 The temporary instance installs that binary before managed Python or Pixi
 exists, so the cold path is Bash 3.2 and the release policy primitive. A
@@ -179,8 +180,13 @@ downloads directly; the accepted installation is preserved. Building the
 deployment profile still needs the converter scripts and a `python3`, so a
 host without them reaches the installer and then downloads directly.
 
-Without a subscription there is nothing to route through, and the deployment
-downloads directly.
+Without a subscription there is no deployment profile to build. If a proxy
+already answers on a usual port, the deployment reuses it read-only for this
+run — the same endpoint `with-proxy` resolves — rather than stripping every
+proxy variable and downloading directly; downloads then egress through the
+user's own profile instead of the deployment instance's US-pinned routing,
+and nothing about the client (process, profile, controller) is touched. With
+no answering proxy either, the deployment downloads directly.
 
 ### US nodes
 
