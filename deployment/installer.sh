@@ -287,7 +287,7 @@ installer_resolve_common() {
 # Only files carrying the common-installer header are removed; agent
 # launchers and device files are never touched.
 installer_retire_common_launchers() {
-    local environment specifications mappings targets t9k mapping saved_ifs candidate command header exposed=' '
+    local environment specifications mappings targets t9k mapping saved_ifs candidate command exposed=' '
     while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
         case "$environment" in ''|\#*) continue ;; esac
         common_t9k_excluded "$t9k" && continue
@@ -302,10 +302,9 @@ installer_retire_common_launchers() {
         [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
         command=${candidate##*/}
         case "$exposed" in *" $command "*) continue ;; esac
-        header=$(LC_ALL=C head -c 80 "$candidate" 2>/dev/null) || continue
-        case "$header" in
-            *'# Managed by dotfiles common installer.'*) rm -f "$candidate" ;;
-        esac
+        if head -c 4096 "$candidate" 2>/dev/null | grep -aq -m 1 '# Managed by dotfiles common installer\.'; then
+            rm -f "$candidate"
+        fi
     done
 }
 
