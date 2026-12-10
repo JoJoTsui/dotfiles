@@ -43,8 +43,8 @@ class LinuxDefaultAgentSelectionTests(unittest.TestCase):
         self.assertEqual({package["name"] for package in plan["agentPackages"]},
                          native_linux.DEFAULT_AGENTS | {"codegraph"})
 
-    def test_scoped_plan_and_install_select_the_requested_seven_agents(self):
-        selected = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder")
+    def test_scoped_plan_and_install_select_the_requested_eight_agents(self):
+        selected = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "commandcode")
         plan = self.public_plan(selected)
         native_linux.require_selected_agents(plan, selected)
         native_linux.require_public_magpie_enabled(plan)
@@ -62,7 +62,7 @@ class LinuxDefaultAgentSelectionTests(unittest.TestCase):
                 native_linux.require_selected_agents(broken, selected)
 
     def test_scoped_cli_records_selection_before_runtime_preflight(self):
-        selected = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder")
+        selected = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "commandcode")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             artifacts = root / "artifacts"
@@ -78,8 +78,8 @@ class LinuxDefaultAgentSelectionTests(unittest.TestCase):
             self.assertIn("Linux x86_64 execution is required", report["reason"])
 
     def test_invalid_scoped_selection_fails_before_creating_artifacts(self):
-        for agents in ("kimi,pi", "kimi,pi,opencode,claude,codex,minimax,qoder,dsh",
-                       "kimi,kimi,opencode,claude,codex,minimax,qoder", ""):
+        for agents in ("kimi,pi", "kimi,pi,opencode,claude,codex,minimax,qoder,commandcode,dsh",
+                       "kimi,kimi,opencode,claude,codex,minimax,qoder,commandcode", ""):
             with self.subTest(agents=agents), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
                 artifacts = root / "artifacts"

@@ -33,7 +33,7 @@ MATRIX = (
     ("windows", "x86_64"),
 )
 ROLES = ("workstation", "remote-compute")
-AGENTS = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "dsh", "dsh-tui")
+AGENTS = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "dsh", "dsh-tui", "commandcode")
 COMMON_TOOLS = {
     "pixi", "uv", "uvx", "bun", "bunx", "node", "nu", "rtk", "atuin",
     "zoxide", "tspin", "less", "python", "pip", "codegraph",

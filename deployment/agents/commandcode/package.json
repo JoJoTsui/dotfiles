@@ -1,0 +1,8 @@
+{
+  "name": "dotfiles-managed-commandcode",
+  "private": true,
+  "dependencies": {
+    "command-code": "1.96.1"
+  },
+  "trustedDependencies": []
+}

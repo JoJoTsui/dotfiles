@@ -528,7 +528,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
         self.assertEqual(plan["agents"], ["kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder",
-                                         "dsh", "dsh-tui"])
+                                         "dsh", "dsh-tui", "commandcode"])
         selected = {item["name"]: item for item in plan["agentPackages"]}
         self.assertEqual(selected["codex"]["package"], "@openai/codex")
         self.assertEqual(selected["codex"]["version"], agent_pins()["codex"]["version"])
@@ -544,7 +544,10 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(selected["dsh"]["commands"], ["dsh"])
         self.assertEqual(selected["dsh-tui"]["package"], "@deepseek-harness-tui/dsh-tui")
         self.assertEqual(selected["dsh-tui"]["commands"], ["dsh-tui", "dst"])
-        self.assertEqual(len(selected), 10)
+        self.assertEqual(selected["commandcode"]["package"], "command-code")
+        self.assertEqual(selected["commandcode"]["version"], agent_pins()["commandcode"]["version"])
+        self.assertEqual(selected["commandcode"]["commands"], ["commandcode", "command-code", "cmdc"])
+        self.assertEqual(len(selected), 11)
         self.assertFalse(self.home.exists())
 
     def test_the_dsh_agents_install_their_launchers(self):
@@ -697,7 +700,7 @@ class AgentTests(unittest.TestCase):
                                    ("claude-code,pi", ["pi", "claude"]),
                                    ("minimax-code,qoder", ["minimax", "qoder"]),
                                    ("all", ["kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder",
-                                            "dsh", "dsh-tui"])):
+                                            "dsh", "dsh-tui", "commandcode"])):
             with self.subTest(selector=selector):
                 result = self.deploy("--plan", "--agents", selector)
                 self.assertEqual(result.returncode, 0, result.stderr)

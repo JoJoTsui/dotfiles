@@ -171,7 +171,7 @@ installed tool prefixes excluded from the environment.
 The gate first validates the public plan for the selected agents, including its
 Magpie gateway step and `magpie-apply` action, and records that plan in
 `plan.json`. The default selection includes DSH and DSH TUI; `--agents` also
-accepts the narrower seven-agent selection shown below for compatibility and
+accepts the narrower eight-agent selection shown below for compatibility and
 focused verification. CodeGraph remains independently selected in both cases.
 The bootstrap it actually executes then uses `--no-magpie`, so the synthetic
 home never probes, starts, or uses a gateway and never touches real provider
@@ -197,7 +197,7 @@ is excluded, the report records `not-selected` and performs no adapter probe.
 python3 tests/native_linux.py --home /tmp/dotfiles-linux-home \
   --artifacts /tmp/dotfiles-linux-artifacts \
   --ubuntu-release 24.04 --execution native \
-  --agents kimi,pi,opencode,claude,codex,minimax,qoder
+  --agents kimi,pi,opencode,claude,codex,minimax,qoder,commandcode
 ```
 
 `--home` must be absent, outside the checkout, and distinct from the account

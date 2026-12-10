@@ -1,7 +1,7 @@
 """Linux remote-compute acceptance in a fresh, unprivileged validation home.
 
 The caller owns the Linux runtime, image, resource limits, and network route.
-This gate installs the default selection or the specified seven-agent selection;
+This gate installs the default selection or the specified eight-agent selection;
 it never claims T9K kernel, network-filesystem, legacy-home migration, or
 native Windows evidence.
 
@@ -42,8 +42,8 @@ REQUIRED_SUITES = (
     "test_shell_behavior.py", "test_agent_payload.py", "test_codegraph.py",
     "test_history_behavior.py", "test_local_history_behavior.py", "test_portable_history_import.py",
 )
-DEFAULT_AGENTS = {"kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "dsh", "dsh-tui"}
-SCOPED_AGENTS = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder")
+DEFAULT_AGENTS = {"kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "dsh", "dsh-tui", "commandcode"}
+SCOPED_AGENTS = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "commandcode")
 LOG_LIMIT = 2 * 1024 * 1024
 TASK_CPUS = 4
 TASK_MEMORY_BYTES = 8 * 1024 ** 3
@@ -651,7 +651,7 @@ def main():
                         help="runtime origin supplied by the outer runner; x86_64 uname cannot detect emulation")
     parser.add_argument("--install-timeout", type=int, default=3600)
     parser.add_argument("--suite-timeout", type=int, default=1800)
-    parser.add_argument("--agents", help="seven-agent selection to verify instead of the defaults")
+    parser.add_argument("--agents", help="eight-agent selection to verify instead of the defaults")
     args = parser.parse_args()
     selection = args.agents.split(",") if args.agents is not None else None
     if selection is not None and (len(selection) != len(SCOPED_AGENTS) or set(selection) != set(SCOPED_AGENTS)):

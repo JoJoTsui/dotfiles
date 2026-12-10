@@ -113,10 +113,11 @@ class ProviderCatalogTests(unittest.TestCase):
         providers = {
             "macos": {"kimi": "homebrew", "pi": "homebrew", "opencode": "homebrew",
                       "claude": "homebrew", "codex": "homebrew", "minimax": "bun",
-                      "codegraph": "bun", "qoder": "native", "dsh": "bun", "dsh-tui": "bun"},
+                      "codegraph": "bun", "qoder": "native", "dsh": "bun", "dsh-tui": "bun",
+                      "commandcode": "bun"},
             "linux": {"kimi": "bun", "pi": "bun", "opencode": "bun", "claude": "bun",
                       "codex": "bun", "minimax": "bun", "codegraph": "bun", "qoder": "native",
-                      "dsh": "bun", "dsh-tui": "bun"},
+                      "dsh": "bun", "dsh-tui": "bun", "commandcode": "bun"},
         }
         providers["wsl"] = providers["linux"]
         for platform in PLATFORMS:

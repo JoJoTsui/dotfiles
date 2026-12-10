@@ -49,7 +49,7 @@ Bash; WSL supplies the full trio. See [Windows deployment](docs/WINDOWS_DEPLOYME
 for native paths, pinned exceptions and pending runner evidence.
 
 Common tools, shared Nushell-first shell behavior, encrypted history setup, all
-nine supported agents (eight Bun-managed plus native Qoder), portable
+ten supported agents (nine Bun-managed plus native Qoder), portable
 instructions/skills, and selectable specialist bundles are implemented. Use `--apply-only` for configuration validation, or
 `--agents-only` when a host already has the pinned Bun/Node toolchain. Follow
 the [new-host setup guide](docs/NEW_HOST_SETUP.md) for selection, activation,
@@ -308,9 +308,10 @@ offline regression (`node --test clash/tests/`).
 | **Qoder** | merged `~/.qoder/AGENTS.md` | login/session under `~/.qoder` | native release pin with manifest SHA-256 verification; `qoder` and `qodercli` launchers |
 | **dsh** | frozen Bun project; DSH profile under `~/.dsh` | profile state, credentials, sessions | version and Node floor come from `deployment/agents/providers.tsv`; Magpie route in `group/workhorse`; the official `llm-deepseek` row stays intact |
 | **dsh-tui** | frozen Bun project; `dsh-tui` and `dst` launchers | `~/.dsh-tui/settings.json` stays device-owned | version and Node floor come from the provider catalog; reads the DSH profile; `pnpm` is a managed common tool |
+| **Command Code** | frozen Bun project; `commandcode`, `command-code`, `cmdc` launchers | login/session and any BYOK keys stay device-owned; the GOAT hosted plan authenticates per host | open-model coding agent; version and Node floor come from the provider catalog; hosted billing is separate from Magpie; upstream `cmd` is left unmanaged so it cannot shadow `cmd.exe` on Windows |
 | **herdr** | `~/.config/herdr/config.toml` (catppuccin theme, `default_shell = "nu-login"`, `shell_mode = "non_login"`) | logs, sockets, `session.json`, `.plugins.lock`, release notes | agent terminal multiplexer/server (Rust, v0.9); binary from the pixi manifest (+ its self-updater in `~/.local/bin`); `herdr plugin install` state stays local |
 
-All nine clients install by default through a per-agent provider chain. macOS
+All ten clients install by default through a per-agent provider chain. macOS
 tries Homebrew first and adopts a formula or cask at or above the catalog floor;
 a missing or below-floor package falls back to the frozen Bun project. Linux,
 WSL, and native Windows use Bun, and Qoder keeps its pinned native release

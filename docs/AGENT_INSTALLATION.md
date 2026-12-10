@@ -1,12 +1,13 @@
 # Coding agent installation
 
 Ordinary bootstrap installs Kimi Code, pi, OpenCode, Claude Code, Codex,
-MiniMax Code, dsh, and dsh-tui through frozen Bun projects, plus Qoder from a
-pinned native release manifest. `--agents all`, `--agents none`, or a
-comma-separated list selects which client executables to install. Names are
-`kimi`, `pi`, `opencode`, `claude`, `codex`, `minimax`, `dsh`, `dsh-tui`, and
-`qoder`; `kimi-code`, `claude-code`, and `minimax-code` are accepted aliases. Repeated names are
-deduplicated in catalog order. Flags override `DOTFILES_AGENTS`.
+MiniMax Code, dsh, dsh-tui, and Command Code through frozen Bun projects,
+plus Qoder from a pinned native release manifest. `--agents all`, `--agents
+none`, or a comma-separated list selects which client executables to install.
+Names are `kimi`, `pi`, `opencode`, `claude`, `codex`, `minimax`, `dsh`,
+`dsh-tui`, `qoder`, and `commandcode`; `kimi-code`, `claude-code`, and
+`minimax-code` are accepted aliases. Repeated names are deduplicated in
+catalog order. Flags override `DOTFILES_AGENTS`.
 Unknown/empty/mixed all-or-none selections fail before writing files.
 
 Codex also has a parallel Pixi-managed installation declared in
@@ -311,6 +312,7 @@ mechanism; a filtered monolithic manifest is not used.
 | claude | `@anthropic-ai/claude-code` | `claude` |
 | codex | `@openai/codex` | `codex` |
 | minimax | `@minimax-ai/code` | `mcode` |
+| commandcode | `command-code` | `commandcode`, `command-code`, `cmdc` |
 | qoder (native) | verified release manifest | `qoder`, `qodercli` |
 | independent default | `@colbymchenry/codegraph` | `codegraph` |
 

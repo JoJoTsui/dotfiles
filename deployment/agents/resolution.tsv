@@ -28,4 +28,5 @@ minimax|latest|-|-
 codegraph|latest|-|-
 dsh|latest|-|-
 dsh-tui|latest|-|-
+commandcode|latest|-|-
 qoder|pin|-|the native release manifest owns the version

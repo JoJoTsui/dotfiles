@@ -47,3 +47,4 @@ codegraph|bun|@colbymchenry/codegraph|-|1.6.7|exact|codegraph|all|1|always|-|24.
 qoder|native|qodercli|-|1.1.82|exact|qoder,qodercli|all|1|selectable|qodercli|-|-|https://qoder-ide.oss-accelerate.aliyuncs.com/qodercli/channels|{version}
 dsh|bun|@deepseek-ai/dsh|-|0.2.2-rc.5|exact|dsh|all|1|selectable|-|24.9.0|-|deployment/agents/dsh/bun.lock|-
 dsh-tui|bun|@deepseek-harness-tui/dsh-tui|-|0.20.2|exact|dsh-tui,dst|all|1|selectable|-|22.19.0|-|deployment/agents/dsh-tui/bun.lock|-
+commandcode|bun|command-code|-|1.96.1|exact|commandcode,command-code,cmdc|all|1|selectable|-|22.0.0|-|deployment/agents/commandcode/bun.lock|-
