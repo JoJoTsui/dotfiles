@@ -169,6 +169,53 @@ class MagpieRuntimePathSafetyTests(unittest.TestCase):
                           and entry.name.endswith(".pid")]
             self.assertEqual(extra_pids, [], "start launched under a separate pid name")
 
+    def test_start_retires_a_stale_deployment_record_and_preserves_its_bytes(self):
+        with tempfile.TemporaryDirectory(prefix="dotfiles-magpie-stale-deployment-") as temporary:
+            home = Path(temporary)
+            directory = home / LIFECYCLE
+            directory.mkdir(parents=True)
+            # Exactly the record start wrote for a gateway that is gone: a
+            # dead pid and a numeric Linux fingerprint. A reboot or a kill
+            # leaves one behind, so start retires it aside, bytes intact,
+            # instead of wedging every later bring-up.
+            pid = directory / "gateway.pid"
+            original = b"99999999\n185112\n"
+            pid.write_bytes(original)
+            environment, served = self.refusing_cli(home)
+            result = self.run_command("start", environment)
+            self.assertTrue(served.exists(), "start never launched after retiring the stale record")
+            retired = [entry for entry in directory.iterdir()
+                       if entry.name.startswith("gateway.pid.stale-")]
+            self.assertEqual(len(retired), 1)
+            self.assertEqual(retired[0].read_bytes(), original)
+            self.assertIn("retired the stale gateway record", result.stdout + result.stderr)
+            self.assertTrue(pid.is_file(), "start wrote no canonical pid after retiring the stale record")
+            self.assertNotEqual(pid.read_bytes(), original)
+
+    def test_start_preserves_a_shaped_record_naming_a_live_process(self):
+        with tempfile.TemporaryDirectory(prefix="dotfiles-magpie-live-pid-") as temporary:
+            home = Path(temporary)
+            directory = home / LIFECYCLE
+            directory.mkdir(parents=True)
+            # A shaped record whose pid a live unrelated process now holds:
+            # the fingerprint does not match, so it is not ours to retire,
+            # and the process must not be signalled or have its record moved.
+            other = subprocess.Popen(["/bin/sleep", "60"])
+            try:
+                pid = directory / "gateway.pid"
+                original = ("%s\n12345\n" % other.pid).encode()
+                pid.write_bytes(original)
+                environment, served = self.refusing_cli(home)
+                result = self.run_command("start", environment)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIsNone(other.poll(), "start signalled a live process a stale record names")
+                self.assertFalse(served.exists(), "start launched under a live pid's record")
+                self.assertEqual(pid.read_bytes(), original)
+            finally:
+                if other.poll() is None:
+                    other.terminate()
+                other.wait(timeout=10)
+
     def test_start_preserves_an_unrecognized_regular_log_bytes(self):
         with tempfile.TemporaryDirectory(prefix="dotfiles-magpie-log-regular-") as temporary:
             home = Path(temporary)

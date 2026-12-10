@@ -291,9 +291,12 @@ magpie_sha256() {
 # rerouted thread.
 magpie_content_python() {
     local candidate
-    for candidate in "${MAGPIE_PYTHON:-}" "${DOTFILES_COMMON_BIN:-}/python3" \
-                     "${PIXI_HOME:-}/bin/python3" \
-                     "$(command -v python3 2>/dev/null || true)"; do
+    local -a candidates=()
+    if [ -n "${MAGPIE_PYTHON:-}" ]; then candidates+=("$MAGPIE_PYTHON"); fi
+    if [ -n "${DOTFILES_COMMON_BIN:-}" ]; then candidates+=("$DOTFILES_COMMON_BIN/python3"); fi
+    if [ -n "${PIXI_HOME:-}" ]; then candidates+=("$PIXI_HOME/bin/python3"); fi
+    candidates+=("$(command -v python3 2>/dev/null || true)")
+    for candidate in "${candidates[@]}"; do
         [ -n "$candidate" ] || continue
         [ -x "$candidate" ] || continue
         "$candidate" -c 'import tomllib' >/dev/null 2>&1 || continue
@@ -671,7 +674,15 @@ magpie_install_cli() {
 # The Python the deployment reads JSON with.
 magpie_python() {
     local candidate
-    for candidate in "${MAGPIE_PYTHON:-}" "${DOTFILES_COMMON_BIN:-}/python3" "${PIXI_HOME:-}/bin/python3" "$(command -v python3 2>/dev/null || true)"; do
+    # An unset prefix must contribute no candidate: "${PIXI_HOME:-}/bin/python3"
+    # with PIXI_HOME unset is /bin/python3, the host's system interpreter,
+    # which would preempt the managed one the caller already put on PATH.
+    local -a candidates=()
+    if [ -n "${MAGPIE_PYTHON:-}" ]; then candidates+=("$MAGPIE_PYTHON"); fi
+    if [ -n "${DOTFILES_COMMON_BIN:-}" ]; then candidates+=("$DOTFILES_COMMON_BIN/python3"); fi
+    if [ -n "${PIXI_HOME:-}" ]; then candidates+=("$PIXI_HOME/bin/python3"); fi
+    candidates+=("$(command -v python3 2>/dev/null || true)")
+    for candidate in "${candidates[@]}"; do
         [ -n "$candidate" ] || continue
         [ -x "$candidate" ] || continue
         printf '%s' "$candidate"
@@ -1736,6 +1747,46 @@ magpie_gateway_owned() {
     [ "$current" = "$token" ]
 }
 
+# Whether a pid record has exactly the shape this deployment writes (a
+# numeric pid, a fingerprint token, and no third line) and names a process
+# that is gone. The fingerprint producers are narrow: Linux start ticks are
+# all digits, and the macOS `ps` fallback is a space-stripped start time
+# that always carries the HH:MM:SS colons. A reboot or a kill leaves such a
+# record behind; it proves deployment origin by shape, while a record of
+# any other shape stays a device file. A live pid is never stale here,
+# owned or reused, and pid 0 (our own process group) is never stale.
+magpie_gateway_record_is_stale() {
+    local pid_file=$1 pid token
+    [ -f "$pid_file" ] && [ ! -L "$pid_file" ] || return 1
+    [ -z "$(sed -n '3p' "$pid_file" 2>/dev/null)" ] || return 1
+    pid=$(magpie_gateway_pid "$pid_file" || true)
+    case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
+    token=$(sed -n '2p' "$pid_file" 2>/dev/null | tr -d '\r' || true)
+    case "$token" in
+        ''|*[!A-Za-z0-9:]*) return 1 ;;
+        *[!0-9]*) case "$token" in *:*) ;; *) return 1 ;; esac ;;
+    esac
+    kill -0 "$pid" 2>/dev/null && return 1
+    return 0
+}
+
+# Move a stale deployment record aside under a fresh name, bytes preserved,
+# so start can write the canonical pid again. The retired name is never one
+# that already exists.
+magpie_retire_stale_gateway_pid() {
+    local pid_file=$1 pid stamp retired attempt=0
+    pid=$(magpie_gateway_pid "$pid_file" || true)
+    stamp=$(date +%Y%m%dT%H%M%S)
+    retired="$pid_file.stale-$stamp-$$-$RANDOM"
+    while [ -e "$retired" ] || [ -L "$retired" ]; do
+        attempt=$((attempt + 1))
+        [ "$attempt" -lt 100 ] || return 1
+        retired="$pid_file.stale-$stamp-$$-$RANDOM-$attempt"
+    done
+    mv -- "$pid_file" "$retired" || return 1
+    printf 'dotfiles: magpie: retired the stale gateway record for process %s to %s\n' "$pid" "$retired"
+}
+
 # Start the native gateway. The deployment owns the process: it writes a pid
 # file and a log under the state directory. It never installs a systemd unit,
 # a login item, or any other service registration, and it never starts a
@@ -1771,11 +1822,19 @@ magpie_start_gateway() {
             magpie_fail "the gateway process $old is alive but does not answer; stop it with: dotfiles-magpie stop, then start again"
             return 1
         fi
-        # Any other record at the canonical name belongs to the device. Preserve
-        # it; never launch under a separate pid name, because stop must have one
-        # unambiguous record to own and signal.
-        magpie_fail 'the Magpie gateway pid file holds an unrecognized record; preserving it'
-        return 1
+        # A record this deployment wrote whose process is gone (a reboot or a
+        # kill leaves one behind) is retired aside, bytes preserved, so the
+        # gateway can start again. Any other record at the canonical name
+        # belongs to the device: preserve it, and never launch under a
+        # separate pid name, because stop must have one unambiguous record
+        # to own and signal.
+        if magpie_gateway_record_is_stale "$pid"; then
+            magpie_retire_stale_gateway_pid "$pid" ||
+                { magpie_fail 'cannot retire the stale Magpie gateway pid file; preserving it'; return 1; }
+        else
+            magpie_fail 'the Magpie gateway pid file holds an unrecognized record; preserving it'
+            return 1
+        fi
     fi
     # A pre-existing regular log belongs to the device: preserve its bytes and
     # append this run's output to a fresh, uniquely named log. The pid stays

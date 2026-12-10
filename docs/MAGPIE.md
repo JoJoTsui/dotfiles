@@ -89,8 +89,11 @@ The deployment writes no systemd unit, no login item, and no registry key.
 deployment never runs it. A gateway that does not answer fails the step with
 the command that starts it; the step does not newly wire clients before the
 gateway answers. The lifecycle uses only `gateway.pid` to identify its
-process. An unrecognized or stale record is preserved and blocks a new start;
-inspect and reconcile that file before starting again. Existing gateway logs
+process. An unrecognized record is preserved and blocks a new start; inspect
+and reconcile that file before starting again. A record this deployment
+wrote whose process is gone — a reboot or a kill leaves one behind — is
+retired aside by `start` to `gateway.pid.stale-<stamp>` with its bytes
+preserved, so bring-up recovers without a manual step. Existing gateway logs
 are preserved and a new log is used when the usual log already exists.
 
 The direct command requires the native account home for gateway operations:
