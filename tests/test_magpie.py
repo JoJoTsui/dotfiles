@@ -885,8 +885,7 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertIn("picked group is not visible to minimax-code: group/advisor", result.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
+
 
 
     def rewrite(self, old, new, name="supervision.tsv"):
@@ -1016,6 +1015,9 @@ if __name__ == "__main__":
                       result.stderr)
 
 
+
+if __name__ == "__main__":
+    unittest.main()
 class MagpieVisibilityTests(unittest.TestCase):
     """Visibility keeps only names the gateway can currently accept."""
 
@@ -1317,8 +1319,9 @@ class MagpieMinimaxEditorTests(unittest.TestCase):
                          "value|custom_provider:magpie/group~workhorse")
 
 
-class MagpieApplyTests(unittest.TestCase):
-    """The apply engine drives the gateway through a fake Magpie CLI."""
+class MagpieApplyHarness:
+    """Shared apply/command fixtures. Not a TestCase: subclasses that mix
+    this in inherit the fake gateway and runners, not each other's cases."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="dotfiles-magpie-apply-")
@@ -1729,15 +1732,175 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("symlink" if link else "unrecorded Codex profile", status.stdout)
         self.assertEqual(target.read_text(encoding="utf-8"), "device-owned\n")
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    def write_catalog(self, name, text):
+        (self.catalog / name).write_text(text, encoding="utf-8")
+
+    def read_catalog(self, name):
+        return (self.catalog / name).read_text(encoding="utf-8")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    def claude_settings(self):
+        return json.loads((self.home / ".claude/settings.json").read_text(encoding="utf-8"))
+
+    def rewrite_catalog(self, name, old, new):
+        path = self.catalog / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+
+
+
+
+
+
+
+
+
+
+
+class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
+    """The apply engine drives the gateway through a fake Magpie CLI."""
+
     def test_an_existing_device_codex_profile_is_not_adopted_or_overwritten(self):
         self.assert_codex_profile_collision_preserved("magpie.config.toml")
-
     def test_an_existing_device_codex_catalog_is_not_adopted_or_overwritten(self):
         self.assert_codex_profile_collision_preserved("magpie-models.json")
-
     def test_a_linked_codex_profile_is_refused_without_touching_its_target(self):
         self.assert_codex_profile_collision_preserved("magpie.config.toml", link=True)
-
     def test_a_linked_codex_home_is_refused_without_writing_through_the_link(self):
         target = self.home / "device-codex"
         target.mkdir()
@@ -1759,7 +1922,6 @@ class MagpieApplyTests(unittest.TestCase):
             "visible ", "pi ", "dsh ", "codex ")) for command in self.commands()),
             self.commands())
         self.assertFalse(self.state_file().exists())
-
     def test_a_hard_linked_codex_profile_is_refused_and_its_other_name_is_preserved(self):
         alias = self.home / "device-profile.toml"
         profile = self.home / ".codex/magpie.config.toml"
@@ -1778,7 +1940,6 @@ class MagpieApplyTests(unittest.TestCase):
             "visible ", "pi ", "dsh ", "codex ")) for command in self.commands()),
             self.commands())
         self.assertFalse(self.state_file().exists())
-
     def test_a_hard_linked_codex_catalog_is_refused_and_its_other_name_is_preserved(self):
         alias = self.home / "device-models.json"
         catalog = self.home / ".codex/magpie-models.json"
@@ -1793,7 +1954,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(alias.read_text(encoding="utf-8"), '{"device":true}\n')
         self.assertEqual(catalog.read_text(encoding="utf-8"), '{"device":true}\n')
         self.assertFalse(self.state_file().exists())
-
     def test_a_recorded_codex_profile_with_another_name_is_refused_and_kept(self):
         self.assertEqual(self.apply().returncode, 0)
         profile = self.home / ".codex/magpie.config.toml"
@@ -1812,7 +1972,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(profile.read_text(encoding="utf-8"), 'model = "device-model"\n')
         self.assertFalse(any(command.startswith(("codex ", "provider add ", "group add "))
                              for command in self.commands()[commands:]), self.commands()[commands:])
-
     def test_a_fresh_codex_home_is_created_privately(self):
         def setup():
             shutil.rmtree(self.home / ".codex")
@@ -1830,7 +1989,6 @@ class MagpieApplyTests(unittest.TestCase):
         # deployment never creates them.
         self.assertFalse((home / "config.toml").exists())
         self.assertFalse((home / "auth.json").exists())
-
     def test_a_codex_home_that_is_a_file_is_refused(self):
         codex = self.home / ".codex"
 
@@ -1843,7 +2001,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("Codex home is not a directory", result.stderr)
         self.assertEqual(codex.read_text(encoding="utf-8"), "not a directory\n")
         self.assertFalse(self.state_file().exists())
-
     def test_a_connected_ordinary_codex_integration_stops_the_apply_before_the_gateway_changes(self):
         def setup():
             (self.home / ".codex/config.toml").write_text(
@@ -1864,7 +2021,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual((self.home / ".codex/config.toml").read_text(encoding="utf-8"),
                          'model = "magpie/openai/gpt-6.1-sol"\nmodel_provider = "magpie"\n')
         self.assertFalse(self.state_file().exists())
-
     def test_a_refused_codex_scope_stops_the_apply_before_the_gateway_changes(self):
         result = self.apply(environment={"FAKE_MAGPIE_FAIL_CODEX_SCOPE": "1"})
         self.assertNotEqual(result.returncode, 0)
@@ -1877,7 +2033,6 @@ class MagpieApplyTests(unittest.TestCase):
             "visible ", "pi ", "dsh ", "codex group")) for command in self.commands()),
             self.commands())
         self.assertFalse(self.state_file().exists())
-
     def test_an_unreadable_codex_scope_stops_the_apply_before_the_gateway_changes(self):
         result = self.apply(environment={"FAKE_MAGPIE_CODEX_SCOPE_OUTPUT": "Codex applies to maybe"})
         self.assertNotEqual(result.returncode, 0)
@@ -1886,7 +2041,6 @@ class MagpieApplyTests(unittest.TestCase):
             "provider add ", "settings set ", "plugin add ", "group add ",
             "visible ", "pi ", "dsh ")) for command in self.commands()), self.commands())
         self.assertFalse(self.state_file().exists())
-
     def test_a_failed_codex_scope_getter_stops_the_apply_before_the_gateway_changes(self):
         # A CLI whose read-only scope getter prints a valid answer and then
         # fails: the answer is not evidence of a scope, so the apply stops
@@ -1907,7 +2061,6 @@ class MagpieApplyTests(unittest.TestCase):
             "provider add ", "settings set ", "plugin add ", "group add ",
             "visible ", "pi ", "dsh ", "codex ")) for command in self.commands()), self.commands())
         self.assertFalse(self.state_file().exists())
-
     def test_a_codex_scope_setter_that_changes_the_base_configuration_is_reported(self):
         result = self.apply(environment={"FAKE_MAGPIE_TOUCH_CODEX_ON_SCOPE_SET": "1",
                                          "FAKE_MAGPIE_FAIL_CODEX_SCOPE": "1"})
@@ -1918,7 +2071,6 @@ class MagpieApplyTests(unittest.TestCase):
             "provider add ", "settings set ", "plugin add ", "group add ",
             "visible ", "pi ", "dsh ", "codex group")) for command in self.commands()), self.commands())
         self.assertFalse(self.state_file().exists())
-
     def test_a_codex_scope_setter_that_changes_the_authentication_is_reported(self):
         result = self.apply(environment={"FAKE_MAGPIE_TOUCH_CODEX_AUTH_ON_SCOPE_SET": "1",
                                          "FAKE_MAGPIE_FAIL_CODEX_SCOPE": "1"})
@@ -1929,7 +2081,6 @@ class MagpieApplyTests(unittest.TestCase):
             "provider add ", "settings set ", "plugin add ", "group add ",
             "visible ", "pi ", "dsh ", "codex group")) for command in self.commands()), self.commands())
         self.assertFalse(self.state_file().exists())
-
     def test_a_codex_profile_with_an_unreadable_link_count_is_refused_before_any_change(self):
         self.assertEqual(self.apply().returncode, 0)
         profile = self.home / ".codex/magpie.config.toml"
@@ -1955,7 +2106,6 @@ class MagpieApplyTests(unittest.TestCase):
                              for command in self.commands()[commands:]), self.commands()[commands:])
         # The refused apply recorded nothing new.
         self.assertEqual(self.state_file().read_text(encoding="utf-8"), state)
-
     def test_a_malformed_recorded_codex_profile_is_preserved_and_reported(self):
         self.assertEqual(self.apply().returncode, 0)
         profile = self.home / ".codex/magpie.config.toml"
@@ -1970,7 +2120,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(profile.read_text(encoding="utf-8"), "device-owned-bytes\n")
         # The failed apply recorded nothing new.
         self.assertEqual(self.state_file().read_text(encoding="utf-8"), state)
-
     def test_the_codex_profile_preserves_base_config_auth_and_credentials(self):
         base = self.home / ".codex/config.toml"
         auth = self.home / ".codex/auth.json"
@@ -2008,7 +2157,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(commands.count("codex scope profile"), 1)
         self.assertEqual(commands.count("codex group/workhorse"), 1)
         self.assertEqual(profile.stat().st_mtime_ns, profile_mtime)
-
     def test_a_codex_auth_change_aborts_and_keeps_its_backup(self):
         auth = self.home / ".codex/auth.json"
 
@@ -2024,7 +2172,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual((backups[0] / ".codex/auth.json").read_text(encoding="utf-8"),
                          '{"tokens":{"access_token":"fixture-original"}}\n')
         self.assertFalse(self.state_file().exists())
-
     def test_a_codex_configuration_rewritten_in_another_layout_is_not_a_change(self):
         # The shape of the incident: Codex rewrote its own marketplace entry
         # into its own layout. The parsed configuration is the same
@@ -2047,7 +2194,6 @@ class MagpieApplyTests(unittest.TestCase):
         final = config.read_text(encoding="utf-8")
         self.assertNotEqual(final, seeded)
         self.assertEqual(tomllib.loads(final), tomllib.loads(seeded))
-
     def test_failed_profile_record_still_reports_both_guarded_codex_changes(self):
         result = self.apply(environment={"FAKE_MAGPIE_BREAK_CODEX_PENDING": "1"})
         self.assertNotEqual(result.returncode, 0)
@@ -2055,7 +2201,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("Codex configuration changed during profile wiring", result.stderr)
         self.assertIn("Codex authentication changed during profile wiring", result.stderr)
         self.assertFalse(self.state_file().exists())
-
     def test_an_interrupted_codex_profile_write_retries_without_adopting_drift(self):
         result = self.apply(environment={"FAKE_MAGPIE_FAIL_CODEX_PROFILE": "1"})
         self.assertNotEqual(result.returncode, 0)
@@ -2077,7 +2222,6 @@ class MagpieApplyTests(unittest.TestCase):
         status = self.run_command("status")
         self.assertIn("wiring|codex|group/workhorse", status.stdout)
         self.assertNotIn("wiring|codex|recoverable", status.stdout)
-
     def test_an_excluded_codex_selection_preserves_profile_and_gateway_lists(self):
         profile = self.home / ".codex/magpie.config.toml"
 
@@ -2100,7 +2244,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertFalse(any(command.startswith(("codex ", "visible codex "))
                              for command in self.commands()), self.commands())
         self.assertIn("selection|codex|excluded", self.state_file().read_text(encoding="utf-8"))
-
     def test_excluding_then_reselecting_codex_keeps_profile_ownership(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2117,7 +2260,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(profile.read_bytes(), before)
         self.assertEqual(self.commands().count("codex group/workhorse"), 1)
-
     def test_reapplication_repairs_codex_profile_drift(self):
         self.assertEqual(self.apply().returncode, 0)
         profile = self.home / ".codex/magpie.config.toml"
@@ -2127,7 +2269,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('model = "group/workhorse"', profile.read_text(encoding="utf-8"))
         self.assertEqual(self.commands().count("codex group/workhorse"), 2)
-
     def test_the_codex_profile_is_private_before_the_writer_runs(self):
         # A profile that a device chmod, a copy, or an older run left at
         # another mode must not receive the gateway credential while another
@@ -2143,7 +2284,6 @@ class MagpieApplyTests(unittest.TestCase):
         # before the write, not after it.
         recorded = json.loads((self.state / "codex-profile-mode.json").read_text())
         self.assertEqual(recorded["mode"], "0o600")
-
     def test_a_failed_codex_writer_leaves_the_profile_private(self):
         # A failed write must not leave a readable credential behind.
         self.assertEqual(self.apply().returncode, 0)
@@ -2155,7 +2295,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
         recorded = json.loads((self.state / "codex-profile-mode.json").read_text())
         self.assertEqual(recorded["mode"], "0o600")
-
     def test_interrupted_profile_files_cannot_be_changed_then_adopted(self):
         self.assertNotEqual(self.apply(environment={"FAKE_MAGPIE_FAIL_CODEX_PROFILE": "1"}).returncode, 0)
         profile = self.home / ".codex/magpie.config.toml"
@@ -2173,7 +2312,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(profile.read_bytes(), before)
         self.assertFalse(any(command.startswith("codex ")
                              for command in self.commands()[command_count:]))
-
     def test_a_mislabeled_pending_fingerprint_does_not_authorize_retry(self):
         self.assertNotEqual(self.apply(environment={"FAKE_MAGPIE_FAIL_CODEX_PROFILE": "1"}).returncode, 0)
         record = self.state_file().with_name("codex-profile.pending")
@@ -2187,7 +2325,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("pending record", result.stderr)
         self.assertEqual(record.read_text(encoding="utf-8"), changed)
         self.assertFalse(self.state_file().exists())
-
     def test_the_apply_preserves_existing_providers_and_wires_clients(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2202,7 +2339,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual([command for command in commands if command == "dsh group/workhorse"],
                          ["dsh group/workhorse"])
         self.assertTrue(self.state_file().is_file())
-
     def test_the_apply_wires_minimax_code_through_magpie_with_the_prefixed_id(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2224,7 +2360,6 @@ class MagpieApplyTests(unittest.TestCase):
         config = self.minimax_config().read_text(encoding="utf-8")
         self.assertIn("defaultModel: custom_provider:magpie/group~workhorse", config)
         self.assertIn("group~advisor:", config)
-
     def test_the_apply_never_passes_a_bare_minimax_code_id(self):
         # The fake mirrors the pinned CLI: a bare id is not a Magpie model, so
         # the entry is deleted and the command fails. Feeding it one proves
@@ -2251,7 +2386,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("minimax-code magpie/group/workhorse", self.commands())
         self.assertNotIn("minimax-code group/workhorse", self.commands())
-
     def test_the_apply_writes_the_advisor_keys_and_preserves_the_device_configuration(self):
         device = (
             "# The device's own MiniMax Code configuration.\n"
@@ -2296,7 +2430,6 @@ class MagpieApplyTests(unittest.TestCase):
                       "  model: custom_provider:magpie/group~advisor\n", text)
         self.assertIn("beta:\n  advisor: false\n", text)
         self.assertIn("apiKey: device-owned-not-a-secret\n", text)
-
     def test_the_apply_replaces_the_advisor_scalars_it_owns(self):
         def setup():
             config = self.minimax_config()
@@ -2313,7 +2446,6 @@ class MagpieApplyTests(unittest.TestCase):
                       "  reviewEverySteps: 6\n", text)
         self.assertIn("defaultAdvisor:\n  enabled: true\n  contextWindow: 100000\n"
                       "  model: custom_provider:magpie/group~advisor\n", text)
-
     def test_a_second_apply_leaves_the_advisor_configuration_alone(self):
         self.assertEqual(self.apply().returncode, 0)
         config = self.minimax_config()
@@ -2325,7 +2457,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(config.stat().st_mtime_ns, 1000000000 * 10 ** 9)
         self.assertIn("the MiniMax Code advisor already uses "
                       "custom_provider:magpie/group~advisor", result.stdout)
-
     def test_an_aliased_minimax_configuration_is_refused_and_left_untouched(self):
         target = self.root / "device-minimax.yaml"
         target.write_text("advisor:\n  enabled: false\n", encoding="utf-8")
@@ -2341,19 +2472,16 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(target.read_text(encoding="utf-8"),
                          "advisor:\n  enabled: false\n")
         self.assertTrue(self.minimax_config().is_symlink())
-
     def test_the_apply_refuses_an_entry_without_the_advisor_route(self):
         result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_SKIP_ADVISOR": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not list the advisor model: "
                       "custom_provider.magpie.models.group~advisor", result.stderr)
-
     def test_the_apply_refuses_a_disabled_advisor_route(self):
         result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_DISABLE_ADVISOR": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not list the advisor model: "
                       "custom_provider.magpie.models.group~advisor", result.stderr)
-
     def test_the_apply_records_the_advisor_route_and_prints_it(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2361,7 +2489,6 @@ class MagpieApplyTests(unittest.TestCase):
                       "custom_provider:magpie/group~advisor", result.stdout)
         self.assertIn("minimax-advisor|group/advisor",
                       self.state_file().read_text(encoding="utf-8"))
-
     def test_the_advisor_change_backs_up_the_client_configuration(self):
         device = "advisor:\n  enabled: false\n  reviewEverySteps: 4\n"
 
@@ -2381,7 +2508,6 @@ class MagpieApplyTests(unittest.TestCase):
         # backup holds the exact bytes the device had.
         self.assertEqual(record.read_text(encoding="utf-8"), device)
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
-
     def test_a_missing_advisor_route_forces_a_rewire(self):
         self.assertEqual(self.apply().returncode, 0)
         config = self.minimax_config()
@@ -2394,7 +2520,6 @@ class MagpieApplyTests(unittest.TestCase):
                           if command == "minimax-code magpie/group/workhorse"],
                          ["minimax-code magpie/group/workhorse"] * 2)
         self.assertIn("group~advisor:", config.read_text(encoding="utf-8"))
-
     def test_a_missing_minimax_configuration_is_recreated_by_the_wiring(self):
         self.assertEqual(self.apply().returncode, 0)
         config = self.minimax_config()
@@ -2407,7 +2532,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual([command for command in self.commands()
                           if command == "minimax-code magpie/group/workhorse"],
                          ["minimax-code magpie/group/workhorse"] * 2)
-
     def test_an_agent_selection_without_minimax_leaves_the_advisor_alone(self):
         device = "advisor:\n  enabled: false\n  mode: tool\n"
 
@@ -2444,7 +2568,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("wiring|minimax-code|group/workhorse", recorded)
         self.assertIn("minimax-advisor|group/advisor", recorded)
         self.assertNotIn("selection|minimax-code|excluded", recorded)
-
     def test_an_excluded_minimax_apply_retains_the_recorded_wiring(self):
         self.assertEqual(self.apply().returncode, 0)
         result = self.apply(shell=["DEPLOY_AGENTS=(claude pi)"])
@@ -2458,7 +2581,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("the agent minimax-code is already wired to group/workhorse",
                       result.stdout)
         self.assertNotIn("minimax-code magpie/group/workhorse", self.commands()[marker:])
-
     def test_a_parked_minimax_wiring_row_leaves_the_advisor_alone(self):
         wiring = self.catalog / "wiring.tsv"
         wiring.write_text(wiring.read_text(encoding="utf-8").replace(
@@ -2469,7 +2591,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertFalse(self.minimax_config().exists())
         self.assertNotIn("minimax-advisor|",
                          self.state_file().read_text(encoding="utf-8"))
-
     def test_a_repo_owned_minimax_wiring_row_leaves_the_advisor_alone(self):
         wiring = self.catalog / "wiring.tsv"
         wiring.write_text(wiring.read_text(encoding="utf-8").replace(
@@ -2480,7 +2601,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertFalse(self.minimax_config().exists())
         self.assertNotIn("minimax-advisor|",
                          self.state_file().read_text(encoding="utf-8"))
-
     def test_the_apply_resolves_minimax_data_dir_when_it_is_set(self):
         data = self.root / "device-minimax"
         result = self.apply(environment={"MINIMAX_DATA_DIR": str(data)})
@@ -2488,19 +2608,16 @@ class MagpieApplyTests(unittest.TestCase):
         text = (data / "config.yaml").read_text(encoding="utf-8")
         self.assertIn("advisor:\n  enabled: true\n  mode: proactive\n", text)
         self.assertFalse((self.home / ".minimax").exists())
-
     def test_a_minimax_code_getter_that_answers_another_model_fails_the_apply(self):
         result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_GET_OUTPUT": "minimax/MiniMax-M4"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the MiniMax Code getter answers minimax/MiniMax-M4 instead of "
                       "magpie/group/workhorse", result.stderr)
         self.assertTrue(list((self.home / ".local/state/dotfiles/magpie/backups").iterdir()))
-
     def test_a_minimax_code_default_model_without_the_magpie_provider_fails_the_apply(self):
         result = self.apply(environment={"FAKE_MAGPIE_MINIMAX_DEFAULT_MODEL": "group/workhorse"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not select a Magpie default model", result.stderr)
-
     def test_the_apply_runs_its_commands_in_the_declared_order(self):
         self.assertEqual(self.apply().returncode, 0)
         commands = self.commands()
@@ -2515,7 +2632,6 @@ class MagpieApplyTests(unittest.TestCase):
             self.assertEqual(len(matches), 1, command)
             positions.append(matches[0])
         self.assertEqual(positions, sorted(positions))
-
     def test_the_visible_catalog_narrows_each_agent_after_the_groups(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2528,7 +2644,6 @@ class MagpieApplyTests(unittest.TestCase):
                                      "visible pi " + names,
                                      "visible dsh " + names,
                                      "visible minimax-code " + names + ",advisor"])
-
     def test_the_apply_writes_the_picked_models_and_is_idempotent(self):
         self.assertEqual(self.apply().returncode, 0)
         settings = self.home / ".config/magpie/settings.json"
@@ -2544,7 +2659,6 @@ class MagpieApplyTests(unittest.TestCase):
         before = settings.read_text(encoding="utf-8")
         self.assertEqual(self.apply().returncode, 0)
         self.assertEqual(settings.read_text(encoding="utf-8"), before)
-
     def test_the_picked_write_preserves_other_settings_and_picks(self):
         def setup():
             settings = self.home / ".config/magpie/settings.json"
@@ -2562,12 +2676,10 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(data["pickedModels"]["other"], ["other/model"])
         self.assertIn("claude", data["pickedModels"])
         self.assertIn("group/conductor", data["pickedModels"]["claude"])
-
     def test_a_failing_visible_aborts_the_apply(self):
         result = self.apply(environment={"FAKE_MAGPIE_FAIL_VISIBLE": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot narrow the agent claude to chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", result.stderr)
-
     def test_a_visibility_only_run_rewires_and_backs_up_the_client_lists(self):
         self.assertEqual(self.apply().returncode, 0)
         backups = self.home / ".local/state/dotfiles/magpie/backups"
@@ -2590,7 +2702,6 @@ class MagpieApplyTests(unittest.TestCase):
                           "visible opencode chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor",
                           "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn",
                           "visible minimax-code chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn,advisor"])
-
     def test_the_apply_registers_the_account_before_installing_the_plugin(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2600,7 +2711,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(len(installs), 1, commands)
         self.assertLess(commands.index("provider add codex"), commands.index(installs[0]))
         self.assertNotIn("plugin on zed", commands)
-
     def test_a_fresh_homes_empty_plugin_array_installs_the_pin_once(self):
         environment = {"FAKE_MAGPIE_EMPTY_PLUGIN_LIST": "1"}
         first = self.apply(environment=environment)
@@ -2609,7 +2719,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertEqual([command for command in self.commands() if command.startswith("plugin add")],
                          ["plugin add npm:@magpie-community/opencode-zed-auth@0.1.19"])
-
     def test_a_present_plugin_is_not_installed_or_turned_on_again(self):
         spec = "@magpie-community/opencode-zed-auth@0.1.19"
 
@@ -2623,7 +2732,6 @@ class MagpieApplyTests(unittest.TestCase):
         commands = self.commands()
         self.assertEqual([command for command in commands if command.startswith("plugin add")], [])
         self.assertEqual([command for command in commands if command.startswith("plugin on")], [])
-
     def test_a_plugin_that_is_installed_but_off_is_turned_on(self):
         spec = "@magpie-community/opencode-zed-auth@0.1.19"
 
@@ -2637,7 +2745,6 @@ class MagpieApplyTests(unittest.TestCase):
         commands = self.commands()
         self.assertEqual([command for command in commands if command == "plugin on zed"], ["plugin on zed"])
         self.assertEqual([command for command in commands if command.startswith("plugin add")], [])
-
     def test_an_unreadable_plugin_list_never_installs_on_a_guess(self):
         script = self.root / "apply.sh"
         self.seed_home()
@@ -2666,7 +2773,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot read the Magpie plugin list", result.stderr)
         self.assertEqual([command for command in self.commands() if command.startswith("plugin add")], [])
-
     def test_the_openai_stack_drains_the_plan_then_the_api_then_kimi_max(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2681,13 +2787,6 @@ class MagpieApplyTests(unittest.TestCase):
             "kimi-code-cn/k3.1-pro:max,openai/gpt-6.2-sol:medium routing=drain stays=auto listed=yes"],
             commands)
         self.assertNotIn("gpt-6.1-terra", conductor[0])
-
-    def write_catalog(self, name, text):
-        (self.catalog / name).write_text(text, encoding="utf-8")
-
-    def read_catalog(self, name):
-        return (self.catalog / name).read_text(encoding="utf-8")
-
     def test_a_local_proxy_is_resolved_at_call_time(self):
         self.seed_home()
         config = self.home / ".config/chezmoi/chezmoi.toml"
@@ -2701,7 +2800,6 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply(environment=environment)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings set proxy http://127.0.0.1:7897", self.commands())
-
     def test_an_unavailable_default_proxy_preserves_the_gateway_setting(self):
         self.seed_home()
         config = self.home / ".config/chezmoi/chezmoi.toml"
@@ -2719,7 +2817,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(json.loads((self.state / "proxy.txt").read_text()),
                          "http://proxy.example.invalid:8080")
         self.assertIn("no proxy endpoint available", result.stdout)
-
     def test_a_custom_local_template_proxy_is_used_as_it_is(self):
         self.seed_home()
         config = self.home / ".config/chezmoi/chezmoi.toml"
@@ -2728,13 +2825,11 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply(environment={"MAGPIE_PROXY_URL": ""})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings set proxy http://127.0.0.1:1234", self.commands())
-
     def test_an_explicit_template_environment_overrides_the_default_probe(self):
         result = self.apply(environment={"MAGPIE_PROXY_URL": "",
                                          "HTTP_PROXY_URL": "http://127.0.0.1:7890"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings set proxy http://127.0.0.1:7890", self.commands())
-
     def test_a_remote_proxy_from_the_template_is_used_as_it_is(self):
         self.seed_home()
         config = self.home / ".config/chezmoi/chezmoi.toml"
@@ -2743,12 +2838,10 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply(environment={"MAGPIE_PROXY_URL": ""})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings set proxy http://proxy.example.invalid:8080", self.commands())
-
     def test_the_missing_cask_is_reported_with_the_install_command(self):
         result = self.apply(environment={"MAGPIE_APP_ROOT": str(self.root / "no-apps")})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("brew install --cask magpie", result.stderr)
-
     def test_macos_never_passes_a_missing_provider_key_in_arguments(self):
         result = self.apply(setup=lambda: self.provision(["zed"]))
         self.assertNotEqual(result.returncode, 0)
@@ -2756,7 +2849,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertNotIn("sk-fixture", result.stdout + result.stderr)
         self.assertFalse(any(command.startswith("provider add") for command in self.commands()))
         self.assertFalse(any("sk-fixture" in command for command in self.commands()))
-
     def test_a_missing_optional_provider_warns_and_the_apply_continues(self):
         text = self.read_catalog("providers.tsv").replace(
             "minimax-cn|minimax-cn|json:~/.pi/agent/auth.json:minimax-cn.key|yes",
@@ -2769,7 +2861,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("the provider minimax-cn needs its key provisioned interactively", result.stderr)
         self.assertFalse(any("sk-fixture" in command for command in self.commands()))
-
     def test_an_unavailable_optional_group_member_is_skipped_and_the_group_still_applies(self):
         # The zed provider is absent, so the optional workhorse.zed role
         # resolves to nothing. The workhorse group must still be written with
@@ -2785,7 +2876,6 @@ class MagpieApplyTests(unittest.TestCase):
         models = written[0].split("models=")[1].split()[0]
         self.assertEqual(models,
                          "opencode-go/deepseek-v4.1-flash:max,minimax-cn/MiniMax-M3.1-Flash:max")
-
     def test_an_absent_plugin_account_is_not_reported_as_a_tui_key(self):
         result = self.apply(shell=["DEPLOY_AGENTS=(claude pi dsh)"], setup=lambda: self.provision(
             ["opencode-go", "kimi-code-cn", "minimax-cn", "openai"]))
@@ -2800,7 +2890,6 @@ class MagpieApplyTests(unittest.TestCase):
             self.assertNotIn("zed", names)
             self.assertIn("openai", names)
             self.assertIn("workhorse", names)
-
     def test_an_absent_optional_key_provider_is_reported_on_native_hosts(self):
         # A key-requiring provider that is optional and absent must be reported
         # without putting a key in argv on either native platform. The available
@@ -2833,7 +2922,6 @@ class MagpieApplyTests(unittest.TestCase):
                 # The apply proceeds through the available providers and groups.
                 self.assertIn("provider add codex", self.commands())
                 self.assertTrue(self.state_file().is_file())
-
     def test_astra_uses_older_model_only_when_newer_is_unavailable(self):
         self.server.models.append("codex/gpt-6-astra")
         result = self.apply()
@@ -2845,7 +2933,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
         self.assertEqual(groups["auto-gpt-6-astra"], "codex/gpt-6-astra,openai/gpt-6.2-astra")
-
     def test_conductor_uses_older_sol_only_when_newer_is_unavailable(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -2860,7 +2947,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(groups["conductor"],
                          "codex/gpt-6.1-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max,"
                          "openai/gpt-6.1-sol:medium")
-
     def test_new_chatgpt_provider_is_added_before_resolving_its_models(self):
         self.server.provider_state = self.state
         result = self.apply()
@@ -2874,7 +2960,6 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.commands().count("provider add codex"), 1)
-
     def test_failed_provider_registration_still_checks_codex_guard(self):
         result = self.apply(environment={"FAKE_MAGPIE_TOUCH_CODEX": "1",
                                          "FAKE_MAGPIE_FAIL_PROVIDER_ADD": "1"})
@@ -2884,7 +2969,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / ".codex/config.toml").read_text(), 'model = "gpt-6-luna"\n')
         self.assertFalse(self.state_file().exists())
-
     def test_missing_model_after_provider_registration_preserves_backup_and_client_state(self):
         self.server.provider_state = self.state
         self.server.models = [model for model in MODELS if model != "codex/gpt-6.1-terra"]
@@ -2897,7 +2981,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertFalse(self.state_file().exists())
         backups = list((self.home / ".local/state/dotfiles/magpie/backups").iterdir())
         self.assertEqual(len(backups), 1)
-
     def test_missing_required_chatgpt_account_stops_before_gateway_mutation(self):
         result = self.apply(environment={"FAKE_MAGPIE_NO_ACCOUNT": "1"})
         self.assertNotEqual(result.returncode, 0)
@@ -2907,7 +2990,6 @@ class MagpieApplyTests(unittest.TestCase):
                                                   "visible claude ", "visible pi ", "pi ", "dsh "))
                              for command in self.commands()))
         self.assertFalse(self.state_file().exists())
-
     def test_a_required_model_without_a_live_match_fails_with_the_model_list(self):
         self.seed_home()
         text = self.read_catalog("models.tsv").replace(
@@ -2917,7 +2999,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the model role conductor.kimi has no model the gateway serves", result.stderr)
         self.assertIn("kimi-code-cn/k3.1-pro", result.stderr)
-
     def test_an_optional_candidate_is_reported_and_skipped(self):
         self.seed_home()
         text = self.read_catalog("models.tsv").replace(
@@ -2926,7 +3007,6 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("the optional model kimi-code-cn/k3.9-absent is not served; skipped", result.stdout)
-
     def test_an_apply_without_a_gateway_fails_with_the_open_command(self):
         self.seed_home()
         silent = self.tools / "silent-magpie"
@@ -2938,7 +3018,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("the gateway does not answer", result.stderr)
         self.assertIn("open the Magpie app", result.stderr)
         self.assertFalse(self.state_file().exists())
-
     def test_an_apply_on_a_platform_without_magpie_reports_the_skip(self):
         self.seed_home()
         script = self.root / "apply.sh"
@@ -2959,7 +3038,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Magpie is not available on this platform; skipped", result.stdout)
         self.assertEqual(self.commands(), [])
-
     def test_the_release_catalog_owns_the_pinned_linux_digests(self):
         rows = (CATALOG / "releases.tsv").read_text(encoding="utf-8").splitlines()
         self.assertIn("magpie|0.1.4404|linux-amd64|https://github.com/yetone/magpie/releases/download/"
@@ -2979,7 +3057,6 @@ class MagpieApplyTests(unittest.TestCase):
         # digests of the release live in one place for the later adapter.
         self.assertTrue(any(row.startswith("magpie|0.1.4404|windows-amd64|") for row in rows))
         self.assertTrue(any(row.startswith("magpie|0.1.4404|windows-arm64|") for row in rows))
-
     def test_the_release_catalog_validates(self):
         script = self.root / "release.sh"
         script.write_text(
@@ -2990,7 +3067,6 @@ class MagpieApplyTests(unittest.TestCase):
         result = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr.strip(), "")
-
     def test_release_target_resolves_both_macos_architectures(self):
         for arch, expected in (("x86_64", "macos-amd64"), ("aarch64", "macos-arm64")):
             with self.subTest(arch=arch):
@@ -3000,7 +3076,6 @@ class MagpieApplyTests(unittest.TestCase):
                          "DEPLOY_ARCH": arch}, capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, expected)
-
     def test_a_release_row_without_a_digest_is_rejected(self):
         catalog = self.root / "releases.tsv"
         catalog.write_text(
@@ -3015,7 +3090,6 @@ class MagpieApplyTests(unittest.TestCase):
         result = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the Magpie release digest must be a lowercase SHA-256", result.stderr)
-
     def test_a_release_row_without_https_is_rejected(self):
         catalog = self.root / "releases.tsv"
         catalog.write_text(
@@ -3031,7 +3105,6 @@ class MagpieApplyTests(unittest.TestCase):
         result = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the Magpie release URL must use HTTPS", result.stderr)
-
     def test_macos_apply_uses_the_verified_cli_when_the_app_is_missing(self):
         # The installed fixture is also the gateway CLI: leave MAGPIE_BIN
         # unset so the engine must select the verified native executable.
@@ -3050,7 +3123,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("the CLI 0.1.4404 is installed", result.stdout)
         self.assertIn("status --json", self.commands())
-
     def test_the_native_apply_wires_the_clients_only_after_the_gateway_answers(self):
         def provision_existing():
             # Every key-requiring provider is already provisioned; only the
@@ -3064,7 +3136,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertLess(commands.index("status --json"), commands.index("provider add codex"))
         self.assertIn("the CLI 0.1.4404 is installed", result.stdout)
         self.assertTrue(self.state_file().is_file())
-
     def test_the_native_apply_fails_with_the_start_command_when_the_gateway_is_down(self):
         result = self.apply(platform="linux", environment={"FAKE_MAGPIE_FAIL_STATUS": "1",
                                                            "MAGPIE_START_ATTEMPTS": "2"})
@@ -3079,7 +3150,6 @@ class MagpieApplyTests(unittest.TestCase):
         # No client is wired to a gateway that is not there.
         self.assertEqual([command for command in self.commands() if command.startswith("provider add")], [])
         self.assertFalse(self.state_file().exists())
-
     def test_the_temporary_deployment_proxy_is_not_written_into_the_gateway(self):
         # The deployment started this proxy: its URL matches DEPLOY_PROXY_URL
         # and it recorded a PID, so it owns the endpoint even on port 7890.
@@ -3093,7 +3163,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("settings set proxy", self.commands())
         self.assertIn("the deployment proxy is temporary", result.stdout)
-
     def test_macos_app_does_not_persist_the_temporary_proxy(self):
         url = "http://127.0.0.1:7890"
         result = self.apply(credentials=False, environment={
@@ -3105,7 +3174,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(any(command.startswith("settings set proxy") for command in self.commands()))
         self.assertIn("deployment proxy is temporary", result.stdout)
-
     def test_macos_cli_fallback_does_not_persist_the_temporary_proxy(self):
         url = "http://127.0.0.1:7890"
         result = self.apply(credentials=False, environment={
@@ -3120,7 +3188,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(any(command.startswith("settings set proxy") for command in self.commands()))
         self.assertIn("deployment proxy is temporary", result.stdout)
-
     def test_a_device_proxy_on_a_deployment_port_is_written_into_the_gateway(self):
         # Same port, no ownership: the deployment reuses a proxy already on
         # 7890, so DEPLOY_PROXY_URL names it but no PID is recorded. It belongs
@@ -3134,7 +3201,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings set proxy " + url, self.commands())
         self.assertNotIn("the deployment proxy is temporary", result.stdout)
-
     def test_a_proxy_at_a_different_url_is_not_the_deployment_proxy(self):
         # A recorded PID and URL are not enough: the proxy the gateway resolves
         # must be the exact URL the deployment started to be owned.
@@ -3147,13 +3213,11 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings set proxy http://127.0.0.1:7890", self.commands())
         self.assertNotIn("the deployment proxy is temporary", result.stdout)
-
     def test_a_device_proxy_is_written_into_the_gateway(self):
         result = self.apply(platform="linux", setup=lambda: self.provision(
             ["codex", "opencode-go", "kimi-code-cn", "minimax-cn", "openai", "zed"]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("settings set proxy http://127.0.0.1:7897", self.commands())
-
     def test_the_launcher_runs_the_native_cli_on_a_headless_host(self):
         launcher = self.home / ".local/bin/magpie"
         launcher.parent.mkdir(parents=True, exist_ok=True)
@@ -3168,7 +3232,6 @@ class MagpieApplyTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("magpie 0.1.4404", result.stdout)
-
     def test_the_launcher_names_the_install_command_when_the_native_cli_is_missing(self):
         launcher = self.home / ".local/bin/magpie"
         launcher.parent.mkdir(parents=True, exist_ok=True)
@@ -3180,7 +3243,6 @@ class MagpieApplyTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=60)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("dotfiles-magpie install", result.stderr)
-
     def test_the_backups_are_private_and_only_ten_are_kept(self):
         self.seed_home()
         backups = self.home / ".local/state/dotfiles/magpie/backups"
@@ -3201,7 +3263,6 @@ class MagpieApplyTests(unittest.TestCase):
         for path in backups.rglob("*"):
             if path.is_file():
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600, path)
-
     def test_the_apply_limits_codex_to_its_profile_and_writes_only_the_claude_advisor(self):
         self.apply()
         commands = self.commands()
@@ -3216,19 +3277,16 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertFalse(any(command.startswith("accounts import") for command in commands))
         self.assertEqual([command for command in commands if command.startswith("accounts")],
                          ["accounts codex --json"])
-
     def test_the_apply_sets_the_proxy_once(self):
         self.apply()
         settings = [command for command in self.commands() if command.startswith("settings set")]
         self.assertEqual(settings, ["settings set proxy http://127.0.0.1:7897"])
-
     def test_a_missing_required_provider_fails_with_provisioning_guidance(self):
         result = self.apply(credentials=False, setup=lambda: self.provision(["zed"]))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("kimi-code-cn preset", result.stderr)
         self.assertIn("opencode-go preset", result.stderr)
         self.assertIn("magpie tui", result.stderr)
-
     def test_a_linux_apply_fails_closed_before_passing_a_provider_key_in_argv(self):
         result = self.apply(platform="linux", setup=lambda: self.provision(["zed"]))
         self.assertNotEqual(result.returncode, 0)
@@ -3247,7 +3305,6 @@ class MagpieApplyTests(unittest.TestCase):
                          self.commands())
         self.assertEqual([command for command in self.commands()
                           if command.startswith("provider add")], [])
-
     def test_a_required_key_provider_stops_the_wsl_apply_before_mutations(self):
         result = self.apply(platform="wsl", setup=lambda: self.provision(["zed"]))
         self.assertNotEqual(result.returncode, 0)
@@ -3260,21 +3317,18 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertFalse(any("sk-fixture" in command for command in self.commands()),
                          self.commands())
         self.assertFalse(self.state_file().exists())
-
     def test_a_linux_apply_keeps_an_already_provisioned_provider_working(self):
         result = self.apply(platform="linux", setup=lambda: self.provision(
             ["codex", "opencode-go", "kimi-code-cn", "minimax-cn", "openai", "zed"]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([command for command in self.commands()
                           if command.startswith("provider add")], [])
-
     def test_a_linux_apply_still_adds_the_credential_free_codex_account(self):
         result = self.apply(platform="linux", setup=lambda: self.provision(
             ["opencode-go", "kimi-code-cn", "minimax-cn", "openai", "zed"]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([command for command in self.commands()
                           if command.startswith("provider add")], ["provider add codex"])
-
     def test_gateway_backup_preserves_settings_before_the_initial_merge(self):
         if not self.chezmoi:
             self.skipTest("client settings merge requires chezmoi")
@@ -3286,7 +3340,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual((backups[0] / ".pi/agent/settings.json").read_text(), '{"defaultProvider":"x"}\n')
         claude = json.loads((self.home / ".claude/settings.json").read_text())
         self.assertEqual(claude["env"]["ANTHROPIC_BASE_URL"], "http://127.0.0.1:3425")
-
     def test_a_second_apply_writes_nothing(self):
         self.assertEqual(self.apply().returncode, 0)
         state = self.state_file()
@@ -3297,7 +3350,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(state.stat().st_mtime_ns, before)
         self.assertEqual(sorted(str(path) for path in (self.home / ".local/state/dotfiles/magpie").rglob("*")),
                          files)
-
     def test_a_changed_codex_configuration_aborts_the_apply_and_keeps_the_backup(self):
         script = self.root / "apply.sh"
         self.seed_home()
@@ -3328,7 +3380,6 @@ class MagpieApplyTests(unittest.TestCase):
         backups = list((self.home / ".local/state/dotfiles/magpie/backups").iterdir())
         self.assertTrue(backups)
         self.assertTrue((backups[0] / ".codex/config.toml").is_file())
-
     def test_the_apply_leaves_the_dsh_profile_alone(self):
         self.seed_home()
         patch = self.home / ".dsh/profiles/default/cordis.patch.yml"
@@ -3338,7 +3389,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(patch.read_bytes(), before)
         self.assertEqual([command for command in self.commands() if command.startswith("codex ")],
                          ["codex scope", "codex scope profile", "codex group/workhorse"])
-
     def test_a_changed_official_deepseek_row_aborts_the_apply(self):
         self.seed_home()
         script = self.root / "apply.sh"
@@ -3366,12 +3416,10 @@ class MagpieApplyTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=120)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the official DeepSeek row of the DSH profile default changed", result.stderr)
-
     def test_the_apply_keeps_the_codex_configuration_untouched(self):
         codex = self.home / ".codex/config.toml"
         self.apply()
         self.assertEqual(codex.read_text(encoding="utf-8"), 'model = "gpt-6-luna"\n')
-
     def test_the_reapply_repairs_a_missing_pi_model_file(self):
         self.assertEqual(self.apply().returncode, 0)
         models = self.home / ".pi/agent/models.json"
@@ -3389,7 +3437,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual([command for command in self.commands() if command == "pi group/workhorse"],
                          ["pi group/workhorse", "pi group/workhorse"])
         self.assertIn("wiring|pi|group/workhorse", self.state_file().read_text(encoding="utf-8"))
-
     def test_the_reapply_repairs_opencode_wiring_drift(self):
         self.assertEqual(self.apply().returncode, 0)
         state = self.state / "opencode.json"
@@ -3409,7 +3456,6 @@ class MagpieApplyTests(unittest.TestCase):
                          ["opencode group/workhorse", "opencode group/workhorse"])
         self.assertEqual(self.state_file().read_text(encoding="utf-8"), recorded)
         self.assertEqual(json.loads(state.read_text())["model"], "magpie/group/workhorse")
-
     def test_the_gateway_migration_writes_the_opencode_supervisor_and_keeps_device_state(self):
         if not self.chezmoi:
             self.skipTest("client settings merge requires chezmoi")
@@ -3457,7 +3503,6 @@ class MagpieApplyTests(unittest.TestCase):
         status = self.run_command("status")
         self.assertIn("supervision|opencode|group/workhorse|group/advisor|subagent|on",
                       status.stdout)
-
     def test_a_device_opencode_supervisor_is_preserved_and_reported(self):
         if not self.chezmoi:
             self.skipTest("client settings merge requires chezmoi")
@@ -3474,7 +3519,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertNotEqual(status.returncode, 0)
         self.assertIn("supervision|opencode|group/workhorse|group/advisor|subagent|"
                       "drift (group/chatgpt)", status.stdout)
-
     def test_the_apply_routes_dsh_compaction_to_workhorse(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -3482,7 +3526,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(self.dsh_compact_commands(),
                          ["dsh compact_model", "dsh compact_model group/workhorse"])
         self.assertIn("dsh-compact|group/workhorse", self.state_file().read_text(encoding="utf-8"))
-
     def test_a_second_apply_does_not_rewrite_the_compaction_choice(self):
         self.assertEqual(self.apply().returncode, 0)
         result = self.apply()
@@ -3493,7 +3536,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(self.dsh_compact_commands(),
                          ["dsh compact_model", "dsh compact_model group/workhorse",
                           "dsh compact_model"])
-
     def test_an_already_correct_compaction_choice_is_left_alone(self):
         self.seed_home()
         self.state.mkdir(parents=True, exist_ok=True)
@@ -3501,7 +3543,6 @@ class MagpieApplyTests(unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.dsh_compact_commands(), ["dsh compact_model"])
-
     def test_the_compaction_group_stays_workhorse_when_the_main_wiring_moves_to_conductor(self):
         # Compaction is a lightweight auxiliary route. Moving DSH's main
         # session group to the conductor tier must not drag it along; the
@@ -3515,7 +3556,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("dsh compact_model group/workhorse", self.commands())
         # The DSH session itself still starts on the conductor group.
         self.assertIn("dsh group/conductor", self.commands())
-
     def test_a_disabled_dsh_wiring_row_leaves_compaction_alone(self):
         wiring = self.catalog / "wiring.tsv"
         wiring.write_text(wiring.read_text().replace(
@@ -3524,7 +3564,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.dsh_compact_value(), "")
         self.assertEqual(self.dsh_compact_commands(), [])
-
     def test_the_compaction_change_backs_up_its_previous_value(self):
         self.seed_home()
         self.state.mkdir(parents=True, exist_ok=True)
@@ -3537,7 +3576,6 @@ class MagpieApplyTests(unittest.TestCase):
         record = directories[0] / "dsh-compact-model.txt"
         self.assertEqual(record.read_text().strip(), "codex/gpt-6-luna")
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
-
     def test_the_compaction_set_preserves_unrelated_state(self):
         self.seed_home()
         self.state.mkdir(parents=True, exist_ok=True)
@@ -3553,13 +3591,11 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(patch.read_bytes(), before)
         self.assertEqual(proxy.read_bytes(), original)
         self.assertEqual(self.dsh_compact_value(), "group/workhorse")
-
     def test_a_codex_change_during_compaction_aborts_and_keeps_the_backup(self):
         result = self.apply(environment={"FAKE_MAGPIE_TOUCH_CODEX_ON_COMPACT": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the Codex configuration changed during the apply", result.stderr)
         self.assertTrue(list((self.home / ".local/state/dotfiles/magpie/backups").iterdir()))
-
     def test_an_unreadable_compaction_read_aborts_without_setting_it(self):
         result = self.apply(environment={"FAKE_MAGPIE_FAIL_DSH_COMPACT_GET": "1"})
         self.assertNotEqual(result.returncode, 0)
@@ -3567,19 +3603,16 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(self.dsh_compact_value(), "")
         self.assertEqual([command for command in self.commands()
                           if command == "dsh compact_model group/workhorse"], [])
-
     def test_a_failing_compaction_set_aborts_the_apply(self):
         result = self.apply(environment={"FAKE_MAGPIE_FAIL_DSH_COMPACT_SET": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot set the DeepSeek Harness compaction model", result.stderr)
         self.assertEqual(self.dsh_compact_value(), "")
-
     def test_an_unavailable_gateway_never_sets_compaction(self):
         result = self.apply(platform="linux", environment={"FAKE_MAGPIE_FAIL_STATUS": "1",
                                                            "MAGPIE_START_ATTEMPTS": "0"})
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.dsh_compact_commands(), [])
-
     def test_a_repo_owned_dsh_wiring_row_leaves_compaction_alone(self):
         wiring = self.catalog / "wiring.tsv"
         wiring.write_text(wiring.read_text().replace(
@@ -3588,7 +3621,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.dsh_compact_value(), "")
         self.assertEqual(self.dsh_compact_commands(), [])
-
     def test_an_agent_selection_without_dsh_preserves_gateway_settings(self):
         def setup():
             settings = self.home / ".config/magpie/settings.json"
@@ -3612,7 +3644,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("dsh group/workhorse", self.commands())
         self.assertIn("wiring|dsh|group/workhorse", self.state_file().read_text())
         self.assertNotIn("selection|dsh|excluded", self.state_file().read_text())
-
     def test_an_agent_selection_without_dsh_leaves_compaction_alone(self):
         # The public bootstrap resolves DOTFILES_AGENTS (or --agents) into
         # DEPLOY_AGENTS before it sources the engine. A selection that leaves
@@ -3622,14 +3653,12 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.dsh_compact_value(), "")
         self.assertEqual(self.dsh_compact_commands(), [])
-
     def test_an_agent_selection_with_dsh_keeps_the_compaction_route(self):
         result = self.apply(shell=["DEPLOY_AGENTS=(claude pi dsh)"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.dsh_compact_value(), "group/workhorse")
         self.assertEqual(self.dsh_compact_commands(),
                          ["dsh compact_model", "dsh compact_model group/workhorse"])
-
     def test_the_apply_fails_closed_on_a_malformed_getter_answer(self):
         # The fake CLI prints a successful but unparsable answer at the process
         # boundary. Apply must not treat it as an unset field and must never
@@ -3650,17 +3679,6 @@ class MagpieApplyTests(unittest.TestCase):
                 self.assertEqual(self.dsh_compact_value(), "")
                 self.assertEqual([command for command in self.commands()
                                   if command == "dsh compact_model group/workhorse"], [])
-
-
-    def claude_settings(self):
-        return json.loads((self.home / ".claude/settings.json").read_text(encoding="utf-8"))
-
-    def rewrite_catalog(self, name, old, new):
-        path = self.catalog / name
-        text = path.read_text(encoding="utf-8")
-        self.assertIn(old, text)
-        path.write_text(text.replace(old, new), encoding="utf-8")
-
     def test_the_claude_advisor_is_written_through_magpie(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -3675,7 +3693,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("dotfiles: magpie: the Claude Code advisor uses group/advisor", result.stdout)
         self.assertIn("dotfiles: magpie: the claude supervisor uses group/advisor "
                       "(native-advisor)", result.stdout)
-
     def test_a_client_already_on_the_route_is_left_alone(self):
         # Magpie writes a context suffix beside the route, and the same route
         # under another suffix is still the same route: neither is a change.
@@ -3689,7 +3706,6 @@ class MagpieApplyTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertNotIn("claude advisor group/advisor", self.commands())
                 self.assertIn("the Claude Code advisor already uses group/advisor", result.stdout)
-
     def test_a_client_on_another_route_is_rewritten(self):
         def setup():
             (self.home / ".claude/settings.json").write_text(
@@ -3700,14 +3716,12 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("claude advisor group/advisor", self.commands())
         self.assertEqual(self.claude_settings()["advisorModel"], "group/advisor[1m]")
-
     def test_a_refused_write_fails_the_apply(self):
         result = self.apply(environment={"FAKE_MAGPIE_CLAUDE_NO_WRITE": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("did not take group/advisor", result.stderr)
         self.assertNotIn("claude-advisor|", self.state_file().read_text(encoding="utf-8")
                          if self.state_file().exists() else "")
-
     def test_a_parked_catalog_row_leaves_the_advisor_alone(self):
         self.rewrite_catalog("supervision.tsv",
                              "claude|group/workhorse|group/advisor|native-advisor|yes",
@@ -3719,7 +3733,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertNotIn("claude-advisor|", recorded)
         self.assertNotIn("supervision|claude|", recorded)
         self.assertIn("supervision|minimax|native-advisor", recorded)
-
     def test_the_selection_leaves_the_claude_advisor_alone(self):
         result = self.apply(shell=["DEPLOY_AGENTS=(pi)"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -3727,7 +3740,6 @@ class MagpieApplyTests(unittest.TestCase):
         recorded = self.state_file().read_text(encoding="utf-8")
         self.assertIn("selection|claude|excluded", recorded)
         self.assertNotIn("claude-advisor|", recorded)
-
     def test_an_enabled_mechanism_without_an_adapter_stops_the_apply(self):
         self.rewrite_catalog("supervision.tsv",
                              "codex|group/workhorse|group/conductor|subagent|yes",
@@ -3737,7 +3749,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("supervision agent codex names the mechanism profile", result.stderr)
         self.assertFalse(any(command.startswith(("group add ", "provider add "))
                              for command in self.commands()))
-
     def test_status_reports_every_pair(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -3749,7 +3760,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertIn("supervision|codex|group/workhorse|group/conductor|subagent|on",
                       status.stdout)
         self.assertIn("supervision|pi|group/workhorse|-|route-only|gated", status.stdout)
-
     def test_status_fails_on_a_drifted_advisor(self):
         self.assertEqual(self.apply().returncode, 0)
         settings = self.home / ".claude/settings.json"
@@ -3760,7 +3770,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertNotEqual(status.returncode, 0)
         self.assertIn("supervision|claude|group/workhorse|group/advisor|native-advisor|"
                       "drift (group/workhorse)", status.stdout)
-
     def test_status_fails_on_a_drifted_codex_supervisor(self):
         self.assertEqual(self.apply().returncode, 0)
         definition = self.home / ".codex/agents/supervisor.toml"
@@ -3770,7 +3779,6 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertNotEqual(status.returncode, 0)
         self.assertIn("supervision|codex|group/workhorse|group/conductor|subagent|"
                       "drift (group/workhorse)", status.stdout)
-
     def test_status_reports_an_excluded_pair_as_gated(self):
         result = self.apply(shell=["DEPLOY_AGENTS=(pi)"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -3779,7 +3787,6 @@ class MagpieApplyTests(unittest.TestCase):
                       status.stdout)
         self.assertIn("supervision|minimax|group/workhorse|group/advisor|native-advisor|gated",
                       status.stdout)
-
     def test_status_reports_an_unimplemented_pair_as_a_failure(self):
         self.assertEqual(self.apply().returncode, 0)
         self.run_command("status")
@@ -3791,6 +3798,7 @@ class MagpieApplyTests(unittest.TestCase):
         self.assertNotEqual(status.returncode, 0)
         self.assertIn("supervision|codex|group/workhorse|group/conductor|profile|unimplemented",
                       status.stdout)
+
 
 class MagpieSwitchTests(unittest.TestCase):
     """The bootstrap switch decides whether the gateway is wired."""
@@ -3896,8 +3904,14 @@ class MagpieSwitchTests(unittest.TestCase):
                 self.assertNotIn("magpie-apply", plan["actions"])
 
 
-class MagpieCommandTests(MagpieApplyTests):
-    """The managed command runs the same engine the deployment step runs."""
+class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
+    """The managed command runs the same engine the deployment step runs.
+
+    Shares the apply harness through MagpieApplyHarness (not through
+    MagpieApplyTests): unittest collects inherited test methods, so
+    subclassing the apply case class re-ran all 144 apply tests a second
+    time under this class. Only the command-specific cases below run here.
+    """
 
     def catalog_column(self, name, column):
         values = {}
