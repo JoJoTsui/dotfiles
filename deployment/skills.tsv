@@ -86,7 +86,6 @@ lark-im|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent
 lark-mail|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-mail.tar.gz|||lark
 lark-markdown|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-markdown.tar.gz|||auto
 lark-meeting|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-meeting.tar.gz|||lark
-lark-minutes|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-minutes.tar.gz|||lark
 lark-note|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-note.tar.gz|||lark
 lark-okr|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-okr.tar.gz|||lark
 lark-openapi-explorer|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-openapi-explorer.tar.gz|||lark
@@ -95,8 +94,6 @@ lark-sheets|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/a
 lark-skill-maker|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-skill-maker.tar.gz|||lark
 lark-slides|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-slides.tar.gz|||lark
 lark-task|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-task.tar.gz|||lark
-lark-vc|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-vc.tar.gz|||lark
-lark-vc-agent|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-vc-agent.tar.gz|||lark
 lark-whiteboard|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-whiteboard.tar.gz|||auto
 lark-wiki|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-wiki.tar.gz|||auto
 lark-workflow-meeting-summary|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-workflow-meeting-summary.tar.gz|||lark

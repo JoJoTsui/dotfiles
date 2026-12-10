@@ -200,6 +200,22 @@ class CatalogTaggingTests(unittest.TestCase):
         }
         self.assertIn("find-skills", disabled)
 
+    def test_meeting_minutes_and_vc_skills_are_disabled(self):
+        # lark-minutes, lark-vc, and lark-vc-agent are not intended for use
+        # here; upstream removed their archives, and lark-meeting is the
+        # unified entry for meeting records and minutes.
+        selections = catalog_selections()
+        disabled = {
+            line.split("|")[0]
+            for line in (SOURCE / "deployment/disabled-skills.tsv").read_text().splitlines()
+            if line and not line.startswith("#")
+        }
+        for name in ("lark-minutes", "lark-vc", "lark-vc-agent"):
+            with self.subTest(name=name):
+                self.assertNotIn(name, selections)
+                self.assertIn(name, disabled)
+        self.assertEqual(selections["lark-meeting"], "lark")
+
     def test_the_lock_records_the_same_selection_as_the_catalog(self):
         self.assertEqual(lock_selections(), catalog_selections())
         result = subprocess.run(

@@ -91,7 +91,10 @@ upstream's standalone skill folders, which carry their own agents, references,
 examples, and templates, but not the repository-level `shared/` protocols or
 the plugin commands and hooks; the full plugin orchestration is a separate
 upstream install route. The other caveman-branded skills and the remaining
-Feishu skills stay behind their tags. `find-skills` is disabled.
+Feishu skills stay behind their tags. `find-skills` is disabled, as are
+`lark-minutes`, `lark-vc`, and `lark-vc-agent`: they are not intended for use
+here, upstream removed their archives, and `lark-meeting` covers meeting
+records and minutes.
 
 pstack ships 60 skills and the catalog takes 58 automatic rows. The upstream
 `tdd` and `teach` skills are not rows: the catalog already owns those names

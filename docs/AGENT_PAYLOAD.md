@@ -178,6 +178,11 @@ the `caveman` tag. The four diagram, slide-deck, PPT, and front-end design
 skills and the lark
 documentation cluster are in the default set; the remaining Feishu skills,
 including `lark-openapi-explorer`, carry `lark`, and `find-skills` is disabled.
+`lark-minutes`, `lark-vc`, and `lark-vc-agent` are disabled as not intended for
+use here: upstream removed their archives (HTTP 404), and `lark-meeting` is
+the unified entry for meeting records, transcripts, and minutes. The other
+tagged lark archives were re-pinned after the upstream repack; each archive
+was hash-checked on two downloads and measured for the budget gate.
 Raw OpenAPI exploration is excluded from the default library; select it alone
 with `DOTFILES_SKILLS=lark-openapi-explorer` or with the full `lark` group.
 A host asks for a group with `DOTFILES_SKILLS=<tag>`, or for one skill with

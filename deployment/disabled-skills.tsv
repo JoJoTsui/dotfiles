@@ -16,6 +16,9 @@ gtex-database|https://github.com/google-deepmind/science-skills
 human-protein-atlas-database|https://github.com/google-deepmind/science-skills
 interpro-database|https://github.com/google-deepmind/science-skills
 jaspar-database|https://github.com/google-deepmind/science-skills
+lark-minutes|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-minutes.tar.gz
+lark-vc|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-vc.tar.gz
+lark-vc-agent|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-vc-agent.tar.gz
 literature-search-arxiv|https://github.com/google-deepmind/science-skills
 literature-search-biorxiv|https://github.com/google-deepmind/science-skills
 literature-search-europepmc|https://github.com/google-deepmind/science-skills
