@@ -32,12 +32,13 @@ class LegacyLinkTests(unittest.TestCase):
         self.home = self.root / "home"
         self.source.mkdir()
         self.home.mkdir()
+        self.link_script = SCRIPT
         self.env = os.environ.copy()
         self.env["HOME"] = str(self.root / "unrelated-home")
         self.env["NO_COLOR"] = "1"
 
     def run_link(self, *arguments, groups=None):
-        command = ["bash", str(SCRIPT), "--source", str(self.source), "--home", str(self.home)]
+        command = ["bash", str(self.link_script), "--source", str(self.source), "--home", str(self.home)]
         if groups is not None:
             command += ["--groups", groups]
         command += list(arguments)
@@ -67,8 +68,25 @@ class LegacyLinkTests(unittest.TestCase):
         self.env["HOME"] = str(self.home)
         self.env["PREP_LOG"] = str(self.root / "preparation.log")
         (self.source / ".env_core").write_text('export PREP_ENV=loaded\n')
-        helper = self.source / ".local/bin/dotfiles-host-up"
-        helper.parent.mkdir(parents=True)
+        (self.source / ".local/bin").mkdir(parents=True)
+        checkout = self.root / "checkout"
+        files = (
+            "deployment/legacy/link-home.sh",
+            "deployment/legacy/home-links.tsv",
+            "deployment/legacy/apply.sh",
+            "deployment/legacy/apply.tsv",
+            "deployment/agents/codex-herdr-terminal.sh",
+            "dot_local/bin/executable_with-proxy",
+            "dot_local/bin/executable_codex-herdr",
+            "dot_local/bin/executable_dotfiles-codex-resume",
+            "dot_codex/executable_herdr-codex-resume.sh",
+        )
+        for path in files:
+            target = checkout / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(SOURCE / path, target)
+        self.link_script = checkout / "deployment/legacy/link-home.sh"
+        helper = checkout / "dot_local/bin/executable_dotfiles-host-up"
         helper.write_text('#!/bin/sh\nprintf "%s %s %s\\n" "$PREP_ENV" "$*" "$DOTFILES_LIVE_ROOT" >> "$PREP_LOG"\n'
                           f'exit {exit_code}\n')
         helper.chmod(0o755)
@@ -79,27 +97,33 @@ class LegacyLinkTests(unittest.TestCase):
         (self.source / ".codex").mkdir()
         result = self.run_link()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(log.read_text().strip(), f"loaded up {self.source}")
+        self.assertEqual(log.read_text().strip(), f"loaded up --no-agent-services {self.source}")
         self.assertEqual((self.home / ".codex/herdr-codex-resume.sh").read_bytes(),
                          (SOURCE / "dot_codex/executable_herdr-codex-resume.sh").read_bytes())
         self.assertEqual((self.home / ".local/bin/codex-herdr").read_bytes(),
                          (SOURCE / "dot_local/bin/executable_codex-herdr").read_bytes())
 
+    def test_agent_services_switch_prepares_both_services_without_starting_herdr(self):
+        log = self.preparation_fixture()
+        result = self.run_link("--agent-services")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(log.read_text().strip(), f"loaded up --agent-services {self.source}")
+
     def test_read_only_and_links_only_modes_never_prepare(self):
         log = self.preparation_fixture()
         for arguments in (("--check",), ("--list",), ("--dry-run",), ("--links-only",)):
             with self.subTest(arguments=arguments):
-                self.run_link(*arguments)
+                self.run_link(*arguments, "--agent-services")
                 self.assertFalse(log.exists())
 
     def test_simulated_and_partial_links_never_prepare(self):
         log = self.preparation_fixture()
         self.env["HOME"] = str(self.root / "unrelated-home")
-        result = self.run_link()
+        result = self.run_link("--agent-services")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(log.exists())
         self.env["HOME"] = str(self.home)
-        result = self.run_link(groups="config")
+        result = self.run_link("--agent-services", groups="config")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(log.exists())
 

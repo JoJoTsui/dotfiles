@@ -33,6 +33,7 @@ DRY_RUN=false
 STRICT=false
 SYSTEM=false
 LINKS_ONLY=false
+AGENT_SERVICES_FLAG=--no-agent-services
 RUN_STAMP=$(date +%Y%m%d-%H%M%S)
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
@@ -72,6 +73,9 @@ Options:
   --system        also relink /etc/bash.bashrc through sudo (legacy hosts)
   --strict        fail if any selected source path is missing
   --links-only    only relink; skip environment and agent-stack preparation
+  --agent-services
+                  also start the proxied Codex daemon and OpenCode service
+                  during full account-home preparation
   -h, --help      show this help
 
 Examples:
@@ -134,6 +138,9 @@ while [ "$#" -gt 0 ]; do
             ;;
         --links-only)
             LINKS_ONLY=true
+            ;;
+        --agent-services)
+            AGENT_SERVICES_FLAG=--agent-services
             ;;
         --system)
             SYSTEM=true
@@ -584,8 +591,8 @@ if [ "$LINKS_ONLY" = false ] &&
     { [ -z "$GROUP_FILTER" ] || [ "$GROUP_FILTER" = all ]; } &&
     [ "$TARGET_HOME" = "$(physical_dir "${HOME:-}")" ]; then
     [ -f "$TARGET_HOME/.env_core" ] || die "missing .env_core; cannot prepare the agent stack"
-    helper=$TARGET_HOME/.local/bin/dotfiles-host-up
-    [ -x "$helper" ] || die "missing $helper; apply the approved legacy agent files first"
+    helper=$REPO_ROOT/dot_local/bin/executable_dotfiles-host-up
+    [ -f "$helper" ] || die "missing host preparation script: $helper"
     log_info "loading .env_core and preparing Mihomo and agent dependencies for remote Herdr startup"
     (
         # Older live environments need optional variables to be unset safely.
@@ -597,6 +604,6 @@ if [ "$LINKS_ONLY" = false ] &&
                 --targets '.bun/bin/codex,.local/bin/codex,.local/bin/with-proxy,.local/bin/codex-herdr,.local/bin/dotfiles-codex-resume,.codex/herdr-codex-resume.sh' \
                 --apply || exit 1
         fi
-        exec "$helper" up
+        exec bash "$helper" up "$AGENT_SERVICES_FLAG"
     ) || die "agent preparation failed; do not attach remote Herdr yet"
 fi

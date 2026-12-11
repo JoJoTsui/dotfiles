@@ -413,6 +413,7 @@ exit 1
     def test_cold_remote_preparation_starts_dependencies_in_order_and_leaves_herdr_down(self):
         self.herdr_state.unlink()
         events = self.root / "startup-order"
+        self.write_stub("with-proxy", "#!/bin/sh\nexport TEST_PROXY=1\nexec \"$@\"\n")
         self.write_stub("curl", f'''#!/bin/sh
 for argument in "$@"; do
     case "$argument" in
@@ -428,21 +429,90 @@ touch "{self.root}/mihomo-ready"
 case "$*" in
     "app-server daemon version") [ -f "{self.root}/codex-ready" ] ;;
     "app-server daemon start")
+        [ "$TEST_PROXY" = 1 ] || exit 1
         [ -f "{self.root}/mihomo-ready" ] || exit 1
         echo codex >> "{events}"
         touch "{self.root}/codex-ready" ;;
     *) exit 1 ;;
 esac
 ''')
+        self.write_stub("opencode", f'''#!/bin/sh
+case "$*" in
+    "service status")
+        if [ -f "{self.root}/opencode-ready" ]; then
+            echo http://127.0.0.1:10000
+        else
+            echo stopped
+        fi ;;
+    "service start")
+        [ "$TEST_PROXY" = 1 ] || exit 1
+        [ -f "{self.root}/codex-ready" ] || exit 1
+        echo opencode >> "{events}"
+        touch "{self.root}/opencode-ready" ;;
+    "api get /api/info")
+        [ "$TEST_PROXY" = 1 ] || exit 1
+        [ -f "{self.root}/opencode-ready" ] || exit 1
+        echo opencode-api >> "{events}" ;;
+    *) exit 1 ;;
+esac
+''')
         self.write_stub("health", f'''#!/bin/sh
-[ -f "{self.root}/codex-ready" ] || exit 1
+[ -f "{self.root}/opencode-ready" ] || exit 1
 echo health >> "{events}"
 ''')
-        result = self.run_host_up("up")
+        result = self.run_host_up("up", "--agent-services")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(events.read_text().splitlines(), ["mihomo", "codex", "health"])
+        self.assertEqual(events.read_text().splitlines(),
+                         ["mihomo", "codex", "opencode", "opencode-api", "health"])
         self.assertFalse(self.herdr_state.exists())
         self.assertNotIn("server", self.herdr_log.read_text().splitlines())
+
+    def test_up_without_shared_services_still_prepares_for_restore(self):
+        starts = self.root / "service-starts"
+        for name in ("codex", "opencode"):
+            self.write_stub(name, f'''#!/bin/sh
+case "$*" in
+    *start*) echo {name} >> "{starts}" ;;
+esac
+exit 1
+''')
+        result = self.run_host_up("up", "--no-agent-services")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(starts.exists())
+        self.assertIn("health --before-restore", self.herdr_log.read_text().splitlines())
+
+    def test_requested_opencode_must_be_ready_before_herdr_restore(self):
+        self.herdr_state.unlink()
+        self.write_stub("opencode", f'''#!/bin/sh
+case "$*" in
+    "service start") exit 0 ;;
+    "service status") echo "$TEST_SERVICE_STATUS" ;;
+    "api get /api/info") touch "{self.root}/api-attempted"; exit 1 ;;
+    *) exit 1 ;;
+esac
+''')
+        for service_status in ("stopped", "http://127.0.0.1:10000"):
+            with self.subTest(service_status=service_status):
+                result = self.run_host_up("up", "--agent-services", "--restore",
+                                          env={"TEST_SERVICE_STATUS": service_status})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("opencode shared service", result.stderr)
+                self.assertIn("Herdr restore withheld", result.stderr)
+                self.assertFalse(self.herdr_state.exists())
+                self.assertEqual((self.root / "api-attempted").exists(), service_status != "stopped")
+
+    def test_status_of_selected_opencode_service_does_not_start_it(self):
+        starts = self.root / "opencode-starts"
+        self.write_stub("opencode", f'''#!/bin/sh
+case "$*" in
+    "service status") echo stopped ;;
+    *) echo "$*" >> "{starts}" ;;
+esac
+''')
+        result = self.run_host_up("status", "--agent-services")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("opencode shared service", result.stderr)
+        self.assertFalse(starts.exists())
 
     def test_link_repair_does_not_recurse_into_service_preparation(self):
         marker = self.root / "linked"

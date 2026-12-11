@@ -3,7 +3,7 @@
 #
 # It checks/repairs the legacy links, starts Mihomo, prepares the managed shell
 # resources, starts the Magpie gateway, applies the model-provider wiring,
-# starts the Codex app-server daemon, then runs the health preflight. Herdr is
+# starts the selected agent services, then runs the health preflight. Herdr is
 # started only with --restore; it is never restarted here, because that would
 # tear down panes.
 set -uo pipefail
@@ -12,22 +12,27 @@ action=status
 restore=false
 restart=false
 quiet=false
+agent_services=codex
 for argument in "$@"; do
     case "$argument" in
         status|up) action=$argument ;;
         --restore) restore=true ;;
         --restart) restart=true ;;
+        --agent-services) agent_services=both ;;
+        --no-agent-services) agent_services=none ;;
         -q|--quiet) quiet=true ;;
         -h|--help)
             cat <<'EOF'
-usage: dotfiles-host-up [status|up] [--restore] [--restart] [--quiet]
+usage: dotfiles-host-up [status|up] [--agent-services|--no-agent-services] [--restore] [--restart] [--quiet]
 
   status      report links, Mihomo, shell, Magpie, Codex daemon, Herdr, and health
-  up          repair links, start Mihomo, prepare shell resources, apply Magpie
-              wiring, and start the Codex daemon
+  up          repair links, start Mihomo, prepare shell resources, and apply
+              Magpie wiring. Start the Codex daemon by default.
+  --agent-services     select both Codex and OpenCode shared services
+  --no-agent-services  skip the shared service step
   --restore   also start Herdr and let its saved workspace/agents restore;
               attach afterwards with `herdr`. A running Herdr is never restarted.
-  --restart   recycle Mihomo and the Codex daemon when they are running
+  --restart   recycle selected agent services. Recover Mihomo if it is down.
   --quiet     suppress success lines
 EOF
             exit 0
@@ -69,6 +74,7 @@ shell_prepare=${DOTFILES_SHELL_PREPARE:-$source_dir/dot_local/bin/executable_dot
 nu=${DOTFILES_NU_BIN:-$live_root/.pixi/bin/nu}
 chezmoi=${DOTFILES_CHEZMOI_BIN:-$(command -v chezmoi 2>/dev/null || true)}
 codex=${DOTFILES_CODEX_BIN:-$(command -v codex 2>/dev/null || true)}
+opencode=${DOTFILES_OPENCODE_BIN:-$(command -v opencode 2>/dev/null || true)}
 herdr=${DOTFILES_HERDR_BIN:-$(command -v herdr 2>/dev/null || true)}
 
 http_code() {
@@ -93,6 +99,17 @@ mihomo_running() {
 
 codex_running() {
     [ -n "$codex" ] && timeout 10 "$codex" app-server daemon version >/dev/null 2>&1
+}
+
+opencode_running() {
+    local status
+    [ -n "$opencode" ] || return 1
+    status=$(timeout 10 "$opencode" service status 2>/dev/null) || return 1
+    # OpenCode v2 can return success with the text "stopped".
+    case "$status" in
+        http://?*|https://?*) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 codex_proxy_ok() {
@@ -296,7 +313,7 @@ ensure_codex() {
             warn "codex app-server daemon is running without HTTPS_PROXY; use --restart"
         fi
         if [ "$restart" = true ]; then
-            if "$with_proxy" "$codex" app-server daemon restart >/dev/null 2>&1; then
+            if "$with_proxy" "$codex" app-server daemon restart >/dev/null 2>&1 && codex_running; then
                 ok "codex daemon restarted"
             else
                 fail "codex daemon restart"
@@ -308,6 +325,21 @@ ensure_codex() {
         ok "codex app-server daemon started"
     else
         fail "codex app-server daemon"
+    fi
+}
+
+ensure_opencode() {
+    [ -n "$opencode" ] || { fail "opencode not found"; return 1; }
+    [ -x "$with_proxy" ] || { fail "with-proxy not found"; return 1; }
+    local operation=start
+    [ "$restart" != true ] || operation=restart
+    # The API client can recover a missing service, so give it the proxy too.
+    if timeout 30 "$with_proxy" "$opencode" service "$operation" >/dev/null 2>&1 &&
+        opencode_running &&
+        timeout 10 "$with_proxy" "$opencode" api get /api/info >/dev/null 2>&1; then
+        ok "opencode shared service"
+    else
+        fail "opencode shared service"
     fi
 }
 
@@ -428,10 +460,15 @@ show_status() {
     if mihomo_running; then ok "mihomo"; else fail "mihomo"; fi
     check_shell
     check_magpie
-    if codex_running; then
-        if codex_proxy_ok; then ok "codex app-server daemon (proxy)"; else warn "codex daemon lacks HTTPS_PROXY"; fi
-    else
-        fail "codex app-server daemon"
+    if [ "$agent_services" != none ]; then
+        if codex_running; then
+            if codex_proxy_ok; then ok "codex app-server daemon (proxy)"; else warn "codex daemon lacks HTTPS_PROXY"; fi
+        else
+            fail "codex app-server daemon"
+        fi
+    fi
+    if [ "$agent_services" = both ]; then
+        if opencode_running; then ok "opencode shared service"; else fail "opencode shared service"; fi
     fi
     if herdr_running; then
         if herdr_restore_enabled; then ok "herdr server (restore enabled)"; else warn "herdr restore not enabled"; fi
@@ -448,7 +485,12 @@ case "$action" in
     up)
         # Some helpers accumulate failures; inspect both status and that count.
         # No later dependency (especially Herdr) may start after a failure.
-        for step in ensure_links ensure_mihomo ensure_history ensure_shell ensure_agent_integrations ensure_magpie ensure_codex; do
+        steps=(ensure_links ensure_mihomo ensure_history ensure_shell ensure_agent_integrations ensure_magpie)
+        case "$agent_services" in
+            codex) steps+=(ensure_codex) ;;
+            both) steps+=(ensure_codex ensure_opencode) ;;
+        esac
+        for step in "${steps[@]}"; do
             if ! "$step" || [ "$failures" -ne 0 ]; then
                 printf 'host bring-up stopped at %s; Herdr restore withheld\n' "$step" >&2
                 exit 1

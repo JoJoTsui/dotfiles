@@ -18,12 +18,14 @@ source state. The script never runs `chezmoi`, and running it on a managed host
 would replace copy-mode files with symlinks. Do not do that.
 
 A full link pass targeting the account's own `$HOME` also loads the linked
-`.env_core` and runs `dotfiles-host-up up`: Mihomo first, then agent dependencies
-and saved-session preparation. Herdr startup is left to the laptop's remote
-attach. On a host with a persistent `.codex` directory, the relinker refreshes
-the two managed Codex launchers, the stock proxy launcher, the Herdr wrapper, the resume command, and
-the SessionStart hook from this checkout before running host preparation.
-The helper must already be installed through the approved legacy apply.
+`.env_core` and runs host preparation from the current checkout. It starts
+Mihomo, prepares the agent dependencies and checks the saved Herdr session.
+Add `--agent-services` to start the Codex daemon and OpenCode shared service
+through the proxy before you attach from the laptop. On a host with a
+persistent `.codex` directory, the relinker also refreshes the managed Codex
+launchers, the proxy launcher, the Herdr wrapper, the resume command, and the
+SessionStart hook. Install the health script through the approved legacy apply
+before running host preparation.
 On a migrated history host, preparation also restores the notebook-local
 SQLite databases from the persistent history snapshot. The `.local` link
 preserves the launcher and snapshots, not the active SQLite/WAL files; see
@@ -43,6 +45,9 @@ bash deployment/legacy/link-home.sh --dry-run
 
 # Relink the default legacy tree into the current home.
 bash deployment/legacy/link-home.sh
+
+# Prepare the notebook and start both shared agent services.
+bash deployment/legacy/link-home.sh --agent-services
 
 # Relink only the agent roots, or use an explicit source and destination.
 bash deployment/legacy/link-home.sh --groups agents

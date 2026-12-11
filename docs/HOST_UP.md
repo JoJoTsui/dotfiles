@@ -5,18 +5,21 @@ each daemon by hand:
 
 ```bash
 dotfiles-host-up status      # check dependencies without starting services
-dotfiles-host-up up          # repair links, start what is down, run health
+dotfiles-host-up up          # prepare the host and start the Codex daemon
+dotfiles-host-up up --agent-services     # start both shared agent services
+dotfiles-host-up up --no-agent-services  # leave both shared agent services alone
 dotfiles-host-up up --restore # optional local Herdr startup; not the T9K laptop flow
 ```
 
 `status` checks the link manifest, Mihomo `9090`, the managed Nu config and
 completion loader, the Codex app-server daemon, Herdr, and the health preflight.
-`up` repairs links through `link-home` (or reports a non-legacy home without
-failing), starts Mihomo, prepares shell resources against the canonical live
-root, starts the Codex daemon under `with-proxy` when absent, and
-runs the dependency health preflight with `--before-restore` (skipping only
-the Herdr server check). Any failed dependency or missing/failing preflight
-stops bring-up before Herdr starts.
+`up` repairs legacy links, starts Mihomo, and prepares shell and agent
+dependencies. By default the direct command starts the Codex daemon under
+`with-proxy` when absent. Use `--agent-services` to also start and check the
+OpenCode shared service through the proxy. Use `--no-agent-services` to
+skip starting either service. The dependency preflight checks whether the
+host is ready before Herdr starts. A failed requested service or preflight
+stops bring-up.
 
 On the migrated legacy home, history checks run before agent preparation.
 `up` restores notebook-local Atuin SQLite stores from the persistent snapshot
@@ -41,8 +44,9 @@ This handles stale shell references left by the shared Codex daemon: Herdr
 0.9.4 uses different deduplication keys for native references and custom resume
 commands. A running server's snapshot is never edited by this helper.
 
-`--restart` recycles Mihomo and the Codex daemon. It never restarts
-Herdr. Use it when the daemon lacks `HTTPS_PROXY`.
+`--restart` recycles the selected shared agent services and recovers the
+Mihomo supervisor if Mihomo is down. Pair it with `--agent-services` to
+restart both services under the current proxy. Herdr stays running.
 
 There is no systemd unit and no login-shell hook. Run the command once after a
 reboot; it is deliberately manual because starting or restoring agents is
@@ -52,15 +56,18 @@ legacy apply.
 On the legacy T9K notebook, run this in Bash over SSH **before attaching to Herdr**:
 
 ```bash
-bash /t9k/mnt/joey/SHELL/dotfiles/deployment/legacy/link-home.sh
+bash /t9k/mnt/joey/SHELL/dotfiles/deployment/legacy/link-home.sh --agent-services
 ```
 
-The approved legacy apply must already have installed the helper and health
-script into the persistent live tree and enabled Herdr agent restore. This
-sequence restores the links, loads `.env_core` inside the preparation process,
+The approved legacy apply must already have installed the health script into
+the persistent live tree and enabled Herdr agent restore. The relinker runs
+host preparation from the current checkout. It restores the links, loads
+`.env_core` inside the preparation process,
 starts the longstanding Mihomo supervisor if absent, prepares the managed Nu
-startup and completion generation from the current checkout, starts the Codex daemon,
-checks CodeGraph and Graphify, and prepares the saved Herdr session.
+startup and completion generation, starts both shared services through
+`with-proxy`, checks CodeGraph and Graphify, and prepares the saved Herdr session.
+Omit `--agent-services` to prepare the host without starting either shared
+service.
 Between Mihomo and the agent daemons, the offline global integration adapter
 deploys the official Graphify skill/guidance and excludes Serena and the disabled
 DeepMind skill group. Its pinned resources must be fetched once before reboot;
