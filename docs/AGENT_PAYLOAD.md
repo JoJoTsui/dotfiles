@@ -112,14 +112,14 @@ workflow for moving a hot function to Rust. The catalog pins the single
 `skills/fast-anything` skill and deploys it to all seven clients by default,
 paired with its CLI from the same deployment: `deployment/agents/providers.tsv`
 carries a Bun record (`selection=always`, like CodeGraph) backed by the frozen
-project in `deployment/agents/fast-anything/`, so the managed
-`fast-anything` launcher is installed with the skill on every run — never
-through npm and never by hand. Scanning needs the app's own runtime and
+project in `deployment/agents/fast-anything/`. Linux and WSL use a
+[locked source build](AGENT_INSTALLATION.md) when the packaged binary reports
+a glibc compatibility error. Scanning needs the app's own runtime and
 porting needs Rust, and `fast-anything doctor` reports both. No MCP server or
 `sitecustomize` hook is vendored, and ports stay reversible with
 `fast-anything disable` or `FAST_ANYTHING_DISABLE=1`. The CLI pin is the
-latest published npm release (the skill pin tracks the git repository);
-`dotfiles-agents update fast-anything` moves both through the catalog.
+latest published npm release. The skill pin tracks the Git repository.
+`dotfiles-agents update fast-anything` updates the CLI.
 
 pstack (cursor/plugins) adds 58 automatic skills under `pstack/skills/`: the
 `poteto-mode` entry point with its playbooks and worker brief, the workflow

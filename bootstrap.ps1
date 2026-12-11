@@ -370,7 +370,7 @@ function Get-Selection {
 function Get-Agents {
     $selection = Get-Input 'DOTFILES_AGENTS' 'all'
     if ($script:EntryParameters.ContainsKey('Agents')) { $selection = $Agents }
-    $catalog = @(Get-AgentCatalog | Where-Object { $_.selection -eq 'selectable' } |
+    $catalog = @(Get-AgentCatalog | Where-Object { $_.selection -eq 'selectable' -or ($AgentUpdate -and $_.agent -ceq $selection) } |
         ForEach-Object { [string]$_.agent } | Select-Object -Unique)
     if ($selection -eq 'all') { return $catalog }
     if ($selection -eq 'none') { return @() }

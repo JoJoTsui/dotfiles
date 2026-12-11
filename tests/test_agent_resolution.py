@@ -335,8 +335,8 @@ class ResolutionContractTests(ResolutionCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
             "kimi=latest/", "pi=latest/", "opencode=latest/", "claude=latest/", "codex=latest/",
-            "minimax=latest/", "codegraph=latest/", "qoder=pin/", "dsh=latest/", "dsh-tui=latest/",
-            "commandcode=latest/",
+            "minimax=latest/", "codegraph=latest/", "fast-anything=latest/", "pnpm=latest/",
+            "qoder=pin/", "dsh=latest/", "dsh-tui=latest/", "commandcode=latest/",
         ], "every Bun agent resolves the newest release; the native release keeps its pin")
 
     def test_an_invalid_record_stops_before_any_state(self):

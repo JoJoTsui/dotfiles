@@ -2018,6 +2018,13 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
         self.assertEqual([agent["name"] for agent in plan["agentPackages"]], ["dsh", "dsh-tui"])
+        result = self.deploy("-Plan", "-AgentUpdate", "-Agents", "fast-anything")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["agents"], ["fast-anything"])
+        self.assertEqual([(agent["name"], agent["manager"]) for agent in plan["agentPackages"]],
+                         [("fast-anything", "bun")])
+        self.assertEqual(plan["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
         for selected in ("all", "none", "pi,codex"):
             with self.subTest(selected=selected):
                 update = self.deploy("-Plan", "-AgentUpdate", "-Agents", selected)

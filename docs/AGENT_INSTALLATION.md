@@ -63,6 +63,17 @@ Ordinary source application deploys configuration, shared instructions, and
 portable skills independently of the agent selection. See
 [agent payloads](AGENT_PAYLOAD.md) for discovery and ownership.
 
+Fast Anything normally runs the platform binary from its frozen Bun package.
+On Linux and WSL, the installer checks for a missing glibc version even when
+the binary exits successfully. If it sees that loader diagnostic, it builds
+the same CLI version from crates.io with `cargo install --locked`. The build
+needs a C toolchain. It uses the managed Rustup stable toolchain when Rustup
+is installed, or an available Cargo otherwise. The installer checks the binary
+before publishing either launcher, caches it by version under the managed
+project, and records `cargo` as the observed provider.
+Run `dotfiles-agents update fast-anything` to repair just this CLI on Unix.
+On native Windows, run `./bootstrap.ps1 -AgentUpdate -Agents fast-anything`.
+
 ```bash
 bash bootstrap.sh --agents codex,kimi --plan
 bash bootstrap.sh --agents none

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import shutil
 import sys
@@ -31,10 +32,12 @@ class AgentTests(unittest.TestCase):
                               cwd=SOURCE, env=env or self.env, capture_output=True,
                               text=True, timeout=30)
 
-    def fake_runtime(self, node_version=None):
+    def fake_runtime(self, node_version=None, *, fast_anything_loader_warning=False):
         tools = self.root / "tools"
         tools.mkdir(exist_ok=True)
         pins = agent_pins()
+        warning = "fast-anything: libc.so.6: weak version `GLIBC_2.39' not found (required by fast-anything)"
+        fast_anything_prefix = f"echo {shlex.quote(warning)} >&2\n" if fast_anything_loader_warning else ""
         bun = tools / "bun"
         bun.write_text(
             "#!/usr/bin/env python3\n"
@@ -46,7 +49,12 @@ class AgentTests(unittest.TestCase):
             "for command in pins[project.name]['commands'].split(','):\n"
             "    target = project / 'node_modules/.bin' / command\n"
             "    target.parent.mkdir(parents=True, exist_ok=True)\n"
-            "    target.write_text('#!/bin/sh\\necho ' + pins[project.name]['version'] + '\\n')\n"
+            "    version = pins[project.name]['version']\n"
+            "    script = '#!/bin/sh\\n'\n"
+            "    if command == 'fast-anything':\n"
+            f"        script += {fast_anything_prefix!r}\n"
+            "        version = 'fast-anything ' + version\n"
+            "    target.write_text(script + 'echo ' + version + '\\n')\n"
             "    target.chmod(0o755)\n",
             encoding="utf-8")
         bun.chmod(0o755)
@@ -54,6 +62,83 @@ class AgentTests(unittest.TestCase):
         node.write_text(f"#!/bin/sh\necho v{node_version or common_pin('nodejs')}\n", encoding="utf-8")
         node.chmod(0o755)
         return bun, node
+
+    def test_fast_anything_uses_a_compatible_binary_and_reuses_the_build(self):
+        if os.environ.get("DOTFILES_TEST_PLATFORM", "linux") not in ("linux", "wsl"):
+            self.skipTest("the glibc fallback applies to Linux and WSL")
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual agent install requires Chezmoi")
+        bun, node = self.fake_runtime()
+        builds = self.root / "cargo-builds"
+        cargo = bun.parent / "cargo"
+        cargo.write_text(
+            "#!/usr/bin/env python3\n"
+            "from pathlib import Path\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "if args == ['--version']:\n"
+            "    print('cargo 1.95.0'); raise SystemExit\n"
+            "assert args[0] == 'install' and args[-1] == 'fast-anything' and '--locked' in args\n"
+            "version = args[args.index('--version') + 1]\n"
+            "assert version.startswith('=')\n"
+            "target = Path(args[args.index('--root') + 1]) / 'bin/fast-anything'\n"
+            "target.parent.mkdir(parents=True)\n"
+            "target.write_text('#!/bin/sh\\necho fast-anything ' + version[1:] + '\\n')\n"
+            "target.chmod(0o755)\n"
+            f"with Path({str(builds)!r}).open('a') as log:\n"
+            "    print(version[1:], file=log)\n",
+            encoding="utf-8")
+        cargo.chmod(0o755)
+        env = dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
+                   DOTFILES_NODE_BIN=str(node))
+        version = agent_pins()["fast-anything"]["version"]
+        state = self.home / ".local/state/dotfiles/agents.lock.tsv"
+        rustup = self.home / ".cargo/bin/rustup"
+        stable_toolchain = self.home / ".cargo/stable-installed"
+        launchers = [self.home / directory / "fast-anything" for directory in (".bun/bin", ".local/bin")]
+        status_env = dict(env, HOME=str(self.home), PATH=f"{self.home / '.bun/bin'}:{env['PATH']}")
+        for action, selection, expected_provider in (
+            ("--agents-only", "none", "bun"),
+            ("--agents-only", "none", "cargo"),
+            ("--agent-update", "fast-anything", "cargo"),
+        ):
+            with self.subTest(action=action, provider=expected_provider):
+                self.fake_runtime(fast_anything_loader_warning=expected_provider == "cargo")
+                if expected_provider == "cargo" and not rustup.exists():
+                    rustup.parent.mkdir(parents=True, exist_ok=True)
+                    rustup.write_text(
+                        '#!/bin/sh\n'
+                        'case "$1 $2 $3" in\n'
+                        '  "toolchain install stable") touch "$CARGO_HOME/stable-installed" ;;\n'
+                        '  "run stable cargo")\n'
+                        '    test -f "$CARGO_HOME/stable-installed" || exit 1\n'
+                        '    shift 3\n'
+                        '    exec cargo "$@" ;;\n'
+                        '  *) exit 1 ;;\n'
+                        'esac\n',
+                        encoding="utf-8")
+                    rustup.chmod(0o755)
+                updated = self.deploy(action, "--agents", selection, env=env)
+                self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
+                for launcher in launchers:
+                    version_probe = subprocess.run([launcher, "--version"], capture_output=True, text=True,
+                                                   env=env, timeout=10)
+                    self.assertEqual(version_probe.returncode, 0, version_probe.stderr)
+                    self.assertEqual(version_probe.stderr, "")
+                    self.assertEqual(version_probe.stdout, f"fast-anything {version}\n")
+                self.assertIn(f"fast-anything|{expected_provider}|{version}|{version}",
+                              state.read_text().splitlines())
+                status = subprocess.run([self.home / ".local/bin/dotfiles-agents", "status", "fast-anything"],
+                                        env=status_env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(status.returncode, 0, status.stderr)
+                self.assertIn(f"live: installed | provider: {expected_provider} | version: {version} |",
+                              status.stdout)
+                if expected_provider == "bun":
+                    self.assertFalse(builds.exists())
+                else:
+                    self.assertTrue(stable_toolchain.is_file())
+                    self.assertEqual(builds.read_text().splitlines(), [version])
 
     def test_proxied_codex_terminal_keeps_the_herdr_pane(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")

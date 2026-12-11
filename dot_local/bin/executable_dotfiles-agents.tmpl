@@ -284,9 +284,14 @@ def executable_provider(path, chain):
     for row in chain:
         provider = row["provider"]
         if provider == "bun":
-            project = bun / "managed" / row["agent"] / "node_modules"
-            if project.resolve() in target.parents:
+            project = bun / "managed" / row["agent"]
+            if (project / "node_modules").resolve() in target.parents:
                 return provider
+            if (row["agent"] == "fast-anything" and platform == "linux"
+                    and target.name == "fast-anything"
+                    and target.parent.parent == (project / "cargo").resolve()
+                    and version_pattern.fullmatch(target.parent.name)):
+                return "cargo"
         elif provider == "native":
             binary = row["package"]
             directory = home / ("." + row["agent"]) / "bin" / binary
@@ -308,6 +313,8 @@ def inspect_command(command, chain):
                                 errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):
         return path, "-", "unverified", "unverified (probe could not complete)"
+    if command == "fast-anything" and re.search(r"GLIBC_[0-9.]+[^\n]* not found", result.stderr):
+        return path, "-", "unverified", "unverified (glibc version missing)"
     if result.returncode:
         return path, "-", "unverified", f"unverified (probe exited {result.returncode})"
     diagnostic = (result.stdout.strip() or result.stderr.strip()).splitlines()
@@ -367,7 +374,8 @@ for name in selected:
     command = chain[0]["commands"].split(",")[0] if chain else ""
     path, observed, provider, status = inspect_command(command, chain)
     if not status:
-        applicable = [row for row in policies if provider in (row[0], "unverified")]
+        policy_provider = "bun" if name == "fast-anything" and provider == "cargo" else provider
+        applicable = [row for row in policies if policy_provider in (row[0], "unverified")]
         accepted = any(version_matches(observed, v, policy) for _, v, policy in applicable)
         status = "installed" if accepted else "drift (version or provider mismatch)"
         if accepted and name in state:

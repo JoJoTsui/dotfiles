@@ -415,8 +415,10 @@ resolve_agent_selection() {
     if "$CLI_AGENTS_SET"; then selection=$CLI_AGENTS; fi
     # Catalog order is the public installation and plan order.
     for name in "${DEPLOY_AGENT_ORDER[@]}"; do
-        [ "$(agent_owned_selection "$name")" = selectable ] || continue
-        DEPLOY_AGENT_NAMES+=("$name")
+        if [ "$(agent_owned_selection "$name")" = selectable ] ||
+            { "${DEPLOY_AGENT_UPDATE:-false}" && [ "$name" = "$selection" ]; }; then
+            DEPLOY_AGENT_NAMES+=("$name")
+        fi
     done
     case "$selection" in
         all) normalized=(${DEPLOY_AGENT_NAMES[@]+"${DEPLOY_AGENT_NAMES[@]}"}) ;;
@@ -1326,12 +1328,62 @@ agent_install_launchers() {
     done
 }
 
+install_fast_anything_source() {
+    local version=$1 binary=$2 directory scratch diagnostic path cargo
+    local cargo_command=()
+    directory=${binary%/*}
+    for path in "${directory%/*}" "$directory" "$binary"; do
+        [ ! -L "$path" ] || fail "Fast Anything build path is a symlink: $path"
+    done
+    if [ -x "$binary" ] &&
+        diagnostic=$("$binary" --version 2>&1) && [ "$diagnostic" = "fast-anything $version" ]; then
+        return 0
+    fi
+
+    DEPLOY_STEP=install-agents.fast-anything.source
+    for path in "$CARGO_HOME" "$CARGO_HOME/bin" "$RUSTUP_HOME"; do
+        [ ! -L "$path" ] || fail "Fast Anything toolchain path is a symlink: $path"
+    done
+    if [ -x "$CARGO_HOME/bin/rustup" ]; then
+        if ! "$CARGO_HOME/bin/rustup" run stable cargo --version >/dev/null 2>&1; then
+            "$CARGO_HOME/bin/rustup" toolchain install stable --profile minimal --no-self-update ||
+                fail 'cannot install the Rust toolchain for Fast Anything'
+        fi
+        cargo_command=("$CARGO_HOME/bin/rustup" run stable cargo)
+    elif cargo=$(command -v cargo) && "$cargo" --version >/dev/null 2>&1; then
+        cargo_command=("$cargo")
+    else
+        fail 'the Fast Anything package is incompatible with this glibc; its source build requires Cargo and a C toolchain'
+    fi
+
+    [ ! -d "$binary" ] || fail "Fast Anything build path is a directory: $binary"
+    mkdir -p "$directory"
+    scratch=$(mktemp -d "$directory/.build.XXXXXX")
+    printf 'dotfiles: building Fast Anything %s for the host glibc\n' "$version"
+    if ! CARGO_TARGET_DIR="$scratch/target" "${cargo_command[@]}" install --locked --root "$scratch" --version "=$version" fast-anything ||
+        ! diagnostic=$("$scratch/bin/fast-anything" --version 2>&1) ||
+        [ "$diagnostic" != "fast-anything $version" ]; then
+        rm -rf "$scratch"
+        fail "Fast Anything $version source build did not produce a compatible executable"
+    fi
+    if ! mv -f "$scratch/bin/fast-anything" "$binary"; then
+        rm -rf "$scratch"
+        fail "cannot publish Fast Anything $version"
+    fi
+    rm -rf "$scratch"
+}
+
 # The frozen Bun project of one agent. The catalog record names the package,
 # the lock, and the runtime floor.
 install_bun_agent() {
     local name=$1 version=$2 catalog_version=$3 minimum=$4 package=$5 commands=$6
     local bun=$7 node=$8 node_version=$9
     local project command prepend_path='' exposed_commands=() probe_path diagnostic
+    local entrypoint='' comment='Bun installs the frozen project' check_glibc=false probe_error_fd=2
+    AGENT_BUN_PROVIDER=bun
+    case "$DEPLOY_PLATFORM:$name" in
+        linux:fast-anything|wsl:fast-anything) check_glibc=true; probe_error_fd=3 ;;
+    esac
     agent_version_at_least "${node_version#v}" "$minimum" ||
         fail "Node $node_version does not satisfy $name >=$minimum"
     project="$BUN_INSTALL/managed/$name"
@@ -1372,7 +1424,7 @@ install_bun_agent() {
         probe_path="${prepend_path:+$prepend_path:}$PATH"
         for command in "${exposed_commands[@]}"; do
             if [ ! -x "$project/node_modules/.bin/$command" ] ||
-                ! diagnostic=$(PATH="$probe_path" "$project/node_modules/.bin/$command" --version) ||
+                ! diagnostic=$(PATH="$probe_path" "$project/node_modules/.bin/$command" --version 3>/dev/null 2>&"$probe_error_fd") ||
                 ! agent_diagnostic_matches "$version" "$diagnostic" -; then
                 printf 'dotfiles: repairing the installed %s package before rebuilding its launchers\n' "$name"
                 agent_retry env npm_config_global=false pnpm_config_global=false \
@@ -1381,8 +1433,19 @@ install_bun_agent() {
             fi
         done
     fi
-    agent_install_launchers "$name" "$version" "$commands" "$project/node_modules/.bin" '' \
-        "Bun installs the frozen project" "$node" "$bun" "-" exact "$prepend_path" "$package"
+    if "$check_glibc"; then
+        diagnostic=$("$project/node_modules/.bin/fast-anything" --version 2>&1) || true
+        case "$diagnostic" in
+            *"version \`GLIBC_"*" not found"*)
+                # The loader can emit this diagnostic and still exit zero.
+                entrypoint="$project/cargo/$version/fast-anything"
+                install_fast_anything_source "$version" "$entrypoint"
+                AGENT_BUN_PROVIDER=cargo
+                comment='Cargo builds the compatible Fast Anything binary' ;;
+        esac
+    fi
+    agent_install_launchers "$name" "$version" "$commands" "$project/node_modules/.bin" "$entrypoint" \
+        "$comment" "$node" "$bun" "-" exact "$prepend_path" "$package"
     agent_global_copy_warning "$package" "$node" "${exposed_commands[0]}"
 }
 
@@ -1486,6 +1549,7 @@ install_agents() {
                 bun)
                     install_bun_agent "$name" "$version" "$catalog_version" "$minimum" "$package" "$commands" \
                         "$bun" "$node" "$node_version"
+                    provider=$AGENT_BUN_PROVIDER
                     observed=$version
                     installed=1 ;;
                 native)
