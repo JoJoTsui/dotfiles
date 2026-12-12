@@ -23,13 +23,11 @@ export MIHOMO_SUBSCRIPTION_URL='https://...'
 bash bootstrap.sh --proxy
 ```
 
-`--proxy` resolves the target's stable Mihomo release from
-`deployment/releases.tsv`, verifies the publisher's expanded-asset digest for
-the exact file, decompresses it, proves the version it reports, and publishes
-it. It then refreshes the profile and records the accepted identity in
-`~/.local/state/dotfiles/installations.tsv`. It requires a full deployment; it
-conflicts with `--apply-only` and `--agents-only`. `DOTFILES_PROXY=true` is
-the environment equivalent.
+`--proxy` installs the verified Mihomo release for the target and refreshes its
+profile. The binary and its installation receipt are recorded before profile
+refresh. See the [release catalog](../deployment/releases.tsv) and
+[release tests](../tests/test_proxy_releases.py) for the supported assets and
+verification. Use `--proxy` or `DOTFILES_PROXY=true` with a full deployment.
 
 The managed service belongs to Linux and WSL: its payload, systemd unit, and
 supervisor assume that environment. macOS applies none of that payload and
@@ -147,46 +145,16 @@ credentials.
 
 ## The deployment proxy
 
-The deployment has network needs of its own: manager releases, the skill
-catalog and the agent packages. `deployment/stages.tsv` is the stage
-contract, and its network column says which stages reach the internet through
-a proxy and which do not, so the choice is reviewed rather than implied by the
-order of the stages.
+The [stage catalog](../deployment/stages.tsv) declares routing for Unix phases.
+Native Windows downloads skill archives directly. A subscribed Unix deployment
+runs a temporary proxy on its own ports and profile. Preserve existing clients,
+profiles, and controllers. Without a subscription, deployment can reuse an
+answering local proxy and otherwise downloads directly.
 
-A stage marked `proxy` runs with the proxy environment set. A stage marked
-`direct` or `local` runs without one, because its traffic is local or
-because the regional mirror is the fast path. Loopback never goes through
-the proxy, so the local agent daemons stay reachable.
-
-The proxy that serves those sections is a **process, not a service**. It
-starts with the first section that needs it and stops when the deployment
-ends; it is not a unit and does not outlive the run. It is not the
-long-standing service above. Native Windows never starts it: the network
-column orders the Unix stages, while the native single source-apply stage
-fetches skill archives directly when it needs them.
-
-The deployment reuses a proxy that is already answering on the usual port. If
-none is, it starts its own instance with the same managed binary and receipt
-as the service and a profile whose ports it owns. A proxy client the user
-already runs — Clash Verge is the common one — is detected and left alone:
-the deployment instance takes another port rather than competing for the
-usual one. The one reuse of a detected client is the fallback below, when no
-subscription exists to build the deployment instance at all.
-
-The temporary instance installs that binary before managed Python or Pixi
-exists, so the cold path is Bash 3.2 and the release policy primitive. A
-candidate that cannot be resolved or verified installs nothing and the run
-downloads directly; the accepted installation is preserved. Building the
-deployment profile still needs the converter scripts and a `python3`, so a
-host without them reaches the installer and then downloads directly.
-
-Without a subscription there is no deployment profile to build. If a proxy
-already answers on a usual port, the deployment reuses it read-only for this
-run — the same endpoint `with-proxy` resolves — rather than stripping every
-proxy variable and downloading directly; downloads then egress through the
-user's own profile instead of the deployment instance's US-pinned routing,
-and nothing about the client (process, profile, controller) is touched. With
-no answering proxy either, the deployment downloads directly.
+Keep the cold binary installer compatible with Bash 3.2. It runs before managed
+Python and Pixi. Creating the temporary profile needs `python3` and the
+converter scripts. If a verified binary or a profile is unavailable, deployment
+downloads directly. See the [bootstrap proxy tests](../tests/test_proxy_bootstrap_helpers.py).
 
 ### US nodes
 
@@ -245,23 +213,8 @@ with-proxy codex exec -C . "task"
 direct codex exec -C . "task"
 ```
 
-`with-proxy` sets upper- and lower-case HTTP/HTTPS/ALL proxy variables plus a
-loopback `NO_PROXY`; `direct` removes every proxy variable. Both exec the
-command, so exit status and signals pass through. Override the endpoint with
-`PROXY_HTTP` and `PROXY_SOCKS`, and the bypass list with `PROXY_NO`.
-
-The endpoint is resolved per call, not per platform. A port belongs to the
-proxy process that owns it — the deployment instance uses 7890, Clash Verge
-uses 7897, on every OS — so `with-proxy` probes 7897 then 7890 and falls back
-to 7890 when neither answers. It uses `nc` when installed and Bash's built-in
-TCP redirection otherwise, so detection has no undeclared package dependency.
-An explicit `PROXY_HTTP` skips the probe.
-`with-proxy --print-url-if-available` instead exits unsuccessfully with no
-output when no endpoint is configured or observed; use it when persisting an
-endpoint, rather than persisting the ordinary fallback.
-`noproxy`, in both the POSIX and the Nu adapter, asks `with-proxy` for the same
-answer, so the port is never baked in at `chezmoi init` and one checkout
-serves a headless host and a desktop running a different client.
+Run `with-proxy --help` for output modes, overrides, and direct fallback. Use
+`--print-url-if-available` when persisting a known endpoint.
 
 ### One endpoint decision
 
@@ -275,32 +228,9 @@ the option, because a launcher that does not know the option would exec it as
 a command. The Codex launch wrapper does exactly that, so a legacy tree that
 keeps its own `with-proxy` keeps the plain proxied route instead of failing.
 
-| Command | Answers |
-| --- | --- |
-| `with-proxy cmd ...` | runs the child through the resolved endpoint |
-| `with-proxy --if-available cmd ...` | runs the child directly when no endpoint is healthy |
-| `direct cmd ...` | runs the child without any proxy variable |
-| `with-proxy --print` | the export lines for a POSIX session |
-| `with-proxy --print-env` | the same variables as `KEY=VALUE` lines |
-| `with-proxy --print-url` | the endpoint, with the ordinary fallback |
-| `with-proxy --print-url-if-available` | the endpoint, or nothing |
-
-The variables the launchers own are `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`,
-`https_proxy`, `ALL_PROXY`, `all_proxy`, `NO_PROXY`, `no_proxy`, and `PROXY`.
-A direct launch clears those and the two FTP spellings, so a stale inherited
-value cannot route a child through an endpoint that is not there. A proxied
-launch applies its variables to the child only: the calling session keeps its
-own environment, and the child's arguments and exit status are unchanged.
-
-The answer is line-delimited, so the interface fixes two things. The bindings
-carry fixed variable names: the launcher owns the names and the value each
-name carries, so a value never chooses the name it is bound to. The supported
-overrides are single-line values, and an override that carries a line
-separator is refused before any binding is emitted — a second line inside a
-value would otherwise be read as another variable name, both in the child's
-environment and in the export lines a POSIX session evaluates. The POSIX
-`noproxy` reads the launcher's answer before it evaluates it, so a refusal is
-the caller's failure and the session keeps the environment it had.
+Session helpers apply bindings after the launcher succeeds. This keeps a
+rejected override from changing the session. The [launcher tests](../tests/test_proxy_launch.py)
+exercise exit status, child environment, and output for each mode.
 
 In Nushell, `with-proxy`, `direct`, `noproxy`, and `unproxy` are the same four
 commands. `noproxy` sets the session variables and `unproxy` clears them.

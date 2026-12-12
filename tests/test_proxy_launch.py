@@ -170,20 +170,31 @@ class ProxyLauncherTests(unittest.TestCase):
         self.assertEqual(shell.stdout.strip(), "0")
 
     def test_a_line_separator_in_an_override_is_refused(self):
+        command = ("/bin/sh", "-c", "printf child-ran")
+        invocations = (command, ("--if-available", *command), ("--print",), ("--print-env",),
+                       ("--print-url",), ("--print-url-if-available",))
         for override in ("PROXY_HTTP", "PROXY_SOCKS", "PROXY_NO"):
             for separator in ("\n", "\r"):
-                with self.subTest(override=override, separator=separator):
-                    value = f"http://proxy.example.invalid:8080{separator}INJECTED=1"
-                    result = self.fixture.run(["/bin/sh", "-c", "printf child-ran"],
-                                              {override: value})
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertNotIn("child-ran", result.stdout)
-                    self.assertIn("line separator", result.stderr)
+                for arguments in invocations:
+                    with self.subTest(override=override, separator=separator, mode=arguments[0]):
+                        value = f"http://proxy.example.invalid:8080{separator}second line"
+                        result = self.fixture.run(arguments, {override: value})
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(result.stdout, "")
+                        self.assertIn(f"{override} must not contain a line separator", result.stderr)
 
-    def test_no_extra_name_reaches_the_child(self):
-        result = self.fixture.run(["/bin/sh", "-c", "env"],
-                                  {"PROXY_HTTP": "http://proxy.example.invalid:8080\nINJECTED=1"})
-        self.assertNotIn("INJECTED", result.stdout)
+    def test_help_lists_modes_without_resolving_an_endpoint(self):
+        probe_marker = self.fixture.root / "home/probed"
+        self.fixture.nc.write_text('#!/bin/sh\n: > "$HOME/probed"\nexit 1\n')
+        default = self.fixture.run(("--help",))
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertFalse(probe_marker.exists())
+        result = self.fixture.run(("--help",), {"PROXY_HTTP": "bad override\nsecond line"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        for mode in ("--if-available", "--print", "--print-env", "--print-url", "--print-url-if-available"):
+            with self.subTest(mode=mode):
+                self.assertIn(mode, result.stdout.split())
 
     def test_the_child_environment_holds_only_the_owned_names(self):
         result = self.fixture.run(["/bin/sh", "-c", "env"])
@@ -199,13 +210,6 @@ class ProxyLauncherTests(unittest.TestCase):
         names = [line.split("=", 1)[0].removeprefix("export ")
                  for line in result.stdout.splitlines() if line]
         self.assertEqual(names, list(PROXY_VARIABLES))
-
-    def test_the_export_output_carries_no_extra_name(self):
-        result = self.fixture.run(["--print"],
-                                  {"PROXY_HTTP": "http://proxy.example.invalid:8080\nINJECTED=1"})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertNotIn("INJECTED", result.stdout)
 
     def test_the_export_output_evaluates_to_the_chosen_value(self):
         endpoint = "http://user:pass@proxy.example.invalid:8080?token=a=b&x=1"

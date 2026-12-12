@@ -31,41 +31,37 @@
 #   PROXY_SOCKS  default: socks5h:// on the same host:port as PROXY_HTTP
 #   PROXY_NO     default localhost,127.0.0.1,::1
 #
-# Output modes (the interface the adapters read):
-#   --print                    export lines for the supported variables
-#   --print-env                KEY=VALUE lines for the supported variables
-#   --print-url                the endpoint, with the ordinary fallback
-#   --print-url-if-available   the endpoint, or exit 1 when none is available
-#
-# --print emits the export lines instead of exec'ing, which is how the shell
-# helper in .env_core reuses this resolution without copying the port list.
-# The export lines carry POSIX single-quoted literals, so every shell reads
-# the same value out of them.
-# --print-url-if-available emits no fallback when neither a value nor a
-# listener is available, for callers that persist the chosen endpoint.
-# --print-env answers the same question in a form a non-shell adapter can
-# parse, so the Nushell session helper applies exactly the variables this
-# launcher applies.
-#
-# The bindings carry fixed variable names and single-line values. The names
-# live in this file and the value each name carries is fixed, so a value never
-# chooses the name it is bound to. The overrides are single-line values, and
-# an override that carries a line separator is refused before any binding is
-# emitted: a second line in a value would be read as another variable name.
-
 set -euo pipefail
 
-PROXY_NO=${PROXY_NO:-localhost,127.0.0.1,::1}
+proxy_usage() {
+    printf '%s\n' \
+        'with-proxy [--if-available] command [args...]' \
+        'with-proxy OPTION' \
+        '' \
+        'Run a command through the resolved proxy.' \
+        '  --if-available             Run directly if no proxy endpoint is available.' \
+        '  --print                    Print POSIX export lines.' \
+        '  --print-env                Print KEY=VALUE lines.' \
+        '  --print-url                Print the endpoint, using a fallback if needed.' \
+        '  --print-url-if-available   Print an available endpoint or exit 1.' \
+        '  --help                     Show this help.' \
+        '' \
+        'Set PROXY_HTTP, PROXY_SOCKS, or PROXY_NO to override the defaults.'
+}
+
 mode=exec
 if_available=0
 
 case ${1:-} in
+    --help) proxy_usage; exit 0 ;;
     --print) mode=print; shift ;;
     --print-url) mode=url; shift ;;
     --print-url-if-available) mode=available-url; shift ;;
     --print-env) mode=env; shift ;;
     --if-available) if_available=1; shift ;;
 esac
+
+PROXY_NO=${PROXY_NO:-localhost,127.0.0.1,::1}
 
 # The supported overrides are single-line values. A line separator inside one
 # would split a binding into another line, and that line would be read as
@@ -186,7 +182,7 @@ case $mode in
 esac
 
 if [[ $# -eq 0 ]]; then
-    echo "usage: with-proxy [--print|--print-url|--print-url-if-available|--print-env|--if-available] command [args...]" >&2
+    proxy_usage >&2
     exit 64
 fi
 

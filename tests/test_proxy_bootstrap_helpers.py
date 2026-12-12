@@ -191,11 +191,12 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
                 f'aria-label="Copy to clipboard digest for {name}"></clipboard-copy>'
                 "</li></ul></body></html>")
 
-    def write_release_fixture(self, version="9.9.9"):
+    def write_release_fixture(self, version="9.9.9", *, command="exit 0"):
         fixture = self.home / "fixture"
         fixture.mkdir()
-        member = (f'#!/bin/sh\n[ "$1" = -v ] && '
-                  f'printf "Mihomo Meta v{version} linux amd64 with go1.24.6\\n"\nexit 0\n').encode()
+        member = (f'#!/bin/sh\nif [ "$1" = -v ]; then\n'
+                  f'    printf "Mihomo Meta v{version} linux amd64 with go1.24.6\\n"\n'
+                  f'    exit 0\nfi\n{command}\n').encode()
         archive = gzip.compress(member)
         digest = hashlib.sha256(archive).hexdigest()
         name = f"mihomo-linux-amd64-compatible-v{version}.gz"
@@ -247,8 +248,8 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         receipt = self.home / ".local/state/dotfiles/installations.tsv"
         self.assertIn("mihomo|github-listing|linux-x86_64|9.9.9|", receipt.read_text())
 
-    def test_temporary_start_uses_a_mock_converter_and_listener(self):
-        self.write_release_fixture()
+    def test_temporary_start_reaps_only_the_process_it_owns(self):
+        self.write_release_fixture(command="exec sleep 20")
         self.env["MIHOMO_SUBSCRIPTION_URL"] = "https://example.invalid/subscription"
         scripts = self.home / "fixture/scripts"
         scripts.mkdir()
@@ -269,21 +270,37 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
             policy.chmod(0o755)
         result = self.run_proxy(
             self.release_body() +
-            'DEPLOY_PROXY_PORTS="7890"\nDEPLOY_PROXY_CONTROLLER_PORTS="9091"\n'
-            "deploy_proxy_client_running() { return 1; }\n"
+            'command sleep 20 &\nexternal=$!\nowned=""\n'
+            'cleanup_fixture() {\n'
+            '    for pid in "$owned" "$external"; do\n'
+            '        [ -n "$pid" ] || continue\n'
+            '        kill "$pid" 2>/dev/null || true\n'
+            '        wait "$pid" 2>/dev/null || true\n'
+            '    done\n'
+            '}\n'
+            'trap cleanup_fixture EXIT\n'
+            'DEPLOY_PROXY_PORTS="7890 7891"\nDEPLOY_PROXY_CONTROLLER_PORTS="9091"\n'
+            'deploy_proxy_client_running() { kill -0 "$external"; }\n'
             "deploy_proxy_scripts() { DEPLOY_PROXY_SCRIPTS=\"$HOME/fixture/scripts\"; }\n"
             "deploy_proxy_select_us_node() { touch \"$HOME/us-node-selected\"; }\n"
             'deploy_proxy_port_free() { [ ! -e "$HOME/listening" ]; }\n'
             'sleep() { touch "$HOME/listening"; }\n'
             "deploy_proxy_ensure\n"
             'printf "selected=%s\\n" "$DEPLOY_PROXY_URL"\n'
-            'stop_deployment_proxy\n')
+            'owned=$DEPLOY_PROXY_PID\n'
+            'test "$owned" != "$external"\n'
+            'kill -0 "$owned"\n'
+            'stop_deployment_proxy\n'
+            'if kill -0 "$owned" 2>/dev/null; then echo "owned proxy survived" >&2; exit 1; fi\n'
+            'owned=""\n'
+            'kill -0 "$external"\n'
+            'test -z "$DEPLOY_PROXY_PID"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("selected=http://127.0.0.1:7890", result.stdout)
+        self.assertIn("selected=http://127.0.0.1:7891", result.stdout)
         self.assertTrue((self.home / "us-node-selected").exists())
         profile = self.home / ".local/share/mihomo/profiles/deployment-config.yaml"
         self.assertTrue(profile.is_file())
-        self.assertIn("mixed-port: 7890", profile.read_text())
+        self.assertIn("mixed-port: 7891", profile.read_text())
         self.assertFalse((self.home / ".local/share/mihomo/profiles/config.yaml").exists())
 
     def test_the_script_stage_is_resolved_once_and_removed_once(self):
