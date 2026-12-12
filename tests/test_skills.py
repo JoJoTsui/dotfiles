@@ -182,6 +182,18 @@ class SkillFetchTests(unittest.TestCase):
         self.assertEqual((copied / "LICENSE").read_bytes(), (package / "LICENSE").read_bytes())
         self.assertFalse((copied / "note.md").exists())
 
+    def deploy_skill_payload(self):
+        deployment = self.catalog.parent
+        payload = deployment / "agent-payload"
+        payload.mkdir(exist_ok=True)
+        (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n", encoding="utf-8")
+        shutil.copy2(SOURCE / "deployment/skill_compare.py", deployment / "skill_compare.py")
+        env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
+               "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
+               "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
+        result = self.run_script("prepare_skill_library\ndeploy_agent_payload\nprune_managed_skills\n", env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_poteto_help_replaces_the_old_copy_and_keeps_its_local_guides(self):
         from deployment.skill_links import skill_links
 
@@ -202,9 +214,6 @@ class SkillFetchTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "commit", "-qm", "pstack fixture"], check=True)
         self.write_catalog(*(f"{name}|git|{repo}|main|pstack/skills/{name}" for name in names))
-        payload = self.catalog.parent / "agent-payload"
-        payload.mkdir()
-        (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n")
         overlays = SOURCE / "deployment/skill-overlays"
         for name in names:
             if (overlays / name).is_dir():
@@ -212,23 +221,15 @@ class SkillFetchTests(unittest.TestCase):
         layout = self.catalog.parent / "skill-layouts.tsv"
         rows = (SOURCE / "deployment/skill-layouts.tsv").read_text().splitlines()
         staged = [row for row in rows if row.split("|", 1)[0] in names]
-        commands = ('prepare_skill_library\n'
-                    'payload_copy_skills "$PAYLOAD_SKILLS_DIR" "$HOME/.agents/skills" .agents/skills\n'
-                    'prune_managed_skills\n')
-        env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
-               "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
-               "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
         installed = self.root / ".agents/skills"
         help_root = installed / "poteto-help"
 
         layout.write_text("\n".join(row for row in staged if not row.startswith("poteto-help|")) + "\n")
-        old = self.run_script(commands, env=env)
-        self.assertEqual(old.returncode, 0, old.stderr)
+        self.deploy_skill_payload()
         self.assertTrue((help_root / "references/recipes.md").is_file())
 
         layout.write_text("\n".join(staged) + "\n")
-        new = self.run_script(commands, env=env)
-        self.assertEqual(new.returncode, 0, new.stderr)
+        self.deploy_skill_payload()
         self.assertEqual({entry.name for entry in help_root.iterdir()}, {"SKILL.md"})
         body = (help_root / "SKILL.md").read_bytes()
         self.assertEqual(body, (overlays / "poteto-help/SKILL.md").read_bytes())
@@ -253,18 +254,8 @@ class SkillFetchTests(unittest.TestCase):
                         "commit", "-qm", "worktrunk references"], check=True)
         self.write_catalog(f"worktrunk|git|{repo}|main|skills/worktrunk")
         deployment = self.catalog.parent
-        payload = deployment / "agent-payload"
-        payload.mkdir()
-        (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n", encoding="utf-8")
-        commands = ('prepare_skill_library\n'
-                    'payload_copy_skills "$PAYLOAD_SKILLS_DIR" "$HOME/.agents/skills" .agents/skills\n'
-                    'prune_managed_skills\n')
-        env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
-               "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
-               "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
         installed = self.root / ".agents/skills/worktrunk"
-        old = self.run_script(commands, env=env)
-        self.assertEqual(old.returncode, 0, old.stderr)
+        self.deploy_skill_payload()
         self.assertEqual({path.stem for path in (installed / "reference").iterdir()}, generated | authored)
 
         source = SOURCE / "deployment"
@@ -274,8 +265,7 @@ class SkillFetchTests(unittest.TestCase):
         rows = (source / "skill-layouts.tsv").read_text(encoding="utf-8").splitlines()
         (deployment / "skill-layouts.tsv").write_text(
             "\n".join(row for row in rows if row.startswith("worktrunk|")) + "\n", encoding="utf-8")
-        new = self.run_script(commands, env=env)
-        self.assertEqual(new.returncode, 0, new.stderr)
+        self.deploy_skill_payload()
         self.assertEqual({path.stem for path in (installed / "reference").iterdir()}, authored)
         self.assertEqual((installed / "SKILL.md").read_bytes(), (overlay / "SKILL.md").read_bytes())
         for name in authored:
@@ -316,17 +306,7 @@ class SkillFetchTests(unittest.TestCase):
                         "commit", "-qm", "impeccable roles"], check=True)
         self.write_catalog(f"impeccable|git|{repo}|main|skills/impeccable")
         deployment = self.catalog.parent
-        payload = deployment / "agent-payload"
-        payload.mkdir()
-        (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n", encoding="utf-8")
-        env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
-               "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
-               "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
-        commands = ('prepare_skill_library\n'
-                    'payload_copy_skills "$PAYLOAD_SKILLS_DIR" "$HOME/.agents/skills" .agents/skills\n'
-                    'prune_managed_skills\n')
-        old = self.run_script(commands, env=env)
-        self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
+        self.deploy_skill_payload()
         self.assertEqual((deployed / "reference/degraded/asset-producer.md").read_bytes(),
                          (upstream / "reference/degraded/asset-producer.md").read_bytes())
 
@@ -334,8 +314,7 @@ class SkillFetchTests(unittest.TestCase):
         if overlay.is_dir():
             shutil.copytree(overlay, deployment / "skill-overlays/impeccable")
         (deployment / "skill-layouts.tsv").write_text("\n".join(layouts) + "\n", encoding="utf-8")
-        new = self.run_script(commands, env=env)
-        self.assertEqual(new.returncode, 0, new.stdout + new.stderr)
+        self.deploy_skill_payload()
         self.assertTrue(os.access(deployed / "scripts/impeccable", os.X_OK))
         self.assertEqual((deployed / "scripts/impeccable").read_bytes(), launcher.read_bytes())
         self.assertEqual((deployed / "SKILL.md").read_bytes(), (upstream / "SKILL.md").read_bytes())
