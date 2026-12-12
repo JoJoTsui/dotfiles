@@ -4,7 +4,7 @@ Never open SQLite on the shared mount. Only immutable ZIP snapshots and the
 original migration inputs live there. Keys/session files stay in place.
 """
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 import fcntl
 import hashlib
 import json
@@ -199,7 +199,7 @@ class Store:
             os.replace(temporary, self.data)
             atomic_write(self.runtime / 'snapshot.json', json.dumps(dict(generation=generation)).encode())
 
-    def prepare(self):
+    def prepare(self, *, verify=True):
         if self.data.is_symlink():
             raise ValueError('active history directory must be a regular directory')
         if not (self.data / 'ready').is_file():
@@ -208,11 +208,11 @@ class Store:
             path = self.data / name
             if any((self.data / (name + suffix)).is_symlink() for suffix in ('', '-wal', '-shm')):
                 raise ValueError('active database resources must be regular files')
-            if path.exists():
+            if verify and path.exists():
                 inspect(path)
         if not self.archive.is_file():
             raise ValueError('persistent history snapshot is missing')
-        self.environment()
+        return self.environment()
 
     def migrate(self, script):
         enabled = self.state / 'enabled.json'
@@ -287,20 +287,49 @@ class Store:
             os.replace(active, self.data)
             self.snapshot()
 
+    def run_search(self, arguments, env):
+        # A picker can delete rows. Compare data_version on the same idle
+        # connections across the child, including commits still in the WAL.
+        with ExitStack() as stack:
+            readers = {}
+
+            def versions():
+                result = {}
+                for name in DATABASES:
+                    path = self.data / name
+                    if not path.is_file():
+                        continue
+                    if name not in readers:
+                        db = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)
+                        readers[name] = stack.enter_context(closing(db))
+                    version = readers[name].execute('pragma data_version').fetchone()[0]
+                    result[name] = (path.stat().st_ino, version)
+                return result
+
+            before = versions()
+            status = subprocess.call([str(self.native), *arguments], env=env)
+            if versions() == before:
+                return status
+        with self.lock():
+            self.snapshot()
+        return status
+
     def run(self, arguments):
         if os.environ.get('DOTFILES_ATUIN_ISOLATED') == '1':
             data = Path(os.environ.get('ATUIN_DATA_DIR', str(self.original))).resolve()
             if data == self.original or data == self.data:
                 raise ValueError('isolated import must use a separate database')
             return subprocess.call([str(self.native), *arguments])
+        search = arguments[:1] == ['search'] or arguments == ['__internal', 'prepare-search-index']
         with self.lock():
             if not (self.state / 'enabled.json').is_file():
                 raise ValueError('local history migration has not completed')
-            self.prepare()
+            # Restore and publication always validate complete images. Opening
+            # a warm picker need not scan every row before showing any result.
+            env = self.prepare(verify=not search)
             if arguments == ['__dotfiles-persist']:
                 self.snapshot()
                 return 0
-        env = self.environment()
         # Static CLI helpers neither open the stores nor need a snapshot.
         static = arguments and arguments[0] in ('--version', '-V', '--help', '-h', 'init', 'uuid', 'config', 'completions', 'gen-completions')
         if static:
@@ -309,6 +338,8 @@ class Store:
         # continue recording while a human keeps a history UI open.
         interrupted = signal.signal(signal.SIGINT, lambda *_: None)
         try:
+            if search:
+                return self.run_search(arguments, env)
             start = arguments[:2] == ['history', 'start']
             if start:
                 process = subprocess.run([str(self.native), *arguments], env=env, stdout=subprocess.PIPE)

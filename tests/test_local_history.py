@@ -56,6 +56,12 @@ class LocalHistoryTests(unittest.TestCase):
 import os, sqlite3, sys
 if sys.argv[1:] == ['--version']:
     print('atuin fixture')
+elif sys.argv[1:] in (['search', '-i'], ['search', '--interactive'], ['__internal', 'prepare-search-index']):
+    with sqlite3.connect(os.environ['ATUIN_DB_PATH']) as connection:
+        print(connection.execute('select count(*) from items').fetchone()[0])
+elif sys.argv[1:] == ['search', '--interactive', 'remove']:
+    with sqlite3.connect(os.environ['ATUIN_DB_PATH']) as connection:
+        connection.execute('delete from items where id = 1')
 else:
     with sqlite3.connect(os.environ['ATUIN_DB_PATH']) as connection:
         connection.execute('insert into items(value) values(?)', ('synthetic new',))
@@ -98,6 +104,25 @@ else:
         self.assertEqual(self.run_wrapper('write').returncode, 0)
         self.migrate()
         self.assertEqual(storage.inspect(self.store.data / 'history.db')['items'], 3)
+
+    def test_read_only_pickers_and_index_preparation_leave_both_snapshots_untouched(self):
+        self.migrate()
+        before = {slot: slot.read_bytes() for slot in self.store.state.glob('snapshot.*.zip')}
+        for args in (('search', '-i'), ('search', '--interactive'), ('__internal', 'prepare-search-index')):
+            with self.subTest(args=args):
+                result = self.run_wrapper(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), '2')
+                self.assertEqual({slot: slot.read_bytes() for slot in before}, before)
+
+    def test_picker_deletion_survives_runtime_loss(self):
+        self.migrate()
+        result = self.run_wrapper('search', '--interactive', 'remove')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        shutil.rmtree(self.runtime)
+        result = self.run_wrapper('search', '-i')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), '1')
 
     def test_snapshot_failure_does_not_acknowledge_history_start(self):
         self.migrate()

@@ -181,6 +181,11 @@ adapters share canonical `ATUIN_CONFIG_DIR`/`ATUIN_DATA_DIR` values. See
 [history setup](SHARED_HISTORY.md) for explicit activation/import and the
 limitations of each shell's separate native history.
 
+On a [migrated T9K notebook](SHARED_HISTORY.md#legacy-restart-recovery),
+keep `~/.local/bin/atuin` ahead of Pixi in both shells. The launcher searches
+local SQLite files and skips snapshot writes for unchanged Ctrl-R searches.
+Calling the package binary directly bypasses restart recovery.
+
 `logs` forwards files, flags and piped input to `tspin`. The shared default
 `TAILSPIN_PAGER='less -R [FILE]'` satisfies Tailspin's pager placeholder and
 keeps ANSI highlighting visible; existing pager overrides win. `logs --print

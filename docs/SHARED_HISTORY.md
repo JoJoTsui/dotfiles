@@ -146,9 +146,9 @@ at their original persistent paths; metadata is copied opaquely without
 querying authentication values. Original databases and WALs remain unchanged
 for rollback.
 
-After each non-static Atuin invocation, the launcher uses SQLite's backup API
-to create consistent local images, verifies integrity and per-table counts,
-then writes and fsyncs the inactive one of two pre-created persistent files,
+After each write, the launcher uses SQLite's backup API to create consistent
+local images, verifies integrity and per-table counts, then writes and fsyncs
+the inactive one of two pre-created persistent files,
 `snapshot.0.zip` and `snapshot.1.zip`, under
 `~/.local/state/dotfiles/history-local/`. Each archive contains the complete
 database set, a generation number, checksums and counts; `meta.db` values/counts
@@ -156,6 +156,14 @@ are not queried. The last committed slot remains intact during the next write.
 Fixed slots avoid a per-command Ceph directory fsync, measured at 2–5 seconds.
 The file entries are created and directory-flushed during migration. All snapshots are private and excluded
 from source control. No live SQLite or WAL is opened on Ceph.
+
+On a warm Ctrl-R or Up search, the launcher checks the storage paths and opens
+an idle read-only connection to each database. It compares SQLite's
+`PRAGMA data_version` on those same connections before and after Atuin runs.
+An unchanged search or index preparation skips the full database scan and
+persistent copy. A deletion in the picker, another pane's commit, or a database
+appearing or being replaced still triggers a verified snapshot. Cold restores
+and explicit health checks always validate the full images.
 
 History-start identifiers are returned only after persistence succeeds. Other
 panes can record while a picker is open; local SQLite handles concurrent
