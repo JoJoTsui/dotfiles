@@ -73,11 +73,17 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(narrow["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
         dependent = self.plan("--platform", "linux", "--agent-update", "--agents", "dsh-tui")
         self.assertEqual([agent["name"] for agent in dependent["agentPackages"]], ["dsh", "dsh-tui"])
-        for selected in ("all", "none", "pi,codex"):
+        for selected in ("all", "pi,codex", "dsh-tui,kimi-code,kimi"):
             with self.subTest(selected=selected):
                 update = self.plan("--platform", "linux", "--agent-update", "--agents", selected)
                 old = self.plan("--platform", "linux", "--agents-only", "--agents", selected)
-                self.assertEqual(update, old)
+                self.assertEqual(update["steps"], narrow["steps"])
+                self.assertIn("apply-source", old["steps"])
+                self.assertEqual(update["agents"], old["agents"])
+                expected = update["agents"] if selected != "dsh-tui,kimi-code,kimi" else ["kimi", "dsh", "dsh-tui"]
+                self.assertEqual([agent["name"] for agent in update["agentPackages"]], expected)
+        self.assertEqual(self.plan("--platform", "linux", "--agent-update", "--agents", "none"),
+                         self.plan("--platform", "linux", "--agents-only", "--agents", "none"))
         self.assertFalse(self.home.exists())
 
     def test_agent_update_rejects_system_config_before_planning_or_writing(self):

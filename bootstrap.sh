@@ -10,7 +10,7 @@ DEPLOY_PLAN=false
 DEPLOY_APPLY_ONLY=false
 DEPLOY_AGENTS_ONLY=false
 DEPLOY_AGENT_UPDATE=false
-DEPLOY_TARGET_AGENT=''
+DEPLOY_TARGET_AGENTS=''
 DEPLOY_TARGET_POLICIES=''
 DEPLOY_AGENT_RENDER_DIR=''
 DEPLOY_SYSTEM_CONFIG=false
@@ -114,7 +114,7 @@ prepare_agent_update() {
         DEPLOY_CHEZMOI_STATE="$DEPLOY_AGENT_RENDER_DIR/chezmoistate.boltdb"
         initialize_source
     fi
-    if [ "$DEPLOY_TARGET_AGENT" = codex ] && command -v herdr >/dev/null 2>&1; then
+    if agent_selected codex && command -v herdr >/dev/null 2>&1; then
         # The launcher and the resume command it reaches are refreshed
         # together: the launcher passes --no-daemon, and a command that
         # predates that option refuses it, so a restore through a stale
@@ -176,7 +176,7 @@ Usage: bash bootstrap.sh [options]
   --login-shell             Set this account's login shell to the managed Nu launcher
   --apply-only              Apply files with chezmoi; skip tool/agent installers
   --agents-only             Apply files and install agents with an existing toolchain
-  --agent-update            Repair one selected agent and its dependencies
+  --agent-update            Repair selected agents and their dependencies
   --proxy                   Install Mihomo from the pinned release and refresh the profile
   --no-magpie               Do not wire the Magpie model gateway
   --release-update LIST     Advance only these managed releases (all, or a
@@ -290,10 +290,11 @@ if "$DEPLOY_APPLY_ONLY"; then
     DEPLOY_ACTIONS=(apply-source)
 elif "$DEPLOY_AGENTS_ONLY"; then
     DEPLOY_ACTIONS=(install-managers apply-source install-agents)
-    if [ -n "$DEPLOY_TARGET_AGENT" ]; then
+    if [ -n "$DEPLOY_TARGET_AGENTS" ]; then
         DEPLOY_ACTIONS=(install-managers prepare-agent-update install-agents)
-        DEPLOY_TARGET_POLICIES=$(awk -F'|' -v agent="$DEPLOY_TARGET_AGENT" '$1 == agent { print $2 }' \
-            "$DEPLOY_SOURCE/deployment/client-settings/agent-policies.tsv")
+        DEPLOY_TARGET_POLICIES=$(awk -F'|' -v agents=" $DEPLOY_TARGET_AGENTS " '
+            index(agents, " " $1 " ") { printf "%s%s", sep, $2; sep = " " }
+        ' "$DEPLOY_SOURCE/deployment/client-settings/agent-policies.tsv")
     fi
 fi
 # The Magpie step is on by default on macOS, Linux, and WSL, and off on
@@ -492,12 +493,13 @@ if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
 else
 state_roots=(.local .local/bin .local/bin/chezmoi .local/run .local/share .local/state .config
     .config/chezmoi .config/dotfiles .cache .cache/tmp .pixi .pixi/bin .bun .bun/bin .bun/managed .bun/install .bun/install/global)
-case "$DEPLOY_TARGET_AGENT" in
-    '') state_roots+=(.config/opencode .pixi/bin/pixi .pixi/manifests .pixi/manifests/pixi-global.toml
-        .cargo .cargo/bin .rustup .codex .claude .kimi-code .pi .pi/agent .qoder .minimax .minimax-code .minimax-code-install-logs) ;;
-    qoder) state_roots+=(.qoder) ;;
-    minimax) state_roots+=(.minimax .minimax-code .minimax-code-install-logs) ;;
-esac
+if [ -z "$DEPLOY_TARGET_AGENTS" ]; then
+    state_roots+=(.config/opencode .pixi/bin/pixi .pixi/manifests .pixi/manifests/pixi-global.toml
+        .cargo .cargo/bin .rustup .codex .claude .kimi-code .pi .pi/agent .qoder .minimax .minimax-code .minimax-code-install-logs)
+else
+    if agent_selected qoder; then state_roots+=(.qoder); fi
+    if agent_selected minimax; then state_roots+=(.minimax .minimax-code .minimax-code-install-logs); fi
+fi
 fi
 for relative in "${state_roots[@]}"; do
     [ ! -L "$DEPLOY_HOME/$relative" ] || fail "target state root is a symlink: $DEPLOY_HOME/$relative"
@@ -508,7 +510,7 @@ if [ -z "$DEPLOY_RELEASE_UPDATE" ]; then
 # reads them.
 DEPLOY_STEP=apply-source.overrides
 validate_version_overrides
-if [ -n "$DEPLOY_TARGET_AGENT" ]; then
+if [ -n "$DEPLOY_TARGET_AGENTS" ]; then
     DEPLOY_STEP=prepare-agent-update
     payload_safe_destination "$DEPLOY_HOME/.cache/chezmoi"
     if [ -n "$DEPLOY_TARGET_POLICIES" ]; then validate_client_settings "$DEPLOY_TARGET_POLICIES"; fi
@@ -588,8 +590,8 @@ else
 fi
 if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
     printf 'dotfiles: updated %s\n' "${DEPLOY_RELEASE_SELECTED[*]}"
-elif [ -n "$DEPLOY_TARGET_AGENT" ]; then
-    printf 'dotfiles: reconciled %s and its deployment dependencies; skipped shared source, skills and unselected client settings\n' "$DEPLOY_TARGET_AGENT"
+elif [ -n "$DEPLOY_TARGET_AGENTS" ]; then
+    printf 'dotfiles: reconciled %s and dependencies; skipped shared source, skills and unselected client settings\n' "$DEPLOY_TARGET_AGENTS"
 elif "$DEPLOY_AGENTS_ONLY"; then
     printf 'dotfiles: applied agent files and selected packages for %s to %s (copy mode)\n' "$DEPLOY_PROFILE" "$HOME"
 else

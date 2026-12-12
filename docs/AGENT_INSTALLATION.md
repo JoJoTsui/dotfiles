@@ -86,7 +86,7 @@ current on a device produces no commits. `pin-refresh` is the explicit
 maintainer transaction: it asks `deployment/update_versions.py propose-agents`
 for the selected upstream versions, rewrites pins and regenerates Bun locks only
 when a proposal exists, and then reinstalls, so the refreshed manifests and
-locks can be reviewed and committed. A single-agent update uses the narrower
+locks can be reviewed and committed. Agent updates use the narrower
 dispatch described below. Vendor self-updaters are not invoked.
 On Unix, neither command requires manually removing Bun-global launcher links;
 recognized links are backed up automatically, and a legacy symlink home is
@@ -219,11 +219,12 @@ dotfiles-agents pin-refresh claude  # move the repository pin and its lock
 dotfiles-agents status              # show intent, last apply, and live command
 ```
 
-When the resolved selection names one agent, `update` uses
-`--agent-update` (native Windows `-AgentUpdate`). Aliases select the same
-agent. Multiple agents, `all`, and `none` use the ordinary
-`--agents-only` path. `install` also keeps that path. Inspect a targeted
-plan with `bash bootstrap.sh --agent-update --agents pi --plan` or
+`update` reconciles every selected client in a single targeted run,
+including `all`. Aliases and repeated names resolve once in catalog order.
+The batch merges the union of the selected policies. Use `install` to apply
+shared source, skills and independent tools as well. Empty selections (`none`)
+retain the ordinary `--agents-only` behavior.
+Inspect a targeted plan with `bash bootstrap.sh --agent-update --agents pi,codex --plan` or
 `./bootstrap.ps1 -AgentUpdate -Agents pi -Plan`.
 
 A targeted update reruns the selected provider's normal install and

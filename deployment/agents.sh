@@ -4,6 +4,7 @@ source "$DEPLOY_SOURCE/deployment/overrides.sh"
 
 DEPLOY_AGENTS=()
 DEPLOY_AGENT_NAMES=()
+DEPLOY_ALWAYS_AGENTS=()
 DEPLOY_AGENT_ROWS=()
 DEPLOY_AGENT_ORDER=()
 DEPLOY_HERDR_KINDS=()
@@ -54,15 +55,15 @@ AGENT_RESOLUTION_ROWS=()
 AGENT_RESOLUTION_LOADED=false
 
 agent_resolution_load() {
-    local file="$DEPLOY_SOURCE/$AGENT_RESOLUTION_PATH" line fields
+    local file="$DEPLOY_SOURCE/$AGENT_RESOLUTION_PATH" line fields=()
     AGENT_RESOLUTION_ROWS=()
     [ -f "$file" ] || fail "the agent resolution catalog is missing: $AGENT_RESOLUTION_PATH"
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
-        fields=$(printf '%s' "$line" | awk -F'|' '{ print NF }')
-        [ "$fields" = "$AGENT_RESOLUTION_FIELDS" ] ||
-            fail "invalid agent resolution record (expected $AGENT_RESOLUTION_FIELDS fields, found $fields): $line"
+        IFS='|' read -r -a fields <<< "$line|"
+        [ "${#fields[@]}" = "$AGENT_RESOLUTION_FIELDS" ] ||
+            fail "invalid agent resolution record (expected $AGENT_RESOLUTION_FIELDS fields, found ${#fields[@]}): $line"
         AGENT_RESOLUTION_ROWS+=("$line")
     done < "$file"
     AGENT_RESOLUTION_LOADED=true
@@ -129,16 +130,8 @@ fetch("https://registry.npmjs.org/" + pkg.replace("/", "%2f") + "/latest",
 # Split one catalog record into its fields. The fields are positional because
 # the record is the shared contract of both bootstrap adapters.
 agent_row_split() {
-    local -a fields
-    IFS='|' read -r -a fields <<< "$1"
-    AGENT_ROW=(${fields[@]+"${fields[@]}"})
-    while [ "${#AGENT_ROW[@]}" -lt "$AGENT_CATALOG_FIELDS" ]; do
-        AGENT_ROW+=("")
-    done
-}
-
-agent_row_field_count() {
-    printf '%s' "$1" | awk -F'|' '{ print NF }'
+    # Bash read drops the last delimiter. Append one to preserve empty final fields.
+    IFS='|' read -r -a AGENT_ROW <<< "$1|"
 }
 
 # The records of one agent that can serve the deployment platform, in the
@@ -149,8 +142,8 @@ agent_viable_rows() {
     local name=$1 row rows=() index other left right swap override
     override=$(override_agent_version "$name")
     for row in "${DEPLOY_AGENT_ROWS[@]}"; do
+        [ "${row%%|*}" = "$name" ] || continue
         agent_row_split "$row"
-        [ "${AGENT_ROW[0]}" = "$name" ] || continue
         agent_platform_matches "${AGENT_ROW[7]}" || continue
         case "${AGENT_ROW[1]}" in
             homebrew)
@@ -190,36 +183,23 @@ agent_resolved_row() {
 agent_owned_row() {
     local name=$1 row
     for row in "${DEPLOY_AGENT_ROWS[@]}"; do
-        agent_row_split "$row"
-        [ "${AGENT_ROW[0]}" = "$name" ] || continue
-        case "${AGENT_ROW[1]}" in
-            bun|native) printf '%s' "$row"; return 0 ;;
+        case "$row" in
+            "$name|bun|"*|"$name|native|"*) printf '%s' "$row"; return 0 ;;
         esac
     done
     return 1
 }
 
-# The selection mode of one agent. Every record of an agent declares it.
-agent_owned_selection() {
-    local name=$1 row
-    for row in "${DEPLOY_AGENT_ROWS[@]}"; do
-        agent_row_split "$row"
-        [ "${AGENT_ROW[0]}" = "$name" ] || continue
-        printf '%s' "${AGENT_ROW[9]}"
-        return 0
-    done
-    return 1
-}
-
 agent_selected() {
-    local name=$1 selection selected
-    if [ -n "${DEPLOY_TARGET_AGENT:-}" ]; then
-        [ "$name" = "$DEPLOY_TARGET_AGENT" ] || { [ "$DEPLOY_TARGET_AGENT" = dsh-tui ] && [ "$name" = dsh ]; }
-        return
+    local name=$1 selected
+    if [ -n "${DEPLOY_TARGET_AGENTS:-}" ]; then
+        case " $DEPLOY_TARGET_AGENTS " in
+            *" $name "*) return 0 ;;
+            *" dsh-tui "*) [ "$name" = dsh ]; return ;;
+        esac
+        return 1
     fi
-    selection=$(agent_owned_selection "$name")
-    [ "$selection" = always ] && return 0
-    for selected in ${DEPLOY_AGENTS[@]+"${DEPLOY_AGENTS[@]}"}; do
+    for selected in ${DEPLOY_ALWAYS_AGENTS[@]+"${DEPLOY_ALWAYS_AGENTS[@]}"} ${DEPLOY_AGENTS[@]+"${DEPLOY_AGENTS[@]}"}; do
         [ "$selected" != "$name" ] || return 0
     done
     return 1
@@ -258,8 +238,7 @@ agent_catalog_has() {
 agent_owns_bun_record() {
     local name=$1 row
     for row in "${DEPLOY_AGENT_ROWS[@]}"; do
-        agent_row_split "$row"
-        [ "${AGENT_ROW[0]}" != "$name" ] || [ "${AGENT_ROW[1]}" != bun ] || return 0
+        case "$row" in "$name|bun|"*) return 0 ;; esac
     done
     return 1
 }
@@ -276,17 +255,16 @@ agent_platform_matches() {
 # An invalid catalog record stops the deployment before it creates any state
 # or file, and the message names the offending record.
 validate_agent_catalog() {
-    local row fields name provider package package_kind version policy commands platforms order selection
+    local row name provider package package_kind version policy commands platforms order selection
     local herdr minimum trusted lock diagnostic platform kind kinds='' seen=''
     local agent herdr_mode selection_mode orders count owned
     for kind in ${DEPLOY_HERDR_KINDS[@]+"${DEPLOY_HERDR_KINDS[@]}"}; do
         kinds="$kinds|$kind|"
     done
     for row in "${DEPLOY_AGENT_ROWS[@]}"; do
-        fields=$(agent_row_field_count "$row")
-        [ "$fields" = "$AGENT_CATALOG_FIELDS" ] ||
-            fail "invalid agent provider catalog record (expected $AGENT_CATALOG_FIELDS fields, found $fields): $row"
         agent_row_split "$row"
+        [ "${#AGENT_ROW[@]}" = "$AGENT_CATALOG_FIELDS" ] ||
+            fail "invalid agent provider catalog record (expected $AGENT_CATALOG_FIELDS fields, found ${#AGENT_ROW[@]}): $row"
         name=${AGENT_ROW[0]}; provider=${AGENT_ROW[1]}; package=${AGENT_ROW[2]}
         package_kind=${AGENT_ROW[3]}; version=${AGENT_ROW[4]}; policy=${AGENT_ROW[5]}
         commands=${AGENT_ROW[6]}; platforms=${AGENT_ROW[7]}; order=${AGENT_ROW[8]}
@@ -381,11 +359,13 @@ validate_agent_catalog() {
     # Every agent declares one Herdr kind and one selection mode, offers at
     # least one provider that can serve this platform, and owns exactly one
     # deployment-owned record.
+    DEPLOY_AGENT_NAMES=()
+    DEPLOY_ALWAYS_AGENTS=()
     for name in "${DEPLOY_AGENT_ORDER[@]}"; do
         herdr_mode=''; selection_mode=''; orders=''; count=0; owned=0
         for row in "${DEPLOY_AGENT_ROWS[@]}"; do
+            [ "${row%%|*}" = "$name" ] || continue
             agent_row_split "$row"
-            [ "${AGENT_ROW[0]}" = "$name" ] || continue
             if [ -z "$herdr_mode" ]; then
                 herdr_mode=${AGENT_ROW[10]}; selection_mode=${AGENT_ROW[9]}
             fi
@@ -405,19 +385,17 @@ validate_agent_catalog() {
         done
         [ "$count" -gt 0 ] || fail "agent $name has no provider that can serve $DEPLOY_PLATFORM"
         [ "$owned" -eq 1 ] || fail "agent $name must declare exactly one deployment-owned provider"
+        case "$selection_mode" in
+            selectable) DEPLOY_AGENT_NAMES+=("$name") ;;
+            always) DEPLOY_ALWAYS_AGENTS+=("$name") ;;
+        esac
     done
 }
 
 resolve_agent_selection() {
     local selection="${DOTFILES_AGENTS:-all}" requested canonical item name row
     local requested_agents=() normalized=()
-    DEPLOY_AGENT_NAMES=()
     if "$CLI_AGENTS_SET"; then selection=$CLI_AGENTS; fi
-    # Catalog order is the public installation and plan order.
-    for name in "${DEPLOY_AGENT_ORDER[@]}"; do
-        [ "$(agent_owned_selection "$name")" = selectable ] || continue
-        DEPLOY_AGENT_NAMES+=("$name")
-    done
     case "$selection" in
         all) normalized=(${DEPLOY_AGENT_NAMES[@]+"${DEPLOY_AGENT_NAMES[@]}"}) ;;
         none) ;;
@@ -437,8 +415,8 @@ resolve_agent_selection() {
             if [ "$item" = "$name" ]; then DEPLOY_AGENTS+=("$name"); break; fi
         done
     done
-    if "${DEPLOY_AGENT_UPDATE:-false}" && [ "${#DEPLOY_AGENTS[@]}" -eq 1 ]; then
-        DEPLOY_TARGET_AGENT=${DEPLOY_AGENTS[0]}
+    if "${DEPLOY_AGENT_UPDATE:-false}" && [ "${#DEPLOY_AGENTS[@]}" -gt 0 ]; then
+        DEPLOY_TARGET_AGENTS="${DEPLOY_AGENTS[*]}"
     fi
     # The commands of every selected agent, taken from the provider the plan
     # selects on this platform.
@@ -887,8 +865,8 @@ agent_retry() {
 agent_herdr_kind() {
     local name=$1 row kind=''
     for row in "${DEPLOY_AGENT_ROWS[@]}"; do
+        [ "${row%%|*}" = "$name" ] || continue
         agent_row_split "$row"
-        [ "${AGENT_ROW[0]}" = "$name" ] || continue
         kind=${AGENT_ROW[10]}
         break
     done
@@ -984,10 +962,11 @@ herdr_state_write() {
     staged=$(mktemp "$state.XXXXXX")
     {
         printf '# agent|kind|state\n'
-        if [ -n "${DEPLOY_TARGET_AGENT:-}" ] && [ -f "$state" ]; then
+        if [ -n "${DEPLOY_TARGET_AGENTS:-}" ] && [ -f "$state" ]; then
             while IFS= read -r row || [ -n "$row" ]; do
                 name=${row%%|*}
-                case "$name" in ''|\#*|"$DEPLOY_TARGET_AGENT") continue ;; esac
+                case "$name" in ''|\#*) continue ;; esac
+                agent_selected "$name" && continue
                 printf '%s\n' "$row"
             done < "$state"
         fi
@@ -1074,8 +1053,8 @@ install_herdr_integrations() {
             codex_herdr_register
             ;;
     esac
-    if [ -n "${DEPLOY_TARGET_AGENT:-}" ]; then
-        if [ -n "$(agent_herdr_kind "$DEPLOY_TARGET_AGENT")" ]; then
+    if [ -n "${DEPLOY_TARGET_AGENTS:-}" ]; then
+        if [ "${#HERDR_KINDS[@]}" -gt 0 ]; then
             DEPLOY_STEP=install-agents.herdr.state
             herdr_state_write
         fi
@@ -1366,7 +1345,7 @@ install_bun_agent() {
     agent_retry env npm_config_global=false pnpm_config_global=false \
         npm_config_location=project "$bun" install --cwd "$project" --frozen-lockfile
     IFS=, read -r -a exposed_commands <<< "$commands"
-    if [ -n "${DEPLOY_TARGET_AGENT:-}" ]; then
+    if [ -n "${DEPLOY_TARGET_AGENTS:-}" ]; then
         # A frozen install can report no changes when only its bin is broken.
         # Force a reinstall of this project only when the live bin fails.
         probe_path="${prepend_path:+$prepend_path:}$PATH"
@@ -1460,7 +1439,7 @@ install_agents() {
     fi
     # JS package shebangs and lifecycle scripts run with the compatible Node.
     export PATH="$(dirname "$node"):$(dirname "$bun"):$PATH"
-    if agent_selected claude && { [ -z "${DEPLOY_TARGET_AGENT:-}" ] || [ -f "$HOME/.claude/settings.json" ]; }; then
+    if agent_selected claude && { [ -z "${DEPLOY_TARGET_AGENTS:-}" ] || [ -f "$HOME/.claude/settings.json" ]; }; then
         DEPLOY_STEP=install-agents.claude.model-snapshot
         if client_claude_uses_plain_opus; then claude_keep_plain_opus=1; fi
     fi
@@ -1525,12 +1504,12 @@ install_agents() {
     # Client installers can add plugin settings in their own formatting. Finish
     # through the existing merger so the first and later applies agree.
     DEPLOY_STEP=install-agents.client-settings
-    if [ -z "${DEPLOY_TARGET_AGENT:-}" ] || [ -n "$DEPLOY_TARGET_POLICIES" ]; then
+    if [ -z "${DEPLOY_TARGET_AGENTS:-}" ] || [ -n "$DEPLOY_TARGET_POLICIES" ]; then
         deploy_client_settings "$claude_keep_plain_opus" 0 "${DEPLOY_TARGET_POLICIES:-}"
     fi
     # Retire common-installer launchers for commands the catalog no longer
     # exposes, so a narrowed mapping (npm/npx, pnpm) leaves no stale shim.
-    if declare -F installer_retire_common_launchers >/dev/null 2>&1; then
+    if [ -z "${DEPLOY_TARGET_AGENTS:-}" ] && declare -F installer_retire_common_launchers >/dev/null 2>&1; then
         installer_retire_common_launchers
     fi
 }

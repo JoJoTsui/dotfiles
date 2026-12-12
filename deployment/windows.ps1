@@ -1,5 +1,5 @@
 # Native adapters share the source catalogs and Chezmoi merge template.
-$script:TargetedAgent = ''
+$script:TargetedUpdate = $false
 $script:TargetedPolicies = @()
 $script:TargetedRenderDirectory = ''
 # An explicit release update runs only the manager stage for its scope. The
@@ -10,7 +10,7 @@ $script:TarIsGnu = $null
 
 function Test-AgentSelected($Row) {
     if ($Row.agent -in $selectedAgents) { return $true }
-    if ($script:TargetedAgent) { return $script:TargetedAgent -eq 'dsh-tui' -and $Row.agent -eq 'dsh' }
+    if ($script:TargetedUpdate) { return 'dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh' }
     return $Row.selection -eq 'always'
 }
 
@@ -23,7 +23,7 @@ function Get-SelectedClientSettings {
             }
             if ($bundle -notin $selectedBundles) { continue }
         }
-        if (-not $script:TargetedAgent -or $row.columns[3] -in $script:TargetedPolicies) { $row }
+        if (-not $script:TargetedUpdate -or $row.columns[3] -in $script:TargetedPolicies) { $row }
     }
 }
 function Get-ClientSettingsDestination($Row) {
@@ -164,15 +164,16 @@ function Assert-OwnedState {
     $managedPaths = @('.local', '.local/bin', '.local/share', '.local/state', '.local/run', '.config',
         '.config/chezmoi', '.config/dotfiles', '.cache', '.cache/tmp', '.pixi', '.pixi/bin',
         '.bun', '.bun/bin', '.bun/managed', '.bun/install/global')
-    if (-not $script:TargetedAgent) {
+    if (-not $script:TargetedUpdate) {
         $managedPaths += @('.local/lib', '.pixi/bin/pixi.exe', '.pixi/manifests', '.pixi/manifests/pixi-global.toml',
             '.cargo', '.cargo/bin', '.rustup', 'AppData', 'AppData/Roaming', 'AppData/Local', '.config/atuin',
             '.config/atuin/config.toml', '.local/share/atuin', '.codex', '.claude', '.kimi-code', '.pi',
             '.pi/agent', '.qoder', '.minimax', '.minimax-code', '.minimax-code-install-logs')
-    } elseif ($script:TargetedAgent -eq 'qoder') {
-        $managedPaths += '.qoder'
-    } elseif ($script:TargetedAgent -eq 'minimax') {
-        $managedPaths += @('.minimax', '.minimax-code', '.minimax-code-install-logs')
+    } else {
+        if ('qoder' -in $selectedAgents) { $managedPaths += '.qoder' }
+        if ('minimax' -in $selectedAgents) {
+            $managedPaths += @('.minimax', '.minimax-code', '.minimax-code-install-logs')
+        }
     }
     if ($MagpieEnabled) {
         $managedPaths += @('.local/share/dotfiles/magpie', '.local/share/dotfiles/magpie/bin', '.local/bin/magpie.cmd')
@@ -180,7 +181,7 @@ function Assert-OwnedState {
     foreach ($relative in $managedPaths) {
         Assert-SafePath (Join-Path -Path $TargetHome -ChildPath ([string]$relative))
     }
-    if ($script:TargetedAgent) {
+    if ($script:TargetedUpdate) {
         foreach ($relative in @('.cache/chezmoi', '.env_core')) {
             Assert-SafePath (Join-Path $TargetHome $relative)
         }
@@ -1201,7 +1202,7 @@ function Prepare-AgentUpdate {
     Set-Private $script:TargetedRenderDirectory
     Set-ChezmoiArguments $script:TargetedRenderDirectory
     Initialize-Chezmoi
-    if ($script:TargetedAgent -eq 'qoder') { return }
+    if ($selectedAgents.Count -eq 1 -and $selectedAgents[0] -eq 'qoder') { return }
     $shellEnvironment = Join-Path $TargetHome '.env_core'
     # The Git Bash companions source this at runtime. Repair a missing
     # prerequisite but do not overwrite an existing device file.
@@ -2112,7 +2113,7 @@ function Assert-AgentLauncher([string]$Path, [string]$OldTarget) {
 }
 
 function Write-AgentLauncher([string]$Path, [string]$Text) {
-    if ($script:TargetedAgent) {
+    if ($script:TargetedUpdate) {
         # Mark targeted replacements so a later repair can recognize them
         # even if the command is broken. The assertion also accepts older
         # launchers that point into the selected managed package.
@@ -2307,7 +2308,7 @@ function Install-Agents {
         if (-not (Test-AgentPlatform $row.platforms)) { continue }
         $name = $row.agent
         if (-not (Test-AgentSelected $row)) { continue }
-        if ($script:TargetedAgent) {
+        if ($script:TargetedUpdate) {
             $oldTarget = if ($row.provider -eq 'native') { '/.qoder/bin/qodercli/' } else { "/.bun/managed/$name/node_modules/" }
             foreach ($relative in @('.bun/bin', '.local/bin')) {
                 foreach ($command in $row.commands.Split(',')) {
@@ -2325,7 +2326,7 @@ function Install-Agents {
             $script:Step = "install-agents.$name.install"
             $env:npm_config_global = 'false'; $env:pnpm_config_global = 'false'; $env:npm_config_location = 'project'
             Invoke-Tool $bun @('install', '--cwd', $project, '--frozen-lockfile') -Quiet | Out-Null
-            if ($script:TargetedAgent -and -not (Test-BunAgentEntries $row $project $node)) {
+            if ($script:TargetedUpdate -and -not (Test-BunAgentEntries $row $project $node)) {
                 [Console]::Out.WriteLine("dotfiles: repairing the installed $name package before rebuilding its launchers")
                 Invoke-Tool $bun @('install', '--cwd', $project, '--frozen-lockfile', '--force') -Quiet | Out-Null
             }

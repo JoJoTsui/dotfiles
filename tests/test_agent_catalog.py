@@ -338,6 +338,12 @@ class ProviderCatalogTests(unittest.TestCase):
             "wrong field count": (
                 lambda records: [record[:-1] for record in records],
                 "expected 15 fields", "linux"),
+            "extra empty field": (
+                lambda records: [record + [""] for record in records],
+                "expected 15 fields, found 16", "linux"),
+            "empty final diagnostic": (
+                lambda records: [record[:-1] + [""] for record in records if record[1] == "bun"],
+                "a Bun record accepts a containing diagnostic", "linux"),
         }
         for label, (mutate, message, platform) in cases.items():
             with self.subTest(case=label):

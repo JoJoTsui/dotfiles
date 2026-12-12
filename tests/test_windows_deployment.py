@@ -2024,7 +2024,13 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
                 old = self.deploy("-Plan", "-AgentsOnly", "-Agents", selected)
                 self.assertEqual(update.returncode, 0, update.stderr)
                 self.assertEqual(old.returncode, 0, old.stderr)
-                self.assertEqual(json.loads(update.stdout), json.loads(old.stdout))
+                plan = json.loads(update.stdout)
+                if selected == "none":
+                    self.assertEqual(plan, json.loads(old.stdout))
+                else:
+                    self.assertEqual(plan["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
+                    self.assertEqual(plan["agents"], json.loads(old.stdout)["agents"])
+                    self.assertEqual([agent["name"] for agent in plan["agentPackages"]], plan["agents"])
         self.assertFalse(self.home.exists())
         self.assert_original_profile_unchanged()
 

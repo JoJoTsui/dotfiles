@@ -138,10 +138,10 @@ function Get-StageFacts([bool]$GatewayEnabled) {
     # The facts this run offers. The names are the shared vocabulary; the
     # Bash adapter maps its own mode onto the same names.
     $facts = @()
-    if (-not $script:TargetedAgent) { $facts += 'source' }
+    if (-not $script:TargetedUpdate) { $facts += 'source' }
     if (-not $ApplyOnly) { $facts += 'agents' }
     if (-not $ApplyOnly -and -not $AgentsOnly) { $facts += 'full' }
-    if ($script:TargetedAgent) { $facts += 'update' }
+    if ($script:TargetedUpdate) { $facts += 'update' }
     if ($GatewayEnabled) { $facts += 'gateway' }
     return $facts
 }
@@ -173,7 +173,7 @@ function Test-StagePlan($Stages, $Facts) {
     if ($null -ne $Facts) { $offered = @($Facts) }
     $required = @('install-managers')
     if (-not $script:ReleaseUpdateScope) {
-        if ($script:TargetedAgent) { $required += 'prepare-agent-update' } else { $required += 'apply-source' }
+        if ($script:TargetedUpdate) { $required += 'prepare-agent-update' } else { $required += 'apply-source' }
         if ($offered -ccontains 'agents') { $required += 'install-agents' }
     }
     foreach ($stage in $required) {
@@ -498,10 +498,10 @@ try {
     $selectedAgents = @()
     if (-not $releaseOnly) {
         $selectedAgents = @(Get-Agents)
-        if ($AgentUpdate -and $selectedAgents.Count -eq 1) {
-            $script:TargetedAgent = $selectedAgents[0]
+        if ($AgentUpdate -and $selectedAgents.Count -gt 0) {
+            $script:TargetedUpdate = $true
             $script:TargetedPolicies = @(Read-Catalog 'deployment/client-settings/agent-policies.tsv' |
-                Where-Object { $_.columns[0] -eq $script:TargetedAgent } |
+                Where-Object { $_.columns[0] -in $selectedAgents } |
                 ForEach-Object { $_.columns[1].Split(' ') })
         }
     }
@@ -586,7 +586,7 @@ try {
     if ($script:ReleaseUpdateScope) {
         $actions = @('install-managers')
     } elseif ($ApplyOnly) { $actions = @('apply-source') }
-    elseif ($AgentsOnly -and -not $script:TargetedAgent) { $actions = @('apply-source', 'install-agents') }
+    elseif ($AgentsOnly -and -not $script:TargetedUpdate) { $actions = @('apply-source', 'install-agents') }
     if (-not $TargetHome -or $TargetHome -eq [IO.Path]::GetPathRoot($TargetHome).TrimEnd([IO.Path]::DirectorySeparatorChar) -or $TargetHome -eq $Source) { Stop-Deployment 'TargetHome cannot be the filesystem root or Source' }
     if ($Plan) {
         # The plan reports the accepted identity of each migrated component and
@@ -683,8 +683,8 @@ try {
         if ($env:DOTFILES_STEP_TRACE -eq '1') { [Console]::Error.WriteLine("dotfiles: step $stepName started") }
         & ($steps[$stepName])
     }
-    if ($script:TargetedAgent) {
-        [Console]::Out.WriteLine("dotfiles: reconciled $script:TargetedAgent and its deployment dependencies; skipped shared source, skills and unselected client settings")
+    if ($script:TargetedUpdate) {
+        [Console]::Out.WriteLine("dotfiles: reconciled $($selectedAgents -join ' ') and dependencies; skipped shared source, skills and unselected client settings")
     } elseif ($script:ReleaseUpdateScope) {
         [Console]::Out.WriteLine("dotfiles: updated managed releases ($script:ReleaseUpdateScope); skipped unrelated stages")
     } else {

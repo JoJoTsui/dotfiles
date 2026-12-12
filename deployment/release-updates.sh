@@ -169,10 +169,10 @@ release_update_platform_matches() {
 release_update_fact_holds() {
     case "$1" in
         full)
-            [ -z "$DEPLOY_TARGET_AGENT" ] && ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"
+            [ -z "$DEPLOY_TARGET_AGENTS" ] && ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"
             ;;
         proxy)
-            "$DEPLOY_PROXY" && [ -z "$DEPLOY_TARGET_AGENT" ] &&
+            "$DEPLOY_PROXY" && [ -z "$DEPLOY_TARGET_AGENTS" ] &&
                 ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"
             ;;
         gateway)

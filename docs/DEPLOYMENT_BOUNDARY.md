@@ -154,7 +154,7 @@ are all rejected before the plan is printed. The data is read as data: no
 adapter evaluates a record as shell or PowerShell.
 
 The resolved plan must include manager preparation, source application for
-ordinary modes or targeted preparation for a single-agent update, and agent
+ordinary modes or targeted preparation for a targeted update, and agent
 installation when the mode requests it. Both adapters reject a contract that
 filters out one of those required stages before creating state.
 
@@ -181,11 +181,12 @@ installation and shell preparation. It conflicts with `--apply-only`.
 See [agent ownership and validation](AGENT_INSTALLATION.md) for supported
 locks, runtime overrides, and partial deployment acceptance.
 
-The managed agent updater selects `--agent-update` for repair of one agent
-and its declared dependencies. The plan lists those packages and the targeted
-dispatch. Unrelated source, skill, shell, and client settings remain for an
-ordinary apply. A selection of zero or multiple agents retains
-`--agents-only` behavior.
+The managed agent updater uses `--agent-update` (Windows `-AgentUpdate`)
+to repair a nonempty
+selection (including `all`) and its declared dependencies in one batch. The
+plan lists those packages and the targeted dispatch. Unrelated source,
+skills, shell and client settings remain for an ordinary apply. An empty
+selection retains `--agents-only` behavior.
 
 Unix-only `--system-config` adds the portable managed block to the existing
 system Bash rc (`/etc/bash.bashrc` or `/etc/bashrc`), preserving the original

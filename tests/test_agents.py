@@ -419,6 +419,49 @@ class AgentTests(unittest.TestCase):
         self.assertEqual([row[0] for row in rows], [".local/bin/codex"])
         self.assertTrue(Path(rows[0][1]).is_symlink())
 
+    def test_batch_update_merges_selected_settings_and_preserves_shared_state(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual agent update requires Chezmoi")
+        bun, node = self.fake_runtime()
+        state = self.home / ".local/state/dotfiles"
+        state.mkdir(parents=True)
+        herdr = state / "herdr.tsv"
+        herdr.write_text("codex|codex|current\npi|pi|old\nopencode|opencode|old\n")
+        (state / "agents.lock.tsv").write_text("codex|bun|1.0.0\npnpm|bun|1.0.1\n")
+        stale = self.home / ".local/bin/old-common-command"
+        stale.parent.mkdir()
+        stale.write_text("#!/bin/sh\n# Managed by dotfiles common installer.\n")
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex/config.toml").write_text("unrelated invalid config\n")
+        result = self.deploy("--agent-update", "--agents", "opencode,pi,pi", env=dict(
+            self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
+            DOTFILES_NODE_BIN=str(node), DOTFILES_SKILLS_DIR=str(self.root / "unavailable")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("skipped shared source", result.stdout)
+        self.assertTrue((self.home / ".pi/agent/settings.json").is_file())
+        self.assertTrue((self.home / ".config/opencode/opencode.jsonc").is_file())
+        self.assertEqual((self.home / ".codex/config.toml").read_text(), "unrelated invalid config\n")
+        self.assertEqual(sorted(p.name for p in (self.home / ".bun/managed").iterdir()), ["opencode", "pi"])
+        self.assertIn("codex|bun|1.0.0", (state / "agents.lock.tsv").read_text())
+        self.assertIn("pnpm|bun|1.0.1", (state / "agents.lock.tsv").read_text())
+        self.assertTrue(stale.is_file())
+        self.assertEqual(set(herdr.read_text().splitlines()), {
+            "# agent|kind|state", "codex|codex|current", "pi|pi|unavailable", "opencode|opencode|unavailable"})
+        self.assertFalse((state / "generated-skills.tsv").exists())
+
+    def test_batch_update_checks_all_selected_state_roots_before_writes(self):
+        self.home.mkdir()
+        for name in (".qoder", ".minimax-code"):
+            with self.subTest(name=name):
+                link = self.home / name
+                link.symlink_to(self.root)
+                result = self.deploy("--agent-update", "--agents", "pi,qoder,minimax")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"target state root is a symlink: {link}", result.stderr)
+                self.assertEqual(list(self.home.iterdir()), [link])
+                link.unlink()
+
     def test_targeted_update_repairs_pi_and_preserves_unrelated_state(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if not chezmoi:
