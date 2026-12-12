@@ -26,12 +26,11 @@ test renderer. Diagnostics set `CODEGRAPH_NO_DOWNLOAD=1` and `DO_NOT_TRACK=1`.
   `codegraph_explore`; OpenCode's loopback MCP API reached connected status.
 
 OpenCode listens before its asynchronous MCP registry is ready. The test waits
-for the owned server's connected status rather than accepting the first empty
-or pending response. Kimi's pinned Fastify route declaration uses `::` to
-escape a literal colon; the actual connection-test URL is
-`/api/v2/mcp/servers:test`. Its temporary server binds only 127.0.0.1 with a
-headless test auth boundary. No model prompt, account login, or session was
-needed. Codex config discovery is distinct from the direct MCP handshake.
+for the owned server's connected status. The
+[client discovery test](../../tests/test_codegraph.py) supplies the Kimi
+connection route and uses a loopback server with synthetic authentication.
+The run required no model prompt, account login, or session. Codex config
+discovery and the direct MCP handshake were separate checks.
 
 Set `DOTFILES_TEST_CHEZMOI`, `DOTFILES_TEST_CODEGRAPH`, and the four
 `DOTFILES_TEST_CODEX/CLAUDE/KIMI/OPENCODE` paths to run the actual checks. Missing

@@ -30,9 +30,9 @@ On a migrated history host, preparation also restores the notebook-local
 SQLite databases from the persistent history snapshot. The `.local` link
 preserves the launcher and snapshots, not the active SQLite/WAL files; see
 [shared history](SHARED_HISTORY.md#legacy-restart-recovery).
-Use `--links-only` for topology maintenance without preparation. `--check`,
-`--list`, `--dry-run`, partial group selections, and simulated homes never load
-the environment or start processes. See [host bring-up](HOST_UP.md).
+Use `--links-only` for topology maintenance without preparation. Partial or
+simulated relinks skip host bring-up. A relink can run the DeepSomatic installer
+if present. `--dry-run` can call it in preview mode. See [host bring-up](HOST_UP.md).
 
 ## Usage
 
@@ -163,17 +163,17 @@ action. See [legacy apply](LEGACY_APPLY.md) for the installer's own deployment.
 
 ## System Bash opt-in
 
-The old live script always replaced `/etc/bash.bashrc` with a symlink to
-`<source>/bash.bashrc` via `sudo`. The maintained script does that only with
-`--system`, and only on legacy hosts:
+`--system` sets the `/etc/bash.bashrc` link to `<source>/bash.bashrc` via `sudo`.
+Use it only for an authorized system change on a confirmed legacy symlink host.
 
 ```bash
 bash deployment/legacy/link-home.sh --system
 ```
 
-Without `--system`, no system path and no `sudo` is touched. On a
-chezmoi-managed host use the public `--system-config` action instead; that
-path manages a marked block and explicitly refuses symlinked system files.
+`--system` controls the `/etc/bash.bashrc` link. The separate DeepSomatic
+installer can invoke `sudo` for an unwritable prefix. Use `--links-only` to
+skip it. On a chezmoi-managed host, the public `--system-config` action manages
+a marked block and refuses symlinked system files.
 
 ## Tests
 

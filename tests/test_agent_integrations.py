@@ -252,6 +252,42 @@ class AgentIntegrationTests(unittest.TestCase):
         result = self.run_policy("--fetch")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_optional_graphify_keeps_the_legacy_boot_path_independent_of_its_cache(self):
+        for relative in ("deployment/skills.tsv", "deployment/skills.lock.tsv"):
+            path = self.source / relative
+            path.write_text(path.read_text().removesuffix("|auto\n") + "|graphify\n")
+        self.env["DOTFILES_SKILLS"] = ""
+        cache = self.home / ".local/share/dotfiles/agent-integrations"
+        self.fetch()
+        self.assertFalse(cache.exists())
+        default = self.run_policy("--apply")
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertFalse((self.home / ".agents/skills/graphify").exists())
+        self.assertNotIn("Graphify available", default.stdout)
+
+        self.env["DOTFILES_SKILLS"] = "graphify"
+        self.fetch()
+        selected = self.run_policy("--apply")
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        managed = self.home / ".agents/skills/graphify/SKILL.md"
+        self.assertEqual(managed.read_bytes(), (self.repo / "graphify/skill-agents.md").read_bytes())
+        restored = self.home / ".claude/skills/graphify/SKILL.md"
+        restored.write_text("operator-restored Graphify guidance\n")
+        inventory = self.home / ".local/state/dotfiles/managed-skills.tsv"
+        original = inventory.read_text()
+        restored_row = "graphify|.claude/skills\n"
+        self.assertIn(restored_row, original)
+        inventory.write_text(original.replace(restored_row, ""))
+        ownership = inventory.read_bytes()
+        cache.rename(cache.with_name("graphify-unavailable"))
+        self.env["DOTFILES_SKILLS"] = ""
+        for _ in range(2):
+            repeated = self.run_policy("--apply")
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            self.assertEqual(managed.read_bytes(), (self.repo / "graphify/skill-agents.md").read_bytes())
+            self.assertEqual(restored.read_text(), "operator-restored Graphify guidance\n")
+            self.assertEqual(inventory.read_bytes(), ownership)
+
     def test_applies_preserves_and_is_idempotent(self):
         self.fetch()
         self.assertFalse((self.home / ".agents/skills/graphify").exists())

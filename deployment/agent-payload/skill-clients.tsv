@@ -10,8 +10,7 @@
 #
 # The shared tree is the portable home of the library. The two copies hold the
 # same selected profile for the clients that discover skills only in their own
-# directory. The matrix is the machine-readable form of the table in
-# docs/SKILL_REVIEW.md.
+# directory.
 claude|copy|.claude/skills|profile
 codex|shared-tree|.agents/skills|global
 kimi|shared-tree|.agents/skills|global

@@ -4,9 +4,8 @@
 # selection auto: the deployment fetches and installs the skill.
 # selection <tag>: the skill is not deployed automatically; a host asks for it
 # with DOTFILES_SKILLS=<tag> (or by name).
-academic-paper|git|https://github.com/Imbad0202/academic-research-skills|main|academic-paper|auto
-academic-paper-reviewer|git|https://github.com/Imbad0202/academic-research-skills|main|academic-paper-reviewer|auto
-academic-pipeline|git|https://github.com/Imbad0202/academic-research-skills|main|academic-pipeline|auto
+academic-paper|git|https://github.com/Imbad0202/academic-research-skills|main|academic-paper|academic
+academic-paper-reviewer|git|https://github.com/Imbad0202/academic-research-skills|main|academic-paper-reviewer|academic
 alphagenome|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/alphagenome|auto
 anndata|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/anndata|auto
 archify-figures|git|https://github.com/tt-a1i/archify|main|.|optional
@@ -23,7 +22,7 @@ bro|git|https://github.com/cursor/plugins|main|pstack/skills/bro|auto
 cavecrew|git|https://github.com/JuliusBrussee/caveman|main|skills/cavecrew|caveman
 caveman|git|https://github.com/JuliusBrussee/caveman|main|skills/caveman|auto
 caveman-commit|git|https://github.com/JuliusBrussee/caveman|main|skills/caveman-commit|caveman
-caveman-compress|git|https://github.com/JuliusBrussee/caveman|main|skills/caveman-compress|auto
+caveman-compress|git|https://github.com/JuliusBrussee/caveman|main|skills/caveman-compress|caveman-compress
 caveman-discover|git|https://github.com/JuliusBrussee/caveman|main|skills/caveman-discover|caveman
 caveman-evidence-review|git|https://github.com/JuliusBrussee/caveman|main|skills/caveman-evidence-review|caveman
 caveman-explore|git|https://github.com/JuliusBrussee/caveman|main|skills/caveman-explore|caveman
@@ -42,7 +41,7 @@ codebase-design|git|https://github.com/mattpocock/skills|main|skills/engineering
 correct|git|https://github.com/cursor/plugins|main|pstack/skills/correct|auto
 create-formal-verification-skill|git|https://github.com/cursor/plugins|main|pstack/skills/create-formal-verification-skill|auto
 create-verification-skill|git|https://github.com/cursor/plugins|main|pstack/skills/create-verification-skill|auto
-deep-research|git|https://github.com/Imbad0202/academic-research-skills|main|deep-research|auto
+deep-research|git|https://github.com/Imbad0202/academic-research-skills|main|deep-research|academic
 diagnosing-bugs|git|https://github.com/mattpocock/skills|main|skills/engineering/diagnosing-bugs|auto
 domain-modeling|git|https://github.com/mattpocock/skills|main|skills/engineering/domain-modeling|auto
 fast-anything|git|https://github.com/EL4CTEO/fast-anything|main|skills/fast-anything|auto
@@ -52,7 +51,7 @@ genomic-coordinates|git|https://github.com/K-Dense-AI/scientific-agent-skills|ma
 genomic-intelligence|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/genomic-intelligence|auto
 gget|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/gget|auto
 git-guardrails-claude-code|git|https://github.com/mattpocock/skills|main|skills/misc/git-guardrails-claude-code|optional
-graphify|git|https://github.com/Graphify-Labs/graphify|v0.9.103|graphify|auto
+graphify|git|https://github.com/Graphify-Labs/graphify|v0.9.103|graphify|graphify
 grill-me|git|https://github.com/mattpocock/skills|main|skills/productivity/grill-me|optional
 grill-with-docs|git|https://github.com/mattpocock/skills|main|skills/engineering/grill-with-docs|auto
 grilling|git|https://github.com/mattpocock/skills|main|skills/productivity/grilling|auto
@@ -102,7 +101,7 @@ lean-build|git|https://github.com/JuliusBrussee/caveman|main|skills/lean-build|o
 loop-me|git|https://github.com/mattpocock/skills|main|skills/in-progress/loop-me|optional
 maintain-formal-verification-skill|git|https://github.com/cursor/plugins|main|pstack/skills/maintain-formal-verification-skill|auto
 maintain-verification-skill|git|https://github.com/cursor/plugins|main|pstack/skills/maintain-verification-skill|auto
-make-bot-ui|git|https://github.com/cursor/plugins|main|pstack/skills/make-bot-ui|auto
+make-bot-ui|git|https://github.com/cursor/plugins|main|pstack/skills/make-bot-ui|optional
 megacave|git|https://github.com/JuliusBrussee/caveman|main|skills/megacave|caveman
 migrate-to-shoehorn|git|https://github.com/mattpocock/skills|main|skills/misc/migrate-to-shoehorn|optional
 migration|git|https://github.com/JuliusBrussee/caveman|main|skills/migration|auto
@@ -143,7 +142,7 @@ pysam|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/pysa
 pytorch-lightning|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/pytorch-lightning|auto
 pyzotero|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/pyzotero|auto
 recall|git|https://github.com/cursor/plugins|main|pstack/skills/recall|auto
-reflect|git|https://github.com/cursor/plugins|main|pstack/skills/reflect|auto
+reflect|git|https://github.com/cursor/plugins|main|pstack/skills/reflect|optional
 reframe|git|https://github.com/cursor/plugins|main|pstack/skills/reframe|auto
 research|git|https://github.com/mattpocock/skills|main|skills/engineering/research|auto
 resolving-merge-conflicts|git|https://github.com/mattpocock/skills|v1.2.3|skills/engineering/resolving-merge-conflicts|auto
@@ -162,7 +161,7 @@ shap|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/shap|
 sharpen|git|https://github.com/cursor/plugins|main|pstack/skills/sharpen|auto
 show-me|git|https://github.com/humanlayer/skills|main|plugins/show-me/skills/show-me|auto
 show-me-your-work|git|https://github.com/cursor/plugins|main|pstack/skills/show-me-your-work|auto
-sr-screener|git|https://github.com/Imbad0202/academic-research-skills|main|sr-screener|auto
+sr-screener|git|https://github.com/Imbad0202/academic-research-skills|main|sr-screener|academic
 statechart|git|https://github.com/cursor/plugins|main|pstack/skills/statechart|auto
 surgical-patch|git|https://github.com/JuliusBrussee/caveman|main|skills/surgical-patch|optional
 swarm|git|https://github.com/cursor/plugins|main|pstack/skills/swarm|auto
@@ -187,5 +186,5 @@ writing-beats|git|https://github.com/mattpocock/skills|main|skills/in-progress/w
 writing-for-agents|git|https://github.com/mattpocock/skills|main|skills/productivity/writing-for-agents|auto
 writing-fragments|git|https://github.com/mattpocock/skills|main|skills/in-progress/writing-fragments|optional
 writing-shape|git|https://github.com/mattpocock/skills|main|skills/in-progress/writing-shape|optional
-wt-switch-create|git|https://github.com/max-sixty/worktrunk|main|skills/wt-switch-create|auto
+wt-switch-create|git|https://github.com/max-sixty/worktrunk|main|skills/wt-switch-create|optional
 zarr-python|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/zarr-python|auto

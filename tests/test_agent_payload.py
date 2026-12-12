@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import errno
@@ -20,6 +21,8 @@ import unittest
 from unittest import mock
 
 SOURCE = Path(__file__).resolve().parents[1]
+with mock.patch.object(sys, "path", [str(SOURCE), *sys.path]):
+    from deployment.skill_review import read_clients
 
 
 def skill_path_is_in_home(home, value):
@@ -167,6 +170,44 @@ class AgentPayloadTests(unittest.TestCase):
             rows.append((kind, source, destination))
         return rows
 
+    def assert_reported_skill_projection(self):
+        clients = read_clients(SOURCE / "deployment/agent-payload/skill-clients.tsv")
+        shared_roots = {client.root for client in clients if client.reads_shared_tree}
+        copy_roots = {client.root for client in clients if not client.reads_shared_tree}
+        self.assertEqual(shared_roots, {".agents/skills"})
+        self.assertTrue(copy_roots.isdisjoint(shared_roots))
+        reported = shared_roots | copy_roots
+        targets = {root for kind, source, root in self.payload_targets() if (kind, source) == ("tree", "skills")}
+        self.assertEqual(reported, targets, "skill review roots disagree with the public copier targets")
+        state = self.home / ".local/state/dotfiles/managed-skills.tsv"
+        recorded = [tuple(line.split("|")) for line in state.read_text(encoding="utf-8").splitlines()
+                    if line and not line.startswith("#")]
+        expected = {(name, root) for name in self.expected_skills for root in reported}
+        self.assertCountEqual(recorded, expected)
+
+        selected_files = {}
+        for path in self.skills_fixture.rglob("*"):
+            relative = path.relative_to(self.skills_fixture)
+            if relative.parts[0] in self.expected_skills and path.is_file():
+                selected_files[relative] = path.read_bytes()
+        required_resources = {Path(relative) for relative in (
+            "tdd/SKILL.md", "show-me/SKILL.md", "show-me/agents/openai.yaml",
+            "humanizer/SKILL.md", "humanizer/agents/openai.yaml", "humanizer/LICENSE",
+            "humanizer-zh/SKILL.md", "humanizer-zh/LICENSE",
+        )}
+        expected_paths = set(selected_files)
+        self.assertLessEqual(required_resources, expected_paths)
+        for root in sorted(reported):
+            with self.subTest(root=root):
+                installed = self.home / root
+                self.assertTrue(installed.is_dir())
+                self.assertFalse(installed.is_symlink())
+                paths = list(installed.rglob("*"))
+                self.assertEqual([path for path in paths if path.is_symlink()], [])
+                self.assertSetEqual({path.relative_to(installed) for path in paths if path.is_file()}, expected_paths)
+                for relative, content in sorted(selected_files.items()):
+                    self.assertEqual((installed / relative).read_bytes(), content, f"{root}/{relative}")
+
     def managed_instruction_block(self, text):
         """Return the deployed block between the managed markers."""
         start = "<!-- DOTFILES_AGENT_START -->"
@@ -237,33 +278,45 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertTrue(self.skill_path_is_in_home(str(absolute)))
         self.assertEqual(self.skill_path_kind(str(absolute)), "absolute")
 
+    def test_graphify_skill_is_selected_by_name_and_pruned_from_managed_roots(self):
+        roots = (".agents/skills", ".claude/skills", ".minimax/skills")
+        default = self.deploy("--agents", "none")
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertTrue(all(not (self.home / path / "graphify").exists() for path in roots))
+
+        selected = self.deploy("--agents", "none", env=dict(self.env, DOTFILES_SKILLS="graphify"))
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        for path in roots:
+            for resource in ("SKILL.md", "references/query.md"):
+                relative = Path("graphify") / resource
+                installed = self.home / path / relative
+                self.assertFalse(installed.is_symlink())
+                self.assertEqual(installed.read_bytes(), (self.skills_fixture / relative).read_bytes())
+        self.assertFalse((self.home / ".local/bin/graphify").exists())
+
+        deselected = self.deploy("--agents", "none")
+        self.assertEqual(deselected.returncode, 0, deselected.stderr)
+        self.assertTrue(all(not (self.home / path / "graphify").exists() for path in roots))
+
+    def test_graphify_cli_is_independently_available_from_the_portable_bundle(self):
+        default = self.deploy("--agents", "none", "--plan")
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertNotIn("graphify", json.loads(default.stdout)["tools"])
+        portable = self.deploy("--agents", "none", "--bundles", "developer-portable", "--plan")
+        self.assertEqual(portable.returncode, 0, portable.stderr)
+        plan = json.loads(portable.stdout)
+        self.assertIn("graphify", plan["tools"])
+        self.assertTrue(any(package["environment"] == "graphify" for package in plan["bundlePackages"]))
+        self.assertFalse(self.home.exists())
+
     def test_default_payload_is_usable_even_when_agent_installation_is_disabled(self):
         result = self.deploy("--agents", "none")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_reported_skill_projection()
         shared = self.home / ".agents/skills"
-        claude = self.home / ".claude/skills"
-        self.assertEqual({path.parent.name for path in shared.glob("*/SKILL.md")}, self.expected_skills)
-        self.assertEqual(len([p for p in shared.rglob("*") if p.is_file()]),
-                          len([p for p in self.skills_fixture.rglob("*") if p.is_file()
-                               and p.relative_to(self.skills_fixture).parts[0] not in self.disabled_skills]))
-        self.assertEqual((shared / "tdd/SKILL.md").read_bytes(), (claude / "tdd/SKILL.md").read_bytes())
         self.assertIn("disable-model-invocation: true", (shared / "implement-spec/SKILL.md").read_text())
-        for root in (".agents/skills", ".claude/skills", ".minimax/skills"):
-            for name, resources in (
-                ("show-me", ("SKILL.md", "agents/openai.yaml")),
-                ("humanizer", ("SKILL.md", "agents/openai.yaml", "LICENSE")),
-                ("humanizer-zh", ("SKILL.md", "LICENSE")),
-            ):
-                for resource in resources:
-                    copied = self.home / root / name / resource
-                    self.assertTrue(copied.is_file())
-                    self.assertFalse(copied.is_symlink())
-                    self.assertEqual(copied.read_bytes(), (self.skills_fixture / name / resource).read_bytes())
         self.assertFalse((shared / "scienceskillscommon").exists())
         self.assertFalse((shared / "clinical-trials-database").exists())
-        self.assertEqual((shared / "graphify/references/query.md").read_bytes(),
-                         (claude / "graphify/references/query.md").read_bytes())
-        self.assertFalse(any(p.is_symlink() for directory in (shared, claude) for p in directory.rglob("*")))
         self.assertFalse((self.home / ".kimi-code/AGENTS.md").exists(),
                          "the retired Kimi brand file must not be recreated")
         resource_probe = ".local/lib/dotfiles/resource_budget.py"
@@ -538,7 +591,7 @@ class AgentPayloadTests(unittest.TestCase):
         backups = list((self.home / ".local/state/dotfiles/disabled-integrations").glob(
             "skills.*/.agents/skills/pubmed-database/SKILL.md"))
         self.assertEqual([p.read_text() for p in backups], ["preserve disabled device bytes\n"])
-        self.assertTrue((self.home / ".agents/skills/graphify/SKILL.md").is_file())
+        self.assertTrue((self.home / ".agents/skills/tdd/SKILL.md").is_file())
         again = self.deploy("--agents", "none")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertFalse(old.exists())

@@ -198,7 +198,7 @@ if [ "$launcher_only" = false ]; then
             fail "graphify cannot execute"
         fi
     else
-        fail "graphify not found on PATH (install the developer bundle)"
+        fail "graphify not found on PATH (install the developer-portable bundle)"
     fi
 fi
 

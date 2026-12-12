@@ -20,7 +20,6 @@
 #                        may be longer, because the detail lives beside it.
 academic-paper|1003|683|yes|the upstream description lists the modes, paper types, citation formats, and multilingual triggers; the root ships references and the bytes are upstream's
 academic-paper-reviewer|878|562|yes|the upstream description lists the review modes, panel roles, and multilingual triggers; the root ships references and the bytes are upstream's
-academic-pipeline|783|777|yes|the upstream description names the pipeline stages and multilingual triggers; the root ships references and the bytes are upstream's
 alphagenome|845|297|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
 anndata|274|474|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's
 arboreto|268|203|yes|the upstream description enumerates the package workflows, modes, and triggers; the root ships references and the bytes are upstream's

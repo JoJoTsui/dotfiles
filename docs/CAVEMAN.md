@@ -10,15 +10,13 @@ does not delete or rewrite them.
 
 ## Selection
 
-The skill catalog keeps `caveman` and `caveman-compress` in the automatic core.
-The other Caveman-branded skills use the `caveman` selection tag, except the
-generic engineering workflows that remain automatic or optional under their own
-selection. A host opts in with `DOTFILES_SKILLS=caveman` or a named skill.
+The default catalog includes the `caveman` voice skill. Select the tagged
+workflows with `DOTFILES_SKILLS=caveman` and the file compression workflow
+with `DOTFILES_SKILLS=caveman-compress`. Authorize the file and provider
+before sending file content for compression.
 
-Codex, Kimi Code, Pi, OpenCode, and Qoder read the shared skill tree. Claude Code
-and MiniMax Code receive regular-file copies. See
-[skill selection](SKILL_REVIEW.md) and [agent payloads](AGENT_PAYLOAD.md) for the
-client matrix and ownership rules.
+See [skill selection](SKILL_REVIEW.md) for the client matrix and
+[agent payloads](AGENT_PAYLOAD.md) for copy and ownership rules.
 
 ## Voice activation
 

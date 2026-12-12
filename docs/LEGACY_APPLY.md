@@ -37,9 +37,9 @@ bash deployment/legacy/apply.sh --apply          # only with owner permission
 
 `--check` reports `OK`, `DRIFT`, `MISSING`, `FOREIGN`, or `CONFLICT` and exits
 nonzero on drift. `--dry-run` prints the planned writes and unified diffs.
-`--apply` backs up an existing target as `<target>.bak.YYYYmmdd-HHMMSS`, writes a
-temporary file in the resolved target directory, sets the manifest mode, and
-renames atomically. It refuses symlink targets and any target that resolves
+`--apply` backs up an existing target as `<target>.bak.YYYYmmdd-HHMMSS`,
+publishes from a sibling temporary file with an atomic rename, and applies the
+manifest mode. It refuses symlink targets and any target that resolves
 outside the live tree. It never creates missing parent directories.
 
 The global integration adapter records the observed Herdr integration state of
@@ -205,11 +205,11 @@ bash deployment/legacy/agent-integrations.sh --apply
 
 `--apply` is offline. It stages all files before writing, reuses the public
 instruction copier and settings codec, and confines canonical destinations to
-the designated persistent live tree. It deploys the pinned official Graphify
-skill/references and current managed instruction blocks. Personal text outside
-owned blocks survives; the old standalone owned CodeGraph block is retired when
-adopting the managed block. No upstream installer, project initialization, MCP
-registration, or search-interception hook runs.
+the designated persistent live tree. Personal text outside managed blocks
+survives. Use `DOTFILES_SKILLS=graphify` with `--fetch`, `--check` and
+`--apply` to refresh the pinned Graphify skill. Ordinary legacy startup
+preserves existing skill directories. Index creation and project integration
+require a separate operator decision.
 
 Serena MCP registrations are removed. Explicit Claude plugin-disable flags stay
 false, since deleting them could enable an installed plugin. Other MCP servers,

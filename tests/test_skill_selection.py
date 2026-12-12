@@ -18,11 +18,15 @@ CAVEMAN_GROUP = (
 )
 # Keep the distinct diagnosis, migration, and behavior-preservation workflows.
 GENERIC_ENGINEERING = ("investigate-first", "migration", "safe-refactor")
+ACADEMIC_SUITE = {
+    "academic-paper", "academic-paper-reviewer", "deep-research", "sr-screener",
+}
 OPTIONAL_WORKFLOWS = (
     "archify-figures", "grill-me", "migrate-to-shoehorn", "scaffold-exercises", "setup-pre-commit",
     "setup-ts-deep-modules", "git-guardrails-claude-code", "chief-of-staff",
     "claude-handoff", "loop-me", "writing-fragments", "writing-shape",
-    "writing-beats", "lean-build", "surgical-patch", "verify-and-stop",
+    "writing-beats", "lean-build", "surgical-patch", "verify-and-stop", "reflect",
+    "wt-switch-create", "make-bot-ui",
 )
 DESIGN_GROUP = ("baoyu-diagram", "baoyu-slide-deck", "guizang-ppt-skill", "impeccable")
 LARK_DOCS = ("lark-base", "lark-doc", "lark-drive", "lark-markdown",
@@ -61,12 +65,16 @@ class CatalogTaggingTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "caveman")
         self.assertEqual(selections["caveman"], "auto")
-        self.assertEqual(selections["caveman-compress"], "auto")
+        self.assertEqual(selections["caveman-compress"], "caveman-compress")
 
     def test_specialist_and_overlapping_workflows_are_optional(self):
         selections = catalog_selections()
         self.assertEqual({name for name, tag in selections.items() if tag == "optional"},
                          set(OPTIONAL_WORKFLOWS))
+
+    def test_the_academic_tag_covers_the_standalone_suite(self):
+        self.assertEqual({name for name, tag in catalog_selections().items() if tag == "academic"},
+                         ACADEMIC_SUITE)
 
     def test_archify_figures_is_opt_in_and_tracks_archify(self):
         rows = {}
@@ -97,7 +105,7 @@ class CatalogTaggingTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
 
-    def test_pstack_and_fast_anything_are_automatic_and_pinned(self):
+    def test_pstack_and_fast_anything_keep_their_reviewed_selections_and_pins(self):
         rows = {}
         for line in (SOURCE / "deployment/skills.tsv").read_text().splitlines():
             if line and not line.startswith("#"):
@@ -108,9 +116,10 @@ class CatalogTaggingTests(unittest.TestCase):
         self.assertEqual(len(pstack), 58)
         for name, fields in pstack.items():
             with self.subTest(name=name):
+                selection = "optional" if name in OPTIONAL_WORKFLOWS else "auto"
                 self.assertEqual(fields[1:],
                                  ["git", "https://github.com/cursor/plugins", "main",
-                                  f"pstack/skills/{name}", "auto"])
+                                  f"pstack/skills/{name}", selection])
         self.assertEqual(rows["fast-anything"][1:],
                          ["git", "https://github.com/EL4CTEO/fast-anything", "main",
                           "skills/fast-anything", "auto"])
@@ -218,8 +227,7 @@ class CatalogTaggingTests(unittest.TestCase):
         self.assertEqual(selections["lark-openapi-explorer"], "lark")
         for name in ("grill-with-docs", "to-spec", "to-tickets", "implement-spec",
                      "improve-codebase-architecture", "humanizer", "humanizer-zh",
-                     "academic-paper", "academic-paper-reviewer", "academic-pipeline",
-                     "deep-research", "sr-screener", "lark-doc", "caveman", "code-review"):
+                     "lark-doc", "caveman", "code-review"):
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
 
@@ -249,11 +257,16 @@ class CatalogTaggingTests(unittest.TestCase):
         self.assertEqual(selections["lark-meeting"], "lark")
 
     def test_the_lock_records_the_same_selection_as_the_catalog(self):
-        self.assertEqual(lock_selections(), catalog_selections())
-        result = subprocess.run(
-            [sys.executable, str(SOURCE / "deployment/update_skills.py"), "check", "--no-drift"],
-            capture_output=True, text=True, timeout=120)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        selections = catalog_selections()
+        self.assertEqual(lock_selections(), selections)
+        with tempfile.TemporaryDirectory(prefix="dotfiles-skill-pin-check-") as temporary:
+            fixture = Path(temporary)
+            result = subprocess.run(
+                [sys.executable, str(SOURCE / "deployment/update_skills.py"), "check", "--no-drift",
+                 "--library", str(fixture / "library"), "--generated-skills", str(fixture / "generated.tsv")],
+                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"skill pins: checked {len(selections)} entries", result.stdout)
 
 
 class SkillSelectionTests(unittest.TestCase):
@@ -271,7 +284,8 @@ class SkillSelectionTests(unittest.TestCase):
         shutil.copytree(STATIC_LIBRARY, self.library)
         # Tagged representatives plus every optional workflow make selection
         # and pruning observable without fetching upstream resources.
-        for name in ("caveman-review", "impeccable", "lark-openapi-explorer", *OPTIONAL_WORKFLOWS):
+        for name in ("caveman-review", "impeccable", "lark-openapi-explorer",
+                     "worktrunk", "academic-pipeline", *OPTIONAL_WORKFLOWS, *sorted(ACADEMIC_SUITE)):
             skill = self.library / name
             skill.mkdir()
             (skill / "SKILL.md").write_text(
@@ -283,7 +297,7 @@ class SkillSelectionTests(unittest.TestCase):
         (unknown / "SKILL.md").write_text(
             "---\nname: uncatalogued-skill\ndescription: fixture skill\n---\nbody\n")
 
-    def deploy(self, skills=None):
+    def deploy(self, skills=None, *, profile="linux-workstation"):
         environment = {"HOME": str(self.root / "original"), "PATH": "/usr/bin:/bin",
                        "DOTFILES_CHEZMOI_BIN": self.chezmoi,
                        "DOTFILES_SKILLS_DIR": str(self.library)}
@@ -291,7 +305,7 @@ class SkillSelectionTests(unittest.TestCase):
             environment["DOTFILES_SKILLS"] = skills
         return subprocess.run(
             ["/bin/bash", str(SOURCE / "bootstrap.sh"), "--source", str(SOURCE),
-             "--home", str(self.home), "--platform", "linux", "--role", "workstation",
+             "--home", str(self.home), "--profile", profile,
              "--apply-only"],
             cwd=SOURCE, env=environment, capture_output=True, text=True, timeout=300)
 
@@ -317,9 +331,56 @@ class SkillSelectionTests(unittest.TestCase):
         result = self.deploy()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("caveman-review", self.managed_names())
+        for root in MANAGED_ROOTS:
+            self.assertEqual(ACADEMIC_SUITE & self.managed_names(root), set(), root)
         for name in ("tdd", "show-me", "humanizer", "humanizer-zh", "implement-spec",
                      "impeccable"):
             self.assertIn(name, self.managed_names())
+
+    def test_the_claude_worktree_switch_skill_requires_shared_opt_in(self):
+        for profile in ("linux-workstation", "t9k"):
+            with self.subTest(profile=profile):
+                self.home = self.root / profile
+                for selection in (None, "wt-switch-create", None):
+                    result = self.deploy(skills=selection, profile=profile)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    for root in MANAGED_ROOTS:
+                        names = self.managed_names(root)
+                        self.assertIn("worktrunk", names, root)
+                        self.assertEqual("wt-switch-create" in names, selection is not None, root)
+                        self.assertEqual(("wt-switch-create", root) in self.inventory(),
+                                         selection is not None, root)
+
+    def test_academic_tag_installs_the_suite_and_named_selection_prunes_the_rest(self):
+        bundled = self.deploy(skills="academic")
+        self.assertEqual(bundled.returncode, 0, bundled.stderr)
+        for root in MANAGED_ROOTS:
+            self.assertEqual(ACADEMIC_SUITE & self.managed_names(root), ACADEMIC_SUITE)
+        named = self.deploy(skills="academic-paper")
+        self.assertEqual(named.returncode, 0, named.stderr)
+        for root in MANAGED_ROOTS:
+            self.assertEqual(ACADEMIC_SUITE & self.managed_names(root), {"academic-paper"})
+            self.assertIn("tdd", self.managed_names(root))
+
+    def test_retired_academic_pipeline_preserves_the_device_copy(self):
+        managed = self.home / ".agents/skills/academic-pipeline/SKILL.md"
+        device = self.home / ".claude/skills/academic-pipeline/SKILL.md"
+        managed.parent.mkdir(parents=True)
+        managed.write_bytes((self.library / "academic-pipeline/SKILL.md").read_bytes())
+        device.parent.mkdir(parents=True)
+        device_bytes = b"---\nname: academic-pipeline\ndescription: device skill\n---\ncustom\n"
+        device.write_bytes(device_bytes)
+        inventory = self.home / ".local/state/dotfiles/managed-skills.tsv"
+        inventory.parent.mkdir(parents=True)
+        inventory.write_text("# name|root\nacademic-pipeline|.agents/skills\n")
+
+        result = self.deploy(skills="academic,academic-pipeline")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(managed.parent.exists())
+        self.assertEqual(device.read_bytes(), device_bytes)
+        self.assertNotIn("academic-pipeline", self.managed_names(".minimax/skills"))
+        self.assertTrue(all(name != "academic-pipeline" for name, _ in self.inventory()))
 
     def test_openapi_explorer_is_opt_in_and_pruned_after_deselection(self):
         default = self.deploy()
@@ -346,6 +407,12 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertEqual(selected.returncode, 0, selected.stderr)
         for root in MANAGED_ROOTS:
             self.assertTrue(set(OPTIONAL_WORKFLOWS) <= self.managed_names(root))
+        for name in ("reflect", "make-bot-ui"):
+            named = self.deploy(skills=name)
+            self.assertEqual(named.returncode, 0, named.stderr)
+            for root in MANAGED_ROOTS:
+                self.assertEqual(set(OPTIONAL_WORKFLOWS) & self.managed_names(root), {name})
+                self.assertIn((name, root), self.inventory())
         deselected = self.deploy()
         self.assertEqual(deselected.returncode, 0, deselected.stderr)
         for root in MANAGED_ROOTS:
@@ -361,6 +428,21 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertIn("caveman-review", self.managed_names())
         # The design skills are automatic, so the tag does not gate them.
         self.assertIn("impeccable", self.managed_names())
+
+    def test_caveman_compress_requires_its_own_selection(self):
+        for name in ("caveman", "caveman-compress"):
+            skill = self.library / name
+            skill.mkdir()
+            (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Fixture.\n---\nFixture.\n")
+        for selection in (None, "caveman", "caveman-compress", None):
+            with self.subTest(selection=selection):
+                result = self.deploy(skills=selection)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for root in MANAGED_ROOTS:
+                    self.assertIn("caveman", self.managed_names(root))
+                    expected = selection == "caveman-compress"
+                    self.assertEqual("caveman-compress" in self.managed_names(root), expected, root)
+                    self.assertEqual(("caveman-compress", root) in self.inventory(), expected, root)
 
     def test_a_skill_name_deploys_a_tagged_skill(self):
         result = self.deploy(skills="caveman-review")

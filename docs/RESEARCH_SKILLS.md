@@ -28,8 +28,8 @@ and needs Nextflow, Java, and a container runtime outside the skill layer.
 attachments. Reference validation, citation formatting, and the citation gate
 stay with the academic research skills.
 
-The `bioxai` set is the default selection for training and evaluating biology
-models: `transformers` for Hub models and fine-tuning, `hugging-science` for
+`bioxai` names the group in this guide. Use individual skill names for
+catalog selection: `transformers` for Hub models and fine-tuning, `hugging-science` for
 scientific dataset/model discovery, `zarr-python` for chunked training tensors,
 `polars-bio` for coordinate-aware genomic frames, `scientific-visualization` for
 publication figures, `optimize-for-gpu` for moving numerical work onto the GPU,
@@ -57,10 +57,9 @@ bytes are not rewritten.
 
 The three stacks are mutually incompatible, so each keeps its own environment
 under `~/.venvs`. `deployment/kdense/ensure_envs.sh` creates or reconciles all
-three from the pinned requirements files; it is idempotent and never installs
-into the system Python or an agent host runtime. Run it after the first
-deployment and after any lock refresh — the skill catalog deploys bytes, not
-Python packages.
+three from the pinned requirements files. It reuses an existing environment
+interpreter, so check its Python version if it was created separately. Run the
+helper after the first deployment and after a lock refresh.
 
 | Environment | Python | Requirements | Serves |
 | --- | --- | --- | --- |
@@ -91,6 +90,9 @@ credential-free public MCP endpoint, and `pyzotero` needs a Zotero API key for
 private libraries.
 
 ## Routing against the academic research skills
+
+Select the standalone writing, review, and screening suite with
+`DOTFILES_SKILLS=academic`, or select a skill by name.
 
 The two families are sequential, not alternatives. The analysis skills produce
 artifacts — `.h5ad`, VCF/BAM derivatives, effect scores, cohort summaries — and

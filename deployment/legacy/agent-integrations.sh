@@ -390,8 +390,25 @@ if "$T9K_JOBS"; then
     exit 0
 fi
 
-cache=$HOME/.local/share/dotfiles/agent-integrations
-payload_safe_destination "$cache"
+source "$ROOT/deployment/skills.sh"
+row=$(awk -F '|' '$1 == "graphify" {print}' "$ROOT/deployment/skills.tsv")
+IFS=$'|\r' read -r name kind source_url ref path selection <<< "$row"
+[ "$name" = graphify ] && [ "$kind" = git ] || fail 'Graphify declaration is missing'
+graphify_selected=false
+if skill_selected "$name" "$selection"; then
+    graphify_selected=true
+    cache=$HOME/.local/share/dotfiles/agent-integrations
+    payload_safe_destination "$cache"
+    validate_skill_cache_tree "$cache"
+    skill_pin_for "$name" "$kind" "$source_url" "$ROOT/deployment/skills.lock.tsv"
+    repo=$cache/git/$(skill_slug "$source_url")
+    payload_safe_destination "$repo"
+    if [ "$ACTION" != fetch ]; then
+        git -C "$repo" cat-file -e "$SKILL_PIN^{commit}" 2>/dev/null ||
+            fail 'pinned Graphify source is missing; run --fetch once before reboot'
+    fi
+fi
+
 chezmoi=${DOTFILES_CHEZMOI_BIN:-$HOME/.local/bin/chezmoi}
 if [ "$ACTION" = fetch ] && [ ! -x "$chezmoi" ]; then
     source "$ROOT/deployment/managers.sh"
@@ -403,25 +420,16 @@ if [ "$ACTION" = fetch ] && [ ! -x "$chezmoi" ]; then
 fi
 [ -x "$chezmoi" ] || fail 'Chezmoi is missing; run --fetch once before reboot'
 
-source "$ROOT/deployment/skills.sh"
-validate_skill_cache_tree "$cache"
-row=$(awk -F '|' '$1 == "graphify" {print}' "$ROOT/deployment/skills.tsv")
-IFS='|' read -r name kind source_url ref path selection <<< "$row"
-[ "$name" = graphify ] && [ "$kind" = git ] || fail 'Graphify declaration is missing'
-skill_pin_for "$name" "$kind" "$source_url" "$ROOT/deployment/skills.lock.tsv"
-repo=$cache/git/$(skill_slug "$source_url")
-payload_safe_destination "$repo"
-if [ "$ACTION" != fetch ]; then
-    git -C "$repo" cat-file -e "$SKILL_PIN^{commit}" 2>/dev/null ||
-        fail 'pinned Graphify source is missing; run --fetch once before reboot'
-fi
-SKILL_REFRESH=0
-mkdir -p "$cache/git" "$stage/skills"
-skill_fetch_git "$name" "$source_url" "$ref" "$path" "$cache" "$stage/skills" "$stage/index" ||
-    fail 'cannot stage the pinned official Graphify skill'
 PAYLOAD_SKILLS_DIR=$stage/skills
+mkdir -p "$PAYLOAD_SKILLS_DIR"
+if "$graphify_selected"; then
+    SKILL_REFRESH=0
+    mkdir -p "$cache/git"
+    skill_fetch_git "$name" "$source_url" "$ref" "$path" "$cache" "$PAYLOAD_SKILLS_DIR" "$stage/index" ||
+        fail 'cannot stage the pinned official Graphify skill'
+fi
 if [ "$ACTION" = fetch ]; then
-    printf 'agent-integrations: pinned Graphify source and Chezmoi prepared; run --apply after verification\n'
+    printf 'agent-integrations: selected prerequisites prepared; run --apply after verification\n'
     exit 0
 fi
 
@@ -676,4 +684,4 @@ else
     done < "$ROOT/deployment/agent-payload/discovery-roots.tsv"
 fi
 if [ "$ACTION" = check ] && [ "$drift" -ne 0 ]; then exit 1; fi
-printf 'agent-integrations: %s passed; Graphify available, disabled integrations excluded\n' "$ACTION"
+printf 'agent-integrations: %s passed\n' "$ACTION"

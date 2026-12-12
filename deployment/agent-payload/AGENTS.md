@@ -2,8 +2,9 @@
 ## CodeGraph
 
 When a repository has `.codegraph/` or `graphify-out/graph.json`, query that
-graph before text search (CodeGraph preferred when both exist; Graphify via
-`graphify query|path|explain` when only its graph exists). Index creation stays
+graph with an available tool before text search. Prefer CodeGraph when both
+are available. Use `graphify query|path|explain` for an existing Graphify
+graph. Index creation stays
 an explicit project action; never query both graphs for one question.
 <!-- CODEGRAPH_END -->
 
