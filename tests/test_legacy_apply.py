@@ -106,6 +106,20 @@ class LegacyApplyTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), (SOURCE / "dot_local/bin/executable_with-proxy").read_bytes())
         self.assertEqual(next(target.parent.glob("with-proxy.bak.*")).read_bytes(), old)
 
+    def test_atuin_device_config_is_preserved_without_showing_a_diff(self):
+        target = self.live / ".config/atuin/config.toml"
+        target.parent.mkdir()
+        target.write_text('sync_address = "http://private-fixture.invalid"\n')
+        target.chmod(0o600)
+        before = target.stat()
+        for mode in ("--dry-run", "--apply", "--check"):
+            result = self.run_apply(mode, "--targets", ".config/atuin/config.toml")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("device config preserved", result.stdout)
+            self.assertNotIn("private-fixture", result.stdout + result.stderr)
+        self.assertEqual(target.stat().st_ctime_ns, before.st_ctime_ns)
+        self.assertEqual(list(target.parent.iterdir()), [target])
+
     def test_config_group_does_not_install_agent_files(self):
         result = self.run_apply("--apply", "--groups", "config")
         self.assertEqual(result.returncode, 0, result.stderr)

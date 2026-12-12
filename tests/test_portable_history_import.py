@@ -174,6 +174,29 @@ class PortableHistoryImportTests(unittest.TestCase):
                 for path, original in originals.items():
                     self.assertEqual(path.read_bytes(), original)
 
+    def test_import_excludes_credentials_outside_atuins_builtin_token_formats(self):
+        selected = self.root / 'selected-history.txt'
+        commands = [
+            'export OPENAI_API_KEY=excluded-fixture',
+            '$env.ANTHROPIC_AUTH_TOKEN = "excluded-fixture"',
+            'curl -H "Authorization: Bearer excluded-fixture" localhost',
+            'curl -H "x-api-key: excluded-fixture" localhost',
+            'magpie provider add example --key excluded-fixture',
+            'example --password=excluded-fixture',
+            'example --token excluded-fixture',
+            'curl https://user:excluded-fixture@example.invalid/',
+            'curl https://example.invalid/?access_token=excluded-fixture',
+            'echo sk-' + 'a' * 24 + '-excluded-fixture',
+            'magpie provider list',
+            'echo password-manager-help',
+        ]
+        selected.write_text('\n'.join(commands) + '\n')
+        result = self.history('import', 'nu-file', '--file', str(selected))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.search('excluded-fixture').stdout, '')
+        for command in commands[-2:]:
+            self.assertIn(command, self.search(command).stdout)
+
     def test_explicit_nu_text_uses_only_selected_file_and_filters_before_activation(self):
         selected = self.root / 'selected-history.txt'
         secret = 'ghp_' + 'a' * 36

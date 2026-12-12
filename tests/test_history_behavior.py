@@ -206,7 +206,8 @@ class HistoryBehaviorTests(unittest.TestCase):
             command = f"echo portable-{name}-history-token"
             synthetic_secret = "ghp_" + "A" * 36
             secret_command = f"echo filtered-{name}-token-{synthetic_secret}"
-            self.terminal(name, [command, secret_command, "echo after-filter-check"])
+            self.terminal(name, [command, secret_command, "echo OPENAI_API_KEY=filtered-agent",
+                                 "echo --password filtered-password", "echo after-filter-check"])
         search = self.atuin_command("search", "--cmd-only", "--search-mode", "fulltext", "portable-")
         self.assertEqual(search.returncode, 0, search.stderr)
         for name in self.shell_names():

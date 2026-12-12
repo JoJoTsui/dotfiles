@@ -93,6 +93,12 @@ update must rerun migration and encrypted sync tests before changing this pin.
 
 ## Native-shell limits
 
+The managed `history_filter` also excludes common agent key assignments,
+authorization headers, inline password and token flags, authenticated URLs
+and key-like strings. Both interactive recording and staged imports use
+the filters. On legacy T9K, a full relink upgrades an unchanged stock Atuin
+config. Custom configs keep their own settings and need the same filters.
+
 Keep native history and backups outside Git. The index checks reject known
 history paths and check staged deployment files for common credential formats.
 Run `PYTHONPATH=tests python3 -m unittest test_tracked_ignored_paths` before

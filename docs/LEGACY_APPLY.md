@@ -51,8 +51,12 @@ state; without the helper the adapter names the gap and leaves the record
 alone. A row of another owner stays untouched, and a replaced record reaches
 the recovery journal.
 
-`--groups agent` selects only the agent-stack files; `--groups config` selects
-the Herdr config; `--groups tool` selects the DeepSomatic installer.
+`--groups agent` selects only the agent-stack files. `--groups config` selects
+Herdr and an existing stock Atuin config. The adapter upgrades the known
+pre-filter Atuin file and keeps its permissions. It skips custom or missing
+configs and symlinks. For a device override, merge the
+[`history_filter` entries](../dot_config/atuin/config.toml) locally.
+`--groups tool` selects the DeepSomatic installer.
 `--groups all` (the default when the flag is absent) selects every manifest
 group. `--targets` narrows either selection to comma-separated
 target paths from the manifest; unknown targets fail before any writes. An

@@ -157,6 +157,10 @@ while IFS='|' read -r group source_rel target_rel mode; do
     case "$mode" in 0[0-7][0-7][0-7]) ;; *) printf 'FOREIGN %s mode=%s\n' "$target_rel" "$mode" >&2; FAILURES=$((FAILURES + 1)); continue ;; esac
     source_file="$CHECKOUT/$source_rel"
     target="$HOME_DIR/$target_rel"
+    if [ "$target_rel" = .config/atuin/config.toml ] && { [ ! -f "$target" ] || [ -L "$target" ]; }; then
+        printf 'SKIP %s (no regular Atuin config)\n' "$target_rel"
+        continue
+    fi
     if [ ! -f "$source_file" ] || [ -L "$source_file" ]; then
         printf 'CONFLICT %s (source missing or symlink)\n' "$source_rel" >&2
         FAILURES=$((FAILURES + 1))
@@ -238,6 +242,17 @@ PY
     want_mode=${mode#0}
     target_mode=$(file_mode "$target") || { printf 'CONFLICT %s mode unreadable\n' "$target_rel" >&2; FAILURES=$((FAILURES + 1)); continue; }
     target_mode=${target_mode#0}
+    if [ "$target_rel" = .config/atuin/config.toml ]; then
+        # Only upgrade the stock config from before agent credential filters.
+        # A device variant can carry its own sync server and private headers.
+        if [ "$target_hash" != "$source_hash" ] &&
+            [ "$target_hash" != 8a74c87795b62cd51c998fa8aa1b92f8150c6205cfbd5c896a768e6b78d12895 ]; then
+            printf 'SKIP %s (device config preserved; review history_filter)\n' "$target_rel"
+            continue
+        fi
+        want_mode=$target_mode
+        mode=$target_mode
+    fi
     content_same=false
     [ "$source_hash" = "$target_hash" ] && content_same=true
     mode_same=false

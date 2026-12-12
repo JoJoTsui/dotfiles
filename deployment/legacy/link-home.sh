@@ -599,6 +599,10 @@ if [ "$LINKS_ONLY" = false ] &&
         set +u
         . "$TARGET_HOME/.env_core" || exit 1
         export DOTFILES_SOURCE="$REPO_ROOT" DOTFILES_LIVE_ROOT="$SOURCE"
+        if [ -f "$TARGET_HOME/.config/atuin/config.toml" ]; then
+            bash "$REPO_ROOT/deployment/legacy/apply.sh" --home "$TARGET_HOME" --live-root "$SOURCE" \
+                --targets .config/atuin/config.toml --apply || exit 1
+        fi
         if [ -d "$SOURCE/.codex" ]; then
             bash "$REPO_ROOT/deployment/legacy/apply.sh" --home "$TARGET_HOME" --live-root "$SOURCE" \
                 --targets '.bun/bin/codex,.local/bin/codex,.local/bin/with-proxy,.local/bin/codex-herdr,.local/bin/dotfiles-codex-resume,.codex/herdr-codex-resume.sh' \

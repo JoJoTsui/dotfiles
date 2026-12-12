@@ -98,10 +98,16 @@ filter_mode = "global"
 ## with ^ or end with $, they'll match anywhere in the command.
 ## For details on the supported regular expression syntax, see
 ## https://docs.rs/regex/latest/regex/#syntax
-# history_filter = [
-#   "^secret-cmd",
-#   "^innocuous-cmd .*--secret=.+",
-# ]
+# Exclude credential-bearing commands before recording or importing them.
+# Atuin's built-in provider patterns do not cover arbitrary agent keys.
+history_filter = [
+  '(?i)\b(?:[a-z0-9]+[_-])*(?:api[_-]?key|token|secret|password|passwd|access[_-]?key|private[_-]?key)["\x27]?\s*[:=]\s*\S',
+  '(?i)(?:^|\s)--(?:api[-_]?key|access[-_]?token|auth[-_]?token|token|password|passwd|secret|client-secret)(?:=|\s+)\S',
+  '(?i)\bmagpie\s+provider\s+add\b.*\s--key(?:=|\s+)\S',
+  '(?i)\b(?:authorization|proxy-authorization|x-api-key|api-key)\s*:\s*\S',
+  '(?i)\b[a-z][a-z0-9+.-]*://[^\s/@:]+:[^\s/@]+@',
+  '\b(?:sk-[a-zA-Z0-9_-]{16,}|glmfix_[a-zA-Z0-9_-]{12,})',
+]
 
 ## prevent commands run with cwd matching any of these regexes from being written
 ## to history. Note that these regular expressions are unanchored, i.e. if they don't
