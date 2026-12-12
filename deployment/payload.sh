@@ -54,22 +54,27 @@ payload_source_path() {
 # destination of a written skill is inspected when the skill is copied: a
 # device entry there is preserved and reported, never written through.
 payload_validate_skills() {
-    local origin=$1 target=$2 entry name selection
+    local origin=$1 name kind source ref path selection disabled=$'\n'
     [ ! -L "$origin" ] || fail "agent payload source is a symlink: $origin"
-    payload_safe_destination "$target"
-    for entry in "$origin"/* "$origin"/.[!.]* "$origin"/..?*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        name=${entry##*/}
-        payload_skill_disabled "$name" && continue
-        selection=$(skill_catalog_selection "$name")
-        [ -n "$selection" ] || continue
+    PAYLOAD_SELECTED_SKILLS=()
+    if [ -f "$DEPLOY_SOURCE/deployment/disabled-skills.tsv" ]; then
+        while IFS='|' read -r name source; do
+            disabled+="$name"$'\n'
+        done < "$DEPLOY_SOURCE/deployment/disabled-skills.tsv"
+    fi
+    while IFS=$'|\r' read -r name kind source ref path selection; do
+        case "$name" in ''|\#*) continue ;; .|*/*|*..*) fail "unsafe skill name: $name" ;; esac
+        case "$disabled" in *$'\n'"$name"$'\n'*) continue ;; esac
         skill_selected "$name" "$selection" || continue
-        payload_validate_source "$entry"
-    done
+        [ -e "$origin/$name" ] || [ -L "$origin/$name" ] || continue
+        payload_validate_source "$origin/$name"
+        PAYLOAD_SELECTED_SKILLS+=("$name")
+    done < "$DEPLOY_SOURCE/deployment/skills.tsv"
 }
 
 validate_agent_payload() {
     local payload="$DEPLOY_SOURCE/deployment/agent-payload" kind source target value origin
+    PAYLOAD_COPY_ROOTS=()
     [ ! -L "$payload/targets.tsv" ] || fail 'agent payload catalog is a symlink'
     while IFS=$'|\r' read -r kind source target; do
         case "$kind" in ''|\#*) continue ;; tree|file|block|retire|agent-def) ;; *) fail "unknown agent payload kind: $kind" ;; esac
@@ -105,7 +110,11 @@ validate_agent_payload() {
             [ -f "$origin" ] || fail "agent payload file is missing: $source"
         fi
         if [ "$source" = skills ] && [ -n "${PAYLOAD_SKILLS_DIR:-}" ]; then
-            payload_validate_skills "$origin" "$DEPLOY_HOME/$target"
+            payload_safe_destination "$DEPLOY_HOME/$target"
+            if [ "${#PAYLOAD_COPY_ROOTS[@]}" -eq 0 ]; then
+                payload_validate_skills "$origin"
+            fi
+            PAYLOAD_COPY_ROOTS+=("$target")
             continue
         fi
         payload_validate_tree "$origin" "$DEPLOY_HOME/$target"
@@ -140,6 +149,10 @@ payload_write_instruction_block() {
         # The sentinel retains final newlines lost by command substitution.
         existing=$(cat "$target"; printf '.')
         existing=${existing%.}
+        if [ "$existing" = "$start"$'\n'"$content$end"$'\n' ]; then
+            chmod 644 "$target"
+            return
+        fi
     fi
     case "$existing" in
         *"$start"*)
@@ -207,6 +220,7 @@ payload_skill_disabled() {
 # The skill directories this deployment wrote into each managed root. The
 # prune step reads the record to tell a managed skill from a device skill.
 PAYLOAD_SKILL_WRITTEN=()
+PAYLOAD_SELECTED_SKILLS=()
 
 # The generated skill rows the deployment owns in the other managed roots.
 PAYLOAD_GENERATED_SKILL_ROWS=()
@@ -305,20 +319,31 @@ payload_copy_skill() {
     PAYLOAD_SKILL_WRITTEN+=("$name|$root")
 }
 
+# All roots and selected sources have passed validation. An unavailable
+# interpreter or failed comparison simply leaves every copy to the shell.
+payload_compare_skills() {
+    local state interpreter pending helper="$DEPLOY_SOURCE/deployment/skill_compare.py"
+    PAYLOAD_PENDING=all
+    state=$(payload_managed_skills_state)
+    validate_skill_state "$state"
+    [ -s "$state" ] && [ -f "$helper" ] || return 0
+    interpreter=$(skill_python_interpreter) || return 0
+    if pending=$(printf '%s\n' "${PAYLOAD_SELECTED_SKILLS[@]}" |
+        "$interpreter" -IS "$helper" "$PAYLOAD_SKILLS_DIR" "$HOME" "$state" "${PAYLOAD_COPY_ROOTS[@]}"); then
+        if [ "${pending##*$'\n'}" = "complete ${#PAYLOAD_SELECTED_SKILLS[@]}" ]; then
+            PAYLOAD_PENDING=$'\n'"$pending"$'\n'
+        fi
+    fi
+}
+
 payload_copy_skills() {
-    local origin=$1 target=$2 root=$3 entry name selection
+    local origin=$1 target=$2 root=$3 name
     mkdir -p "$target"
-    for entry in "$origin"/* "$origin"/.[!.]* "$origin"/..?*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        name=${entry##*/}
-        payload_skill_disabled "$name" && continue
-        # The catalog owns a managed root. A name the catalog does not
-        # declare is device content and never enters one, and a tagged skill
-        # enters only when the host asks for it by tag or by name.
-        selection=$(skill_catalog_selection "$name")
-        [ -n "$selection" ] || continue
-        skill_selected "$name" "$selection" || continue
-        payload_copy_skill "$entry" "$target/$name" "$name" "$root"
+    for name in ${PAYLOAD_SELECTED_SKILLS[@]+"${PAYLOAD_SELECTED_SKILLS[@]}"}; do
+        case "$PAYLOAD_PENDING" in
+            all|*$'\n'"$name|$root"$'\n'*) payload_copy_skill "$origin/$name" "$target/$name" "$name" "$root" ;;
+            *) PAYLOAD_SKILL_WRITTEN+=("$name|$root") ;;
+        esac
     done
 }
 
@@ -592,14 +617,15 @@ payload_generated_skill() {
 # Report the entries a managed root holds that the deployment does not own.
 # They are device content: they are named and never removed.
 report_device_skills() {
-    local inventory=$1 root entry name selection
+    local inventory=$1 root entry name selection recorded
+    recorded=$'\n'"$(cat "$inventory")"$'\n'
     while IFS= read -r root; do
         [ -n "$root" ] || continue
         [ -d "$HOME/$root" ] || continue
         for entry in "$HOME/$root"/* "$HOME/$root"/.[!.]* "$HOME/$root"/..?*; do
             [ -e "$entry" ] || [ -L "$entry" ] || continue
             name=${entry##*/}
-            if grep -q -F -x "$name|$root" "$inventory"; then continue; fi
+            case "$recorded" in *$'\n'"$name|$root"$'\n'*) continue ;; esac
             if payload_generated_skill "$name" "$root"; then continue; fi
             selection=$(skill_catalog_selection "$name")
             # A selected skill belongs to the profile even when the library
@@ -623,7 +649,7 @@ EOF
 # no longer selected is removed from its root. A device skill, a generated
 # skill, and a symlinked entry are preserved and reported instead.
 prune_managed_skills() {
-    local state previous written kept inventory staged row name root path selection
+    local state previous written kept inventory staged name root path selection
     state=$(payload_managed_skills_state)
     validate_skill_state "$state"
     previous=$(mktemp "$TMPDIR/skill-inventory-previous.XXXXXX") || fail 'cannot create the skill inventory'
@@ -634,9 +660,12 @@ prune_managed_skills() {
     else
         : > "$previous"
     fi
-    for row in ${PAYLOAD_SKILL_WRITTEN[@]+"${PAYLOAD_SKILL_WRITTEN[@]}"}; do
-        printf '%s\n' "$row" >> "$written"
-    done
+    if [ "${#PAYLOAD_SKILL_WRITTEN[@]}" -gt 0 ]; then
+        printf '%s\n' "${PAYLOAD_SKILL_WRITTEN[@]}" > "$written"
+        awk 'NR == FNR { current[$0] = 1; next } !($0 in current)' "$written" "$previous" > "$kept"
+        mv "$kept" "$previous"
+        : > "$kept"
+    fi
     while IFS='|' read -r name root; do
         [ -n "$name" ] && [ -n "$root" ] || continue
         # A root the deployment does not own is never recorded and never
@@ -740,6 +769,7 @@ deploy_agent_payload() {
     local payload="$DEPLOY_SOURCE/deployment/agent-payload" kind source target origin
     validate_agent_payload
     payload_quarantine_disabled
+    if [ "${#PAYLOAD_COPY_ROOTS[@]}" -gt 0 ] && [ "${#PAYLOAD_SELECTED_SKILLS[@]}" -gt 0 ]; then payload_compare_skills; fi
     PAYLOAD_DEFINITION_WRITTEN=()
     PAYLOAD_DEFINITION_ROOTS=$'\n'
     PAYLOAD_DEFINITION_BATCH=''

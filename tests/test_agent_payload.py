@@ -56,10 +56,11 @@ def verify_codex_discovery(case, codex, environment):
         case.assertIn("- " + name + ":", text)
     case.assertNotIn("- clinical-trials-database:", text)
     case.assertNotIn("- show-me:", text)
-    # Codex 0.174 lists a disable-model-invocation skill in Available skills
-    # with its fixture description; only an agents/openai.yaml policy (show-me
-    # above) removes a skill from implicit invocation.
-    case.assertIn("- implement-spec: explicit", text)
+    # Codex 0.174 includes descriptions. 0.177 lists just the file reference.
+    case.assertRegex(text, r"(?m)^- implement-spec: (?:explicit\b|\(file: .*[/\\]implement-spec[/\\]SKILL\.md\))")
+    installed = case.home / ".agents/skills/implement-spec/SKILL.md"
+    fixture = SOURCE / "tests/fixtures/skill-library/implement-spec/SKILL.md"
+    case.assertEqual(installed.read_bytes(), fixture.read_bytes())
 
 
 def verify_pi_discovery(case, node, module, environment, expected_skills):

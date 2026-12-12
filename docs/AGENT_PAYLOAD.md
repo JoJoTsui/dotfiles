@@ -237,8 +237,11 @@ device entry never loses to the deployment:
 - a directory the inventory does not record is adopted when it already holds
   the selected bytes, without a rewrite, and preserved and reported when its
   bytes differ
-- a directory the inventory records belongs to the deployment, so the staged
-  copy replaces it and the bytes it no longer carries are gone
+- a recorded directory belongs to the deployment. When Python is available,
+  Unix compares names, file types, permissions and bytes across all roots
+  in one pass. It retains matching copies and replaces changed directories,
+  including stale resources. Missing Python or a failed comparison falls
+  back to the regular copy path
 - a missing path is copied
 
 An entry the deployment does not own is never recorded, so it stays device
