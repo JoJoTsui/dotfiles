@@ -1,24 +1,4 @@
-"""Measure a skill library and gate catalog rows by description and root budget.
-
-The repository catalog owns the shared skill library, so the review reads the
-bytes that ship: the description in a skill's frontmatter and the length of
-its root document. A description of at most 240 characters keeps every skill's
-context cost small, and a root document of at most 200 lines keeps the skill a
-router instead of a manual. A root document may be longer when the skill ships
-reference files, because the detail then lives beside the root and the root
-points at it.
-
-Rows that are already over the budget are recorded as reviewed exceptions in
-``deployment/skill-budget-exceptions.tsv`` with their measured values and a
-reason. A row above the budget without such an exception is new and fails the
-check by name; a row whose measurements no longer match its exception changed
-and fails as well, because updating an exception is a review action and never
-an automatic pass.
-
-The module reads a library path and never writes one. The catalog, the
-exception list, and the per-client matrix are the repository's data; this
-module only measures and reports.
-"""
+"""Measure deployed skills against the catalog's reviewed context budgets."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -305,13 +285,7 @@ def read_generated_skills(path: Path) -> list[str]:
 def ratchet_failures(measurements: dict[str, Measurement],
                      exceptions: dict[str, Exception],
                      catalog_names: set[str]) -> list[str]:
-    """The rows that fail the budget gate.
-
-    A row above the budget without a reviewed exception is new and fails. A
-    row whose measurements no longer match its exception changed and fails,
-    and an exception for a row that is now within the budget fails as well:
-    the record is stale, and only a review removes it.
-    """
+    """Check measured catalog rows. A library may omit opt-in skills."""
     failures: list[str] = []
     for name in sorted(exceptions):
         if name not in catalog_names:
@@ -330,6 +304,8 @@ def ratchet_failures(measurements: dict[str, Measurement],
             failures.append(
                 f"{name}: the reviewed exception records {exception.summary()}, "
                 f"the row measures {measurement.summary()}")
+        elif exception is not None and not measurement.over_budget:
+            failures.append(f"{name}: within budget, remove the stale reviewed exception")
     return failures
 
 
@@ -401,10 +377,10 @@ def review(library: Path | None, selections: dict[str, str],
         result.lines.append(
             f"skill budget: {measurement.name}: generated skill, outside the catalog budget "
             f"({measurement.summary()})")
-    outside = sum(1 for name in exceptions if name not in measurements)
+    outside = len(exceptions.keys() - measurements.keys())
     if outside:
         result.lines.append(
-            f"skill budget: {outside} reviewed exceptions name rows outside this library "
+            f"skill budget: {outside} of {len(exceptions)} reviewed exceptions outside this library "
             "(tagged or not deployed)")
     for measurement in over:
         exception = exceptions.get(measurement.name)
@@ -418,6 +394,5 @@ def review(library: Path | None, selections: dict[str, str],
             result.lines.append(f"skill ratchet: {failure}")
     else:
         result.lines.append(
-            f"skill ratchet: no failures, {len(exceptions)} reviewed exceptions match the "
-            "measured rows")
+            f"skill ratchet: no failures, matched {len(exceptions) - outside} of {len(exceptions)} reviewed exceptions")
     return result

@@ -82,4 +82,3 @@ technical-writing|249|70|no|the upstream description names the triggers and the 
 to-tickets|247|105|no|the upstream description names the ticket shape and the tracker the tickets reach; the bytes are upstream's and are not rewritten
 transformers|285|214|yes|the upstream description enumerates the model, pipeline, and training surfaces; the root ships references and the bytes are upstream's
 wizard|313|44|no|the upstream description names the steps only a human can perform; the bytes are upstream's and are not rewritten
-worktrunk|503|166|yes|the upstream description names every hook and configuration path the skill covers; the bytes are upstream's and are not rewritten

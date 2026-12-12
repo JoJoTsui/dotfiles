@@ -9,6 +9,12 @@ import tempfile
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SOURCE))
+try:
+    from deployment.update_skills import layout_rows
+finally:
+    sys.path.remove(str(SOURCE))
+
 CATALOG = SOURCE / "deployment/skills.tsv"
 LOCK = SOURCE / "deployment/skills.lock.tsv"
 DISABLED = SOURCE / "deployment/disabled-skills.tsv"
@@ -78,6 +84,8 @@ class AdoptedCatalogTests(unittest.TestCase):
         source = root / "source"
         (source / "deployment").mkdir(parents=True)
         shutil.copy(SOURCE / "deployment/skill-layouts.tsv", source / "deployment/skill-layouts.tsv")
+        overlay = "deployment/skill-overlays/impeccable"
+        shutil.copytree(SOURCE / overlay, source / overlay)
         shutil.copy(DISABLED, source / "deployment/disabled-skills.tsv")
         shutil.copy(DRIFT, source / "deployment/skill_drift.py")
         repos = self.make_repos(root)
@@ -107,6 +115,10 @@ class AdoptedCatalogTests(unittest.TestCase):
         self.assertTrue((guizang / "assets/template.html").is_file())
         self.assertTrue((guizang / "scripts/check.mjs").is_file())
         self.assertFalse((guizang / "README.md").exists())
+        impeccable = library / "impeccable"
+        self.assertTrue((impeccable / "agents/impeccable_finish_reviewer.toml").is_file())
+        fallback = "reference/degraded/finish-reviewer.md"
+        self.assertEqual((impeccable / fallback).read_bytes(), (SOURCE / overlay / fallback).read_bytes())
 
     def make_repos(self, root):
         """One upstream repository per adopted skill, shaped like the real one."""
@@ -126,6 +138,16 @@ class AdoptedCatalogTests(unittest.TestCase):
                 directory.mkdir(parents=True, exist_ok=True)
                 (directory / "SKILL.md").write_text(
                     f"---\nname: {skill}\ndescription: demo\n---\nbody\n")
+            if name == "impeccable":
+                skill = repo / ADOPTED[name][1]
+                (skill / "agents").mkdir()
+                (skill / "agents/impeccable_finish_reviewer.toml").write_text('name = "impeccable_finish_reviewer"\n')
+                (skill / "scripts").mkdir()
+                (skill / "scripts/impeccable").write_text("#!/bin/sh\nexit 0\n")
+                (skill / "reference").mkdir()
+                for relative, _, origin in layout_rows(CATALOG, name):
+                    if origin == "upstream" and relative.startswith("reference/"):
+                        (skill / relative).write_text(f"# Guide for {relative}\n")
             if name == "guizang-ppt-skill":
                 # A root skill carries its own resources and the repository's
                 # own files beside them.
@@ -173,6 +195,9 @@ class DriftReportTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.home = self.root / "device"
         (self.home / ".agents").mkdir(parents=True)
+        skill = self.home / ".agents/skills/tdd"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: tdd\ndescription: Test fixture.\n---\n# Test fixture\n")
 
     def write_lock(self, *names):
         payload = {
@@ -189,6 +214,10 @@ class DriftReportTests(unittest.TestCase):
     def report(self, *arguments):
         return subprocess.run([sys.executable, str(DRIFT), "--home", str(self.home), *arguments],
                               capture_output=True, text=True, timeout=60)
+
+    def check_lock(self, path):
+        return subprocess.run([sys.executable, str(UPDATE), "check", "--cli-lock", str(path)],
+                              env=dict(os.environ, HOME=str(self.home)), capture_output=True, text=True, timeout=60)
 
     def test_an_uncatalogued_entry_is_named_with_its_removal_command(self):
         self.write_lock("some-device-skill", "tdd")
@@ -235,12 +264,11 @@ class DriftReportTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
 
     def test_the_check_reports_the_drift_without_failing(self):
-        self.write_lock("some-device-skill")
-        result = subprocess.run(
-            [sys.executable, str(UPDATE), "check", "--cli-lock", str(self.home / ".agents/.skill-lock.json")],
-            capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        path = self.write_lock("some-device-skill")
+        result = self.check_lock(path)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("skill pins: checked", result.stdout)
+        self.assertIn("skill ratchet: no failures", result.stdout)
         self.assertIn("bunx skills remove some-device-skill", result.stdout)
 
     def test_the_check_does_not_write_the_cli_lockfile(self):
@@ -248,9 +276,8 @@ class DriftReportTests(unittest.TestCase):
         before = path.read_bytes()
         before_mtime = path.stat().st_mtime_ns
         listing = sorted(p.name for p in path.parent.iterdir())
-        subprocess.run(
-            [sys.executable, str(UPDATE), "check", "--cli-lock", str(path)],
-            capture_output=True, text=True, timeout=60)
+        result = self.check_lock(path)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(path.stat().st_mtime_ns, before_mtime)
         self.assertEqual(sorted(p.name for p in path.parent.iterdir()), listing)

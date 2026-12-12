@@ -116,8 +116,8 @@ function journalSvg(source, requestedWidthMm) {
   if (/(?:href|src)=(["'])https?:/i.test(svg)) throw new FigureError('Journal figures must not link external resources.', 'archify-figures/external-resource');
   if (/@font-face|data:font\//i.test(svg)) throw new FigureError('The presentation font was not removed.', 'archify-figures/font-data');
 
-  let updatedRoot = setRootAttribute(originalRoot, 'width', widthMm.toFixed(3));
-  updatedRoot = setRootAttribute(updatedRoot, 'height', heightMm.toFixed(3));
+  let updatedRoot = setRootAttribute(originalRoot, 'width', `${widthMm.toFixed(3)}mm`);
+  updatedRoot = setRootAttribute(updatedRoot, 'height', `${heightMm.toFixed(3)}mm`);
   updatedRoot = setRootAttribute(updatedRoot, 'data-archify-figures', 'nature');
   updatedRoot = setRootAttribute(updatedRoot, 'data-figure-width-mm', widthMm.toFixed(3));
   svg = svg.replace(originalRoot, updatedRoot);
@@ -210,6 +210,11 @@ function smoke() {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'archify-figures-smoke-'));
   try {
     const receipt = exportJournal(example, path.join(temporary, 'figure.svg'), 183);
+    const root = rootTag(fs.readFileSync(receipt.output, 'utf8'));
+    if (!root.includes(` width="${receipt.widthMm.toFixed(3)}mm"`) ||
+        !root.includes(` height="${receipt.heightMm.toFixed(3)}mm"`)) {
+      throw new FigureError('SVG dimensions in millimeters must match the export receipt.', 'archify-figures/physical-size');
+    }
     return { ...receipt, smoke: true };
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });

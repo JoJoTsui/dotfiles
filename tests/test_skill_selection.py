@@ -1,4 +1,6 @@
 """Skill selection, the managed-skill inventory, and the prune step."""
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -77,6 +79,8 @@ class CatalogTaggingTests(unittest.TestCase):
                          ACADEMIC_SUITE)
 
     def test_archify_figures_is_opt_in_and_tracks_archify(self):
+        from deployment.update_skills import layout_rows
+
         rows = {}
         for line in (SOURCE / "deployment/skills.tsv").read_text().splitlines():
             if line and not line.startswith("#"):
@@ -98,6 +102,47 @@ class CatalogTaggingTests(unittest.TestCase):
                          "policy:\n  allow_implicit_invocation: false\n")
         self.assertIn("archify-figures|agents/openai.yaml|agents/openai.yaml|repo",
                       (SOURCE / "deployment/skill-layouts.tsv").read_text())
+        references = {target for _, target, _ in layout_rows(SOURCE / "deployment/skills.tsv", "archify-figures")
+                      if target.startswith("references/") and target.endswith(".md")}
+        self.assertEqual(references, {"references/nature-figures.md", "references/workflow-renderer.md"})
+
+    def test_archify_smoke_checks_millimeters_in_the_exported_svg(self):
+        node = os.environ.get("DOTFILES_TEST_NODE") or shutil.which("node")
+        if not node:
+            self.skipTest("Archify's smoke command requires Node")
+        overlay = SOURCE / "deployment/skill-overlays/archify-figures"
+        with tempfile.TemporaryDirectory(prefix="dotfiles-archify-smoke-") as temporary:
+            skill = Path(temporary) / "skill"
+            shutil.copytree(overlay, skill)
+            (skill / "bin/archify.mjs").write_text('''
+import { writeFileSync } from 'node:fs';
+const [command, , , output] = process.argv.slice(2);
+if (command === 'export-svg') {
+  writeFileSync(output, '<svg viewBox="0 0 800 400" width="800" height="400"><text font-size="9">A</text></svg>');
+} else if (command !== 'validate') {
+  throw new Error(`Unexpected renderer command: ${command}`);
+}
+console.log(JSON.stringify({ok: true}));
+''', encoding="utf-8")
+
+            def package_snapshot():
+                entries = {}
+                for path in skill.rglob("*"):
+                    self.assertFalse(path.is_symlink(), path)
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+                    entries[path.relative_to(skill)] = (path.stat().st_mode, digest)
+                return entries
+
+            before = package_snapshot()
+            result = subprocess.run(
+                [node, str(skill / "bin/archify-figure.mjs"), "smoke", "--json"],
+                cwd=skill, env=dict(os.environ, TMPDIR=temporary), capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(package_snapshot(), before, "Smoke output belongs outside the skill package")
+            receipt = json.loads(result.stdout)
+            self.assertTrue(receipt["smoke"])
+            self.assertEqual((receipt["widthMm"], receipt["heightMm"]), (183, 91.5))
 
     def test_the_generic_engineering_skills_stay_automatic(self):
         selections = catalog_selections()
@@ -194,7 +239,7 @@ class CatalogTaggingTests(unittest.TestCase):
                      "pstack-models.mdc"):
             self.assertNotIn(slug, text)
 
-    def test_typescript_best_practices_registers_in_claude_code(self):
+    def test_typescript_best_practices_omits_paths_from_the_frontmatter(self):
         # Upstream scopes the skill with a paths: frontmatter line. Claude
         # Code does not register a paths-scoped user skill at all (neither
         # the Skill tool nor the slash command sees it), so the derived root
@@ -204,8 +249,11 @@ class CatalogTaggingTests(unittest.TestCase):
         layouts = (SOURCE / "deployment/skill-layouts.tsv").read_text()
         self.assertIn("typescript-best-practices|SKILL.md|SKILL.md|repo", layouts)
         self.assertIn("typescript-best-practices|references|references|upstream", layouts)
-        self.assertNotRegex(text, r"(m)^paths:")
-        self.assertIn("disable-model-invocation: true", text)
+        sys.path.insert(0, str(SOURCE))
+        from deployment.skill_review import frontmatter
+        metadata = "\n".join(frontmatter(text))
+        self.assertNotRegex(metadata, r'''(?m)^(?:paths|"paths"|'paths')[ \t]*:''')
+        self.assertIn("disable-model-invocation: true", metadata)
         self.assertIn("unknown` over `any`", text)
 
     def test_the_design_skills_and_lark_doc_cluster_are_automatic(self):

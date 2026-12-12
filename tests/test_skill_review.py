@@ -159,6 +159,24 @@ class BudgetTests(ReviewFixture):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("needs a name and a reason", result.stderr)
 
+    def test_matching_measurements_do_not_justify_an_in_budget_exception(self):
+        self.write_skill("demo", description="Short.")
+        self.write_catalog("demo")
+        self.write_exceptions("demo|6|5|no|no longer needed")
+        result = self.check("--library", str(self.library))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("demo: within budget", result.stdout)
+
+    def test_only_measured_exceptions_count_as_matches(self):
+        self.write_skill("demo", description=LONG_DESCRIPTION)
+        self.write_catalog("demo", ("extra", "optional"))
+        self.write_exceptions("demo|300|5|no|reviewed description",
+                              "extra|300|5|no|opt-in description")
+        result = self.check("--library", str(self.library))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 of 2 reviewed exceptions outside this library", result.stdout)
+        self.assertIn("matched 1 of 2 reviewed exceptions", result.stdout)
+
     def test_an_exception_for_a_row_the_catalog_does_not_own_fails(self):
         self.write_skill("demo")
         self.write_catalog("demo")

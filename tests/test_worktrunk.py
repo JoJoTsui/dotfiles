@@ -1,10 +1,11 @@
 """Worktrunk wiring: the CLI, its skills, the shells, and the client plugins.
 
-The deployment owns the `wt` command, the upstream skill bytes and the shell
+The deployment owns the `wt` command, the shared skill layout and the shell
 integration. The per-client plugins are client state installed by the CLI.
 """
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -38,15 +39,16 @@ class WorktrunkCatalogTests(unittest.TestCase):
     def test_skill_catalog_pins_both_worktrunk_skills(self):
         catalog = {row[0]: row for row in catalog_rows(SOURCE / "deployment/skills.tsv")}
         lock = {row[0]: row for row in catalog_rows(SOURCE / "deployment/skills.lock.tsv")}
-        for name, path in (("worktrunk", "skills/worktrunk"),
-                           ("wt-switch-create", "skills/wt-switch-create")):
+        for name, path, selection in (("worktrunk", "skills/worktrunk", "auto"),
+                                      ("wt-switch-create", "skills/wt-switch-create", "optional")):
             with self.subTest(skill=name):
                 row = catalog[name]
                 self.assertEqual(row[1], "git")
                 self.assertEqual(row[2], "https://github.com/max-sixty/worktrunk")
                 self.assertEqual(row[4], path)
-                self.assertEqual(row[5], "auto")
+                self.assertEqual(row[5], selection)
                 entry = lock[name]
+                self.assertEqual(entry[4], selection)
                 self.assertEqual(entry[1], "git")
                 self.assertEqual(entry[2], row[2])
                 self.assertEqual(len(entry[3]), 40)
@@ -128,3 +130,23 @@ class WorktrunkPluginTests(unittest.TestCase):
         self.assertIn("cannot install the worktrunk plugin", result.stderr)
         # Three attempts for the first client, then the deployment ends.
         self.assertEqual(len(calls), 3)
+
+
+@unittest.skipUnless(os.name == "posix", "Worktrunk deployment requires a Unix host")
+class WorktrunkHelpTests(unittest.TestCase):
+    def test_managed_worktrunk_renders_the_replacement_help_pages(self):
+        binary = shutil.which("wt")
+        if binary is None:
+            self.skipTest("Worktrunk is unavailable")
+        with tempfile.TemporaryDirectory(prefix="dotfiles-wt-help-") as temporary:
+            env = {"HOME": temporary, "XDG_CONFIG_HOME": temporary, "TERM": "dumb", "PATH": os.defpath}
+            version = subprocess.run([binary, "--version"], cwd=temporary, env=env,
+                                     capture_output=True, text=True, timeout=10)
+            if version.returncode or not version.stdout.startswith("wt v"):
+                self.skipTest("wt on PATH is a different program")
+            for command in ("switch", "list", "merge", "remove", "config", "step", "hook"):
+                with self.subTest(command=command):
+                    help_page = subprocess.run([binary, command, "--help-page", "--plain"], cwd=temporary, env=env,
+                                               capture_output=True, text=True, timeout=10)
+                    self.assertEqual(help_page.returncode, 0, help_page.stderr)
+                    self.assertTrue(help_page.stdout.startswith(f"# wt {command}\n"), version.stdout)

@@ -26,12 +26,11 @@ layout recipe that passes the bundled checker.
 
 ## Author the workflow
 
-1. For a real codebase or method, read the relevant source and record exact
-   paths and inclusive line ranges. Follow
-   [Repository authoring](references/repository-authoring.md); do not infer a
-   step from a filename or package description.
+1. Trace each actor, decision, write, and result to the source. Record the
+   revision, paths, and inclusive line ranges you verified.
 2. Read `schemas/workflow.schema.json`, `schemas/common.schema.json`, and
-   `examples/nature-workflow.json`. Examples teach shape, not facts.
+   `examples/nature-workflow.json`. Use the [workflow renderer reference](references/workflow-renderer.md)
+   for layout and routing options.
 3. Write schema-v2 JSON under the requested output folder. Use fresh IDs and
    wording. Keep every requested responsibility, branch, condition, and
    direction.
@@ -44,9 +43,8 @@ layout recipe that passes the bundled checker.
    `meta.legend.mode` to `hidden` for the journal recipe. Use `meta.locale` for
    the reader's language.
 
-The wrapper refuses a journal SVG whose projected text falls outside 5–7 pt or
-whose height exceeds 170 mm. Repair the composition; do not silently shrink the
-type.
+Keep the composition compact enough to fit the height limit while preserving
+the text size at print scale. Use the export diagnostics to repair the layout.
 
 ## Deliver
 
@@ -62,15 +60,10 @@ node <skill>/bin/archify-figure.mjs export candidate.json figure.svg --width 183
 Use `--width 89` only for a compact single-column figure. A non-zero exit is not
 success: read the diagnostics, repair the candidate, and rerun.
 
-The wrapper validates the workflow, exports the canonical SVG, removes the
-embedded presentation font, selects Arial/Helvetica, forces black text, removes
-filter effects, sets physical dimensions, and checks text size, vector content,
-and external references.
-
 For final journal submission, open the SVG in Illustrator or Inkscape, confirm
-Arial/Helvetica and editable text, and save PDF or EPS with fonts embedded. Do
-not outline text. Report the SVG as the editable source unless the user asks
-for the final submission conversion.
+Arial/Helvetica, inspect external dependencies, and save PDF or EPS with fonts
+embedded and text editable. Supply the SVG as the editable source unless the
+user requests conversion.
 
 ### Presentation package
 
@@ -83,10 +76,8 @@ Open the HTML for interactive presentation; use the SVGs for slide insertion.
 
 ## Verification
 
-The export receipt records the artifact SHA-256, physical dimensions, projected
-font range, and automated checks. It does not claim perceptual review. Inspect
-the delivered figure at its intended reading size and follow every requested
-branch before reporting success.
+Keep the export receipt with the SVG. Inspect the delivered figure at its
+intended reading size and follow every requested branch before reporting success.
 
 Do not install packages, fetch updates, or modify the skill directory. The
 deployment owns these bytes and refreshes them from the pinned Archify commit.

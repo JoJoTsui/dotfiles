@@ -2,11 +2,13 @@
 import os
 import hashlib
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -156,6 +158,182 @@ class SkillFetchTests(unittest.TestCase):
         self.assertEqual((copied / "bin/core.mjs").read_bytes(), (package / "bin/core.mjs").read_bytes())
         self.assertEqual((copied / "LICENSE").read_bytes(), (package / "LICENSE").read_bytes())
         self.assertFalse((copied / "note.md").exists())
+
+    def test_poteto_help_replaces_the_old_copy_and_keeps_its_local_guides(self):
+        from deployment.skill_links import skill_links
+
+        names = ("poteto-help", "poteto-mode", "setup-pstack")
+        repo = self.make_git_repo("pstack-fixture", "pstack/skills/poteto-help")
+        upstream = repo / "pstack/skills"
+        for name in names:
+            skill = upstream / name
+            (skill / "references").mkdir(parents=True)
+            (skill / "SKILL.md").write_text(f"# Upstream {name}\n")
+            (skill / "references/recipes.md").write_text("# Upstream recipes\n")
+        mode = upstream / "poteto-mode"
+        (mode / "worker.md").write_text("# Worker\n")
+        for directory in ("playbooks", "scripts"):
+            (mode / directory).mkdir()
+            (mode / directory / "fixture.md").write_text("# Fixture\n")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qm", "pstack fixture"], check=True)
+        self.write_catalog(*(f"{name}|git|{repo}|main|pstack/skills/{name}" for name in names))
+        payload = self.catalog.parent / "agent-payload"
+        payload.mkdir()
+        (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n")
+        overlays = SOURCE / "deployment/skill-overlays"
+        for name in names:
+            if (overlays / name).is_dir():
+                shutil.copytree(overlays / name, self.catalog.parent / "skill-overlays" / name)
+        layout = self.catalog.parent / "skill-layouts.tsv"
+        rows = (SOURCE / "deployment/skill-layouts.tsv").read_text().splitlines()
+        staged = [row for row in rows if row.split("|", 1)[0] in names]
+        commands = ('prepare_skill_library\n'
+                    'payload_copy_skills "$PAYLOAD_SKILLS_DIR" "$HOME/.agents/skills" .agents/skills\n'
+                    'prune_managed_skills\n')
+        env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
+               "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
+               "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
+        installed = self.root / ".agents/skills"
+        help_root = installed / "poteto-help"
+
+        layout.write_text("\n".join(row for row in staged if not row.startswith("poteto-help|")) + "\n")
+        old = self.run_script(commands, env=env)
+        self.assertEqual(old.returncode, 0, old.stderr)
+        self.assertTrue((help_root / "references/recipes.md").is_file())
+
+        layout.write_text("\n".join(staged) + "\n")
+        new = self.run_script(commands, env=env)
+        self.assertEqual(new.returncode, 0, new.stderr)
+        self.assertEqual({entry.name for entry in help_root.iterdir()}, {"SKILL.md"})
+        body = (help_root / "SKILL.md").read_bytes()
+        self.assertEqual(body, (overlays / "poteto-help/SKILL.md").read_bytes())
+        links = list(skill_links(".skills/poteto-help/SKILL.md", body.decode()))
+        targets = {target.removeprefix(".skills/") for _, target, _, _ in links if target}
+        self.assertEqual(targets, {"poteto-mode/SKILL.md", "setup-pstack/SKILL.md"})
+        for target in targets:
+            self.assertEqual((installed / target).read_bytes(), (overlays / target).read_bytes())
+
+    def test_worktrunk_reapply_retires_generated_help_and_keeps_authored_guides(self):
+        repo = self.make_git_repo("worktrunk-fixture", "skills/worktrunk")
+        skill = repo / "skills/worktrunk"
+        references = skill / "reference"
+        references.mkdir()
+        generated = {"config", "hook", "list", "merge", "remove", "step", "switch"}
+        authored = {"claude-code", "code-signing", "extending", "faq", "llm-commits", "shell-integration",
+                    "tips-patterns", "troubleshooting", "worktrunk"}
+        for name in generated | authored:
+            (references / f"{name}.md").write_text(f"# Upstream {name}\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qm", "worktrunk references"], check=True)
+        self.write_catalog(f"worktrunk|git|{repo}|main|skills/worktrunk")
+        deployment = self.catalog.parent
+        payload = deployment / "agent-payload"
+        payload.mkdir()
+        (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n", encoding="utf-8")
+        commands = ('prepare_skill_library\n'
+                    'payload_copy_skills "$PAYLOAD_SKILLS_DIR" "$HOME/.agents/skills" .agents/skills\n'
+                    'prune_managed_skills\n')
+        env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
+               "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
+               "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
+        installed = self.root / ".agents/skills/worktrunk"
+        old = self.run_script(commands, env=env)
+        self.assertEqual(old.returncode, 0, old.stderr)
+        self.assertEqual({path.stem for path in (installed / "reference").iterdir()}, generated | authored)
+
+        source = SOURCE / "deployment"
+        overlay = source / "skill-overlays/worktrunk"
+        if overlay.is_dir():
+            shutil.copytree(overlay, deployment / "skill-overlays/worktrunk")
+        rows = (source / "skill-layouts.tsv").read_text(encoding="utf-8").splitlines()
+        (deployment / "skill-layouts.tsv").write_text(
+            "\n".join(row for row in rows if row.startswith("worktrunk|")) + "\n", encoding="utf-8")
+        new = self.run_script(commands, env=env)
+        self.assertEqual(new.returncode, 0, new.stderr)
+        self.assertEqual({path.stem for path in (installed / "reference").iterdir()}, authored)
+        self.assertEqual((installed / "SKILL.md").read_bytes(), (overlay / "SKILL.md").read_bytes())
+        for name in authored:
+            relative = f"reference/{name}.md"
+            self.assertEqual((installed / relative).read_bytes(), (skill / relative).read_bytes())
+
+    def test_impeccable_inline_fallbacks_reuse_installed_role_prompts(self):
+        from deployment.skill_links import skill_links
+
+        repo = self.make_git_repo("impeccable-fixture", "skills/impeccable")
+        upstream = repo / "skills/impeccable"
+        deployed = self.root / ".agents/skills/impeccable"
+        roles = ("asset-producer", "documenter", "finish-reviewer", "manual-edit-applier", "motion-reviewer")
+        (upstream / "agents").mkdir()
+        (upstream / "reference/degraded").mkdir(parents=True)
+        (upstream / "scripts").mkdir()
+        launcher = upstream / "scripts/impeccable"
+        launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        launcher.chmod(0o755)
+        source = SOURCE / "deployment"
+        rows = (source / "skill-layouts.tsv").read_text(encoding="utf-8").splitlines()
+        layouts = [row for row in rows if row.startswith("impeccable|")]
+        for row in layouts:
+            _, relative, _, origin = row.split("|")
+            if origin == "upstream" and relative.startswith("reference/"):
+                (upstream / relative).write_text(f"# Guide for {relative}\n", encoding="utf-8")
+        for role in roles:
+            name = "impeccable_" + role.replace("-", "_")
+            target = upstream / f"agents/{name}.toml"
+            body = f"# {role}\n\nReturn the assigned {role} artifact.\n"
+            if role == "asset-producer":
+                body += "\nUse the [component review](../reference/component-review.md).\n"
+            target.write_text(f'name = "{name}"\ndeveloper_instructions = \'\'\'\n{body}\'\'\'\n', encoding="utf-8")
+            fallback = upstream / f"reference/degraded/{role}.md"
+            fallback.write_text(body.replace("../reference/", "../"), encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qm", "impeccable roles"], check=True)
+        self.write_catalog(f"impeccable|git|{repo}|main|skills/impeccable")
+        deployment = self.catalog.parent
+        payload = deployment / "agent-payload"
+        payload.mkdir()
+        (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n", encoding="utf-8")
+        env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
+               "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
+               "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
+        commands = ('prepare_skill_library\n'
+                    'payload_copy_skills "$PAYLOAD_SKILLS_DIR" "$HOME/.agents/skills" .agents/skills\n'
+                    'prune_managed_skills\n')
+        old = self.run_script(commands, env=env)
+        self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
+        self.assertEqual((deployed / "reference/degraded/asset-producer.md").read_bytes(),
+                         (upstream / "reference/degraded/asset-producer.md").read_bytes())
+
+        overlay = source / "skill-overlays/impeccable"
+        if overlay.is_dir():
+            shutil.copytree(overlay, deployment / "skill-overlays/impeccable")
+        (deployment / "skill-layouts.tsv").write_text("\n".join(layouts) + "\n", encoding="utf-8")
+        new = self.run_script(commands, env=env)
+        self.assertEqual(new.returncode, 0, new.stdout + new.stderr)
+        self.assertTrue(os.access(deployed / "scripts/impeccable", os.X_OK))
+        self.assertEqual((deployed / "scripts/impeccable").read_bytes(), launcher.read_bytes())
+        self.assertEqual((deployed / "SKILL.md").read_bytes(), (upstream / "SKILL.md").read_bytes())
+        procedure = "reference/degraded/inline-role.md"
+        self.assertEqual((deployed / procedure).read_bytes(), (overlay / procedure).read_bytes())
+        for role in roles:
+            with self.subTest(role=role):
+                relative = f"reference/degraded/{role}.md"
+                body = (deployed / relative).read_text(encoding="utf-8")
+                native = f"agents/impeccable_{role.replace('-', '_')}.toml"
+                targets = {target for _, target, _, _ in skill_links(f".skills/impeccable/{relative}", body)}
+                self.assertEqual(targets, {f".skills/impeccable/{native}",
+                                           ".skills/impeccable/reference/degraded/inline-role.md"})
+                pinned = tomllib.loads((deployed / native).read_text(encoding="utf-8"))
+                installed_role = pinned["developer_instructions"]
+                expected = (upstream / relative).read_text(encoding="utf-8").replace("../component-review.md",
+                                                                                      "../reference/component-review.md")
+                self.assertEqual(installed_role, expected)
+                self.assertNotIn("# " + role, body)
+                for _, target, _, _ in skill_links(f".skills/impeccable/{native}", installed_role):
+                    self.assertTrue((self.root / ".agents/skills" / target.removeprefix(".skills/")).is_file())
 
     def test_failed_derived_skill_smoke_does_not_publish_state(self):
         repo = self.make_git_repo("broken-figures", "archify")

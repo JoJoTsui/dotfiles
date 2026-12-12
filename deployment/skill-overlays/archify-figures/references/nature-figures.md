@@ -44,26 +44,18 @@ figure. Use this recipe instead:
    figure legend rather than adding fine print to the drawing.
 6. Export at 183 mm. The bundled example projects to 183 × 90.7 mm with
    5.84–6.43 pt text and passes the wrapper's checks.
-7. Use 89 mm only when a simpler vertical flow still projects to 5–7 pt and
-   stays within 170 mm height. The wrapper refuses the export otherwise.
+7. Use 89 mm for a simpler vertical flow. Fitting the height cap can reduce
+   the final width. Check the size and text projection in the receipt.
 
-## What the wrapper changes
+## Export verification
 
-`bin/archify-figure.mjs export`:
-
-- runs Archify's workflow validation and artifact checks;
-- exports the light editorial SVG;
-- removes embedded JetBrains Mono WOFF2 data and selects Arial/Helvetica;
-- forces black text and removes filter effects such as drop shadows;
-- sets physical width and height while preserving the viewBox;
-- rejects raster images, external resource references, text outside 5–7 pt,
-  and figures taller than 170 mm;
-- writes the SVG atomically and returns a JSON receipt.
+The export receipt gives the actual physical width, height, and projected
+font range. The staged smoke check compares the receipt to the millimeter
+attributes in the emitted SVG. [SVG viewport sizing](https://www.w3.org/TR/SVG/coords.html#IntrinsicSizing)
 
 The SVG keeps `<text>` elements editable. It does not embed Arial/Helvetica
-font bytes. For submission, open it in Illustrator or Inkscape and save PDF or
-EPS with the fonts embedded and text retained. That final conversion is a
-deliberate operator step; the skill does not redistribute proprietary fonts.
+font bytes. For submission, verify that the SVG is self-contained and save PDF
+or EPS with fonts embedded and text retained in Illustrator or Inkscape.
 
 ## presentations
 
