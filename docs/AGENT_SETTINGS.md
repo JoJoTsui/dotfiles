@@ -57,6 +57,12 @@ stages the whole batch before replacing client settings. Invalid input fails at
 `apply-source.client-settings` and names the path/format. Parser diagnostics
 stay private and are removed, so malformed secret values are not printed.
 Separate credential, trust, session, plugin, and cache files stay client-owned.
+On Unix one Chezmoi invocation renders every selected target and its redacted
+baseline. The adapter checks the complete set of records in private staging
+before publishing any of them. If rendering fails, it retries individual rows
+to identify the bad file. When targets share a policy, the last selected row
+in catalog order supplies its baseline. An unchanged private baseline stays
+in place, while a baseline with incorrect permissions is replaced.
 A target whose merged content is unchanged keeps its file and its modification
 time, so services that read those files are not restarted for nothing. Every
 format behaves that way, the TOML targets included: when the merged table and

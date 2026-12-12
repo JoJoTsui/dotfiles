@@ -220,6 +220,39 @@ class CodeGraphTests(unittest.TestCase):
                                          capture_output=True, text=True, timeout=5)
                 self.assertEqual((retired.returncode, retired.stdout, retired.stderr), (0, "", ""))
 
+    def test_incomplete_settings_batch_fails_before_any_publication(self):
+        wrapper = self.root / "chezmoi"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            'if [ "${DOTFILES_SETTINGS_OUTPUT:-}" = batch ]; then\n'
+            "    printf '+{}\\000+{}\\000+truncated'\n"
+            "    exit 0\n"
+            "fi\n"
+            'exec "$REAL_CHEZMOI" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        self.env.update(DOTFILES_CHEZMOI_BIN=str(wrapper), REAL_CHEZMOI=self.chezmoi)
+        result = self.deploy()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("complete client settings batch", result.stderr)
+        self.assertFalse((self.home / ".claude.json").exists())
+        self.assertFalse((self.home / ".local/state/dotfiles/client-settings/codegraph-mcp.json").exists())
+
+    def test_repeat_keeps_current_baselines_and_repairs_private_mode(self):
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        root = self.home / ".local/state/dotfiles/client-settings"
+        shared = root / "codegraph-mcp.json"
+        private = root / "codex.json"
+        before = shared.read_bytes(), shared.stat().st_mtime_ns
+        expected = private.read_bytes()
+        private.chmod(0o644)
+        result = self.deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((shared.read_bytes(), shared.stat().st_mtime_ns), before)
+        self.assertEqual(private.read_bytes(), expected)
+        self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+
     def test_invalid_codex_hooks_fail_before_replacing_client_settings(self):
         path = self.home / ".codex/hooks.json"
         path.parent.mkdir(parents=True)
