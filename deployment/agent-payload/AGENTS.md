@@ -115,18 +115,8 @@ skill's own prerequisites first — deploying instructions never activates them.
 
 ## Cross-agent delegation
 
-Several clients can share one machine. Prefer the one whose model or tooling
-fits, and treat this file as their contract. Any client may start another for a
-bounded task:
-
-| Agent | Command |
-| --- | --- |
-| Codex | `codex exec -C . "<task>"` |
-| Kimi | `kimi -p "<task>"` |
-| Pi | `pi -p "<task>"` |
-| OpenCode | `dotfiles-opencode run --standalone "<task>"` |
-| Qoder | `qoder -p "<task>"` |
-| MiniMax Code | `mcode exec "<task>"` |
+For bounded delegated work, choose a client whose model or tooling fits. Use
+its installed noninteractive command and check its help for supported options.
 
 Prefix Codex with `with-proxy` where the host requires it; confirm offered
 routes with `opencode models` / `pi --list-models` / `qoder --list-models`
@@ -169,23 +159,12 @@ review.
 
 ## pstack model roles
 
-The pstack skills name Cursor model slugs, and this deployment serves none of
-them. Use the client's own routes instead.
-
-- Executor roles (feature, bug-fix, refactor, perf, prose, judgment, workers)
-  run on the session route.
-- Claude Code and MiniMax Code: review, judge, and verification roles use the
-  native advisor on `group/advisor`.
-- OpenCode: those roles use the `supervisor` subagent on
-  `magpie/group/advisor`.
-- Codex: those roles use the `supervisor` agent on `group/conductor`.
-- Kimi Code, Qoder, Pi, and DSH: no enabled supervisor route, so those roles
-  run on the parent model.
-- A device without the gateway wired has no supervisor either; every review
-  role runs on the parent model there.
-
-Never pass a Cursor slug; omit `model` when the client cannot name a route.
-`/setup-pstack` reports this mapping and writes no model rule of its own.
+Use the session route for executor roles. On supported Unix hosts,
+`dotfiles-magpie routes <client>` shows declared routes and
+`dotfiles-magpie status` verifies live wiring. Use the client's advisor or
+`supervisor` agent for reviews when the route is verified.
+Use the parent model when the supervisor is unavailable or unverified.
+Never pass a Cursor slug. Omit `model` when the client cannot name a route.
 
 ## Worktree persistence
 

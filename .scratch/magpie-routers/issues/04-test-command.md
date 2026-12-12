@@ -1,12 +1,9 @@
 # 04: dotfiles-magpie test by model role
 
-**What to build:** Add `test [role…]` to `dotfiles-magpie`. For each requested
-role (default: every role in `models.tsv`), resolve the first candidate that
-`/v1/models` serves, send one `max_tokens: 16` completion to
-`/v1/chat/completions` with `Authorization: Bearer magpie`, and print
-`role|model|ok|<ms>` or `role|model|error|<message>`. This tests OpenCode Go
-through `opencode-go/deepseek-v4.1-flash`, never through its Gemini API.
-`jq` is already a common tool. Exit non-zero if any role fails.
+Add `test [role…]` to `dotfiles-magpie` so operators can probe the model a
+router actually serves. The original OpenCode Go provider check reached a
+Gemini endpoint outside the selected route. The [gateway guide](../../../docs/MAGPIE.md)
+and [fixture tests](../../../tests/test_magpie.py) describe the current command.
 
 **Blocked by:** 01.
 
@@ -19,22 +16,7 @@ through `opencode-go/deepseek-v4.1-flash`, never through its Gemini API.
 - [x] `docs/MAGPIE.md` describes the command and its small token cost.
 - [x] A fake completion endpoint test covers ok, error and an unknown role.
 
-## Comments
-
-- `magpie_test` and `magpie_test_role` live in the engine, so the managed
-  command and the deployment run the same probe. `dotfiles-magpie test
-  [role…]` resolves each role against `GET /v1/models`, takes the first
-  candidate the gateway serves, and sends one `max_tokens: 16` turn to
-  `/v1/chat/completions` with `Authorization: Bearer magpie`.
-- The report starts with `role|model|state|detail`; a success is
-  `role|model|ok|<ms>`, a failure `role|model|error|<message>` with the
-  gateway's own message, and a role with no live candidate
-  `role|-|error|no candidate the gateway serves`. Any failure exits non-zero.
-- `magpie provider test` is never called: it reports a provider's own
-  endpoints, not the model the routers hold, which is how OpenCode Go's Gemini
-  endpoint was probed before.
-
-Checks:
+## Original verification
 
 ```
 bash /tmp/test-check.sh          # the engine probe against the live gateway

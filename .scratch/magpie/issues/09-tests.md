@@ -25,36 +25,12 @@ Update `tests/test_agents.py`, `tests/test_agent_catalog.py`, `tests/test_common
 
 ## Comments
 
-`tests/test_magpie.py` is hermetic. The fake `magpie` is a Python script that
-records every argv and serves the canned answers the apply expects: the
-gateway status, the Codex accounts, the provider and group lookups, the proxy,
-and the group reports. The gateway itself is a loopback HTTP server in the
-test process that serves `/v1/models`. Every test runs against a temporary
-home, so no test reads the real `~/.config/magpie`, `~/.codex`, or `~/.dsh`.
+The [Magpie fixtures](../../../tests/test_magpie.py) use a recorded fake
+command, a loopback model list, and disposable homes. The requirements above
+record the original scope. Current platform support and client ownership
+are described in [the Magpie guide](../../../docs/MAGPIE.md).
 
-The suite covers the order the apply promises (proxy, providers in catalog
-order, model resolution, groups, `magpie pi`, `magpie dsh`, state), the
-forbidden commands, a missing required credential with the variable named, a
-missing optional provider that only warns, a required model with no live match
-that fails with the model list, an optional candidate that is reported and
-skipped, a second apply that writes nothing and keeps every modification
-time, a Codex change that aborts the apply and keeps the backup, the DSH
-profile that stays byte-identical, the official DeepSeek row that fails the
-apply when it changes, an apply on another platform that reports the skip, an
-apply without a gateway that reports the skip, the backups at 0600 pruned to
-ten, and the proxy resolution for a local and for a remote endpoint.
-
-The other suites moved with the work: `tests/test_agents.py` names the two new
-agents in the plan and drives a simulated install that produces the `dsh`,
-`dsh-tui`, and `dst` launchers; `tests/test_agent_catalog.py` covers the two
-new records and their absent Herdr kind; `tests/test_common_providers.py`
-covers the `pnpm` row; `tests/test_version_updates.py` counts the new Bun
-projects; `tests/test_deployment.py` reads the gateway values in the rendered
-Claude settings; `tests/test_agent_payload.py` and
-`tests/test_windows_deployment.py` expect the gateway token. The proxy suite
-needed no change: the new `magpie-apply` section has its policy row.
-
-The full suite on this macOS host:
+The full suite at this macOS checkpoint:
 
 - `DOTFILES_TEST_CHEZMOI=$(command -v chezmoi) python3 -m unittest discover -s tests -v`
   — 669 tests, 28 failures and 14 errors. Every one of them is a host-scope

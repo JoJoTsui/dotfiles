@@ -1369,6 +1369,33 @@ magpie_supervision_gate() {
     printf 'on'
 }
 
+magpie_routes() {
+    local first=0 last index agent state
+    if [ "$#" -gt 1 ]; then
+        magpie_fail 'usage: dotfiles-magpie routes [client]'
+        return 1
+    fi
+    magpie_catalog_validate "$(magpie_catalog_dir)" || return 1
+    last=$(( ${#MAGPIE_SUPERVISION_AGENT[@]} - 1 ))
+    if [ "$last" -lt 0 ]; then
+        magpie_fail 'supervision catalog has no clients'
+        return 1
+    fi
+    if [ "$#" -eq 1 ]; then
+        first=$(magpie_supervision_index "$1") || { magpie_fail 'unknown supervision client'; return 1; }
+        last=$first
+    fi
+    for (( index=first; index<=last; index++ )); do
+        agent=${MAGPIE_SUPERVISION_AGENT[index]}
+        # The offline view reports every catalog client independently of a
+        # deployment run's selection.
+        state=$(unset DEPLOY_AGENTS; magpie_supervision_gate "$agent") || return 1
+        [ "$state" != on ] || state=configured
+        printf 'route|%s|%s|%s|%s|%s\n' "$agent" "${MAGPIE_SUPERVISION_EXECUTOR[index]}" \
+            "${MAGPIE_SUPERVISION_SUPERVISOR[index]}" "${MAGPIE_SUPERVISION_MECHANISM[index]}" "$state"
+    done
+}
+
 # Fail when the catalog enables a pair whose mechanism has no adapter here.
 # The catalog validator accepts the row, because the intent is allowed to name
 # a mechanism this deployment has not built yet; only an apply must refuse it.
@@ -1394,6 +1421,7 @@ magpie_catalog_validate() {
     local families="$dir/families.tsv" supervision="$dir/supervision.tsv"
     local file line member role candidates candidate id provider agent names name family
     local member_list_text entry executor mechanism enabled wired
+    local pair_index pick_index gateway_agent supervisor line_number
     local -a candidate_list member_list name_list entry_list
     for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
         [ -f "$file" ] || { magpie_fail "catalog is missing: ${file##*/}"; return 1; }
@@ -1402,13 +1430,15 @@ magpie_catalog_validate() {
     # No catalog value carries a credential. The scan runs before the shape
     # checks, so a pasted key is reported as a credential.
     for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
+        line_number=0
         while IFS= read -r line || [ -n "$line" ]; do
+            line_number=$((line_number + 1))
             line=${line%$'\r'}
             case "$line" in ''|\#*) continue ;; esac
             IFS='|' read -r -a MAGPIE_ROW_FIELDS <<< "$line"
             for member in "${MAGPIE_ROW_FIELDS[@]}"; do
                 if magpie_value_is_secret "$member"; then
-                    magpie_fail "catalog value looks like a credential: ${file##*/}: $member"
+                    magpie_fail "catalog value looks like a credential: ${file##*/}:$line_number"
                     return 1
                 fi
             done
@@ -1591,6 +1621,25 @@ magpie_catalog_validate() {
             esac
         done
     done < "$picked"
+    # The picker check above already requires each selected group to be visible.
+    for (( pair_index=0; pair_index<${#MAGPIE_SUPERVISION_AGENT[@]}; pair_index++ )); do
+        [ "${MAGPIE_SUPERVISION_ENABLED[pair_index]}" = yes ] || continue
+        agent=${MAGPIE_SUPERVISION_AGENT[pair_index]}
+        magpie_supervision_implemented "$agent" "${MAGPIE_SUPERVISION_MECHANISM[pair_index]}" || continue
+        gateway_agent=$(magpie_supervision_wiring_agent "$agent")
+        magpie_wiring_enabled "$gateway_agent" || continue
+        supervisor=${MAGPIE_SUPERVISION_SUPERVISOR[pair_index]}
+        names=''
+        for (( pick_index=0; pick_index<${#MAGPIE_PICKED_AGENT[@]}; pick_index++ )); do
+            [ "${MAGPIE_PICKED_AGENT[pick_index]}" = "$gateway_agent" ] || continue
+            names=${MAGPIE_PICKED_MODELS[pick_index]}
+            break
+        done
+        if ! magpie_csv_contains "$names" "$supervisor"; then
+            magpie_fail "supervision agent $agent requires $supervisor in picked.tsv"
+            return 1
+        fi
+    done
     return 0
 }
 
@@ -2562,15 +2611,25 @@ magpie_dsh_official_row() {
 # route; the official row keeps its own settings, so the DeepSeek entry in
 # DSH's Models page still switches back.
 magpie_dsh_verify_official_row() {
-    local backup=$1 file profile before after
-    for file in "$HOME"/.dsh/profiles/*/cordis.patch.yml; do
+    local backup=$1 file profile live before after
+    for file in "$backup"/dsh-*/cordis.patch.yml; do
         [ -f "$file" ] || continue
         profile=$(basename "$(dirname "$file")")
-        [ -f "$backup/dsh-$profile/cordis.patch.yml" ] || continue
-        before=$(magpie_dsh_official_row "$backup/dsh-$profile/cordis.patch.yml" || true)
-        after=$(magpie_dsh_official_row "$file" || true)
+        profile=${profile#dsh-}
+        live="$HOME/.dsh/profiles/$profile/cordis.patch.yml"
+        before=$(magpie_dsh_official_row "$file") ||
+            { magpie_fail "cannot read the backed-up DSH profile $profile"; return 1; }
+        after=
+        if [ -f "$live" ]; then
+            after=$(magpie_dsh_official_row "$live") ||
+                { magpie_fail "cannot read the current DSH profile $profile"; return 1; }
+        fi
         if [ "$before" != "$after" ]; then
-            magpie_fail "the official DeepSeek row of the DSH profile $profile changed during the apply"
+            if [ -n "$after" ]; then
+                magpie_fail "the official DeepSeek row of the DSH profile $profile changed during the apply"
+            else
+                magpie_fail "the official DeepSeek row of the DSH profile $profile is missing after the apply"
+            fi
             return 1
         fi
     done

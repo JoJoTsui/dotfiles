@@ -2113,6 +2113,10 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
             self.assertNotIn('ANTHROPIC_AUTH_TOKEN', json.loads(settings.read_text())['env'])
             self.assertIn('device instructions stay', instructions.read_text())
             self.assertIn('## Native Windows specifics', instructions.read_text())
+            role_section = instructions.read_text().split('## pstack model roles', 1)[1].split('\n## ', 1)[0]
+            self.assertIn('Use the parent model when the supervisor is unavailable or unverified.', role_section)
+            self.assertFalse((self.home / '.config/dotfiles/magpie/supervision.tsv').exists())
+            self.assertFalse((self.home / '.local/share/dotfiles/magpie/engine.sh').exists())
             self.assertEqual(retired.read_text(), 'device kimi instructions\n')
             self.assertEqual(custom_skill.read_text(), 'custom skill\n')
             assert_skill_copies(self, self.home, STATIC_LIBRARY,

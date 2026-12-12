@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -304,9 +305,16 @@ elif argv[:1] == ["dsh"]:
         model = load("dsh.json", {"model": ""})["model"]
         print("  DeepSeek Harness  " + (model or "\\u2014") + "  \\u00b7  thinking \\u2014")
     else:
-        if os.environ.get("FAKE_MAGPIE_TOUCH_DSH") == "1":
+        mutation = os.environ.get("FAKE_MAGPIE_DSH_PATCH")
+        if mutation:
             patch = pathlib.Path(os.environ["HOME"]) / ".dsh/profiles/default/cordis.patch.yml"
-            patch.write_text(patch.read_text().replace('name: "official"', 'name: "changed"'))
+            if mutation == "remove":
+                patch.unlink()
+            elif mutation == "change-official":
+                patch.write_text(patch.read_text().replace('name: "official"', 'name: "changed"'))
+            elif mutation == "add-unrelated":
+                with patch.open("a") as stream:
+                    stream.write('- id: fixture-unrelated\\n  name: "extra"\\n')
         save("dsh.json", {"model": argv[1]})
         print("ok")
 elif argv[:1] == ["opencode"]:
@@ -561,13 +569,34 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr.strip(), "")
 
+    def test_rejected_catalog_credentials_are_not_echoed(self):
+        self.catalog_copy()
+        lines = self.read_catalog("providers.tsv").splitlines()
+        index = next(i for i, line in enumerate(lines) if line and not line.startswith("#"))
+        fields = lines[index].split("|")
+        fabricated = "fixture" + "x" * 36
+        fields[-1] = fabricated
+        lines[index] = "|".join(fields)
+        self.write_catalog("providers.tsv", "\n".join(lines) + "\n")
+
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(fabricated in result.stdout or fabricated in result.stderr,
+                         "validator returned its fabricated input")
+        self.assertIn(f"catalog value looks like a credential: providers.tsv:{index + 1}", result.stderr)
+
     def test_every_catalog_declares_its_field_contract(self):
-        for name in CATALOGS:
-            with self.subTest(catalog=name):
-                text = (CATALOG / name).read_text(encoding="utf-8")
-                header = [line for line in text.splitlines() if line.startswith("#")]
-                self.assertTrue(header)
-                self.assertTrue(any("|" in line for line in header))
+        for catalog in CATALOG.glob("*.tsv"):
+            with self.subTest(catalog=catalog.name):
+                lines = catalog.read_text(encoding="utf-8").splitlines()
+                headers = [line[2:].split("|") for line in lines
+                           if re.fullmatch(r"# [a-z][a-z0-9 ]*(?:\|[a-z][a-z0-9 ]*)+", line)]
+                self.assertEqual(len(headers), 1)
+                fields = headers[0]
+                self.assertEqual(len(set(fields)), len(fields))
+                for number, line in enumerate(lines, 1):
+                    if line and not line.startswith("#"):
+                        self.assertEqual(len(line.split("|")), len(fields), f"line {number}")
 
     def test_an_unknown_provider_preset_is_rejected(self):
         self.catalog_copy()
@@ -625,6 +654,7 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertEqual([line.split("|")[0] for line in groups],
                          ["chatgpt", "openai-stack", "conductor", "workhorse", "auto-gpt-6-astra",
                           "advisor"])
+        self.assertEqual(groups[0].split("|")[4], "yes", "a hidden chatgpt group loses model discovery")
         # The gateway's own routes are offered, not declared: the deployment
         # names them and never writes their routing.
         families = [line for line in (CATALOG / "families.tsv").read_text(encoding="utf-8").splitlines()
@@ -997,6 +1027,32 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("supervision agent claude runs on group/conductor but its wiring row "
                       "names group/workhorse", result.stderr)
+
+    def test_an_active_supervisor_must_be_visible_and_picked(self):
+        for missing in (("visible.tsv",), ("picked.tsv",), ("visible.tsv", "picked.tsv")):
+            with self.subTest(missing=missing):
+                self.catalog_copy()
+                for catalog in missing:
+                    lines = self.read_catalog(catalog).splitlines()
+                    prefix = "minimax-code|"
+                    entry = "advisor" if catalog == "visible.tsv" else "group/advisor"
+                    for index, line in enumerate(lines):
+                        if line.startswith(prefix):
+                            names = line.removeprefix(prefix).split(",")
+                            names.remove(entry)
+                            lines[index] = prefix + ",".join(names)
+                    self.write_catalog(catalog, "\n".join(lines) + "\n")
+                result = self.validate()
+                self.assertNotEqual(result.returncode, 0)
+                if "picked.tsv" in missing:
+                    self.assertIn("supervision agent minimax requires group/advisor in picked.tsv", result.stderr)
+                else:
+                    self.assertIn("picked group is not visible to minimax-code: group/advisor", result.stderr)
+        wiring = self.read_catalog("wiring.tsv")
+        self.write_catalog("wiring.tsv", wiring.replace("minimax-code|group/workhorse|magpie|yes",
+                                                        "minimax-code|group/workhorse|magpie|no"))
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_pair_without_a_supervisor_route_cannot_name_one(self):
         self.rewrite("pi|group/workhorse|-|route-only|no",
@@ -2635,6 +2691,9 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
     def test_the_visible_catalog_narrows_each_agent_after_the_groups(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for command in self.commands():
+            if command.startswith("visible "):
+                self.assertNotIn("--only-picked", command)
         names = "chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,kimi-code-cn,opencode-go,minimax-cn"
         narrowing = [command for command in self.commands() if len(command.split()) == 3
                      and command.startswith("visible ")]
@@ -3390,32 +3449,28 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual([command for command in self.commands() if command.startswith("codex ")],
                          ["codex scope", "codex scope profile", "codex group/workhorse"])
     def test_a_changed_official_deepseek_row_aborts_the_apply(self):
-        self.seed_home()
-        script = self.root / "apply.sh"
-        script.write_text(
-            "export HOME=" + repr(str(self.home)) + "\n"
-            "source " + repr(str(ENGINE)) + "\n"
-            "magpie_apply\n",
-            encoding="utf-8")
-        environment = {
-            "HOME": str(self.home),
-            "PATH": f"{self.tools}:/usr/bin:/bin:/usr/sbin:/sbin",
-            "MAGPIE_BIN": str(self.fake),
-            "MAGPIE_CATALOG_DIR": str(self.catalog),
-            "MAGPIE_PROXY_URL": "http://127.0.0.1:7897",
-            "FAKE_MAGPIE_STATE": str(self.state),
-            "FAKE_MAGPIE_GATEWAY": "http://127.0.0.1:%d" % self.server.server_address[1],
-            "FAKE_MAGPIE_TOUCH_DSH": "1",
-            "MAGPIE_APP": str(self.fake),
-            "DEPLOY_PLATFORM": "macos",
-            "XDG_STATE_HOME": str(self.home / ".local/state"),
-            "XDG_CONFIG_HOME": str(self.home / ".config"),
-            "TMPDIR": str(self.tmp),
-        }
-        result = subprocess.run(["/bin/bash", str(script)], env=environment,
-                                capture_output=True, text=True, timeout=120)
+        result = self.apply(environment={"FAKE_MAGPIE_DSH_PATCH": "change-official"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the official DeepSeek row of the DSH profile default changed", result.stderr)
+
+    def test_a_removed_dsh_profile_reports_the_missing_official_row(self):
+        result = self.apply(environment={"FAKE_MAGPIE_DSH_PATCH": "remove"})
+        patch = self.home / ".dsh/profiles/default/cordis.patch.yml"
+        self.assertFalse(patch.exists())
+        backup_root = self.home / ".local/state/dotfiles/magpie/backups"
+        backups = list(backup_root.glob("*/dsh-default/cordis.patch.yml"))
+        self.assertEqual(len(backups), 1)
+        self.assertIn('- id: llm-deepseek\n  name: "official"\n', backups[0].read_text())
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("the official DeepSeek row of the DSH profile default is missing", result.stderr)
+        self.assertNotIn("the official DeepSeek row of every DSH profile is unchanged", result.stdout)
+
+    def test_an_added_unrelated_dsh_row_keeps_the_official_row_valid(self):
+        result = self.apply(environment={"FAKE_MAGPIE_DSH_PATCH": "add-unrelated"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        patch = self.home / ".dsh/profiles/default/cordis.patch.yml"
+        self.assertIn("- id: fixture-unrelated", patch.read_text())
+
     def test_the_apply_keeps_the_codex_configuration_untouched(self):
         codex = self.home / ".codex/config.toml"
         self.apply()

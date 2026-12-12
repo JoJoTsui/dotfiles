@@ -1,9 +1,7 @@
 # Magpie model gateway
 
-Magpie is the model gateway this deployment runs. It listens on
-`127.0.0.1:3425`, serves the OpenAI, Anthropic, and Gemini compatible APIs,
-and routes every request to a **model provider**: a vendor account or API key
-whose models the gateway serves under `provider/model`.
+Magpie serves the OpenAI, Anthropic, and Gemini compatible APIs. Use
+`dotfiles-magpie status` to see the gateway address and available routes.
 
 The repository owns the *intent*: which providers exist, which models each
 routing group holds, and which agent uses which group. Magpie owns the
@@ -16,7 +14,7 @@ remain device-owned; the deployment guards both files against changes.
 
 | Owner | Owns | Never owns |
 | --- | --- | --- |
-| The repository | the nine catalogs, Claude Code's settings, Pi's default provider and model, OpenCode's `supervisor` agent record, the bootstrap switch, the Codex content guard, Codex's supervisor agent definition, MiniMax Code's four advisor scalars, and the supervision pair every client runs | any credential, any generated agent entry, any configuration key it does not name |
+| The repository | [catalogs](../deployment/magpie/), Claude Code's settings, Pi's default provider and model, OpenCode's `supervisor` agent record, the bootstrap switch, the Codex content guard, Codex's supervisor agent definition, MiniMax Code's advisor settings and the supervision pairs | any credential, any generated agent entry, any configuration key it does not name |
 | Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, OpenCode's Magpie model and `providers.magpie` block, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json`, MiniMax Code's `custom_provider.magpie` entry and default model, Claude Code's `advisorModel` and its advisor tool flag | the intent: which models a group holds, Codex's base config and authentication, MiniMax Code's and Claude Code's other configuration |
 | Neither | `~/.codex/config.toml` and `~/.codex/auth.json`, the rest of the official OpenCode and Kimi Code configurations, and the rest of MiniMax Code's configuration | — |
 
@@ -29,18 +27,15 @@ the cask and never installs it:
 brew install --cask magpie   # the operator's step; the deployment never installs it
 ```
 
-The deployment adopts the cask and records the floor it accepts
-(`0.1.4325`); it never installs the cask and never upgrades it. When its
-application binary is absent, the deployment installs the pinned native CLI
-instead. The macOS release assets are pinned but have not been executed in the
-native verification for this change.
+When the application binary is absent, the deployment installs the pinned
+native CLI. The macOS app-absent release still needs a native execution check.
 
 The repository owns two managed commands:
 
 - `~/.local/bin/magpie` runs the application binary when it is present, or the
   installed native CLI when it is absent. It never replaces either binary.
-- `~/.local/bin/dotfiles-magpie` is the deployment's half of the gateway:
-  `apply`, `status`, `providers`, `test`, `start`, `stop`, and `install`.
+- `~/.local/bin/dotfiles-magpie` manages and inspects the deployment's gateway.
+  Run `dotfiles-magpie help` for the current commands.
 
 The app owns its gateway and login item. The deployment never installs
 `magpie daemon`; it verifies `magpie status --json` and, on the real account
@@ -147,276 +142,49 @@ applying it.
 
 ## The catalogs
 
-The catalogs live in `deployment/magpie/` and are the only place the model
-intent is written. A vendor rename is a config edit, not a code change. Each
-one reaches the managed command through a `{{ include }}` wrapper under
-`dot_config/dotfiles/magpie/`, so the deployment and `dotfiles-magpie` read
-the same bytes.
+Use the [catalog headers](../deployment/magpie/) for field definitions and
+the [catalog and apply tests](../tests/test_magpie.py) for constraints across
+files. Review executor changes in [wiring.tsv](../deployment/magpie/wiring.tsv)
+separately from [supervision.tsv](../deployment/magpie/supervision.tsv).
+Check live wiring with `dotfiles-magpie status` before relying on a supervisor.
 
-### `providers.tsv` — `role|magpie provider|key source|required`
+Hiding `group/chatgpt` also hid its models from `/v1/models`,
+which the next apply needs to resolve group members. Use
+[families.tsv](../deployment/magpie/families.tsv) for routes whose membership
+the gateway owns.
 
-| Field | Meaning |
-| --- | --- |
-| role | the repository name of one model provider; a group member and a model candidate's provider prefix refer to it |
-| magpie provider | the Magpie preset that owns the provider's accounts |
-| key source | `codex-account`, `plugin-account`, `env:NAME`, or `json:PATH:KEY` |
-| required | `yes` when the provider must exist, `no` when its absence is only reported |
+The app's **Agents** page edits the same [picks](../deployment/magpie/picked.tsv).
+The [visibility](../deployment/magpie/visible.tsv) policy leaves room for
+models starred later. The December 10, 2026 GUI audit found that Zed had delisted
+`zed/gpt-6.1-sol`.
 
-### `models.tsv` — `role|candidate ids|required`
-
-The candidates are the model ids the gateway may serve for that role, in
-preference order. A trailing `?` marks a candidate optional: it is reported
-and skipped when the gateway does not serve it. A required role with no live
-model fails the apply with the model list the gateway serves.
-
-### `groups.tsv` — `id|members|routing|stays|listed|purpose`
-
-A member is a model role or `group/<id>` for another group. `drain` spends a
-member's accounts until they are used up, moves to the next member, and never
-returns to an earlier one. `listed=no` keeps a group out of the agent pickers
-while it stays reachable as another group's member, but it also removes the
-models the group names from `/v1/models`; the deployment therefore keeps
-`group/chatgpt` listed so the next apply can still resolve its members.
-
-A model role may pin a reasoning effort as `role:<effort>`, where the effort
-is one of `none|minimal|low|medium|high|xhigh|max`. The deployment strips it
-for the role lookup and appends it to the model id the role resolves to, so
-`conductor.kimi:max` becomes `kimi-code-cn/k3.1-pro:max`. A group reference
-carries no effort, because a group keeps its own routing. A group without a
-suffixed member keeps Magpie's `effort=agent` default.
-
-A row names a group the deployment owns: the apply creates it and keeps its
-members, routing and stays current. A gateway route the deployment only offers
-is not a group and is declared in `families.tsv`.
-
-### `families.tsv` — `name|id|purpose`
-
-A gateway route the deployment offers in the pickers without owning it. The
-gateway holds the route, its routing and its members; the deployment names it
-and never writes it. `name` is the name `magpie visible` reports and accepts
-for the route, and `id` is the model id the gateway publishes for it, the form
-a client and the picker use. A visible row names the route by `name`, a picked
-row by `id`, and the status reports the route under its `name` with the `id` it
-must be published under.
-
-### `wiring.tsv` — `agent|group|owner|enabled`
-
-`owner` is `repo` when the deployment writes the agent's configuration by
-hand, `magpie` when Magpie generates it, and `inherited` when the agent
-follows another agent. Codex is wired only through Magpie's separate-profile
-mode; Claude Code's settings remain repo-owned. OpenCode is Magpie-owned: the
-CLI writes its default model and the `providers.magpie` block beside the
-device's own providers, so the client's own models stay selectable — with one
-forced exception owned by the repository: the client-settings template
-disables the native `opencode-go/qwen4-max` model (a forced policy leaf, so
-re-enabling it takes a repository edit). That model is in no picked list and
-the GUI exposes only DeepSeek V4.1 Flash for OpenCode Go, but the native
-provider's full catalog is reachable by any scripted `-m`, which spent
-subscription quota unnoticed in December 2026. Every other native model
-stays manually selectable; the template's automatic slots name only
-`magpie/group/workhorse` and `magpie/group/advisor` (the default model
-route is Magpie's write, declared identically in the gateway render):
-title, summary, compaction and the delegated
-subagents are pinned to the cheap route, while Build and Plan follow the
-session's manual choice. The `agent`
-is the name Magpie uses for the agent, which is also what `magpie visible` and
-`pickedModels` use: MiniMax Code is `minimax-code` here and `minimax` in the
-agent provider catalog, which is the name a bootstrap selection carries. An
-explicit bootstrap agent selection excluding Codex preserves its profile,
-visibility, and picked models; one excluding MiniMax Code leaves its
-visibility, picked models, wiring, and advisor alone. A standalone
-`dotfiles-magpie apply` has no selection and uses the enabled catalog rows.
-
-### `supervision.tsv` — `agent|executor|supervisor|mechanism|enabled`
-
-The pair each client runs: the route that does the work, the route that reviews
-it, and how the client connects the two. `agent` is the client's name in the
-agent provider catalog, which is also the name a bootstrap selection carries;
-MiniMax Code is `minimax-code` in `wiring.tsv` and `minimax` here. `mechanism`
-is one of:
-
-| Mechanism | Client | What the deployment writes |
-| --- | --- | --- |
-| `native-advisor` | MiniMax Code, Claude Code | the client's own advisor keys or field |
-| `subagent` | OpenCode, Codex, Kimi Code, Qoder | a named child agent carrying the strong model |
-| `profile` | none enabled | a second `-p` profile (Codex's pair as two profiles stays unbuilt: see the supervision section) |
-| `route-only` | Pi, DSH | nothing: one model per session, so the pair is two routes an operator switches between |
-
-An enabled row must run on the group its `wiring.tsv` row names, that row must
-be enabled, and its mechanism must have an adapter in this deployment; a row
-whose supervisor is `-` cannot be enabled, because there is nothing to review
-on. A per-row `enabled=no` writes nothing and leaves whatever an earlier apply
-wrote, so turning supervision off is a catalog edit rather than a rewrite. The
-catalog never changes a wiring row: making an agent's own sessions cheaper is a
-separate edit, which is why the executor column has to match the wiring instead
-of overriding it. A supervisor route is always a Magpie group —
-`group/advisor` or `group/conductor` (catalog validation rejects any other
-group, and a catalog test pins the shipped rows) — never a
-model the client names itself, so no agent's native advisor/subagent model
-can spend beside the gateway routes. The Kimi Code and Qoder rows already
-carry `group/conductor`; they stay `enabled=no` with no adapter and no live
-supervisor record because neither client is wired to the gateway, so the
-route their sessions cannot reach must not be enabled.
+The OpenCode template blocks `opencode-go/qwen4-max` because a scripted
+`-m` invocation spent subscription quota in December 2026 despite the model
+being absent from the picker. Preserve manual selection for other native
+models and review automatic routes separately.
 
 ### pstack model roles
 
-The pstack skills name Cursor model slugs, so the shared instruction block
-maps their roles onto the supervision pair. Executor roles run on the client's
-session route, and review, judge, and verification roles use the client's
-supervisor: the native advisor on Claude Code and MiniMax Code, OpenCode's
-`supervisor` subagent, or Codex's `supervisor` agent. Kimi Code, Qoder, Pi,
-and DSH have no enabled supervisor row and use the parent model. The block
-never lets a pstack role spend beside the gateway routes, and a payload test
-reads `supervision.tsv` and fails when the two disagree by name.
-
-`setup-pstack` and `poteto-mode` carry repo-owned root documents through
-`skill-layouts.tsv`, because the upstream documents name a Cursor model rule
-and a `poteto-agent` subagent type this deployment does not serve. The
-derived `setup-pstack` reports the live `supervision|` status line and writes
-no rule; the derived `poteto-mode` points its Subagents section at this
-mapping and keeps its playbooks, references, scripts, and worker brief as
-upstream bytes. The rest of the pstack suite stays upstream too, and the
-shared block maps its model roles at invocation so no Cursor slug reaches a
-client. `typescript-best-practices` is a third derived root: only its
-upstream `paths:` line is removed, because Claude Code does not register a
-paths-scoped user skill, verified live against the pinned client.
-
-### `visible.tsv` — `agent|names`
-
-`names` is a comma-separated list of declared group ids, Magpie provider
-ids, and the names of the gateway routes in `families.tsv`. The apply runs
-`magpie visible <agent> <names>` after the groups and
-before the agent wiring, and only when the narrowing differs from what
-`magpie visible <agent>` reports. It never passes `--only-picked`: that
-freezes the current list and would hide a model starred later. A provider id
-in a row lets that provider's picked models through; the exact set is
-`picked.tsv`. `status` prints the live narrowing as `visible|agent|names`.
-An optional provider that is not provisioned, an incomplete group, and a route
-the gateway does not publish are omitted from the live narrowing; their picked
-entries remain in the catalog for a later apply.
-
-### `picked.tsv` — `agent|entries`
-
-`entries` is the per-agent "only models I pick" list: a group entry is
-`group/<id>`, a model entry is `provider/model`, and a gateway route is the
-model id the gateway publishes for it. Every entry must be inside
-the agent's `visible.tsv` row; the catalog validation rejects one that is not.
-The apply writes the list into Magpie's own settings
-(`~/.config/magpie/settings.json`, key `pickedModels`) with a Python merge
-that preserves every other key and every other agent's picks, at 0600, then
-runs `magpie visible` so Magpie saves and serves it. This is the one write the
-deployment makes into Magpie's store; the app's **Agents** page edits the same
-key when the operator ticks a model. `status` prints
-`picked|agent|<n> entries`.
-
-The shipped agent picks follow this Mac's provider selections: Codex and OpenAI
-6.2 Sol/Astra and 6.1 Sol/Terra; Zed 6 Luna; Kimi Code K3.1 Pro
-and Kimi for Coding; OpenCode Go DeepSeek V4.1 Flash; and MiniMax M3.1 Flash.
-The older GPT-6 Astra is not exposed by the currently selected providers, so
-the agent picks use GPT-6.2 Astra. The Zed provider delisted 6.1 Sol in the
-app, so the picks dropped `zed/gpt-6.1-sol` with it (2026-12-10 GUI audit).
-
-### `plugins.tsv` — `name|source|version|enabled`
-
-One row per community plugin the deployment pins: the short name
-`magpie plugin on|off` takes, the npm package, the exact version, and whether
-the deployment ensures it. The deployment installs an absent package with
-`magpie plugin add npm:<source>@<version>`, turns an installed-but-off plugin
-on with `magpie plugin on <name>`, and never updates or removes a present one.
-The plugin is community-owned: the repository only pins and installs it.
-Magpie 0.1.4351 reports an empty fresh-home list as `[]`; after installation,
-it reports an object with `loaded` and `plugins`. Both empty-list and object
-responses are accepted. An unreadable response still stops the apply before
-any plugin install.
-
-A plugin that signs in to a provider needs a human sign-in after it is
-installed. For the Zed plugin that is `magpie plugin login zed`, or the
-**Plugins** page of the Magpie app. The deployment never runs the sign-in.
-`status` reports the plugin as `plugin|<name>|loaded`, `off`, or `missing`.
+Check the [shared fallback](../deployment/agent-payload/AGENTS.md#pstack-model-roles)
+when changing a client's supervision mechanism. The upstream workflows assume
+Cursor model names and a `poteto-agent` type unavailable here. Review client
+adaptations in the [skill layouts](../deployment/skill-layouts.tsv).
 
 ## The apply order
 
-`magpie-apply` runs after `install-agents` and before `prepare-shell`, so the
-app, the agents, and the client settings exist before the gateway is wired.
+Check the [stage catalog](../deployment/stages.tsv) and
+[apply engine](../deployment/magpie.sh) for ordering. Standalone
+`dotfiles-magpie apply` covers enabled agents, so use a targeted bootstrap
+when you need to leave other agents alone.
 
-1. Validate the catalogs, capture the content digests of Codex's base
-   configuration and authentication, and preflight separate-profile collisions
-   before installing a CLI or changing the gateway. The preflight refuses a
-   linked or
-   non-directory Codex home, a linked or non-regular profile or catalog path,
-   a generated file with another name, a profile path whose link count cannot
-   be read, and an unrecorded profile or catalog.
-2. Ensure the gateway answers: `magpie status --json`. On the real account
-   home the app is opened and waited for, and a headless host starts
-   `magpie serve` and waits for it. A gateway that still does not answer
-   fails the step with the command that fixes it; a platform without Magpie
-   is skipped before this point.
-3. Plan proxy, plugins, and providers; fail preflight for missing required
-   credentials before changing gateway settings.
-4. Select the separate Codex profile, before the gateway changes, the backup,
-   and the provider registration: read the scope with the read-only getter
-   `magpie codex scope`, and select it with `magpie codex scope profile` when
-   it is not selected yet. The getter has to succeed and answer `Codex
-   applies to default` or `Codex applies to profile`; a getter that fails
-   stops the run even when it printed an answer. The pinned CLI refuses that
-   change while the ordinary Codex integration is connected, so the run stops
-   there; the deployment disconnects and retags nothing. The base
-   configuration and authentication content digests are compared after the
-   selection whether the command succeeded or failed, and the run reports a
-   change rather than claiming the ordinary integration was preserved.
-5. Back up client files (including MiniMax Code's `config.yaml`) and register a
-   missing credential-free ChatGPT account provider, then check that Codex's
-   configuration is unchanged.
-6. Resolve the model roles against `GET /v1/models`. If this fails after the
-   account provider was registered, the provider and backup remain; client
-   wiring and recorded deployment state have not been changed.
-7. Write the proxy when it differs and ensure the pinned plugins. `magpie
-   plugin list --json` reports `.loaded[].spec`, so an absent package is
-   installed and a loaded-but-off one is turned on.
-8. Measure the ChatGPT account's allowance, before a group that drains the
-   account is wired. `magpie accounts codex --json` reports each allowance
-   window, its used and remaining share, and when it resets. A spent account
-   is not a failure: the group drains to its next member. The run says so,
-   because a group that looks healthy and serves a different member than the
-   operator expects is the failure this avoids.
-9. Ensure the groups: `magpie group add`, or `magpie group set` when the
-   member order, the routing mode or the stay mode differs. The gateway's
-   answer is compared on all three, so a group whose routing drifted is
-   repaired instead of left as it is.
-10. Write the per-agent picked list into Magpie's settings, only when it
-    differs.
-11. Narrow each agent: `magpie visible <agent> <names>`, only when it differs,
-    and again for every agent whose picked list changed so the gateway serves
-    the new list.
-12. Wire selected Magpie-owned agents. For Codex, create a private profile
-    placeholder before Magpie writes it, and verify the resulting profile and
-    unchanged base config/authentication. Pi uses `magpie pi group/workhorse`;
-    DSH uses `magpie dsh group/workhorse` only when selected; MiniMax Code
-    uses `magpie minimax-code magpie/<group>`, and the getter and the file's
-    `defaultModel` are verified before the run continues.
-13. Write MiniMax Code's four advisor scalars, when the enabled Magpie-owned
-    `minimax-code` row is in the selection. The step was planned with the
-    other client changes, so the backup holds the pre-change configuration,
-    and it runs right after the wiring because the entry it verifies is the
-    one Magpie wrote in this apply. A file it cannot edit safely fails the
-    run and keeps the backup.
-14. Write Claude Code's advisor through Magpie's own CLI, when the enabled
-    `claude` row is in the selection. `magpie claude advisor <group>` validates
-    the route against the gateway and edits the client's settings itself, so
-    the deployment never becomes a second writer of that file. The step runs
-    after the groups exist and cannot run before the gateway answers.
-15. Migrate the repo-owned client settings through the client-settings
-    merger: Claude Code's gateway environment and `opus` alias, Pi's default
-    provider and model. The step asks the merger whether the wiring would
-    change a file before it backs up anything, so the backup holds the
-    originals and a current device keeps its files and their modification
-    times. The merge runs only after the gateway changes succeed.
-16. Verify that DSH's official `llm-deepseek` row is unchanged and that both
-    Codex's base configuration and authentication still hold the same content.
-17. Write `~/.local/state/dotfiles/magpie/state.tsv` through a temporary file.
-
-A run with nothing to change writes no files and keeps every modification
-time.
+- A connected ordinary Codex integration can prevent profile selection.
+  Review the existing integration before deciding whether to disconnect it.
+- If model resolution fails after account registration, check the backup and
+  registered provider before retrying. See [rollback](#rollback).
+- Sign in to Zed yourself with `magpie plugin login zed` or the app's
+  **Plugins** page.
+- Check the ChatGPT account's remaining allowance when a healthy group
+  unexpectedly serves a different member.
 
 ## Codex: separate Magpie sessions
 
@@ -914,33 +682,15 @@ the apply writes it into the gateway like any other device proxy.
 
 ## Group semantics
 
-`group/conductor` is the strong route: `codex/gpt-6.2-sol` at medium,
-then `openai/gpt-6.2-sol` at medium, then `kimi-code-cn/k3.1-pro` at max. Each
-Sol provider falls back to its 6.1 Sol when 6.2 is not served. It
-does not contain GPT-6.1 Terra. It is Codex's supervisor route, and every
-agent can still pick it manually beside the groups. No client's main loop
-runs on it any more: Claude Code's tiers and classifier, like every other
-executor, run `group/workhorse`, the cheap group over two providers (MiniMax
-M3.1 Flash, then DeepSeek V4.1 Flash). A classifier pinned to one provider's
-model denies every checked action when that account is exhausted, which is
-what happened on this Mac while the ChatGPT-plan quota was spent, so the
-route is a group that drains to its next member. An isolated auto-mode check
-on this Mac reached that route through Magpie; verify the route on each device
-before applying, because an unavailable classifier causes checked actions to be
-denied.
+The [group catalog](../deployment/magpie/groups.tsv) gives the candidate order,
+and [the model catalog](../deployment/magpie/models.tsv) gives available
+fallback model IDs. Use `dotfiles-magpie status` to inspect the deployed routes.
 
-`group/advisor` is MiniMax Code's reviewer: `conductor.minimax` (M4), then
-`conductor.kimi:max` (K3.1 Pro). `conductor.minimax` is optional, so a gateway
-that does not serve M4 writes the group with K3.1 Pro alone. The route drains
-the same accounts `group/conductor` falls back to, so a busy advisor can spend
-the account Codex's supervisor would use next.
-
-`group/openai-stack` is the manual OpenAI stack that keeps Terra:
-`group/chatgpt` (Codex Sol medium, Terra high), `openai/gpt-6.1-sol` medium,
-`openai/gpt-6.1-terra` high, then Kimi max. `group/workhorse` is the cheap
-executor every wired client's main loop runs: MiniMax M3.1 Flash at max, then
-DeepSeek V4.1 Flash at max.
-`group/chatgpt` holds the ChatGPT plan models at Sol medium and Terra high.
+The permission classifier uses a group so it can fall back when a provider
+account is exhausted. An isolated auto-mode check on this Mac reached that
+route through Magpie. Verify the route on each device before applying because
+classifier outages deny checked actions. Advisor and conductor routes share
+some provider accounts, so concurrent review can consume their shared quota.
 
 The four GPT routes are each named once. Three belong to the gateway and the
 deployment only offers them; the fourth is a group the deployment owns. The
@@ -1107,6 +857,7 @@ PowerShell or native Windows verification; see `docs/WINDOWS_DEPLOYMENT.md`.
 ```bash
 dotfiles-magpie apply       # apply the catalogs to the local gateway
 dotfiles-magpie status      # gateway, proxy, plugins, providers, groups, visibility, guard
+dotfiles-magpie routes codex  # installed catalog intent without a gateway request
 dotfiles-magpie providers   # the provider catalog and its credential sources
 dotfiles-magpie test        # one tiny completion per model role
 dotfiles-magpie test conductor.deepseek   # one role
@@ -1139,7 +890,7 @@ command does not carry; it reports that it leaves them to the deployment.
 role in `models.tsv` when none is named. A role is tested through the **first
 candidate the gateway serves**, resolved from `GET /v1/models`, so OpenCode Go
 is tested through `opencode-go/deepseek-v4.1-flash` and never through its
-Gemini API. Each role gets one `max_tokens: 16` turn against
+Gemini API. Each role gets one short turn against
 `/v1/chat/completions` with `Authorization: Bearer magpie`.
 
 The report is one line per role:

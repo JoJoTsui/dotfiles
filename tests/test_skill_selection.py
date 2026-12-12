@@ -154,6 +154,7 @@ class CatalogTaggingTests(unittest.TestCase):
                       (SOURCE / "deployment/skill-layouts.tsv").read_text())
         # The upstream document's job is a Cursor model rule this deployment
         # does not serve; the derived one reports the gateway routes instead.
+        self.assertIn("dotfiles-magpie routes <client>", text)
         self.assertIn("dotfiles-magpie status", text)
         self.assertIn("supervision|", text)
         self.assertIn("No `~/.cursor/rules/pstack-models.mdc`", text)
@@ -176,10 +177,8 @@ class CatalogTaggingTests(unittest.TestCase):
                     "poteto-mode|scripts|scripts|upstream"):
             self.assertIn(row, layouts)
         self.assertIn("pstack model roles section of the shared instructions", text)
-        self.assertIn("native advisor on Claude Code and MiniMax Code", text)
-        self.assertIn("supervisor` subagent on OpenCode", text)
-        self.assertIn("supervisor` agent on Codex", text)
-        self.assertIn("never pass a Cursor slug", text)
+        self.assertNotIn("group/advisor", text)
+        self.assertNotIn("group/conductor", text)
         # A Cursor-only agent type or slug never reaches the deployed root.
         self.assertNotIn("poteto-agent", text)
         for slug in ("claude-opus-5-5", "claude-fable-5-2", "gemini-4-neon",

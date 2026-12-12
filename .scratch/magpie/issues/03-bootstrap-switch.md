@@ -1,6 +1,8 @@
 # 03: Bootstrap switch and action wiring
 
-**What to build:** `bootstrap.sh` gains `--no-magpie` and `DOTFILES_MAGPIE`, with the step on by default on macOS and off elsewhere. `--plan` reports `"magpie": true|false`. `magpie-apply` joins the default action list after `install-agents`, is skipped under `--apply-only` and `--agents-only` with a stated reason, and gets a `deployment/proxy-policy.tsv` row (`magpie-apply|yes|provider requests leave through the device proxy`). Update `bootstrap.sh --help`.
+**Initial scope:** Add the gateway switch and expose its decision in the public plan.
+The [stage catalog](../../../deployment/stages.tsv) owns order and routing.
+The [Magpie guide](../../../docs/MAGPIE.md) covers current platform support.
 
 **Blocked by:** 02.
 
@@ -14,26 +16,7 @@
 
 ## Comments
 
-`bootstrap.sh` resolves the switch after the profile: the step is on for
-macOS, and `--no-magpie` or `DOTFILES_MAGPIE=false` turns it off everywhere.
-`DOTFILES_MAGPIE=true` does not turn it on elsewhere, because the catalog and
-the gateway are macOS-only today. The reason the step is off is kept in one
-variable, so every run prints the same line: the platform does not have
-Magpie, the step is disabled, or `--apply-only`/`--agents-only` applies files
-and installs agents without the gateway.
-
-`magpie-apply` is inserted right after `install-agents`, so the cask, the
-agents, and the client settings exist before the gateway is wired, and it
-still runs before `prepare-shell`. The restricted modes keep their own action
-list and say why the gateway is skipped. `--plan` reports `"magpie": true` or
-`false` next to `"proxy"`.
-
-`deployment/proxy-policy.tsv` gains `magpie-apply|yes|provider requests leave
-through the device proxy`. The section reaches the providers through the
-proxy while the loopback gateway stays direct, because the policy keeps
-`no_proxy` on the local addresses.
-
-Tests run:
+Verification at the initial macOS rollout:
 
 - `bash -n bootstrap.sh` — passes.
 - `python3 -m unittest test_magpie -v` — 23 tests, all pass. The switch tests

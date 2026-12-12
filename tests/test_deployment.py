@@ -252,6 +252,15 @@ prepare_shell() { :; }
                 self.assertIn("REPLACE_ME", (self.home / ".kimi-code/config.toml").read_text())
                 profile = json.loads((self.home / ".config/dotfiles/profile.json").read_text())
                 self.assertEqual(profile["role"], role)
+                catalogs = source / "deployment/magpie"
+                deployed = self.home / ".config/dotfiles/magpie"
+                self.assertEqual({p.name for p in deployed.glob("*.tsv")},
+                                 {p.name for p in catalogs.glob("*.tsv")})
+                for catalog in catalogs.glob("*.tsv"):
+                    target = deployed / catalog.name
+                    self.assertFalse(target.is_symlink(), target)
+                    self.assertTrue(target.read_bytes().rstrip(b"\n") == catalog.read_bytes().rstrip(b"\n"),
+                                    f"{preset} changed the contents of {catalog.name}")
                 job_dir = self.home / ".local/share/dotfiles/t9k-automation"
                 runner = self.home / ".local/bin/t9k-run-job"
                 self.assertEqual(job_dir.is_dir(), preset == "t9k")
@@ -267,6 +276,22 @@ prepare_shell() { :; }
                     self.assertTrue(all(p.is_file() and not p.is_symlink() for p in job_dir.iterdir()))
                     self.assertFalse(runner.is_symlink())
                     self.assertTrue(runner.stat().st_mode & 0o100)
+                    magpie = self.home / ".local/bin/dotfiles-magpie"
+                    offline = {"HOME": str(self.home), "PATH": f"{self.guards}:/usr/bin:/bin"}
+                    catalog_routes = subprocess.run(
+                        [magpie, "routes", "codex"], env=offline, cwd=self.root,
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(catalog_routes.returncode, 0, catalog_routes.stderr)
+                    self.assertEqual(catalog_routes.stdout,
+                                     "route|codex|group/workhorse|group/conductor|subagent|configured\n")
+                    live_status = subprocess.run(
+                        [magpie, "status"], env=offline, cwd=self.root,
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertNotEqual(live_status.returncode, 0)
+                    self.assertIn("require the real account home", live_status.stderr)
+                    self.assertNotIn("forbidden external command", live_status.stderr)
                     manifest = subprocess.run(
                         [runner, "-n", "render-smoke", "-s", "/t9k/mnt/joey/work/task.sh",
                          "-g", "2", "--shm", "32Gi", "--print", "--", "argument with spaces"],

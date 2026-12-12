@@ -87,7 +87,9 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 **Defaults for every `Task` call.** `run_in_background: true`, agent mode (readonly strips MCP), and file pointers not inlined context.
 
-**Models.** This deployment serves no Cursor model slug. Follow the pstack model roles section of the shared instructions: executor roles (code, prose, judgment, trivial edits, swarm workers) run on the session route, and review, judge, and verification roles use the client's supervisor: the native advisor on Claude Code and MiniMax Code, the `supervisor` subagent on OpenCode, or the `supervisor` agent on Codex. A client with no enabled supervisor route runs the review role on the parent model. Omit `model` when the client cannot name a route, and never pass a Cursor slug. Reasoning effort is the member suffix in `deployment/magpie/groups.tsv`; `/setup-pstack` reports the live pair and writes no model rule.
+**Models.** Follow the pstack model roles section of the shared instructions.
+`/setup-pstack` reports declared routes and live wiring. Reasoning effort is
+the member suffix in `deployment/magpie/groups.tsv`.
 
 You own every subagent's work. Review the diff and write your own summary. A second opinion is the same prompt on another vendor's model.
 
