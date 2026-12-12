@@ -93,6 +93,15 @@ update must rerun migration and encrypted sync tests before changing this pin.
 
 ## Native-shell limits
 
+Keep native history and backups outside Git. The index checks reject known
+history paths and check staged deployment files for common credential formats.
+Run `PYTHONPATH=tests python3 -m unittest test_tracked_ignored_paths` before
+sharing changes. Use the provider's masked prompt for new credentials.
+If an earlier commit or history entry contained a real secret, revoke or
+rotate it first. Review copies and backups separately before any cleanup.
+Deleting a tracked file leaves earlier commits reachable.
+See [GitHub's sensitive data guidance](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
+
 Atuin's built-in filter recognizes known credential patterns; it cannot detect
 every possible secret. This filter controls Atuin recording and migration.
 Bash, Zsh and Nushell can also retain their own native history, with their own

@@ -21,7 +21,43 @@ credentials.*
 *.pem
 *.token
 .env
+.env.*
+!.env.example
 magpie.env
+magpie.env.*
+.netrc
+.npmrc
+dot_netrc
+dot_npmrc
+dot_env
+dot_env.*
+!dot_env.example
+.credentials.json
+dot_credentials.json
+.config/magpie/
+dot_config/magpie/
+.magpie/
+dot_magpie/
+.codex/*.jsonl
+.codex/sessions/
+dot_codex/*.jsonl
+dot_codex/sessions/
+.claude/history.jsonl
+.claude/projects/
+dot_claude/history.jsonl
+dot_claude/projects/
+claude/glm-settings.json
+claude/mcp.json
+
+# Native history, exported commands and SQLite journals stay on the device.
+.bash_history*
+.zsh_history*
+dot_bash_history*
+dot_zsh_history*
+nu_history.txt*
+**/nushell/history.txt*
+**/nushell/history.sqlite3*
+**/dotfiles/history-local/
 
 # Atuin runtime/auth/history are device state, never source payloads.
 dot_atuin/
