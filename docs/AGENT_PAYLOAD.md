@@ -205,6 +205,9 @@ Bootstrap fetches these reviewed bytes into a staging tree, then the `skills`
 payload rows copy that tree to `~/.agents/skills` and the adapters. Moving branch
 names in the catalog are discovery inputs for explicit updates, not deployment
 versions. Cached archives and newly downloaded archives must match the lock.
+On Unix, selected sibling directories from the same repository and commit
+share a Git archive when their names map directly to their destinations.
+Mapped resources keep their individual layout and smoke checks.
 
 The deployment records the skill directories it wrote into each managed root
 in `~/.local/state/dotfiles/managed-skills.tsv`, one `name|root` row per
@@ -347,6 +350,8 @@ A successful cache refresh is reused for
 forces it, and `0` reuses the cache. Git sources are shallow clones under the
 XDG cache; tarballs are conditional downloads. The resolved commits and cached
 archive hashes are recorded in `~/.local/state/dotfiles/skills.lock.tsv`.
+Each apply hashes each selected tarball once, even on a cache hit. The digest
+checked against the pin is also the digest written to the state file.
 Reusing the cache or falling back after a failed fetch does not reset its age.
 An upstream archive that changes at the same URL fails checksum verification;
 review an explicit update rather than silently accepting it.

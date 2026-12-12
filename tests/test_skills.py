@@ -103,6 +103,29 @@ class SkillFetchTests(unittest.TestCase):
         self.assertIn("arc|tarball|", result.stdout)
         self.assertIn("|main|", self.catalog.read_text())
 
+    def test_sibling_skills_share_an_archive_without_including_unselected_entries(self):
+        repo = self.make_git_repo("siblings")
+        for name in ("second", "optional"):
+            skill = repo / "skills" / name
+            skill.mkdir()
+            (skill / "SKILL.md").write_text(name)
+        subprocess.run(["git", "-C", repo, "add", "."], check=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c",
+                        "user.email=t@example.invalid", "commit", "-qm", "siblings"], check=True)
+        self.write_catalog(f"second|git|{repo}|main|skills/second",
+                           f"optional|git|{repo}|main|skills/optional|optional",
+                           f"demo|git|{repo}|main|skills/demo")
+        result = self.run_script(
+            'git() { case " $* " in *" archive "*) echo archive >> "$TMPDIR/count" ;; esac; command git "$@"; }\n'
+            'prepare_skill_library\n'
+            'test ! -e "$PAYLOAD_SKILLS_DIR/optional"\n'
+            'test -f "$PAYLOAD_SKILLS_DIR/demo/note.md"\n'
+            'test "$(cat "$PAYLOAD_SKILLS_DIR/second/SKILL.md")" = second\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.tmp / "count").read_text().splitlines().count("archive"), 1)
+        state = (self.root / "xdg-state/dotfiles/skills.lock.tsv").read_text()
+        self.assertEqual([line.split("|")[0] for line in state.splitlines()[1:]], ["second", "demo"])
+
     def test_portable_layout_keeps_upstream_bytes_and_relative_references(self):
         repo = self.make_git_repo("portable-repo", "graphify")
         skill = repo / "graphify"
@@ -447,6 +470,38 @@ class SkillFetchTests(unittest.TestCase):
                                  env={"DOTFILES_SKILLS_REFRESH": "1"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, 'note\n')
+
+    def test_tarball_checked_once_per_apply_including_warm_cache(self):
+        archive = self.make_tarball("arc")
+        self.write_catalog(f"arc|tarball|file://{archive}||")
+        script = """
+if command -v sha256sum >/dev/null; then
+    sha256sum() { echo hash >> "$TMPDIR/count"; command sha256sum "$@"; }
+else
+    shasum() { echo hash >> "$TMPDIR/count"; command shasum "$@"; }
+fi
+prepare_skill_library
+"""
+        state = self.root / "xdg-state/dotfiles/skills.lock.tsv"
+        for count in (1, 2):
+            result = self.run_script(script, env={"DOTFILES_SKILLS_REFRESH": "0"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.tmp / "count").read_text().splitlines(), ["hash"] * count)
+            self.assertIn(hashlib.sha256(archive.read_bytes()).hexdigest(), state.read_text())
+        cache = self.root / "xdg-cache/dotfiles/skills/tarballs"
+        next(cache.glob("*.tgz")).write_bytes(b"corrupt")
+        result = self.run_script(script, env={"DOTFILES_SKILLS_REFRESH": "0"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checksum mismatch", result.stderr)
+
+    def test_archive_rejected_when_link_inspection_fails(self):
+        archive = self.make_tarball("arc")
+        self.write_catalog(f"arc|tarball|file://{archive}||")
+        result = self.run_script(
+            'tar() { if [ "$1" = -tzvf ]; then return 23; fi; command tar "$@"; }\n'
+            'prepare_skill_library\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "xdg-state/dotfiles/skills.lock.tsv").exists())
 
     def test_archive_checksum_mismatch_preserves_verified_cache(self):
         archive = self.make_tarball('arc')
