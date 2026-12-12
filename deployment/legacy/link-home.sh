@@ -33,7 +33,8 @@ DRY_RUN=false
 STRICT=false
 SYSTEM=false
 LINKS_ONLY=false
-AGENT_SERVICES_FLAG=--no-agent-services
+AGENT_SERVICES_FLAG=--agent-services
+RESTORE=false
 RUN_STAMP=$(date +%Y%m%d-%H%M%S)
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
@@ -73,9 +74,9 @@ Options:
   --system        also relink /etc/bash.bashrc through sudo (legacy hosts)
   --strict        fail if any selected source path is missing
   --links-only    only relink; skip environment and agent-stack preparation
-  --agent-services
-                  also start the proxied Codex daemon and OpenCode service
-                  during full account-home preparation
+  --agent-services     prepare Codex and OpenCode services (default for full account links)
+  --no-agent-services  leave both shared services alone
+  --restore       start Herdr locally after preflight instead of waiting for remote attach
   -h, --help      show this help
 
 Examples:
@@ -86,8 +87,8 @@ Examples:
 The utility is never run by bootstrap. On a chezmoi-managed host use
 bootstrap.sh instead of converting the home directory to symlinks.
 
-A link pass (except --links-only) also refreshes the home's DeepSomatic
-runtime through .local/bin/deepsomatic-install when that command exists.
+A link pass (except --links-only) also checks the home's DeepSomatic
+runtime through .local/bin/deepsomatic-install and repairs drift.
 EOF
 }
 
@@ -139,8 +140,11 @@ while [ "$#" -gt 0 ]; do
         --links-only)
             LINKS_ONLY=true
             ;;
-        --agent-services)
-            AGENT_SERVICES_FLAG=--agent-services
+        --agent-services|--no-agent-services)
+            AGENT_SERVICES_FLAG=$1
+            ;;
+        --restore)
+            RESTORE=true
             ;;
         --system)
             SYSTEM=true
@@ -339,7 +343,7 @@ system_admin() {
 # extensions. Keep the traversed paths: a source that passes through a target
 # being replaced is unsafe even if its current final referent is elsewhere.
 resolve_source_path() {
-    local pending=$1 resolved= component candidate destination depth=0
+    local pending=$1 resolved='' component candidate destination depth=0
     SOURCE_RESOLUTION_PATHS=()
     while [ -n "$pending" ]; do
         pending=${pending#/}
@@ -556,11 +560,13 @@ fi
 # linking-only behavior; --links-only deliberately skips preparation.
 if [ "$MODE" = link ] && [ "$LINKS_ONLY" = false ] &&
     [ -x "$TARGET_HOME/.local/bin/deepsomatic-install" ]; then
-    log_info "installing the DeepSomatic/DeepVariant runtime"
     if [ "$DRY_RUN" = true ]; then
         "$TARGET_HOME/.local/bin/deepsomatic-install" --dry-run ||
             die "DeepSomatic installation preview failed"
+    elif "$TARGET_HOME/.local/bin/deepsomatic-install" --check >/dev/null 2>&1; then
+        log_success "DeepSomatic/DeepVariant runtime is current"
     else
+        log_info "installing the DeepSomatic/DeepVariant runtime"
         "$TARGET_HOME/.local/bin/deepsomatic-install" ||
             die "DeepSomatic installation failed"
     fi
@@ -593,7 +599,7 @@ if [ "$LINKS_ONLY" = false ] &&
     [ -f "$TARGET_HOME/.env_core" ] || die "missing .env_core; cannot prepare the agent stack"
     helper=$REPO_ROOT/dot_local/bin/executable_dotfiles-host-up
     [ -f "$helper" ] || die "missing host preparation script: $helper"
-    log_info "loading .env_core and preparing Mihomo and agent dependencies for remote Herdr startup"
+    log_info "loading .env_core and preparing Mihomo and agent dependencies for Herdr startup"
     (
         # Older live environments need optional variables to be unset safely.
         set +u
@@ -608,6 +614,8 @@ if [ "$LINKS_ONLY" = false ] &&
                 --targets '.bun/bin/codex,.local/bin/codex,.local/bin/with-proxy,.local/bin/codex-herdr,.local/bin/dotfiles-codex-resume,.codex/herdr-codex-resume.sh' \
                 --apply || exit 1
         fi
-        exec bash "$helper" up "$AGENT_SERVICES_FLAG"
+        set -- up "$AGENT_SERVICES_FLAG"
+        if [ "$RESTORE" = true ]; then set -- "$@" --restore; fi
+        exec bash "$helper" "$@"
     ) || die "agent preparation failed; do not attach remote Herdr yet"
 fi

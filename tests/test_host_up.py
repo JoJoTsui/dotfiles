@@ -2,6 +2,7 @@
 import os
 import json
 import shutil
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -128,6 +129,64 @@ exit ${HEALTH_EXIT:-0}
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("host stack ready", result.stdout)
         self.assertFalse((self.home / ".caveman/run").exists())
+
+    def test_repeat_preparation_reuses_verified_steps_and_repairs_only_drift(self):
+        events = self.root / "changes"
+        adapter = self.repo / "deployment/legacy/agent-integrations.sh"
+        adapter.parent.mkdir()
+        adapter.write_text(f'''#!/bin/sh
+case "$1" in
+    --check) test -f "{self.root}/integrations" ;;
+    --apply) echo integrations >> "{events}"; touch "{self.root}/integrations" ;;
+    *) exit 2 ;;
+esac
+''')
+        self.magpie_engine.write_text(f'''magpie_status() {{ test "$1" = --check-proxy && test -f "{self.root}/gateway"; }}
+magpie_apply() {{
+    echo magpie >> "{events}"
+    touch "{self.root}/gateway"
+}}
+''')
+        autoload = self.live / ".local/share/nushell/vendor/autoload"
+        catalog = self.repo / "deployment/nu-completions.json"
+        shutil.copy2(SOURCE / "deployment/nu-completions.json", catalog)
+        module = self.repo / "dot_local/lib/dotfiles/completions.py"
+        module.parent.mkdir(parents=True)
+        shutil.copy2(SOURCE / "dot_local/lib/dotfiles/completions.py", module)
+        pixi = self.live / ".pixi/bin"
+        pixi.mkdir(parents=True)
+        (pixi / "python").symlink_to(sys.executable)
+        config = self.live / ".config/dotfiles"
+        config.mkdir()
+        for name in ("pixi-global.toml", "pixi-bundles.toml"):
+            (config / name).write_text("version = 1\n")
+        self.write_stub("shell-prepare", f'''#!/bin/sh
+echo shell >> "{events}"
+for name in starship pixi-completions fzf wt; do
+    echo "# $name" > "{autoload}/$name.nu" || exit 1
+done
+''')
+
+        def prepare():
+            result = self.run_host_up("up")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            changes = events.read_text().splitlines()
+            events.write_text("")
+            return changes
+
+        self.assertEqual(prepare(), ["shell", "integrations", "magpie"])
+        self.assertEqual(prepare(), [])
+        (self.root / "gateway").unlink()
+        self.assertEqual(prepare(), ["magpie"])
+        (autoload / "wt.nu").write_text("# stale\n")
+        self.assertEqual(prepare(), ["shell"])
+        catalog.write_text(catalog.read_text() + "\n")
+        self.assertEqual(prepare(), ["shell"])
+        (pixi / "fzf").touch(mode=0o755)
+        self.assertEqual(prepare(), ["shell"])
+        (self.root / "integrations").unlink()
+        self.assertEqual(prepare(), ["integrations"])
+        self.assertEqual(prepare(), [])
 
     def test_up_prepares_shell_resources_in_live_home_before_agents(self):
         events = self.root / "shell-order"
@@ -263,6 +322,7 @@ printf 'health %s\\n' "$*" >> "{events}"
         self.assertEqual(log.read_text().strip(), "client settings merger loaded")
 
     def test_magpie_client_wiring_requires_chezmoi_before_codex(self):
+        self.magpie_engine.write_text("magpie_status() { return 1; }\n")
         self.write_stub("codex", "#!/bin/sh\necho unexpected >&2\nexit 0\n")
 
         result = self.run_host_up("up", env={"DOTFILES_CHEZMOI_BIN": str(self.root / "missing-chezmoi")})
@@ -301,6 +361,63 @@ magpie_status() {{
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("restore happens on the next server start", result.stderr)
         self.assertNotIn("server", self.herdr_log.read_text().splitlines())
+
+    def test_link_home_retries_a_failed_service_then_repairs_only_a_cold_one(self):
+        # The live root differs from the checkout parent. Host-up's own
+        # link check must keep using the root chosen by the relinker.
+        legacy = self.repo / "deployment/legacy"
+        legacy.mkdir()
+        for name in ("link-home.sh", "home-links.tsv"):
+            shutil.copy2(SOURCE / "deployment/legacy" / name, legacy / name)
+        helper = self.repo / "dot_local/bin/executable_dotfiles-host-up"
+        helper.parent.mkdir(parents=True)
+        shutil.copy2(SCRIPT, helper)
+        (self.live / ".env_core").write_text("export PREPARED=1\n")
+        shutil.copytree(self.home / ".config/herdr", self.live / ".config/herdr")
+        environment = self.environment()
+        del environment["DOTFILES_LINK_HOME"]
+        starts = self.root / "starts"
+        self.write_stub("codex", f'''#!/bin/sh
+[ "$PREPARED" = 1 ] || exit 9
+case "$*" in
+    "app-server daemon version") test -f "{self.root}/codex-ready" ;;
+    "app-server daemon start") echo codex >> "{starts}"; touch "{self.root}/codex-ready" ;;
+    *) exit 1 ;;
+esac
+''')
+        self.write_stub("opencode", f'''#!/bin/sh
+case "$*" in
+    "service status")
+        if [ -f "{self.root}/opencode-ready" ]; then echo http://127.0.0.1:10000; else echo stopped; fi ;;
+    "service start")
+        echo opencode >> "{starts}"
+        [ -f "{self.root}/allow-opencode" ] || exit 9
+        touch "{self.root}/opencode-ready" ;;
+    "api get /api/info") test -f "{self.root}/opencode-ready" ;;
+    *) exit 1 ;;
+esac
+''')
+        self.herdr_state.unlink()
+
+        def relink(*options):
+            return subprocess.run(["/bin/bash", str(legacy / "link-home.sh"), "--source", str(self.live), *options],
+                                  env=environment, capture_output=True, text=True, timeout=60)
+
+        failed = relink("--restore")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("ensure_opencode", failed.stderr)
+        self.assertFalse(self.herdr_state.exists())
+        (self.root / "allow-opencode").touch()
+        remote = relink()
+        self.assertEqual(remote.returncode, 0, remote.stdout + remote.stderr)
+        self.assertFalse(self.herdr_state.exists())
+        (self.root / "codex-ready").unlink()
+        for _ in range(2):
+            result = relink("--restore")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(starts.read_text().splitlines(), ["codex", "opencode", "opencode", "codex"])
+        self.assertEqual((self.home / ".local").resolve(), self.live / ".local")
+        self.assertEqual(self.herdr_log.read_text().splitlines().count("server"), 1)
 
     def test_restore_starts_herdr_when_absent_and_up_does_not(self):
         plain = self.run_host_up("up")
@@ -343,11 +460,17 @@ magpie_status() {{
 
     def test_restore_requires_enabled_config_before_starting_herdr(self):
         self.herdr_state.unlink()
-        (self.home / ".config/herdr/config.toml").unlink()
-        result = self.run_host_up("up", "--restore")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("restore is not enabled", result.stderr)
-        self.assertFalse(self.herdr_state.exists())
+        config = self.home / ".config/herdr/config.toml"
+        config.unlink()
+        for content in (None, "[other]\nresume_agents_on_restore = true\n",
+                        "[session]\nresume_agents_on_restore = false\n"):
+            with self.subTest(content=content):
+                if content:
+                    config.write_text(content)
+                result = self.run_host_up("up", "--restore")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("restore is not enabled", result.stderr)
+                self.assertFalse(self.herdr_state.exists())
 
     def test_real_health_allows_cold_restore_but_keeps_dependency_checks(self):
         self.herdr_state.unlink()
@@ -517,6 +640,7 @@ esac
     def test_link_repair_does_not_recurse_into_service_preparation(self):
         marker = self.root / "linked"
         self.write_stub("link-home", f'''#!/bin/sh
+[ "$2 $3" = "--source {self.live}" ] && [ "$4 $5" = "--home {self.home}" ] || exit 3
 if [ "$1" = --check ]; then [ -f "{marker}" ]; exit $?; fi
 [ "$1" = --links-only ] || exit 9
 touch "{marker}"

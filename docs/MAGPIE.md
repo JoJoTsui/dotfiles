@@ -674,6 +674,9 @@ available, the apply preserves the existing gateway setting and reports that it
 is unchanged.
 The ordinary `with-proxy --print-url` retains its fallback for shell callers.
 The gateway setting is written only when the selected endpoint differs.
+During recovery, `dotfiles-host-up up` checks that the saved endpoint
+matches the selected persistent proxy before reusing a healthy gateway.
+A temporary deployment listener leaves the saved endpoint alone.
 
 For a proxy on another port, set `HTTP_PROXY_URL` before deployment, or set the
 proxy once by hand:

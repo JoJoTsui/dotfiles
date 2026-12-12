@@ -97,7 +97,7 @@ class LegacyLinkTests(unittest.TestCase):
         (self.source / ".codex").mkdir()
         result = self.run_link()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(log.read_text().strip(), f"loaded up --no-agent-services {self.source}")
+        self.assertEqual(log.read_text().strip(), f"loaded up --agent-services {self.source}")
         self.assertEqual((self.home / ".codex/herdr-codex-resume.sh").read_bytes(),
                          (SOURCE / "dot_codex/executable_herdr-codex-resume.sh").read_bytes())
         self.assertEqual((self.home / ".local/bin/codex-herdr").read_bytes(),
@@ -109,11 +109,20 @@ class LegacyLinkTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(log.read_text().strip(), f"loaded up --agent-services {self.source}")
 
+    def test_explicit_service_opt_out_and_local_restore(self):
+        log = self.preparation_fixture()
+        for options in (("--no-agent-services",), ("--restore",)):
+            result = self.run_link(*options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(log.read_text().splitlines(),
+                         [f"loaded up --no-agent-services {self.source}",
+                          f"loaded up --agent-services --restore {self.source}"])
+
     def test_read_only_and_links_only_modes_never_prepare(self):
         log = self.preparation_fixture()
         for arguments in (("--check",), ("--list",), ("--dry-run",), ("--links-only",)):
             with self.subTest(arguments=arguments):
-                self.run_link(*arguments, "--agent-services")
+                self.run_link(*arguments, "--agent-services", "--restore")
                 self.assertFalse(log.exists())
 
     def test_simulated_and_partial_links_never_prepare(self):
@@ -141,7 +150,14 @@ class LegacyLinkTests(unittest.TestCase):
         installer.parent.mkdir(parents=True)
         log = self.root / "installer.log"
         log.write_text("", encoding="utf-8")
-        installer.write_text('#!/bin/sh\nprintf "%s\\n" "${*:-install}" >> "$INSTALL_LOG"\n')
+        installer.write_text('''#!/bin/sh
+printf "%s\\n" "${*:-install}" >> "$INSTALL_LOG"
+case "$1" in
+    --check) test -f "$INSTALL_LOG.ready" ;;
+    --dry-run) exit 0 ;;
+    *) touch "$INSTALL_LOG.ready" ;;
+esac
+''')
         installer.chmod(0o755)
         self.env["INSTALL_LOG"] = str(log)
 
@@ -155,7 +171,9 @@ class LegacyLinkTests(unittest.TestCase):
 
         real = self.run_link(groups="config")
         self.assertEqual(real.returncode, 0, real.stderr)
-        self.assertEqual(log.read_text(encoding="utf-8"), "--dry-run\ninstall\n")
+        again = self.run_link(groups="config")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(log.read_text(encoding="utf-8"), "--dry-run\n--check\ninstall\n--check\n")
 
     def test_manifest_is_well_formed_and_covers_agent_roots(self):
         rows = manifest_rows()

@@ -56,7 +56,7 @@ legacy apply.
 On the legacy T9K notebook, run this in Bash over SSH **before attaching to Herdr**:
 
 ```bash
-bash /t9k/mnt/joey/SHELL/dotfiles/deployment/legacy/link-home.sh --agent-services
+bash /t9k/mnt/joey/SHELL/dotfiles/deployment/legacy/link-home.sh
 ```
 
 The approved legacy apply must already have installed the health script into
@@ -66,8 +66,18 @@ host preparation from the current checkout. It restores the links, loads
 starts the longstanding Mihomo supervisor if absent, prepares the managed Nu
 startup and completion generation, starts both shared services through
 `with-proxy`, checks CodeGraph and Graphify, and prepares the saved Herdr session.
-Omit `--agent-services` to prepare the host without starting either shared
-service.
+The full account relinker selects both shared services by default. Pass
+`--no-agent-services` to skip them or `--links-only` to stop after relinking.
+
+Repeat the same command after a failed step or a lost service. It checks
+the selected live tree, refreshes Nu resources when their inputs or files
+change, and checks the startup configuration and completion loader before
+reuse. It checks integration drift and Magpie readiness before applying
+repairs. It probes the Codex daemon and checks both OpenCode service status
+and API readiness. A failed API probe with a running OpenCode service blocks
+restore. Use `dotfiles-host-up up --agent-services --restart` only when
+recycling the shared services is safe.
+
 Between Mihomo and the agent daemons, the offline global integration adapter
 deploys the official Graphify skill/guidance and excludes Serena and the disabled
 DeepMind skill group. Its pinned resources must be fetched once before reboot;
@@ -77,8 +87,9 @@ clients on demand; no project is indexed during preparation. Graphify is the
 `graphifyy` package in the developer-portable Pixi bundle; its exact pin has
 one owner in `deployment/bundle-tools.tsv`.
 
-Herdr is **not started** by this local command. Only after it reports success,
-run this on the laptop:
+By default the laptop starts Herdr. For local startup instead, use
+`link-home.sh --restore`. Neither path restarts a running Herdr server.
+Only after preparation reports success, run this on the laptop:
 
 ```bash
 herdr --remote ssh://t9kuser@127.0.0.1:23331

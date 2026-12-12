@@ -14,14 +14,16 @@ that contains this checkout, for example:
 ```
 
 The live tree is the **parent of the repository checkout**, not the chezmoi
-source state. The script never runs `chezmoi`, and running it on a managed host
-would replace copy-mode files with symlinks. Do not do that.
+source state. The script never runs a Chezmoi apply. Running it on a managed
+host would replace copy-mode files with symlinks. Do not do that.
 
 A full link pass targeting the account's own `$HOME` also loads the linked
-`.env_core` and runs host preparation from the current checkout. It starts
-Mihomo, prepares the agent dependencies and checks the saved Herdr session.
-Add `--agent-services` to start the Codex daemon and OpenCode shared service
-through the proxy before you attach from the laptop. On a host with a
+`.env_core` and runs host preparation from the current checkout. It checks
+Mihomo, shell resources, client integrations, Magpie, the Codex daemon and
+the OpenCode shared service before preparing the saved Herdr session. It
+starts missing services through the proxy and leaves healthy ones running.
+Use `--no-agent-services` to leave Codex and OpenCode alone. The earlier
+`--agent-services` flag still works. On a host with a
 persistent `.codex` directory, the relinker also refreshes the managed Codex
 launchers, the proxy launcher, the Herdr wrapper, the resume command, and the
 SessionStart hook. Install the health script through the approved legacy apply
@@ -31,8 +33,9 @@ SQLite databases from the persistent history snapshot. The `.local` link
 preserves the launcher and snapshots, not the active SQLite/WAL files; see
 [shared history](SHARED_HISTORY.md#legacy-restart-recovery).
 Use `--links-only` for topology maintenance without preparation. Partial or
-simulated relinks skip host bring-up. A relink can run the DeepSomatic installer
-if present. `--dry-run` can call it in preview mode. See [host bring-up](HOST_UP.md).
+simulated relinks skip host bring-up. If the DeepSomatic installer is present,
+a relink checks the installed tree before requesting an update. `--dry-run`
+can call it in preview mode. See [host bring-up](HOST_UP.md).
 
 ## Usage
 
@@ -43,11 +46,11 @@ From the repository root:
 bash deployment/legacy/link-home.sh --check
 bash deployment/legacy/link-home.sh --dry-run
 
-# Relink the default legacy tree into the current home.
+# Relink and prepare for remote Herdr attach. Repeat after a partial failure.
 bash deployment/legacy/link-home.sh
 
-# Prepare the notebook and start both shared agent services.
-bash deployment/legacy/link-home.sh --agent-services
+# Alternatively, start Herdr locally after the dependency checks.
+bash deployment/legacy/link-home.sh --restore
 
 # Relink only the agent roots, or use an explicit source and destination.
 bash deployment/legacy/link-home.sh --groups agents

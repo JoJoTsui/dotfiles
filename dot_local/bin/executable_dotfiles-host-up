@@ -79,7 +79,7 @@ herdr=${DOTFILES_HERDR_BIN:-$(command -v herdr 2>/dev/null || true)}
 
 http_code() {
     [ -n "$curl_bin" ] || return 0
-    "$curl_bin" -sS -m "${2:-5}" -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true
+    "$curl_bin" --noproxy '*' -sS -m "${2:-5}" -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true
 }
 
 wait_http() {
@@ -117,7 +117,7 @@ codex_proxy_ok() {
     [ -r /proc/self/environ ] || return 0
     pid=$(pgrep -f 'app-server.*managed-daemon' 2>/dev/null | head -1)
     [ -n "$pid" ] && [ -r "/proc/$pid/environ" ] || return 0
-    tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -q '^HTTPS_PROXY='
+    grep -zq '^HTTPS_PROXY=.' "/proc/$pid/environ" 2>/dev/null
 }
 
 herdr_running() {
@@ -126,7 +126,15 @@ herdr_running() {
 
 herdr_restore_enabled() {
     local config=$HOME/.config/herdr/config.toml
-    [ -f "$config" ] && grep -Eq '^[[:space:]]*resume_agents_on_restore[[:space:]]*=[[:space:]]*true' "$config"
+    [ -f "$config" ] && awk '
+        /^[[:space:]]*\[/ { session = ($0 ~ /^[[:space:]]*\[session\][[:space:]]*(#.*)?$/) }
+        session && /^[[:space:]]*resume_agents_on_restore[[:space:]]*=[[:space:]]*true[[:space:]]*(#.*)?$/ { found=1 }
+        END { exit !found }
+    ' "$config"
+}
+
+legacy_links() {
+    bash "$link_home" "$1" --source "$live_root" --home "$HOME"
 }
 
 ensure_links() {
@@ -134,22 +142,18 @@ ensure_links() {
         ok "links (not a legacy home)"
         return 0
     fi
-    if bash "$link_home" --check >/dev/null 2>&1; then
+    if legacy_links --check >/dev/null 2>&1; then
         ok "links"
         return 0
     fi
     warn "links drifted; repairing through link-home"
-    if bash "$link_home" --links-only >/dev/null; then ok "links repaired"; else fail "links"; fi
+    if legacy_links --links-only >/dev/null; then ok "links repaired"; else fail "links"; fi
 }
 
 ensure_mihomo() {
     if mihomo_running; then
         ok "mihomo"
         return 0
-    fi
-    if [ "$restart" = true ]; then
-        pkill -f 'run-mihomo-supervised' >/dev/null 2>&1 || true
-        sleep 1
     fi
     local supervisor=${DOTFILES_MIHOMO_SUPERVISOR:-}
     if [ -z "$supervisor" ]; then
@@ -220,24 +224,95 @@ run_shell_prepare() {
     return "$status"
 }
 
+# The preparer regenerates every vendor file. Reuse its last successful
+# publication only while the generator inputs and the outputs still match.
+shell_signature() {
+    "$live_root/.pixi/bin/python" -BIS - "$live_root" "$source_dir" "$shell_prepare" <<'PY'
+import hashlib
+import os
+from pathlib import Path
+import sys
+
+home, source, preparer = map(Path, sys.argv[1:])
+sys.path.insert(0, str(source / "dot_local/lib/dotfiles"))
+import completions
+
+catalog = source / "deployment/nu-completions.json"
+if not catalog.exists():
+    catalog = home / ".config/dotfiles/nu-completions.json"
+autoload = completions.safe_destination(home / ".local/share/nushell/vendor/autoload", home)
+files = [preparer, catalog, source / "dot_local/lib/dotfiles/completions.py",
+         completions.safe_destination(home / ".config/dotfiles/pixi-global.toml", home),
+         completions.safe_destination(home / ".config/dotfiles/pixi-bundles.toml", home)]
+files.extend(autoload / name for name in ("starship.nu", "pixi-completions.nu", "fzf.nu", "wt.nu", "nu-scripts.nu"))
+digest = hashlib.sha256()
+for path in files:
+    if path.is_symlink() or not path.is_file():
+        sys.exit(1)
+    digest.update(hashlib.sha256(path.read_bytes()).digest())
+
+# Nu omits vendor autoload under -c. Check the referenced generation's
+# content digest as well as the loader, without executing a drifted module.
+loader = autoload / "nu-scripts.nu"
+modules = completions.safe_destination(home / ".local/share/nushell/completions/nu-scripts", home)
+paths = completions.loader_imports(loader.read_text())
+if paths is None:
+    sys.exit(1)
+if paths:
+    imported = completions.imported_generations([loader], modules)
+    if not imported or not all(not path.is_symlink() and completions.published_by_deployment(path) for path in imported):
+        sys.exit(1)
+
+# A changed command set changes the completion selection. Check identities
+# without reading every executable from the network volume.
+commands = {"nu", "starship", "zoxide", "fzf", "python", "wt", "pixi", *completions.NATIVE_GENERATORS}
+commands.update(item["command"] for item in completions.read_catalog(catalog)["modules"])
+for name in sorted(commands):
+    path = home / ".pixi/bin" / name
+    if path.is_file() and os.access(path, os.X_OK):
+        info = path.stat()
+        digest.update(repr((name, info.st_ino, info.st_size, info.st_mtime_ns)).encode())
+print(digest.hexdigest())
+PY
+}
+
+shell_ready() {
+    local config=$live_root/.config/nushell/config.nu
+    local environment=$live_root/.config/nushell/env.nu
+    local loader=$live_root/.local/share/nushell/vendor/autoload/nu-scripts.nu
+    [ -f "$config" ] && [ -f "$environment" ] && [ -f "$loader" ] &&
+        grep -Fq '# Managed pinned Nu completions' "$loader" &&
+        [ -x "$nu" ] && "$nu" --config "$config" --env-config "$environment" -c null >/dev/null 2>&1
+}
+
 ensure_shell() {
     [ -f "$shell_prepare" ] || return 0
-    if run_shell_prepare; then
-        ok "shell resources"
-    else
+    local cache=$live_root/.cache/dotfiles signature staged
+    local receipt=$cache/host-up-shell.sha256
+    if [ -L "$cache" ] || [ -L "$receipt" ]; then
+        fail "shell preparation cache is a symlink"
+        return 1
+    fi
+    if [ -f "$receipt" ] && signature=$(shell_signature 2>/dev/null) &&
+        [ "$signature" = "$(<"$receipt")" ] && shell_ready; then
+        ok "shell resources current"
+        return 0
+    fi
+    if ! run_shell_prepare; then
         fail "shell resources"
         return 1
     fi
+    if signature=$(shell_signature 2>/dev/null); then
+        mkdir -p "$cache" || return 1
+        staged=$(mktemp "$cache/host-up-shell.XXXXXX") || return 1
+        printf '%s\n' "$signature" > "$staged" && mv -f "$staged" "$receipt" || return 1
+    fi
+    ok "shell resources"
 }
 
 check_shell() {
     [ -f "$shell_prepare" ] || return 0
-    local config=$live_root/.config/nushell/config.nu
-    local environment=$live_root/.config/nushell/env.nu
-    local loader=$live_root/.local/share/nushell/vendor/autoload/nu-scripts.nu
-    if [ -f "$config" ] && [ -f "$environment" ] && [ -f "$loader" ] &&
-       grep -Fq '# Managed pinned Nu completions' "$loader" &&
-       [ -x "$nu" ] && "$nu" --config "$config" --env-config "$environment" -c null >/dev/null 2>&1; then
+    if shell_ready; then
         ok "shell resources"
     else
         fail "shell resources"
@@ -247,7 +322,8 @@ check_shell() {
 ensure_agent_integrations() {
     local adapter=$source_dir/deployment/legacy/agent-integrations.sh
     [ -f "$adapter" ] || return 0
-    if bash "$adapter" --apply --home "$HOME" --live-root "$live_root"; then
+    if bash "$adapter" --check --home "$HOME" --live-root "$live_root" >/dev/null 2>&1 ||
+        bash "$adapter" --apply --home "$HOME" --live-root "$live_root"; then
         ok "global agent integrations"
     else
         fail "global agent integrations; run the approved adapter --fetch before reboot"
@@ -286,7 +362,7 @@ run_magpie() {
 
 ensure_magpie() {
     [ -f "$magpie_engine" ] || return 0
-    if run_magpie apply; then
+    if run_magpie status --check-proxy >/dev/null 2>&1 || run_magpie apply; then
         ok "magpie gateway and agent wiring"
     else
         fail "magpie gateway and agent wiring"
@@ -331,12 +407,20 @@ ensure_codex() {
 ensure_opencode() {
     [ -n "$opencode" ] || { fail "opencode not found"; return 1; }
     [ -x "$with_proxy" ] || { fail "with-proxy not found"; return 1; }
-    local operation=start
-    [ "$restart" != true ] || operation=restart
+    local operation=''
+    if [ "$restart" = true ]; then
+        operation=restart
+    elif ! opencode_running; then
+        operation=start
+    fi
+    if [ -n "$operation" ]; then
+        if ! timeout 30 "$with_proxy" "$opencode" service "$operation" >/dev/null 2>&1 || ! opencode_running; then
+            fail "opencode shared service"
+            return 1
+        fi
+    fi
     # The API client can recover a missing service, so give it the proxy too.
-    if timeout 30 "$with_proxy" "$opencode" service "$operation" >/dev/null 2>&1 &&
-        opencode_running &&
-        timeout 10 "$with_proxy" "$opencode" api get /api/info >/dev/null 2>&1; then
+    if timeout 10 "$with_proxy" "$opencode" api get /api/info >/dev/null 2>&1; then
         ok "opencode shared service"
     else
         fail "opencode shared service"
@@ -452,7 +536,7 @@ show_status() {
     ensure_history
     if [ ! -f "$link_home" ]; then
         ok "links (not a legacy home)"
-    elif bash "$link_home" --check >/dev/null 2>&1; then
+    elif legacy_links --check >/dev/null 2>&1; then
         ok "links"
     else
         fail "links drift"
