@@ -1,10 +1,10 @@
 # Deployment timing baseline
 
 Measure a fresh disposable home, an immediate reapply, and a subsequent
-single-agent bootstrap. Time starts when bootstrap launches and ends after
-the managed Pi launcher has run `--version` and returned the recorded version.
-Planning and inventory hashing happen outside the timed runs. Each repetition
-starts in a fresh home. The two warm workloads reuse that repetition's home.
+single-agent bootstrap. Each result sums the elapsed bootstrap command and
+the managed Pi launcher's `--version` command. Planning, inventory hashing,
+and time between the commands are outside the sum. Each repetition starts in
+a fresh home. The two warm workloads reuse that repetition's home.
 
 Run the benchmark from the revision under test with Python 3.11 or newer.
 Without tool overrides, the first two workloads use full bootstrap for the

@@ -1,37 +1,12 @@
 # Preserved optional inventory
 
-`legacy-pixi-global.toml` retains the previous 106-environment inventory, with
-Codex's former entry replaced by its migration note. Codex has one repo-owned
-installation source, Bun. `legacy-bun-package.json` preserves the prior client
-and Lark CLI inventory for its Bun migration. These files are historical input
-to the selectable inventory work, not manifests applied over a device registry.
-
-Common defaults are declared in `../common-tools.tsv`, whose columns are
-`environment|specifications|exposures|targets|t9kJobs`. `t9kJobs` is `yes`
-unless the tool must stay off the T9K profile, whose host is the `pvc:` endpoint
-itself. The retained optional
-Pixi environments belong to bundles in `../bundle-tools.tsv`, with exact
-pins, explicit exposed commands, channels, and row-level platform selectors.
-The catalog columns are `bundle|environment|specifications|exposures|channels|platforms`.
-Use `all` or comma-separated platform names in the final column; a tool may
-have separate target variants under the same logical environment. Bio also adds a pinned curl environment
-for `fetchChromSizes`. `../bundles.tsv` declares whole-bundle targets and host
-prerequisites. A requested bundle includes its complete inventory; unsupported
-requests fail before state creation rather than dropping unsupported members.
-
-`../installer-tools.tsv` declares macOS common formula candidates and optional
-casks. The catalog columns are
-`name|installer|kind|package|minimum|bundle|platforms`. Homebrew is adopted
-from the device and never installed here; see the
-[installer order](../../docs/adr/0008-installer-order.md).
-
-| Bundle | Contents | Declared targets |
-| --- | --- | --- |
-| `bio` | 14 former Bioconda tool environments, curl, and `fetchChromSizes` | Linux/WSL x86-64 and ARM64 |
-| `gpu` | NVTOP | Linux/WSL x86-64 and ARM64 |
-| `desktop` | Zed and Firefox | Linux/WSL x86-64, macOS Intel/Apple silicon, native Windows x86-64 |
-| `developer-portable` | sd, just, hyperfine, lazygit, lsd, skim (Unix only), yq, xh, and graphify | Linux/WSL x86-64 and ARM64, macOS Intel/Apple silicon, native Windows x86-64 |
-| `developer` | Remaining 52 developer environments, including fnm, Zellij, Herdr, ShellCheck, and shfmt | Linux/WSL x86-64 |
+`legacy-pixi-global.toml` and `legacy-bun-package.json` preserve the inventories
+used to plan the migrations. Bootstrap applies the current
+[common](../common-tools.tsv), [bundle](../bundle-tools.tsv), and
+[installer](../installer-tools.tsv) catalogs. Use the public plan for the target
+role and consult [bundle requirements](../bundles.tsv) before selecting a bundle.
+The [installer order](../../docs/adr/0008-installer-order.md) describes when
+macOS can adopt Homebrew packages.
 
 The Linux-specific developer inventory has a narrower target intersection.
 Select `--bundles developer,developer-portable` for the maintained Linux
@@ -42,7 +17,7 @@ bundle is selected by default. Use `--bundles bio,gpu` or `DOTFILES_BUNDLES`;
 explicit CLI selection overrides the environment, and `none` selects none.
 
 Each tool retains an independent environment. This permits tgv's older HTSlib
-constraint to coexist with samtools/HTSlib 1.24 and keeps KMC's Python constraint
+constraint to coexist with the current samtools environment and keeps KMC's Python constraint
 independent of common Python. DuckDB's historical package provides its Python
 API, exposed as `duckdb-python`; it does not promise a nonexistent DuckDB CLI.
 Managed Node replaces automatic fnm initialization. Eza and fzf are the common

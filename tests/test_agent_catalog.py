@@ -26,10 +26,13 @@ class ProviderCatalogTests(unittest.TestCase):
                                     "NODE_OPTIONS", "ENV", "BASH_ENV", "ANTHROPIC_AUTH_TOKEN", "CONTEXT7_TOKEN")}
         self.env.update(HOME=str(self.root / "original"), PATH="/usr/bin:/bin")
 
-    def plan(self, platform, source=SOURCE, *arguments, home=None):
+    def bootstrap(self, mode, platform, source, home, *arguments):
         return subprocess.run(["/bin/bash", str(Path(source) / "bootstrap.sh"),
-                               "--home", str(home or self.home), "--platform", platform, "--plan", *arguments],
+                               "--home", str(home), "--platform", platform, mode, *arguments],
                               cwd=source, env=self.env, capture_output=True, text=True, timeout=60)
+
+    def plan(self, platform, source=SOURCE, *arguments, home=None):
+        return self.bootstrap("--plan", platform, source, home or self.home, *arguments)
 
     def catalog_records(self, source=SOURCE):
         records = []
@@ -340,14 +343,16 @@ class ProviderCatalogTests(unittest.TestCase):
                 "expected 15 fields", "linux"),
         }
         for label, (mutate, message, platform) in cases.items():
-            with self.subTest(case=label):
-                source = self.source_copy("source-" + label.replace(" ", "-"))
-                self.write_catalog(source, mutate(self.catalog_records(source)))
-                home = self.root / ("home-" + label.replace(" ", "-"))
-                result = self.plan(platform, source=source, home=home)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(message, result.stderr)
-                self.assertFalse(home.exists())
+            source = self.source_copy("source-" + label.replace(" ", "-"))
+            self.write_catalog(source, mutate(self.catalog_records(source)))
+            for mode in ("--plan", "--apply-only"):
+                with self.subTest(case=label, mode=mode):
+                    home = self.root / f"home-{label}-{mode[2:]}"
+                    result = self.bootstrap(mode, platform, source, home)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse(home.exists())
 
     def test_a_catalog_record_without_its_herdr_kind_is_rejected(self):
         source = self.source_copy()

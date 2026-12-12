@@ -4,9 +4,11 @@ The seam is the public rehearsal helper and the public bootstrap. Every
 fixture is fabricated; no real device settings, credentials, or sessions are
 read here.
 """
+from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -89,6 +91,29 @@ def load_helper():
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
     return helper
+
+
+class ManagedProviderTests(unittest.TestCase):
+    def test_codex_provider_credentials_are_environment_references(self):
+        helper = load_helper()
+        relative = "deployment/client-settings/codex.toml"
+        providers = tomllib.loads((SOURCE / relative).read_text(encoding="utf-8"))["model_providers"]
+        for provider in providers.values():
+            # The redactor treats an "auth" suffix as a credential.
+            self.assertIs(type(provider.pop("requires_openai_auth", False)), bool)
+            references = list(provider.pop("env_http_headers", {}).values())
+            if "env_key" in provider:
+                references.append(provider["env_key"])
+            for reference in references:
+                self.assertTrue(
+                    isinstance(reference, str)
+                    and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", reference)
+                    and not helper.looks_like_credential(reference),
+                    "Codex env_key and env_http_headers require environment variable names",
+                )
+            counts = Counter()
+            helper.redact_structure(provider, relative, "fail", counts)
+            self.assertEqual(counts["redacted"], 0, "Use env_key or env_http_headers for provider credentials")
 
 
 class RehearsalTests(unittest.TestCase):

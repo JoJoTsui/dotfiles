@@ -55,7 +55,9 @@ class OverridePlanTests(unittest.TestCase):
         self.env.update(HOME=str(self.root / "original"), PATH="/usr/bin:/bin")
 
     def overrides(self, text):
-        (self.home / ".config/dotfiles/versions.tsv").write_text(text, encoding="utf-8")
+        path = self.home / ".config/dotfiles/versions.tsv"
+        path.write_text(text, encoding="utf-8")
+        return path
 
     def deploy(self, *arguments):
         return subprocess.run(["/bin/bash", str(SOURCE / "bootstrap.sh"),
@@ -64,7 +66,8 @@ class OverridePlanTests(unittest.TestCase):
                               cwd=SOURCE, env=self.env, capture_output=True, text=True, timeout=30)
 
     def test_plan_reports_the_override_and_the_effective_versions(self):
-        self.overrides(f"# device owned versions\nagent|pi|{PI_OVERRIDE}\ntool|ruff|{RUFF_OVERRIDE}\n")
+        contents = f"# device owned versions\nagent|pi|{PI_OVERRIDE}\ntool|ruff|{RUFF_OVERRIDE}\n"
+        path = self.overrides(contents)
         result = self.deploy("--plan")
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
@@ -78,6 +81,7 @@ class OverridePlanTests(unittest.TestCase):
         packages = {item["environment"]: item for item in plan["packages"]}
         self.assertEqual(packages["ruff"]["dependencies"], {"ruff": "==" + RUFF_OVERRIDE})
         self.assertEqual(packages["git"]["dependencies"], {"git": "==" + common_pin("git")})
+        self.assertEqual(path.read_bytes(), contents.encode())
 
     def test_plan_reports_the_installer_floor_override(self):
         self.overrides(f"cli|gh|{GH_OVERRIDE}\n")
@@ -105,14 +109,17 @@ class OverridePlanTests(unittest.TestCase):
             ("cli|atuin|18.25.0\n", "Atuin version stays with the repository pin"),
         )
         for text, message in cases:
-            with self.subTest(override=text.strip()):
-                self.overrides(text)
-                result = self.deploy("--plan")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(message, result.stderr)
-                self.assertFalse((self.home / ".local").exists())
-                self.assertFalse((self.home / ".bun").exists())
-                self.assertFalse((self.home / ".pixi").exists())
+            path = self.overrides(text)
+            for mode in ("--plan", "--apply-only"):
+                with self.subTest(override=text.strip(), mode=mode):
+                    result = self.deploy(mode)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertCountEqual(self.home.iterdir(), [self.home / ".config"])
+                    self.assertCountEqual(path.parent.parent.iterdir(), [path.parent])
+                    self.assertCountEqual(path.parent.iterdir(), [path])
+                    self.assertEqual(path.read_bytes(), text.encode())
 
     def test_a_symlinked_override_file_is_rejected(self):
         outside = self.root / "outside.tsv"

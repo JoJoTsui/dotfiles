@@ -138,17 +138,11 @@ that applies:
 4. the catalog version from `deployment/agents/providers.tsv`, with its tracked
    lock.
 
-Only a Bun install resolves the registry. A native release keeps the version
-its verified manifest supplies, and an installer-owned Homebrew command keeps
-the version Homebrew installed, so a `latest` row needs a Bun record. A record
-for an agent the provider catalog does not declare, a repeated record, an
-unknown `resolve`, a hold on a `latest` row, and a `latest` row without a Bun
-record all stop the deployment before it writes. An agent without a record
-keeps the catalog pin, so the provider catalog stays the only record an agent
-needs to reach the plan. A hold keeps one exact version, so its row resolves
-`pin`. The registry request runs on the managed Node with its proxy environment
-enabled and a ten-second timeout, and only a dotted version is accepted; when
-it cannot answer, the install falls back to the catalog pin and says so.
+`latest` applies to Bun installs. Native releases use their verified manifests,
+and Homebrew owns the version of an adopted command. The
+[resolution table](../deployment/agents/resolution.tsv) documents its row
+format. When the registry or its version is unavailable, the install reports
+the fallback to the catalog pin.
 
 A version that differs from the catalog pin is installed the way a device
 override is: the manifest and its lock are generated once under
@@ -210,18 +204,6 @@ path, the launcher follows the active keg even after a manual upgrade.
 Casks and formulae without a verified opt path use the checked, versioned
 executable. A targeted update re-adopts that executable after a manual
 upgrade and refreshes the last applied version in either case.
-
-Update a client through the wrapper instead. `update` reinstalls at the
-resolved version and leaves the repository alone; `pin-refresh` resolves the
-upstream version, rewrites the pin and its Bun lock, and reinstalls the selected
-clients:
-
-```bash
-dotfiles-agents update claude       # one client, at the resolved version
-dotfiles-agents update all          # every selected client
-dotfiles-agents pin-refresh claude  # move the repository pin and its lock
-dotfiles-agents status              # show intent, last apply, and live command
-```
 
 When the resolved selection names one agent, `update` uses
 `--agent-update` (native Windows `-AgentUpdate`). Aliases select the same
@@ -286,27 +268,10 @@ state/config roots still follow the designated `--home`.
 
 ## Ownership, versions, and lifecycle scripts
 
-The provider catalog is `deployment/agents/providers.tsv`. One record per agent
-and provider names the provider (`bun`, `native`, or `homebrew`), the package or
-release, the package kind (the Homebrew formula or cask), the version, the
-version policy, the exposed commands, the platforms it serves, its place in the
-provider chain, whether the agent joins the named selection or is always
-installed, the Herdr integration kind, the runtime floor, the lifecycle trust
-list, the lock or release manifest, and the expected `--version` diagnostic.
-`deployment/agents/herdr-kinds.tsv` lists the Herdr kinds a record may name.
-Both bootstrap adapters read these files, so the catalog is the only source of
-agent installation data.
-
-The plan reports every selected agent with its provider, version policy,
-effective version, commands, and Herdr kind. The provider it names is the first
-one in the agent's chain that can serve the platform, and the entry describes
-that provider. A Homebrew entry names the Homebrew package and its package
-kind (`formula` or `cask`) and reports `manager` `homebrew`. A Bun entry names
-its package, its minimum Node, and its lock. A native entry names its release
-manifest. An installer-owned entry never carries a deployment-owned lock.
-The deployment-owned project of an installer-owned agent stays visible as the
-entry's explicit `fallback` field, with its own provider, package, minimum
-Node, and lock.
+Both bootstrap adapters share the [provider catalog](../deployment/agents/providers.tsv)
+and [Herdr kind catalog](../deployment/agents/herdr-kinds.tsv). Read the public
+plan's `agentPackages` for the selected provider and its `fallback` where
+applicable.
 
 Each Bun package has its own exact `package.json` and real text `bun.lock`. A
 project under
@@ -318,32 +283,12 @@ strings and foreign optional native payloads. Bun's
 [frozen installation](https://bun.sh/docs/pm/cli/install) are the supported
 mechanism; a filtered monolithic manifest is not used.
 
-| Selection | Package | CLI |
-| --- | --- | --- |
-| kimi | `@moonshot-ai/kimi-code` | `kimi` |
-| pi | `@earendil-works/pi-coding-agent` | `pi` |
-| opencode | `@opencode/cli` | `opencode`, `opencode2` |
-| claude | `@anthropic-ai/claude-code` | `claude` |
-| codex | `@openai/codex` | `codex` |
-| minimax | `@minimax-ai/code` | `mcode` |
-| commandcode | `command-code` | `commandcode`, `command-code`, `cmdc` |
-| qoder (native) | verified release manifest | `qoder`, `qodercli` |
-| independent default | `@colbymchenry/codegraph` | `codegraph` |
-| independent default | `@el4cteo/fast-anything` | `fast-anything` |
-| independent default | `pnpm` | `pnpm` |
-
-Exact versions and floors have one owner: `deployment/agents/providers.tsv`.
-The table above names packages and commands, not a second version catalog.
-
 On native macOS, the provider chain resolves Homebrew first and the frozen Bun
-project second. The catalog declares the Homebrew package of every agent
-Homebrew ships: `kimi-code` and `pi-coding-agent` and `opencode-v2` as
-formulas, `claude-code` and `codex` as casks. A Homebrew record carries a
-floor, not an exact pin: Homebrew owns the installed version, and the
-deployment adopts a package at or above the catalog floor. A missing,
+project second. Homebrew owns the installed version, and the deployment adopts
+a package at or above the catalog floor. A missing,
 below-floor, or removed package falls through to the frozen Bun project, and
-the next apply repairs both managed launchers. The deployment never installs or
-upgrades a Homebrew package. See
+the next apply repairs both managed launchers. Ordinary bootstrap adopts
+installed packages. A device update may explicitly upgrade its selection. See
 [ADR 0011](adr/0011-agent-provider-chain.md).
 
 Both regular managed launchers use the checked executable or its package's
@@ -351,8 +296,7 @@ stable opt path, and every deployment rechecks it. The frozen Bun project
 stays on disk as the offline fallback, so switching providers is a reapply
 rather than a reinstall. On
 macOS the managed launcher directory precedes the Bun directory in the managed
-PATH, so the adopted command wins in an interactive shell; the other platforms
-keep Bun first and retain Bun ownership; Pixi does not declare Codex. OpenCode
+PATH, so the adopted command wins in an interactive shell. OpenCode
 has one selected distribution, without `opencode-ai`. Historical inventories
 remain under `deployment/inventory`. Source application and project
 installation preserve the device's unrelated global Bun registry and tools.

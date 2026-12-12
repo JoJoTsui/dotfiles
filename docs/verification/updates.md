@@ -1,8 +1,8 @@
 # Version update workflow
 
-Normal bootstrap consumes the committed exact pins and supported Bun lockfiles.
-It never runs an update command. The maintenance helper works on repository
-source files only; it never applies a deployment or edits a device registry.
+Use this workflow to change the repository's version state. For device
+release updates, use the scoped handlers in
+[`deployment/release-updates.tsv`](../../deployment/release-updates.tsv).
 
 Run the read-only consistency check first:
 
@@ -59,12 +59,10 @@ python3 deployment/update_versions.py verify \
   --bun /absolute/path/to/candidate-pinned/bun
 ```
 
-This checks npm Node-engine compatibility, validates all seven frozen Bun locks
-without installing packages, validates the native Qoder release manifest pin,
-and runs the agent, CodeGraph configuration, and
-Windows adapter contract suites in disposable homes. If the isolated package
-cache or registry is unavailable, report that layer as pending and retry when
-network access is available.
+Verification checks the catalogs, manager digests, npm Node-engine
+compatibility, frozen Bun locks, and configuration fixtures. The refresh step
+retrieves versioned native-agent manifests. If the isolated package cache or
+registry is unavailable, report that verification as pending.
 
 Resolve the actual common and optional package sets for every declared target
 with the pinned Pixi binary:
@@ -76,14 +74,9 @@ python3 deployment/update_versions.py verify \
   --resolve
 ```
 
-This uses the package resolution test to create a fresh Pixi workspace and lock
-under `/tmp`; it covers Linux and WSL on both architectures, both macOS
-architectures, native Windows x86-64, the common tools, and every declared
-bundle/target pair. Resolution proves metadata solvability, not native binary
-execution. Push the reviewed integration branch to run the native macOS,
-Windows, and WSL workflows before calling those targets verified. macOS, native
-Windows and WSL2 x86-64 have now passed natively at commit 81857d6; WSL ARM64
-is not scheduled unless a Windows ARM64 WSL runner is supplied.
+The [package resolution test](../../tests/test_package_resolution.py) records
+metadata solvability for its declared targets. Confirm native execution with
+the platform's workflow before calling that target verified.
 
 After the plan and resolution checks pass, install the candidate working tree
 only into a disposable Linux home. Inspect its commands and rendered state,
@@ -97,8 +90,7 @@ bash bootstrap.sh --source "$PWD" --home "$DOTFILES_VERSION_HOME" \
 rm -rf "$DOTFILES_VERSION_HOME"
 ```
 
-Commit the reviewed version set only after the required checks pass. New hosts
-then deploy that committed set through ordinary bootstrap.
+Commit the reviewed version set after the required checks pass.
 
 The agent refresh and verification commands use Bun's lock-only and frozen
 lock workflows for Bun packages; native agents are refreshed from their
@@ -110,7 +102,7 @@ exactly, while transitive builds can change when Pixi resolves them during
 global sync; the resolution check records a fresh lock as evidence, not as a
 committed deployment lock.
 
-## Current verification snapshot
+## Verification history
 
 On 2026-10-13, the read-only catalog check passed for 29 common environments
 with 30 distinct package pins, 79 bundle-tool rows with 82 distinct package
@@ -121,15 +113,12 @@ ran 95 tests with 67 environment-dependent tests skipped. The pinned Bun frozen
 lock and configuration verification passed. The isolated Pixi resolver
 successfully locked every common and declared bundle target.
 
-No package version proposal was applied in this snapshot, so those checks
-validate the currently committed set. Native macOS, Windows and WSL2 x86-64
+The checks covered the version set committed at the time. Native macOS,
+Windows and WSL2 x86-64
 execution has since passed their runners — runs 38524061897, 38524061998 and
 38524061914 at commit `81857d6` — while WSL2 ARM64 remains unscheduled. After a
 real proposal, repeat all layers above, review the complete diff, run the
 disposable-home install, and commit the accepted pin set before deploying it to
 a new host.
 
-MiniMax Code and native Qoder were added after that snapshot. The current
-catalog check reports seven Bun entries and one native agent; the network and
-native layers above must be rerun before treating those two additions as
-verified on each platform.
+MiniMax Code and native Qoder were added after that snapshot.

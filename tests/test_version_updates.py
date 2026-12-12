@@ -11,6 +11,11 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+try:
+    from .pins import agent_pins, native_agent_pins
+except ImportError:
+    from pins import agent_pins, native_agent_pins
+
 from deployment.update_versions import (
     MANAGER_DIGEST_SOURCES,
     NativeBaselineUnavailable,
@@ -43,10 +48,20 @@ class VersionUpdateTests(unittest.TestCase):
         path.write_text(json.dumps(value), encoding="utf-8")
         return path
 
+    def provider_records(self):
+        return [line.split("|") for line in
+                (self.root / "deployment/agents/providers.tsv").read_text(encoding="utf-8").splitlines()
+                if line and not line.startswith("#")]
+
+    def assert_bun_pin_updated(self, before, name, version):
+        expected = [row[:4] + [version] + row[5:] if row[:2] == [name, "bun"] else row
+                    for row in before]
+        self.assertEqual(self.provider_records(), expected)
+
     def test_current_version_sources_are_consistent(self):
         counts = check(SOURCE)
-        self.assertEqual(counts["agents"], 9)
-        self.assertEqual(counts["nativeAgents"], 1)
+        self.assertEqual(counts["agents"], len(agent_pins()))
+        self.assertEqual(counts["nativeAgents"], len(native_agent_pins()))
         self.assertGreater(counts["commonPins"], 20)
         self.assertGreater(counts["bundlePins"], 50)
         self.assertEqual(counts["windowsAssets"], 8)
@@ -118,6 +133,7 @@ class VersionUpdateTests(unittest.TestCase):
 
     def test_agent_refresh_updates_catalog_manifest_and_lock_using_isolated_bun(self):
         name = "pi"
+        providers_before = self.provider_records()
         current = common_versions(self.root)["bun"]
         package = agent_rows(self.root)[name]["package"]
         fake_bun = Path(self.temporary.name) / "bun"
@@ -145,13 +161,15 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertIn(Path(f"deployment/agents/{name}/package.json"), changed)
         self.assertIn(Path(f"deployment/agents/{name}/bun.lock"), changed)
         self.assertEqual(agent_rows(self.root)[name]["version"], "99.1.0")
-        self.assertEqual(check(self.root)["agents"], 9)
+        self.assert_bun_pin_updated(providers_before, name, "99.1.0")
+        check(self.root)
 
     def test_an_agent_pin_moves_the_deployment_owned_record_and_keeps_the_floor(self):
         # The frozen Bun project carries the agent's pin and moves with it.
         # The macOS Homebrew record carries a floor: Homebrew owns the
         # installed version, so the deployment keeps accepting it.
         name = "codex"
+        providers_before = self.provider_records()
         current = common_versions(self.root)["bun"]
         fake_bun = Path(self.temporary.name) / "bun"
         fake_bun.write_text(
@@ -173,16 +191,15 @@ class VersionUpdateTests(unittest.TestCase):
             candidate = self.proposal({"agents": {name: "99.1.0"}})
             changed = refresh(self.root, candidate, fake_bun)
         self.assertIn(Path("deployment/agents/providers.tsv"), changed)
-        records = [line.split("|") for line in
-                   (self.root / "deployment/agents/providers.tsv").read_text(encoding="utf-8").splitlines()
-                   if line and not line.startswith("#")]
+        records = self.provider_records()
         owned = [record for record in records if record[0] == name and record[5] == "exact"]
         floor = [record for record in records if record[0] == name and record[5] == "floor"]
         self.assertEqual([record[4] for record in owned], ["99.1.0"])
-        self.assertEqual([record[4] for record in floor], ["0.169.0"])
+        self.assertEqual(len(floor), 1)
         self.assertEqual(len([record for record in records if record[0] == name]), 2)
         self.assertEqual(common_versions(self.root)["codex"], "99.1.0")
-        self.assertEqual(check(self.root)["agents"], 9)
+        self.assert_bun_pin_updated(providers_before, name, "99.1.0")
+        check(self.root)
 
     def test_codex_parallel_pixi_pin_cannot_drift_from_the_provider(self):
         path = self.root / "deployment/common-tools.tsv"

@@ -23,6 +23,8 @@ class DeploymentBaselineTests(unittest.TestCase):
             root = Path(temporary).resolve()
             bun = root / "bun"
             pins = agent_pins()
+            launchers = {name: (record["commands"].split(","), record["version"])
+                         for name, record in pins.items()}
             bun.write_text(
                 f"#!{sys.executable}\n"
                 "import sys\nfrom pathlib import Path\n"
@@ -30,11 +32,13 @@ class DeploymentBaselineTests(unittest.TestCase):
                 f"    print({common_pin('bun')!r}); raise SystemExit\n"
                 "if '--cwd' in sys.argv:\n"
                 "    project = Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
-                f"    versions = {{'pi': {pins['pi']['version']!r}, 'codegraph': {pins['codegraph']['version']!r}}}\n"
-                "    launcher = project / 'node_modules/.bin' / project.name\n"
-                "    launcher.parent.mkdir(parents=True, exist_ok=True)\n"
-                "    launcher.write_text('#!/bin/sh\\necho ' + versions[project.name] + '\\n')\n"
-                "    launcher.chmod(0o755)\n"
+                f"    commands, version = {launchers!r}[project.name]\n"
+                "    directory = project / 'node_modules/.bin'\n"
+                "    directory.mkdir(parents=True, exist_ok=True)\n"
+                "    for command in commands:\n"
+                "        launcher = directory / command\n"
+                "        launcher.write_text('#!/bin/sh\\necho ' + version + '\\n')\n"
+                "        launcher.chmod(0o755)\n"
             )
             bun.chmod(0o755)
             node = root / "node"
@@ -54,16 +58,15 @@ class DeploymentBaselineTests(unittest.TestCase):
             data = json.loads(baseline.read_text())
             self.assertEqual(data["scope"], "toolchain-assisted agents-only")
             self.assertEqual(set(data["workloads"]), {"fresh", "reapply", "single-agent"})
-            for workload in data["workloads"].values():
-                sample, = workload
+            for name, samples in data["workloads"].items():
+                sample, = samples
+                plan = json.loads((report / f"001-{name}-plan.json").read_text())
                 self.assertEqual(sample["status"], "passed")
                 self.assertGreater(sample["time_to_usable_seconds"], 0)
                 self.assertEqual(sample["diagnostics"]["exit_code"], 0)
-                self.assertEqual(sample["started_steps"], [
-                    "install-managers", "apply-source", "apply-source.skills",
-                    "apply-source.agent-payload", "apply-source.skills-prune",
-                    "apply-source.client-settings", "apply-source.macos-discovery", "install-agents",
-                ])
+                self.assertEqual(sample["started_steps"], plan["steps"])
+                self.assertIn("install-agents", sample["started_steps"])
+                self.assertEqual(sample["observed_agent"]["version"], pins["pi"]["version"])
                 self.assertIn("observed_retry_lines", sample["traffic_observations"])
             self.assertGreater(data["workloads"]["fresh"][0]["owned_mutations"]["added"], 0)
             self.assertEqual(data["workloads"]["reapply"][0]["owned_mutations"]["added"], 0)

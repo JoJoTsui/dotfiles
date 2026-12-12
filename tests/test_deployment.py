@@ -235,6 +235,11 @@ printf '%s\\n' "${0##*/}" "$@"
     def test_ordered_plan_matches_dispatch_in_a_disposable_installer_fixture(self):
         source = self.root / "working-source"
         shutil.copytree(SOURCE, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        legacy_call = self.root / "legacy-adapter-ran"
+        for script in ("link-home.sh", "apply.sh"):
+            (source / "deployment/legacy" / script).write_text(
+                f"#!/bin/sh\n: > {shlex.quote(str(legacy_call))}\nexit 91\n"
+            )
         # Use the real dispatcher and replace only its effectful interfaces.
         # The Magpie account check is bypassed solely in this source fixture.
         # Its snapshot, gateway, installers and tool processes are all stubs.
@@ -267,6 +272,7 @@ prepare_shell() { :; }
                 self.assertFalse(self.home.exists())
                 self.assertNotIn(" started", planned.stderr)
                 result = self.deploy(*args, env=environment)
+                self.assertFalse(legacy_call.exists(), "Keep legacy home linking and sync opt-in")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 observed = re.findall(r"^dotfiles: step ([a-z.-]+) started$", result.stderr, re.MULTILINE)
                 self.assertEqual(observed, json.loads(planned.stdout)["steps"])
@@ -852,11 +858,16 @@ deactivate
         bun_registry = self.home / ".bun/install/global/package.json"
         bun_registry.parent.mkdir(parents=True)
         bun_registry.write_text('{"dependencies":{"my-agent":"1.0.0"}}\n')
+        overrides = self.home / ".config/dotfiles/versions.tsv"
+        overrides.parent.mkdir(parents=True)
+        device_versions = b"# device-owned choices\ncli|gh|2.99.0\n"
+        overrides.write_bytes(device_versions)
         result = self.deploy("--apply-only", "--platform", "linux",
                              env=dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(registry.read_text(), existing)
         self.assertEqual(json.loads(bun_registry.read_text())["dependencies"], {"my-agent": "1.0.0"})
+        self.assertEqual(overrides.read_bytes(), device_versions)
         desired = (self.home / ".config/dotfiles/pixi-global.toml").read_text()
         self.assertIn('[envs."rtk-cli"]', desired)
         self.assertIn('"rtk-cli" = "==' + common_pin("rtk-cli") + '"', desired)
