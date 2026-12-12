@@ -2485,6 +2485,7 @@ Install-MagpieCli
         # in this temporary deployment source.
         required = [
             ".chezmoi.toml.tmpl",                 # source-tree validation
+            ".chezmoidata.toml",                  # shared mirror defaults
             "deployment/windows.ps1",             # dot-sourced plan helpers
             "deployment/windows-releases.ps1",    # dot-sourced release resolver
             "deployment/releases.tsv",            # the release policy

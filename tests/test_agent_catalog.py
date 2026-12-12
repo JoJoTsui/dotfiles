@@ -48,8 +48,8 @@ class ProviderCatalogTests(unittest.TestCase):
         if source.exists():
             shutil.rmtree(source)
         source.mkdir()
-        shutil.copy2(SOURCE / "bootstrap.sh", source / "bootstrap.sh")
-        shutil.copy2(SOURCE / ".chezmoi.toml.tmpl", source / ".chezmoi.toml.tmpl")
+        for name in ("bootstrap.sh", ".chezmoi.toml.tmpl", ".chezmoidata.toml"):
+            shutil.copy2(SOURCE / name, source / name)
         shutil.copytree(SOURCE / "deployment", source / "deployment")
         return source
 

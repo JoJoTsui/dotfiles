@@ -1819,7 +1819,8 @@ class PublicPlanTests(unittest.TestCase):
         """A source tree with the manager catalogs and nothing optional."""
         source = self.root / "manager-only source"
         (source / "deployment").mkdir(parents=True)
-        shutil.copy2(SOURCE / ".chezmoi.toml.tmpl", source / ".chezmoi.toml.tmpl")
+        for name in (".chezmoi.toml.tmpl", ".chezmoidata.toml"):
+            shutil.copy2(SOURCE / name, source / name)
         for name in ("windows.ps1", "windows-releases.ps1", "releases.tsv",
                      "stages.tsv", "windows-adoption.tsv"):
             shutil.copy2(SOURCE / "deployment" / name, source / "deployment" / name)
