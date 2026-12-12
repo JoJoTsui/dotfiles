@@ -54,33 +54,58 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* Unix batches only the selected catalog rows. Single-file callers
+       (Windows, legacy and Magpie inspection) keep their original output. */ -}}
+{{- $output := env "DOTFILES_SETTINGS_OUTPUT" -}}
+{{- $rows := list "" -}}
+{{- $last := dict -}}
+{{- if eq $output "batch" -}}
+{{- $rows = splitList "\n" (env "DOTFILES_SETTINGS_ROWS") -}}
+{{- /* Multiple targets can share a policy. As before, the last target
+       in catalog order owns its final baseline. */ -}}
+{{- range $i, $row := $rows -}}
+{{- $_ := set $last (index (splitList "|" $row) 3) $i -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $row := $rows -}}
 {{- $format := env "DOTFILES_SETTINGS_FORMAT" -}}
 {{- $target := env "DOTFILES_SETTINGS_TARGET" -}}
 {{- $baseline := env "DOTFILES_SETTINGS_BASELINE" -}}
 {{- $source := env "DOTFILES_SETTINGS_SOURCE" -}}
-{{- $desiredText := includeTemplate $source . -}}
+{{- $policy := env "DOTFILES_SETTINGS_POLICY" -}}
+{{- if eq $output "batch" -}}
+{{- $fields := splitList "|" $row -}}
+{{- $format = index $fields 0 -}}
+{{- $source = joinPath (env "DOTFILES_SETTINGS_SOURCE") (index $fields 1) -}}
+{{- $target = joinPath (env "DOTFILES_SETTINGS_TARGET") (index $fields 2) -}}
+{{- $policy = index $fields 3 -}}
+{{- $baseline = joinPath (env "DOTFILES_SETTINGS_BASELINE") (printf "%s.json" $policy) -}}
+{{- end -}}
+{{- $desiredText := includeTemplate $source $ -}}
 {{- $desired := dict -}}
 {{- $host := dict -}}
 {{- $device := dict -}}
 {{- $previous := dict -}}
+{{- $live := "" -}}
+{{- $exists := lstat $target -}}
+{{- if $exists -}}{{- $live = include $target -}}{{- end -}}
 {{- if eq $format "toml" -}}
 {{- $desired = fromToml $desiredText -}}
 {{- /* Keep the device's parsed table: the merge mutates $host in place, and
        the unchanged check compares against what the device holds. */ -}}
-{{- if lstat $target -}}{{- $host = include $target | fromToml -}}{{- $device = deepCopy $host -}}{{- end -}}
+{{- if $exists -}}{{- $host = $live | fromToml -}}{{- $device = deepCopy $host -}}{{- end -}}
 {{- else if eq $format "yaml" -}}
 {{- $desired = fromYaml $desiredText -}}
-{{- if lstat $target -}}{{- $host = include $target | fromYaml -}}{{- end -}}
+{{- if $exists -}}{{- $host = $live | fromYaml -}}{{- end -}}
 {{- else -}}
 {{- $desired = fromJsonc $desiredText -}}
-{{- if lstat $target -}}{{- $host = include $target | fromJsonc -}}{{- end -}}
+{{- if $exists -}}{{- $host = $live | fromJsonc -}}{{- end -}}
 {{- end -}}
 {{- /* Native clients can spawn an .exe directly; .cmd wrappers are not a
        portable stdio MCP command. Keep this in the shared merge contract. */ -}}
-{{- if eq .platform "windows" -}}
+{{- if eq $.platform "windows" -}}
 {{- $node := joinPath (env "PIXI_HOME") "bin" "node.exe" -}}
 {{- $shim := joinPath (env "HOME") ".bun" "managed" "codegraph" "node_modules" "@colbymchenry" "codegraph" "npm-shim.js" -}}
-{{- $policy := env "DOTFILES_SETTINGS_POLICY" -}}
 {{- if eq $policy "codegraph-mcp" -}}
 {{- $_ := setValueAtPath (list "mcpServers" "codegraph" "command") $node $desired -}}
 {{- $_ := setValueAtPath (list "mcpServers" "codegraph" "args") (list $shim "serve" "--mcp") $desired -}}
@@ -94,14 +119,24 @@
 {{- end -}}
 {{- end -}}
 {{- if not (kindIs "map" $host) -}}{{- fail "client config must be an object/table" -}}{{- end -}}
-{{- if lstat $baseline -}}{{- $previous = include $baseline | fromJson -}}{{- end -}}
-{{- if eq (env "DOTFILES_SETTINGS_OUTPUT") "baseline" -}}
-{{- template "client-redact-baseline" $desired -}}
-{{ $desired | toPrettyJson }}
+{{- $old := "" -}}
+{{- $stat := lstat $baseline -}}
+{{- if $stat -}}{{- $old = include $baseline -}}{{- $previous = fromJson $old -}}{{- end -}}
+{{- if or (eq $output "batch") (eq $output "baseline") -}}
+{{- $defaults := deepCopy $desired -}}
+{{- template "client-redact-baseline" $defaults -}}
+{{- $redacted := toPrettyJson $defaults -}}
+{{- if eq $output "baseline" -}}
+{{ $redacted }}
+{{- else if or (ne $i (get $last $policy)) (and $stat (eq $stat.mode 0600) (eq $redacted $old)) -}}
+{{ printf "=\x00" }}
 {{- else -}}
+{{ printf "+%s\x00" $redacted }}
+{{- end -}}
+{{- end -}}
+{{- if ne $output "baseline" -}}
 {{- template "client-defaults" (list $host $desired $previous) -}}
 {{- $policies := include "deployment/client-settings/policies.json" | fromJson -}}
-{{- $policy := env "DOTFILES_SETTINGS_POLICY" -}}
 {{- /* Retire the legacy Claude RTK adapter only. Codex rejects its updatedInput
       without permissionDecision:allow; shared instructions use explicit RTK.
       Other commands, matchers, events and device metadata remain device-owned. */ -}}
@@ -169,27 +204,26 @@
 {{- end -}}
 {{- end -}}
 {{- template "disabled-agent-integrations" $host -}}
+{{- $rendered := $live -}}
 {{- if eq $format "toml" -}}
 {{- /* Preserve device bytes and mtime when no settings changed: the gateway
        publishes configuration changes by restarting after a newer file. */ -}}
-{{- if and (lstat $target) (deepEqual $host $device) -}}
-{{ include $target }}
-{{- else -}}
-{{ $host | toToml }}
+{{- if not (and $exists (deepEqual $host $device)) -}}
+{{- $rendered = toToml $host -}}
 {{- end -}}
 {{- else if eq $format "yaml" -}}
-{{- /* Preserve device bytes and mtime when no settings changed: the gateway
-       publishes configuration changes by restarting after a newer file. */ -}}
-{{- if and (lstat $target) (deepEqual $host (include $target | fromYaml)) -}}
-{{ include $target }}
-{{- else -}}
-{{ $host | toYaml }}
+{{- if not (and $exists (deepEqual $host (fromYaml $live))) -}}
+{{- $rendered = toYaml $host -}}
 {{- end -}}
+{{- else if not (and (eq $policy "codex-hooks") $exists (deepEqual $host (fromJsonc $live))) -}}
+{{- $rendered = toPrettyJson $host -}}
+{{- end -}}
+{{- if ne $output "batch" -}}
+{{ $rendered }}
+{{- else if and $exists (eq $rendered $live) -}}
+{{ printf "=\x00" }}
 {{- else -}}
-{{- if and (eq $policy "codex-hooks") (lstat $target) (deepEqual $host (include $target | fromJsonc)) -}}
-{{ include $target }}
-{{- else -}}
-{{ $host | toPrettyJson }}
+{{ printf "+%s\x00" $rendered }}
 {{- end -}}
 {{- end -}}
 {{- end -}}

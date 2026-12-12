@@ -13,6 +13,6 @@ netfs-redirect = "never"
 {{- end }}
 {{ end }}
 # TUNA serves channel repodata but not sharded repodata.
-[repodata-config."https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud"]
+[repodata-config.{{ (index .mirrors .mirror).condaChannelAlias | quote }}]
 disable-sharded = true
 {{ end -}}

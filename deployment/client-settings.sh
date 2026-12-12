@@ -35,7 +35,11 @@ client_settings_target_path() {
     if [ "${DEPLOY_PLATFORM:-}" = macos ] && [ "$target" = .config/lazygit/config.yml ]; then
         target='Library/Application Support/lazygit/config.yml'
     fi
-    printf '%s/%s' "$DEPLOY_HOME" "$target"
+    if [ -n "${2:-}" ]; then
+        printf -v "$2" '%s/%s' "$DEPLOY_HOME" "$target"
+    else
+        printf '%s/%s' "$DEPLOY_HOME" "$target"
+    fi
 }
 
 client_claude_uses_plain_opus() {
@@ -62,7 +66,7 @@ validate_client_settings() {
         for value in "$source" "$target" "$policy"; do
             case "$value" in ''|/*|..|../*|*/../*|*/..) fail "client settings catalog path must be relative: $value" ;; esac
         done
-        destination=$(client_settings_target_path "$target")
+        client_settings_target_path "$target" destination
         payload_safe_destination "$destination"
         payload_safe_destination "$DEPLOY_HOME/.local/state/dotfiles/client-settings/$policy.json"
         [ ! -e "$destination" ] || [ -f "$destination" ] || fail "client settings target must be a regular file: $target"
@@ -72,8 +76,29 @@ validate_client_settings() {
     done < "$DEPLOY_SOURCE/deployment/client-settings/targets.tsv"
 }
 
+# Keep client data out of command arguments and traces. Each selected target
+# contributes two NUL-terminated records. "=" keeps the existing file and
+# "+" carries the replacement document, including any trailing newlines.
+stage_client_settings() (
+    set +x
+    umask 077
+    local stage=$1 count=$2 key kind text
+    for ((key=0; key<count; key++)); do
+        for kind in baseline config; do
+            IFS= read -r -d '' text || return 1
+            case "$text" in
+                =) continue ;;
+                +*) builtin printf '%s' "${text#+}" > "$stage/$key.$kind" || return 1 ;;
+                *) return 1 ;;
+            esac
+        done
+    done
+    if IFS= read -r -d '' text || [ -n "$text" ]; then return 1; fi
+    return 0
+)
+
 deploy_client_settings() {
-    local format source target policy bundle destination stage key trace_policy keep_plain_opus=${1:-0} magpie_wiring=${2:-0} policies=${3:-}
+    local format source target policy bundle destination stage key keep_plain_opus=${1:-0} magpie_wiring=${2:-0} policies=${3:-}
     local config=${DEPLOY_CHEZMOI_CONFIG:-$XDG_CONFIG_HOME/chezmoi/chezmoi.toml}
     case "$keep_plain_opus" in 0|1) ;; *) fail 'invalid internal Claude model preservation request' ;; esac
     case "$magpie_wiring" in 0|1) ;; *) fail 'invalid internal Magpie client wiring request' ;; esac
@@ -87,59 +112,57 @@ deploy_client_settings() {
         export DOTFILES_SETTINGS_MAGPIE=false
     fi
     validate_client_settings "$policies"
-    stage=$(mktemp -d "$TMPDIR/client-settings.XXXXXX")
-    # Render the entire batch before changing a client's files. Invalid existing
-    # JSONC/TOML propagates a named failure while all client settings stay intact.
+    local rows='' baseline_dir="$XDG_STATE_HOME/dotfiles/client-settings" count=0
+    local -a destinations baselines directories renderer
     while IFS=$'|\r' read -r format source target policy bundle; do
         case "$format" in ''|\#*) continue ;; esac
         client_settings_policy_selected "$policy" "$policies" || continue
-        if [ -n "$bundle" ] && ! client_settings_bundle_selected "$bundle"; then continue; fi
-        # One policy may own several targets; the staged file key follows the
-        # target so a shared policy cannot overwrite an earlier render.
-        key=$(printf '%s' "$target" | tr '/.' '__')
-        export DOTFILES_SETTINGS_FORMAT="$format" DOTFILES_SETTINGS_POLICY="$policy"
-        export DOTFILES_SETTINGS_SOURCE="$DEPLOY_SOURCE/deployment/client-settings/$source"
-        destination=$(client_settings_target_path "$target")
-        export DOTFILES_SETTINGS_TARGET="$destination"
-        export DOTFILES_SETTINGS_BASELINE="$XDG_STATE_HOME/dotfiles/client-settings/$policy.json"
-        if ! DOTFILES_SETTINGS_OUTPUT=config "$DEPLOY_CHEZMOI" --source "$DEPLOY_SOURCE" --destination "$HOME" --config "$config" --no-tty execute-template --file "$DEPLOY_SOURCE/deployment/client-settings/merge.tmpl" > "$stage/$key.config" 2> "$stage/parser.log"; then
-            if [ "${DOTFILES_TEST_TRACE_CLIENT_SETTINGS:-}" = 1 ]; then
-                printf 'dotfiles: client settings shell policy (test-only): <%s>\n' "${DOTFILES_SETTINGS_POLICY-<unset>}" >&2
-                printf '%s\n' '{{ env "DOTFILES_SETTINGS_POLICY" }}' > "$stage/policy.tmpl"
-                if trace_policy=$("$DEPLOY_CHEZMOI" --source "$DEPLOY_SOURCE" --destination "$HOME" --config "$config" --no-tty execute-template --file "$stage/policy.tmpl" 2> "$stage/policy-query.log"); then
-                    printf 'dotfiles: client settings template policy (test-only): <%s>\n' "$trace_policy" >&2
-                else
-                    printf 'dotfiles: client settings template policy query failed (test-only):\n' >&2
-                    cat "$stage/policy-query.log" >&2
-                fi
-                printf 'dotfiles: client settings parser detail (test-only):\n' >&2
-                cat "$stage/parser.log" >&2
-            fi
-            rm -rf "$stage"
-            fail "cannot merge client config ($format): $target; check its syntax"
-        fi
-        if ! DOTFILES_SETTINGS_OUTPUT=baseline "$DEPLOY_CHEZMOI" --source "$DEPLOY_SOURCE" --destination "$HOME" --config "$config" --no-tty execute-template --file "$DEPLOY_SOURCE/deployment/client-settings/merge.tmpl" > "$stage/$key.baseline" 2> "$stage/parser.log"; then
-            rm -rf "$stage"
-            fail "cannot prepare client config baseline ($format): $target"
-        fi
+        client_settings_bundle_selected "$bundle" || continue
+        client_settings_target_path "$target" destination
+        destinations[count]=$destination
+        directories[count]=${destination%/*}
+        baselines[count]="$baseline_dir/$policy.json"
+        rows+="${rows:+$'\n'}$format|$source|${destination#"$DEPLOY_HOME"/}|$policy"
+        count=$((count + 1))
     done < "$DEPLOY_SOURCE/deployment/client-settings/targets.tsv"
-    while IFS=$'|\r' read -r format source target policy bundle; do
-        case "$format" in ''|\#*) continue ;; esac
-        client_settings_policy_selected "$policy" "$policies" || continue
-        if [ -n "$bundle" ] && ! client_settings_bundle_selected "$bundle"; then continue; fi
-        key=$(printf '%s' "$target" | tr '/.' '__')
-        destination=$(client_settings_target_path "$target")
-        mkdir -p "$(dirname "$destination")" "$XDG_STATE_HOME/dotfiles/client-settings"
-        chmod 600 "$stage/$key.config" "$stage/$key.baseline"
-        # An unchanged configuration keeps its device file untouched, so file
-        # times stay meaningful for the services that read them.
-        if [ ! -f "$destination" ] || ! cmp -s "$stage/$key.config" "$destination"; then
+    if [ "$count" -eq 0 ]; then
+        unset DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE
+        return 0
+    fi
+    stage=$(mktemp -d "$TMPDIR/client-settings.XXXXXX")
+    renderer=("$DEPLOY_CHEZMOI" --source "$DEPLOY_SOURCE" --destination "$HOME" --config "$config"
+              --no-tty execute-template --file "$DEPLOY_SOURCE/deployment/client-settings/merge.tmpl")
+    export DOTFILES_SETTINGS_OUTPUT=batch DOTFILES_SETTINGS_SOURCE="$DEPLOY_SOURCE/deployment/client-settings"
+    export DOTFILES_SETTINGS_TARGET="$DEPLOY_HOME" DOTFILES_SETTINGS_BASELINE="$baseline_dir"
+    if ! DOTFILES_SETTINGS_ROWS="$rows" "${renderer[@]}" > "$stage/batch" 2> "$stage/parser.log"; then
+        # Only a failed batch needs individual renders to identify the bad
+        # file. Parser diagnostics can contain private client values.
+        while IFS='|' read -r format source target policy; do
+            if ! DOTFILES_SETTINGS_ROWS="$format|$source|$target|$policy" "${renderer[@]}" > /dev/null 2> "$stage/parser.log"; then
+                rm -rf "$stage"
+                fail "cannot merge client config ($format): $target; check its syntax"
+            fi
+        done <<< "$rows"
+        rm -rf "$stage"
+        fail 'cannot render the client settings batch'
+    fi
+    unset DOTFILES_SETTINGS_OUTPUT DOTFILES_SETTINGS_SOURCE DOTFILES_SETTINGS_TARGET DOTFILES_SETTINGS_BASELINE
+    unset DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE
+    if ! stage_client_settings "$stage" "$count" < "$stage/batch"; then
+        rm -rf "$stage"
+        fail 'cannot stage the complete client settings batch'
+    fi
+    mkdir -p "$baseline_dir" "${directories[@]}"
+    for ((key=0; key<count; key++)); do
+        destination=${destinations[key]}
+        if [ -f "$stage/$key.config" ]; then
             mv "$stage/$key.config" "$destination"
         fi
-        mv "$stage/$key.baseline" "$XDG_STATE_HOME/dotfiles/client-settings/$policy.json"
-    done < "$DEPLOY_SOURCE/deployment/client-settings/targets.tsv"
+        if [ -f "$stage/$key.baseline" ]; then
+            mv "$stage/$key.baseline" "${baselines[key]}"
+        fi
+    done
     rm -rf "$stage"
-    unset DOTFILES_SETTINGS_FORMAT DOTFILES_SETTINGS_POLICY DOTFILES_SETTINGS_SOURCE DOTFILES_SETTINGS_TARGET DOTFILES_SETTINGS_BASELINE DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE
 }
 
 # Whether the gateway migration would change a repo-owned client file. The
@@ -163,7 +186,7 @@ TEMPLATE
         key=$(printf '%s' "$target" | tr '/.' '__')
         export DOTFILES_SETTINGS_FORMAT="$format" DOTFILES_SETTINGS_POLICY="$policy"
         export DOTFILES_SETTINGS_SOURCE="$DEPLOY_SOURCE/deployment/client-settings/$source"
-        destination=$(client_settings_target_path "$target")
+        client_settings_target_path "$target" destination
         export DOTFILES_SETTINGS_TARGET="$destination"
         export DOTFILES_SETTINGS_BASELINE="$XDG_STATE_HOME/dotfiles/client-settings/$policy.json"
         if ! DOTFILES_SETTINGS_OUTPUT=config "$DEPLOY_CHEZMOI" --source "$DEPLOY_SOURCE" --destination "$HOME" --config "$XDG_CONFIG_HOME/chezmoi/chezmoi.toml" --no-tty execute-template --file "$DEPLOY_SOURCE/deployment/client-settings/merge.tmpl" > "$stage/$key.config" 2> "$stage/parser.log"; then

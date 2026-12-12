@@ -3,16 +3,16 @@
 `.chezmoidata.toml` supplies defaults to Bash, Zsh, and Nushell. Preserve device
 overrides and keep legacy directories outside the managed PATH.
 
-Set `DOTFILES_MIRROR=tuna` (default) or `DOTFILES_MIRROR=upstream` when running
-bootstrap. The selection is persisted in Chezmoi data and covers pip, uv,
-Cargo, Rustup, conda, Micromamba, and Pixi channels through one model. The
-conda/micromamba config maps conda-forge, bioconda, pytorch, and nvidia to TUNA
-(nvidia via ZJU) with an upstream fallback, and omits `defaults` so the
-Anaconda official repository is never fetched implicitly. Pixi's global config
-mirrors conda-forge, bioconda, and pytorch; it leaves nvidia upstream because
-ZJU returns 403 for non-mirrored subdirectories when Pixi enumerates all
-platforms. Environment overrides still win. Pinned release and skill download
-URLs are not rewritten.
+Choose [package mirrors](MIRRORS.md) with `DOTFILES_MIRROR=tuna` (default)
+or `DOTFILES_MIRROR=upstream` at bootstrap. The shell adapters and managed
+PowerShell environment take their defaults from `[mirrorEnv]` and the
+selected profile in `.chezmoidata.toml`. User and project npm configuration
+take priority over the managed public registry. For npm login and publishing
+select the intended registry explicitly.
+
+The regional Conda configuration maps conda-forge, bioconda and pytorch
+to TUNA. Pixi keeps nvidia upstream because ZJU lacks subdirectories that
+Pixi enumerates. The channel list excludes Anaconda's `defaults`.
 
 Conda/micromamba still use ZJU for nvidia, and mamba/micromamba fall back to
 upstream when a mirror lacks a package. Conda itself does not implement

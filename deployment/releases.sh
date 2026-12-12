@@ -148,18 +148,27 @@ validate_release_catalog() {
     # component (Atuin from Pixi) where native Windows takes a native release,
     # but neither may install the same command from two sources on one
     # platform, and every row must probe the same diagnostic.
-    local rows rows_checked probes probes_checked
-    for component in $components; do
-        rows=$(awk -F'|' -v name="$component" '
-            $1 == name { split($3, target, "-"); print $2 "|" $5 "|" $6 "|" target[1] }' "$catalog")
-        rows_checked=$(printf '%s\n' "$rows" | sort -u | wc -l | tr -d ' ')
-        probes=$(printf '%s\n' "$rows" | cut -d'|' -f4 | sort -u | wc -l | tr -d ' ')
-        [ "$rows_checked" -eq "$probes" ] ||
-            fail "release policy rows disagree on the provider, channel, or version of $component"
-        probes_checked=$(awk -F'|' -v name="$component" '$1 == name { print $10 }' "$catalog" | sort -u | wc -l | tr -d ' ')
-        [ "$probes_checked" -eq 1 ] ||
-            fail "release policy rows disagree on the probe of $component"
-    done
+    local conflict
+    conflict=$(awk -F'|' '
+        /^#/ || !NF { next }
+        {
+            sub(/\r$/, "")
+            split($3, target, "-")
+            key = $1 SUBSEP target[1]
+            policy = $2 "|" $5 "|" $6
+            if (key in policies && policies[key] != policy) {
+                print "provider, channel, or version of " $1
+                exit
+            }
+            if ($1 in probes && probes[$1] != $10) {
+                print "probe of " $1
+                exit
+            }
+            policies[key] = policy
+            probes[$1] = $10
+        }
+    ' "$catalog") || fail 'cannot check release policy consistency'
+    [ -z "$conflict" ] || fail "release policy rows disagree on the $conflict"
     return 0
 }
 
@@ -724,6 +733,8 @@ release_lock_helper_run() {
     local lock=$1 seconds=$2
     local ready=$lock.ready.$$ release=$lock.release.$$
     rm -f "$ready" "$release"
+    # A caller capturing bootstrap output waits for EOF before reaping Bash.
+    # Inheriting that pipe leaves the helper polling a zombie publisher forever.
     zsh -c '
         zmodload zsh/system || exit 1
         zsystem flock -t "$2" "$1" || exit 1
@@ -732,7 +743,7 @@ release_lock_helper_run() {
             kill -0 "$5" 2>/dev/null || break
             sleep 0.1
         done
-    ' zsh "$lock.flock" "$seconds" "$ready" "$release" "$$" 2>/dev/null &
+    ' zsh "$lock.flock" "$seconds" "$ready" "$release" "$$" >/dev/null 2>&1 &
     RELEASE_LOCK_HELPER=$!
     local waited=0
     local limit=$((seconds * 10 + 30))

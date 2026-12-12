@@ -2026,13 +2026,24 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertEqual([(agent["name"], agent["manager"]) for agent in plan["agentPackages"]],
                          [("fast-anything", "bun")])
         self.assertEqual(plan["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
+        result = self.deploy("-Plan", "-AgentUpdate", "-Agents", "fast-anything,pi,fast-anything")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["agents"], ["pi", "fast-anything"])
+        self.assertEqual([agent["name"] for agent in plan["agentPackages"]], plan["agents"])
         for selected in ("all", "none", "pi,codex"):
             with self.subTest(selected=selected):
                 update = self.deploy("-Plan", "-AgentUpdate", "-Agents", selected)
                 old = self.deploy("-Plan", "-AgentsOnly", "-Agents", selected)
                 self.assertEqual(update.returncode, 0, update.stderr)
                 self.assertEqual(old.returncode, 0, old.stderr)
-                self.assertEqual(json.loads(update.stdout), json.loads(old.stdout))
+                plan = json.loads(update.stdout)
+                if selected == "none":
+                    self.assertEqual(plan, json.loads(old.stdout))
+                else:
+                    self.assertEqual(plan["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
+                    self.assertEqual(plan["agents"], json.loads(old.stdout)["agents"])
+                    self.assertEqual([agent["name"] for agent in plan["agentPackages"]], plan["agents"])
         self.assertFalse(self.home.exists())
         self.assert_original_profile_unchanged()
 

@@ -1,5 +1,5 @@
 # Native adapters share the source catalogs and Chezmoi merge template.
-$script:TargetedAgent = ''
+$script:TargetedUpdate = $false
 $script:TargetedPolicies = @()
 $script:TargetedRenderDirectory = ''
 # An explicit release update runs only the manager stage for its scope. The
@@ -10,7 +10,7 @@ $script:TarIsGnu = $null
 
 function Test-AgentSelected($Row) {
     if ($Row.agent -in $selectedAgents) { return $true }
-    if ($script:TargetedAgent) { return $script:TargetedAgent -eq 'dsh-tui' -and $Row.agent -eq 'dsh' }
+    if ($script:TargetedUpdate) { return 'dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh' }
     return $Row.selection -eq 'always'
 }
 
@@ -23,7 +23,7 @@ function Get-SelectedClientSettings {
             }
             if ($bundle -notin $selectedBundles) { continue }
         }
-        if (-not $script:TargetedAgent -or $row.columns[3] -in $script:TargetedPolicies) { $row }
+        if (-not $script:TargetedUpdate -or $row.columns[3] -in $script:TargetedPolicies) { $row }
     }
 }
 function Get-ClientSettingsDestination($Row) {
@@ -164,15 +164,16 @@ function Assert-OwnedState {
     $managedPaths = @('.local', '.local/bin', '.local/share', '.local/state', '.local/run', '.config',
         '.config/chezmoi', '.config/dotfiles', '.cache', '.cache/tmp', '.pixi', '.pixi/bin',
         '.bun', '.bun/bin', '.bun/managed', '.bun/install/global')
-    if (-not $script:TargetedAgent) {
+    if (-not $script:TargetedUpdate) {
         $managedPaths += @('.local/lib', '.pixi/bin/pixi.exe', '.pixi/manifests', '.pixi/manifests/pixi-global.toml',
             '.cargo', '.cargo/bin', '.rustup', 'AppData', 'AppData/Roaming', 'AppData/Local', '.config/atuin',
             '.config/atuin/config.toml', '.local/share/atuin', '.codex', '.claude', '.kimi-code', '.pi',
             '.pi/agent', '.qoder', '.minimax', '.minimax-code', '.minimax-code-install-logs')
-    } elseif ($script:TargetedAgent -eq 'qoder') {
-        $managedPaths += '.qoder'
-    } elseif ($script:TargetedAgent -eq 'minimax') {
-        $managedPaths += @('.minimax', '.minimax-code', '.minimax-code-install-logs')
+    } else {
+        if ('qoder' -in $selectedAgents) { $managedPaths += '.qoder' }
+        if ('minimax' -in $selectedAgents) {
+            $managedPaths += @('.minimax', '.minimax-code', '.minimax-code-install-logs')
+        }
     }
     if ($MagpieEnabled) {
         $managedPaths += @('.local/share/dotfiles/magpie', '.local/share/dotfiles/magpie/bin', '.local/bin/magpie.cmd')
@@ -180,7 +181,7 @@ function Assert-OwnedState {
     foreach ($relative in $managedPaths) {
         Assert-SafePath (Join-Path -Path $TargetHome -ChildPath ([string]$relative))
     }
-    if ($script:TargetedAgent) {
+    if ($script:TargetedUpdate) {
         foreach ($relative in @('.cache/chezmoi', '.env_core')) {
             Assert-SafePath (Join-Path $TargetHome $relative)
         }
@@ -240,6 +241,30 @@ function Assert-ClientSettingsPaths {
         Assert-SafePath (Join-Path $TargetHome ".local/state/dotfiles/client-settings/$($row.columns[3]).json")
     }
 }
+# Read the public environment rows before Chezmoi or a TOML runtime exists.
+function Get-MirrorEnvironment([string]$ProfileName) {
+    $section = ''
+    $keys = @{}
+    $urls = @{}
+    foreach ($line in [IO.File]::ReadLines((Join-Path $Source '.chezmoidata.toml'))) {
+        if ($line.StartsWith('[')) { $section = $line; continue }
+        if (!$line -or $line.StartsWith('#')) { continue }
+        if ($section -eq '[mirrorEnv]') {
+            if ($line -cnotmatch '^([A-Z][A-Z0-9_]*) = "([a-zA-Z]+)"$') { Stop-Deployment 'invalid mirror environment row' }
+            if ($Matches[1] -notlike '*BREW_*') { $keys.Add($Matches[1], $Matches[2]) }
+        } elseif ($section -eq "[mirrors.$ProfileName]" -and $line -match '^[a-zA-Z]+ = "https://') {
+            if ($line -cnotmatch '^([a-zA-Z]+) = "(https://[a-zA-Z0-9.,:/_-]+)"$') { Stop-Deployment 'invalid mirror endpoint' }
+            $urls.Add($Matches[1], $Matches[2])
+        }
+    }
+    $defaults = @{}
+    foreach ($name in $keys.Keys) {
+        if ($urls.ContainsKey($keys[$name])) { $defaults[$name] = $urls[$keys[$name]] }
+    }
+    if (!$defaults.DOTFILES_NPM_REGISTRY -or !$defaults.RUSTUP_UPDATE_ROOT) { Stop-Deployment 'incomplete mirror environment' }
+    return $defaults
+}
+
 function Set-EnvironmentRoots {
     $script:DeviceEnvironment = [ordered]@{
         HOME = $TargetHome; USERPROFILE = $TargetHome; APPDATA = $roots.appData; LOCALAPPDATA = $roots.localAppData
@@ -261,6 +286,11 @@ function Set-EnvironmentRoots {
         DOTFILES_MIRROR = $selection.mirror
     }
     if ($selectedBundles.Count) { $DeviceEnvironment.DOTFILES_BUNDLES = $selectedBundles -join ',' }
+    foreach ($name in $mirrorDefaults.Keys) {
+        if (![Environment]::GetEnvironmentVariable($name)) {
+            [Environment]::SetEnvironmentVariable($name, $mirrorDefaults[$name], 'Process')
+        }
+    }
     foreach ($name in $DeviceEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $DeviceEnvironment[$name], 'Process') }
     foreach ($name in @('DOTFILES_CLASS', 'DOTFILES_PROFILE', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CLI_CONFIG_CONTENT', 'ATUIN_OTEL', 'MAVIS_DATA_DIR', 'QODER_HOME', 'QODER_USER_CONFIG_DIR')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
     $env:PATH = ((Join-Path $roots.bun 'bin'), (Join-Path $TargetHome '.local/bin'), (Join-Path $roots.pixi 'bin'), (Join-Path $roots.cargo 'bin'), (Join-Path $roots.data 'dotfiles/git-bash/bin')) -join [IO.Path]::PathSeparator
@@ -1162,6 +1192,20 @@ function Copy-NativeConfiguration {
         $literal = $DeviceEnvironment[$name].Replace("'", "''")
         $environmentScript += "[Environment]::SetEnvironmentVariable('$name', '$literal', 'Process')`n"
     }
+    # Generate only public defaults. Device overrides stay in the calling process.
+    foreach ($name in ($mirrorDefaults.Keys | Sort-Object)) {
+        $environmentScript += "if (!`$env:$name) { `$env:$name = '$($mirrorDefaults[$name])' }`n"
+    }
+    if ($selection.mirror -eq 'tuna') {
+        $environmentScript += @'
+if (!$env:NPM_CONFIG_GLOBALCONFIG -and !(Test-Path -LiteralPath (Join-Path $env:HOME '.npmrc')) -and
+    !(Test-Path -LiteralPath (Join-Path $env:npm_config_prefix 'etc/npmrc'))) {
+    $env:NPM_CONFIG_GLOBALCONFIG = Join-Path $env:HOME '.config/dotfiles/npm-mirror.npmrc'
+    if (!$env:PNPM_CONFIG_USERCONFIG) { $env:PNPM_CONFIG_USERCONFIG = $env:NPM_CONFIG_GLOBALCONFIG }
+}
+'@
+        $environmentScript += "`n"
+    }
     $environmentScript += '$dotfilesInheritedPath = $env:PATH; $env:PATH = @((Join-Path $env:BUN_INSTALL ''bin''), (Join-Path $env:HOME ''.local/bin''), (Join-Path $env:PIXI_HOME ''bin''), (Join-Path $env:CARGO_HOME ''bin''), (Join-Path $env:XDG_DATA_HOME ''dotfiles/git-bash/bin'')) -join '';''; $env:PATH += '';'' + $dotfilesInheritedPath; Remove-Variable dotfilesInheritedPath' + "`n"
     Write-Utf8 (Join-Path $roots.config 'dotfiles/windows-env.ps1') $environmentScript
     $literalConfig = (Join-Path $roots.config 'dotfiles/windows-env.ps1').Replace("'", "''")
@@ -1201,7 +1245,7 @@ function Prepare-AgentUpdate {
     Set-Private $script:TargetedRenderDirectory
     Set-ChezmoiArguments $script:TargetedRenderDirectory
     Initialize-Chezmoi
-    if ($script:TargetedAgent -eq 'qoder') { return }
+    if ($selectedAgents.Count -eq 1 -and $selectedAgents[0] -eq 'qoder') { return }
     $shellEnvironment = Join-Path $TargetHome '.env_core'
     # The Git Bash companions source this at runtime. Repair a missing
     # prerequisite but do not overwrite an existing device file.
@@ -1289,8 +1333,14 @@ function Download-Verified($Asset, [string]$Destination) {
     $sha256 = Get-AssetString $Asset 'sha256'
     if ($url -notmatch '^https://' -or $sha256 -notmatch '^[a-f0-9]{64}$') { Stop-Deployment "installer catalog requires HTTPS and a pinned SHA-256: $($Asset.name)" }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $candidate = $url
+    if ($Asset.name -eq 'rustup' -and $selection.mirror -eq 'tuna' -and
+        $url -match '^https://static\.rust-lang\.org/rustup/(archive/.+)$') {
+        $candidate = $mirrorDefaults.RUSTUP_UPDATE_ROOT + '/' + $Matches[1]
+    }
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
-        try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Destination -TimeoutSec 180; break }
+        if ($attempt) { $candidate = $url }
+        try { Invoke-WebRequest -UseBasicParsing -Uri $candidate -OutFile $Destination -TimeoutSec 180; break }
         catch { if ($attempt -eq 2) { Stop-Deployment "cannot download required pinned asset: $($Asset.name)" } }
     }
     $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -2112,7 +2162,7 @@ function Assert-AgentLauncher([string]$Path, [string]$OldTarget) {
 }
 
 function Write-AgentLauncher([string]$Path, [string]$Text) {
-    if ($script:TargetedAgent) {
+    if ($script:TargetedUpdate) {
         # Mark targeted replacements so a later repair can recognize them
         # even if the command is broken. The assertion also accepts older
         # launchers that point into the selected managed package.
@@ -2292,6 +2342,26 @@ function Test-BunAgentEntries($Row, [string]$Project, [string]$Node) {
     }
 }
 
+function Install-FrozenAgent([string]$Bun, [string]$Project, [switch]$Repair) {
+    $arguments = @('install', '--cwd', $Project, '--frozen-lockfile')
+    if ($Repair) { $arguments += '--force' }
+    if ($selection.mirror -eq 'tuna' -and !$env:NPM_CONFIG_REGISTRY -and !$env:BUN_CONFIG_REGISTRY -and
+        !(Test-Path -LiteralPath (Join-Path $TargetHome '.npmrc')) -and
+        !(Test-Path -LiteralPath (Join-Path $TargetHome '.bunfig.toml')) -and
+        !(Test-Path -LiteralPath (Join-Path $roots.config '.bunfig.toml')) -and
+        !(Test-Path -LiteralPath (Join-Path $Project '.npmrc')) -and
+        !(Test-Path -LiteralPath (Join-Path $Project 'bunfig.toml'))) {
+        $previousCode = $script:FailureCode
+        try {
+            Invoke-Tool $Bun ($arguments + @('--registry', $mirrorDefaults.DOTFILES_NPM_REGISTRY)) -Quiet | Out-Null
+            return
+        } catch {
+            $script:FailureCode = $previousCode
+            [Console]::Error.WriteLine('dotfiles: retrying frozen install with the default registry')
+        }
+    }
+    Invoke-Tool $Bun $arguments -Quiet | Out-Null
+}
 function Install-Agents {
     $script:Step = 'install-agents.runtime'
     $statePath = Join-Path (Get-DotfilesStateRoot) 'dotfiles/agents.lock.tsv'
@@ -2307,7 +2377,7 @@ function Install-Agents {
         if (-not (Test-AgentPlatform $row.platforms)) { continue }
         $name = $row.agent
         if (-not (Test-AgentSelected $row)) { continue }
-        if ($script:TargetedAgent) {
+        if ($script:TargetedUpdate) {
             $oldTarget = if ($row.provider -eq 'native') { '/.qoder/bin/qodercli/' } else { "/.bun/managed/$name/node_modules/" }
             foreach ($relative in @('.bun/bin', '.local/bin')) {
                 foreach ($command in $row.commands.Split(',')) {
@@ -2324,10 +2394,10 @@ function Install-Agents {
             foreach ($filename in @('package.json', 'bun.lock')) { Copy-RegularTree (Join-Path $Source "deployment/agents/$name/$filename") (Join-Path $project $filename) }
             $script:Step = "install-agents.$name.install"
             $env:npm_config_global = 'false'; $env:pnpm_config_global = 'false'; $env:npm_config_location = 'project'
-            Invoke-Tool $bun @('install', '--cwd', $project, '--frozen-lockfile') -Quiet | Out-Null
-            if ($script:TargetedAgent -and -not (Test-BunAgentEntries $row $project $node)) {
+            Install-FrozenAgent $bun $project
+            if ($script:TargetedUpdate -and -not (Test-BunAgentEntries $row $project $node)) {
                 [Console]::Out.WriteLine("dotfiles: repairing the installed $name package before rebuilding its launchers")
-                Invoke-Tool $bun @('install', '--cwd', $project, '--frozen-lockfile', '--force') -Quiet | Out-Null
+                Install-FrozenAgent $bun $project -Repair
             }
             foreach ($command in $row.commands.Split(',')) {
                 $entry = Get-BunAgentEntry $row $project $command

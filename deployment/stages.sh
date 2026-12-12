@@ -123,10 +123,10 @@ deploy_stage_requires_valid() {
 # adapter maps its own mode onto the same names.
 deploy_stage_facts() {
     DEPLOY_STAGE_FACT_SET=''
-    if [ -z "$DEPLOY_TARGET_AGENT" ]; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET source"; fi
+    if [ -z "$DEPLOY_TARGET_AGENTS" ]; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET source"; fi
     if ! "$DEPLOY_APPLY_ONLY"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET agents"; fi
     if ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET full"; fi
-    if [ -n "$DEPLOY_TARGET_AGENT" ]; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET update"; fi
+    if [ -n "$DEPLOY_TARGET_AGENTS" ]; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET update"; fi
     if "$DEPLOY_MAGPIE_SELECTED"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET gateway"; fi
     if "$DEPLOY_PROXY"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET proxy"; fi
     if "$DEPLOY_SYSTEM_CONFIG"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET system"; fi
@@ -194,7 +194,7 @@ deploy_stage_plan_has() {
 # every other stage stays customizable through its own required facts.
 deploy_stage_plan_check() {
     local required='install-managers' stage
-    if [ -n "$DEPLOY_TARGET_AGENT" ]; then
+    if [ -n "$DEPLOY_TARGET_AGENTS" ]; then
         required="$required prepare-agent-update"
     else
         required="$required apply-source"

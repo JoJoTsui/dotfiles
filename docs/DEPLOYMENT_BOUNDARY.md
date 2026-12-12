@@ -64,8 +64,10 @@ of both outputs.
 Choose `--apply-only` to exercise the working source, `--agents-only`
 for an agent installation with existing prerequisites, or the
 [agent updater](AGENT_INSTALLATION.md#updating-a-client-cli) for a
-targeted repair. Check the separate CodeGraph selection when excluding
-client packages.
+targeted repair. A nonempty update batches the selected packages and their
+dependencies. Shared source, skills and unrelated settings stay untouched.
+An empty update retains `--agents-only` behavior. Check the separate
+CodeGraph selection when excluding client packages.
 
 Unix-only `--system-config` adds the portable managed block to the existing
 system Bash rc (`/etc/bash.bashrc` or `/etc/bashrc`), preserving the original
@@ -102,7 +104,9 @@ avoiding a host glibc dependency during source application. The upstream
 declares static linking for that asset.
 
 Review [provider selection](../tests/test_common_providers.py) before
-changing macOS launchers. Adopt an existing Homebrew installation.
+changing macOS launchers. Reapply verifies providers and Pixi executables.
+It keeps common launchers with matching bytes and mode `0755` and replaces
+drifted managed launchers atomically. Adopt an existing Homebrew installation.
 Preserve local Bun state and device aliases. Use the
 [Pixi merger](../deployment/merge_pixi.py) to resolve ownership and see
 [inventory migration and rollback](../deployment/inventory/README.md) for

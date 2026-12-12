@@ -76,7 +76,7 @@ print_bundle_packages() {
         printf ',"dependencies":{'; inner_separator=''; saved_ifs=$IFS; IFS=,
         for item in $specifications; do
             # A device override replaces the catalog pin for this tool.
-            override=$(override_tool_version "${item%%==*}")
+            override_lookup tool "${item%%==*}" override
             if [ -n "$override" ]; then version=$override; else version=${item#*==}; fi
             printf '%s' "$inner_separator"; json_string "${item%%==*}"
             printf ':'; json_string "==$version"; inner_separator=,

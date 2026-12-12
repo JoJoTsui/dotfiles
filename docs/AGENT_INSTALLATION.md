@@ -97,7 +97,7 @@ current on a device produces no commits. `pin-refresh` is the explicit
 maintainer transaction: it asks `deployment/update_versions.py propose-agents`
 for the selected upstream versions, rewrites pins and regenerates Bun locks only
 when a proposal exists, and then reinstalls, so the refreshed manifests and
-locks can be reviewed and committed. A single-agent update uses the narrower
+locks can be reviewed and committed. Agent updates use the narrower
 dispatch described below. Vendor self-updaters are not invoked.
 On Unix, neither command requires manually removing Bun-global launcher links;
 recognized links are backed up automatically, and a legacy symlink home is
@@ -176,6 +176,13 @@ managed launcher keeps the command. The deployment reports every leftover it
 finds, and `dotfiles-agents status` lists each copy with its version, the
 commands it would provide, and the optional command that removes it.
 
+On Unix, `status` runs independent version probes concurrently and queries
+Bun's global registry location once per report. The pin proposal command
+also overlaps independent registry lookups, excluding device overrides.
+Both use at most four workers and retain catalog order. A probe failure
+stays visible in the status row. A failed registry request still stops
+the proposal before any repository changes.
+
 On the legacy T9K symlink home, a targeted `--agents-only` or `--agent-update`
 run made through `dotfiles-agents` identifies the persistent live tree shared
 by the core state links and uses that canonical tree as its home. It creates
@@ -205,15 +212,16 @@ Casks and formulae without a verified opt path use the checked, versioned
 executable. A targeted update re-adopts that executable after a manual
 upgrade and refreshes the last applied version in either case.
 
-When the resolved selection names one agent, `update` uses
-`--agent-update` (native Windows `-AgentUpdate`). Aliases select the same
-agent. Multiple agents, `all`, and `none` use the ordinary
-`--agents-only` path. `install` also keeps that path. Inspect a targeted
-plan with `bash bootstrap.sh --agent-update --agents pi --plan` or
-`./bootstrap.ps1 -AgentUpdate -Agents pi -Plan`.
+`update` reconciles a nonempty selection in one batch. Aliases and repeated
+names resolve once in catalog order. `all` selects the clients. Name an
+independent tool such as `fast-anything` explicitly to repair it alongside
+a client. `none` and `install` keep the ordinary `--agents-only` behavior.
+Inspect the selected packages and steps with
+`bash bootstrap.sh --agent-update --agents pi,codex --plan` or
+`./bootstrap.ps1 -AgentUpdate -Agents pi,codex -Plan`.
 
-A targeted update reruns the selected provider's normal install and
-diagnostics, rebuilds its launchers, and merges the selected client settings.
+A targeted update reruns each selected provider's install and diagnostics,
+rebuilds its launchers, and merges the union of selected client settings.
 If a frozen Bun install leaves a missing or failing package entry, the
 adapter forces a reinstall of that package project and verifies the launcher.
 The DSH TUI update also reconciles its DSH runtime. On Unix, the selected

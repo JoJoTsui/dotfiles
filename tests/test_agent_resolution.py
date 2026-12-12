@@ -343,6 +343,7 @@ class ResolutionContractTests(ResolutionCase):
         for records, message in (
             ({"pi": "latest|-"}, "expected 4 fields"),
             ({"pi": "latest|-|-|extra"}, "expected 4 fields"),
+            ({"pi": "latest|-|-|"}, "expected 4 fields, found 5"),
             ({"nosuch": "latest|-|-"}, "unknown agent"),
             ({"pi": "newest|-|-"}, "resolve must be latest or pin"),
             ({"pi": "pin|not a version|a held release"}, "hold must be - or an exact version"),

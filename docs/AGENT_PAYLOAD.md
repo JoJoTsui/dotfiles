@@ -60,6 +60,10 @@ adopted on apply and pruned after a later deselection. A directory with
 different bytes stays device-owned until the operator resolves the collision.
 See the [copy and prune tests](../tests/test_skill_copy_roots.py).
 
+On Unix, one comparison checks names, types, permissions and bytes across
+the managed roots. Matching copies stay in place. A missing Python runtime
+or a failed comparison falls back to the regular copier.
+
 Disabled skills are excluded from selection, including offline libraries.
 Recovery for a disabled copy from a real discovery root is under
 `~/.local/state/dotfiles/disabled-integrations/`. Review the recovery there
@@ -91,6 +95,11 @@ tarball digests. If upstream changes an archive at the same URL, review an
 explicit lock update. The [fetch and refresh tests](../tests/test_skills.py)
 cover archive checks, source confinement, and preservation of verified
 inputs on failure.
+
+Unix can extract sibling skills from the same pinned commit in one archive
+when their source and destination names match. Mapped resources retain
+their layout and smoke checks. Each selected tarball is hashed once per
+apply, including cache hits. The verified digest goes into the state file.
 
 The automatic cache refresh interval defaults to six hours. Set
 `DOTFILES_SKILLS_MAX_AGE` in seconds to change it. Set

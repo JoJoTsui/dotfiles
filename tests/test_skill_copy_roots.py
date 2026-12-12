@@ -165,12 +165,37 @@ class SkillCopyRootTests(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         before = {path: path.read_bytes() for root in MANAGED_ROOTS
                   for path in (self.home / root).rglob("*") if path.is_file()}
-        second = self.deploy()
+        unchanged = self.home / ".agents/skills/tdd/SKILL.md"
+        with unchanged.open("rb") as original:
+            second = self.deploy()
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertTrue(os.path.samestat(os.fstat(original.fileno()), unchanged.stat()))
         self.assertEqual(second.returncode, 0, second.stderr)
         after = {path: path.read_bytes() for root in MANAGED_ROOTS
                  for path in (self.home / root).rglob("*") if path.is_file()}
         self.assertEqual(before, after)
         self.assertNotIn("pruned managed skill", second.stderr)
+
+    def test_repeat_repairs_mode_and_same_size_drift_without_following_links(self):
+        first = self.deploy()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        source = self.library / "tdd/SKILL.md"
+        changed, mode, linked = [self.home / root / "tdd/SKILL.md" for root in MANAGED_ROOTS]
+        timestamp = changed.stat().st_mtime_ns
+        changed.write_bytes(b"x" * source.stat().st_size)
+        os.utime(changed, ns=(timestamp, timestamp))
+        mode.chmod(mode.stat().st_mode ^ 0o100)
+        outside = self.root / "outside"
+        outside.write_bytes(b"preserved")
+        linked.unlink()
+        linked.symlink_to(outside)
+        second = self.deploy()
+        self.assertEqual(second.returncode, 0, second.stderr)
+        for path in (changed, mode, linked):
+            self.assertFalse(path.is_symlink())
+            self.assertEqual(path.read_bytes(), source.read_bytes())
+            self.assertEqual(path.stat().st_mode, source.stat().st_mode)
+        self.assertEqual(outside.read_bytes(), b"preserved")
 
 
 if __name__ == "__main__":

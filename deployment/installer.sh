@@ -36,6 +36,12 @@ installer_homebrew() {
 
 # Version floors are compared numerically, major to minor to patch.
 installer_version_at_least() {
+    # Catalog validation only needs syntax, and runs once per tool on every plan.
+    local pattern='^[0-9]+(\.[0-9]+)*(_[0-9]+)?$'
+    if [ "$1" = "$2" ]; then
+        [[ $1 =~ $pattern ]]
+        return
+    fi
     awk -v have="$1" -v want="$2" 'BEGIN {
         sub(/_[0-9]+$/, "", have)
         sub(/_[0-9]+$/, "", want)
@@ -96,7 +102,7 @@ print_installer_tools() {
         installer_selected "$bundle" || continue
         installer_tool_matches "$platforms" || continue
         # A device override raises the floor the device accepts.
-        override=$(override_cli_minimum "$name")
+        override_lookup cli "$name" override
         if [ -n "$override" ]; then minimum=$override; fi
         printf '%s{"name":' "$separator"; json_string "$name"
         printf ',"installer":'; json_string "$installer"
@@ -143,7 +149,7 @@ installer_common_minimum() {
     while IFS=$'|\r' read -r name installer kind package minimum bundle platforms; do
         if [ "$name" = "$1" ] && [ "$bundle" = common ]; then
             # A device override raises the floor the device accepts.
-            override=$(override_cli_minimum "$1")
+            override_lookup cli "$1" override
             if [ -n "$override" ]; then printf '%s' "$override"; else printf '%s' "$minimum"; fi
             return 0
         fi
@@ -245,15 +251,25 @@ installer_common_paths() {
 }
 
 installer_common_launcher() {
-    local command=$1 target=$2 destination="$HOME/.local/bin/$1" temporary quoted
+    local command=$1 target=$2 destination="$HOME/.local/bin/$1" temporary quoted script mode
     [ "$destination" != "$target" ] || return 0
     [ ! -L "$destination" ] || fail "common launcher is a symlink: $destination"
-    if [ -e "$destination" ] && ! installer_owned_launcher "$destination"; then
-        fail "common launcher would replace a device file: $destination"
-    fi
     quoted=${target//\'/\'\\\'\'}
+    printf -v script '#!/bin/sh\n# Managed by dotfiles common installer.\nexec '\''%s'\'' "$@"' "$quoted"
+    if [ -e "$destination" ]; then
+        # The here-string supplies the launcher's final newline. Compare all
+        # bytes and permissions before leaving an existing launcher in place.
+        if [ -f "$destination" ] && cmp -s "$destination" - <<< "$script"; then
+            case "$OSTYPE" in
+                darwin*) mode=$(/usr/bin/stat -f %Lp "$destination") || mode='' ;;
+                *) mode=$(stat -c %a "$destination") || mode='' ;;
+            esac
+            [ "$mode" != 755 ] || return 0
+        fi
+        installer_owned_launcher "$destination" || fail "common launcher would replace a device file: $destination"
+    fi
     temporary=$(mktemp "$HOME/.local/bin/.common.XXXXXX")
-    if ! { printf '#!/bin/sh\n# Managed by dotfiles common installer.\nexec '\''%s'\'' "$@"\n' "$quoted" > "$temporary" &&
+    if ! { printf '%s\n' "$script" > "$temporary" &&
         chmod 755 "$temporary" && mv -f "$temporary" "$destination"; }; then
         rm -f "$temporary"
         fail "cannot expose common command: $command"
@@ -313,11 +329,17 @@ installer_retire_common_launchers() {
 installer_expose_common() {
     [ "$DEPLOY_PLATFORM" = macos ] || return 0
     local environment specifications mappings targets t9k mapping saved_ifs ready temporary
+    local installed='|' state="$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv"
+    if [ -f "$state" ]; then
+        while IFS='|' read -r environment _ || [ -n "$environment" ]; do
+            installed="$installed$environment|"
+        done < "$state"
+    fi
     while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
         case "$environment" in ''|\#*) continue ;; esac
         common_t9k_excluded "$t9k" && continue
         common_target_matches "$targets" || continue
-        if awk -F '|' -v name="$environment" '$1 == name { found=1 } END { exit !found }' "$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv"; then continue; fi
+        case "$installed" in *"|$environment|"*) continue ;; esac
         saved_ifs=$IFS; IFS=,
         for mapping in $mappings; do
             [ -x "$PIXI_HOME/bin/${mapping%%=*}" ] || fail "required command not exposed by Pixi: ${mapping%%=*}"
@@ -365,7 +387,7 @@ install_installer_tools() {
         installer_selected "$bundle" || continue
         installer_tool_matches "$platforms" || continue
         # A device override raises the floor the device accepts.
-        override=$(override_cli_minimum "$name")
+        override_lookup cli "$name" override
         if [ -n "$override" ]; then minimum=$override; fi
         if [ "$bundle" = common ]; then
             DEPLOY_STEP="install-installer-tools.$name"

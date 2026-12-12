@@ -30,13 +30,13 @@ skills_cache_root() {
 # Git and curl can write below source-specific cache directories. Inspect the
 # existing tree before either runs, including dotfiles and dangling symlinks.
 validate_skill_cache_tree() {
-    local target=$1 entry
+    local target=$1 links
     [ ! -L "$target" ] || fail "skill cache path is a symlink: $target"
     [ -d "$target" ] || return 0
-    for entry in "$target"/* "$target"/.[!.]* "$target"/..?*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        validate_skill_cache_tree "$entry"
-    done
+    # One physical walk also covers hidden Git metadata and dangling links.
+    case "$target" in /*) ;; *) target="./$target" ;; esac
+    links=$(find "$target" -type l -print) || fail "cannot inspect skill cache: $target"
+    [ -z "$links" ] || fail "skill cache path is a symlink: $links"
 }
 
 validate_skill_state() {
@@ -45,32 +45,69 @@ validate_skill_state() {
 }
 
 skill_sha256() {
+    local digest
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
+        digest=$(sha256sum < "$1") || return 1
     else
-        shasum -a 256 "$1" | awk '{print $1}'
+        digest=$(shasum -a 256 < "$1") || return 1
     fi
+    printf '%s' "${digest%% *}"
+}
+
+# Join selected rows to pins once. Plain sibling directories share an
+# archive only when stripping their common prefix produces the exact targets.
+# The first row extracts the group; publication still follows catalog order.
+skill_fetch_plan() {
+    local lock=$1 layouts="$DEPLOY_SOURCE/deployment/skill-layouts.tsv"
+    local smoke="$DEPLOY_SOURCE/deployment/skill-smoke.tsv"
+    [ -f "$layouts" ] || layouts=/dev/null
+    [ -f "$smoke" ] || smoke=/dev/null
+    awk -F '|' '
+        function reject(message) {
+            print message ": " $1 > "/dev/stderr"
+            failed = 1
+            exit 1
+        }
+        { sub(/\r$/, "") }
+        /^#/ || !NF { next }
+        FILENAME == ARGV[1] { count[$1]++; kind[$1]=$2; source[$1]=$3; pin[$1]=$4; next }
+        FILENAME == ARGV[2] { mapped[$1]=1; next }
+        FILENAME == ARGV[3] { smoke[$1]=1; next }
+        {
+            if (!count[$1]) reject("invalid or missing skill pin")
+            if (count[$1] != 1) reject("duplicate skill lock entry")
+            if (kind[$1] != $2 || source[$1] != $3) reject("skill lock source mismatch")
+            if (pin[$1] !~ /^[0-9a-f]+$/ || length(pin[$1]) != ($2 == "git" ? 40 : 64))
+                reject("invalid skill pin")
+            row[++n]=$0 "|" pin[$1] "|" (smoke[$1] ? 1 : 0)
+            if ($2 != "git" || mapped[$1] || $5 !~ /^[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)*$/) next
+            parent=$5
+            sub(/[^\/]+$/, "", parent)
+            if ($5 != parent $1 || $1 == "." || $5 ~ /(^|\/)\.(\/|$)/) next
+            key=$3 SUBSEP pin[$1] SUBSEP parent
+            if (!(key in first)) first[key]=n
+            leader[n]=first[key]
+            paths[first[key]]=paths[first[key]] " " $5
+        }
+        END {
+            if (failed) exit 1
+            for (i=1; i<=n; i++)
+                print row[i] "|" (leader[i] && leader[i]!=i ? "staged" : paths[i])
+        }
+    ' "$lock" "$layouts" "$smoke" -
 }
 
 skill_pin_for() {
-    local name=$1 kind=$2 source=$3 lock=$4 entry entry_kind entry_source revision
-    SKILL_PIN=''
-    while IFS=$'|\r' read -r entry entry_kind entry_source revision entry_selection; do
-        [ "$entry" = "$name" ] || continue
-        [ "$entry_kind" = "$kind" ] && [ "$entry_source" = "$source" ] || fail "skill lock source mismatch: $name"
-        [ -z "$SKILL_PIN" ] || fail "duplicate skill lock entry: $name"
-        SKILL_PIN=$revision
-    done < "$lock"
-    case "$SKILL_PIN" in ''|*[!a-f0-9]*) fail "invalid or missing skill pin: $name" ;; esac
-    if [ "$kind" = git ]; then
-        [ "${#SKILL_PIN}" = 40 ] || fail "invalid git skill pin: $name"
-    else
-        [ "${#SKILL_PIN}" = 64 ] || fail "invalid archive skill pin: $name"
-    fi
+    local row
+    row=$(printf '%s|%s|%s||\n' "$1" "$2" "$3" | skill_fetch_plan "$4") || fail "invalid skill lock: $1"
+    IFS='|' read -r _ _ _ _ _ SKILL_PIN _ _ <<< "$row"
 }
 
 skill_slug() {
-    printf '%s' "$1" | sed -e 's#^[A-Za-z][A-Za-z0-9+.-]*://##' -e 's#/*$##' -e 's#[^A-Za-z0-9._-]#_#g'
+    local slug=$1 scheme='^[A-Za-z][A-Za-z0-9+.-]*://'
+    if [[ "$slug" =~ $scheme ]]; then slug=${slug#*://}; fi
+    while [[ "$slug" = */ ]]; do slug=${slug%/}; done
+    printf '%s' "${slug//[^A-Za-z0-9._-]/_}"
 }
 
 # A skill is deployed when it is automatic, or when the host asks for it by
@@ -202,7 +239,7 @@ validate_skill_catalog() {
 }
 
 skill_archive_is_safe() {
-    local archive=$1 listing entry mode
+    local archive=$1 listing entry
     listing=$(tar -tzf "$archive") || return 1
     while IFS= read -r entry; do
         case "$entry" in /*|..|../*|*/../*) return 1 ;; esac
@@ -210,11 +247,8 @@ skill_archive_is_safe() {
 $listing
 EOF
     # Reject links: the payload promises regular resources only.
-    while IFS= read -r mode; do
-        case "$mode" in l*) return 1 ;; esac
-    done <<EOF
-$(tar -tzvf "$archive" | awk '{print substr($1,1,1)}')
-EOF
+    listing=$(tar -tzvf "$archive") || return 1
+    case "$listing" in l*|*$'\n'l*) return 1 ;; esac
 }
 
 skill_extract_archive() {
@@ -291,7 +325,12 @@ skill_retry() {
 skill_fetch_git() {
     local name=$1 source=$2 ref=$3 path=$4 cache=$5 destination=$6 index=$7
     local slug repo resolved depth mappings from to origin object archive prefix
-    local overlay
+    local overlay group=${8:-} paths=() slashes
+    if [ "$group" = staged ]; then
+        [ -f "$destination/$name/SKILL.md" ] || return 1
+        printf '%s|git|%s|%s\n' "$name" "$source" "$SKILL_PIN" >> "$index"
+        return
+    fi
     slug=$(skill_slug "$source")
     repo="$cache/git/$slug"
     if [ -n "$SKILL_PIN" ]; then
@@ -311,7 +350,17 @@ skill_fetch_git() {
     if [ -z "$SKILL_PIN" ]; then
         resolved=$(git -C "$repo" rev-parse FETCH_HEAD 2>/dev/null) || resolved=$(git -C "$repo" rev-parse HEAD 2>/dev/null) || return 1
     fi
-    depth=$(printf '%s' "$path" | awk -F/ '{print NF}')
+    slashes=${path//[^\/]/}
+    depth=$((${#slashes} + 1))
+    if [ -n "$group" ]; then
+        read -r -a paths <<< "$group"
+        (set -o pipefail
+         git -C "$repo" --literal-pathspecs archive "$resolved" -- "${paths[@]}" |
+             tar -x -C "$destination" --strip-components="$((depth - 1))") || return 1
+        [ -f "$destination/$name/SKILL.md" ] || return 1
+        printf '%s|git|%s|%s\n' "$name" "$source" "$resolved" >> "$index"
+        return
+    fi
     mkdir -p "$destination/$name"
     mappings=$(skill_layout_rows "$name")
     if [ -n "$mappings" ]; then
@@ -329,7 +378,7 @@ skill_fetch_git() {
             object=$(git -C "$repo" cat-file -t "$resolved:$path/$from") || return 1
             case "$object" in
                 blob)
-                    mkdir -p "$(dirname "$destination/$name/$to")"
+                    case "$to" in */*) mkdir -p "$destination/$name/${to%/*}" || return 1 ;; esac
                     git -C "$repo" show "$resolved:$path/$from" > "$destination/$name/$to" || return 1
                     ;;
                 tree)
@@ -342,11 +391,9 @@ skill_fetch_git() {
                     prefix=${path#./}
                     prefix=${prefix%/}
                     case "$prefix" in ''|.) prefix='' ;; esac
-                    if [ -z "$prefix" ]; then
-                        depth=$(printf '%s' "$from" | awk -F/ '{print NF}')
-                    else
-                        depth=$(printf '%s' "$prefix/$from" | awk -F/ '{print NF}')
-                    fi
+                    prefix=${prefix:+$prefix/}$from
+                    slashes=${prefix//[^\/]/}
+                    depth=$((${#slashes} + 1))
                     mkdir -p "$destination/$name/$to"
                     tar -xzf "$archive" -C "$destination/$name/$to" --strip-components="$depth" || return 1
                     rm -f "$archive"
@@ -365,10 +412,10 @@ EOF
 
 skill_fetch_tarball() {
     local name=$1 source=$2 cache=$3 destination=$4 index=$5
-    local slug archive temporary
+    local slug archive temporary candidate digest
     slug=$(skill_slug "$source")
     archive="$cache/tarballs/$slug.tgz"
-    mkdir -p "$cache/tarballs"
+    candidate=$archive
     temporary="$archive.part.$$"
     if [ "$SKILL_REFRESH" = 1 ] || [ ! -s "$archive" ]; then
         # Conditional download keeps repeat applies cheap and offline-safe.
@@ -379,18 +426,19 @@ skill_fetch_tarball() {
             [ -s "$archive" ] || return 1
         fi
         if [ -s "$temporary" ]; then
-            if [ -n "$SKILL_PIN" ] && [ "$(skill_sha256 "$temporary")" != "$SKILL_PIN" ]; then
-                rm -f "$temporary"
-                fail "skill archive checksum mismatch: $name; review an explicit skill update"
-            fi
-            mv "$temporary" "$archive"
+            candidate=$temporary
         fi
     fi
-    [ -s "$archive" ] || return 1
-    [ -z "$SKILL_PIN" ] || [ "$(skill_sha256 "$archive")" = "$SKILL_PIN" ] || fail "skill archive checksum mismatch: $name"
+    [ -s "$candidate" ] || return 1
+    digest=$(skill_sha256 "$candidate") || return 1
+    if [ -n "$SKILL_PIN" ] && [ "$digest" != "$SKILL_PIN" ]; then
+        [ "$candidate" != "$temporary" ] || rm -f "$temporary"
+        fail "skill archive checksum mismatch: $name; review an explicit skill update"
+    fi
+    [ "$candidate" = "$archive" ] || mv "$temporary" "$archive" || return 1
     skill_archive_is_safe "$archive" || return 1
     skill_extract_archive "$archive" "$destination/$name" || return 1
-    printf '%s|tarball|%s|%s\n' "$name" "$source" "$(skill_sha256 "$archive")" >> "$index"
+    printf '%s|tarball|%s|%s\n' "$name" "$source" "$digest" >> "$index"
 }
 
 # Fetch (or reuse) the catalog into PAYLOAD_SKILLS_DIR. A caller-supplied
@@ -398,7 +446,7 @@ skill_fetch_tarball() {
 prepare_skill_library() {
     local catalog="$DEPLOY_SOURCE/deployment/skills.tsv"
     local lock=${DOTFILES_SKILLS_LOCK:-$DEPLOY_SOURCE/deployment/skills.lock.tsv}
-    local cache name kind source ref path index state staged_state
+    local cache name kind source ref path index state staged_state selection plan smoke group
     local root="$TMPDIR/skills.$$"
     validate_skill_catalog
     report_skill_cli_drift
@@ -426,13 +474,16 @@ prepare_skill_library() {
     skill_refresh_check
     SKILL_REFRESH_OK=1
     : > "$index"
-    while IFS=$'|\r' read -r name kind source ref path selection; do
-        case "$name" in ''|\#*) continue ;; esac
+    plan=$(while IFS=$'|\r' read -r name kind source ref path selection; do
+        [[ -n "$name" && "$name" != \#* ]] || continue
         skill_selected "$name" "$selection" || continue
-        skill_pin_for "$name" "$kind" "$source" "$lock"
+        printf '%s|%s|%s|%s|%s\n' "$name" "$kind" "$source" "$ref" "$path"
+    done < "$catalog" | skill_fetch_plan "$lock") || fail 'invalid skill lock'
+    while IFS='|' read -r name kind source ref path SKILL_PIN smoke group; do
+        [ -n "$name" ] || continue
         case "$kind" in
             git)
-                skill_fetch_git "$name" "$source" "$ref" "$path" "$cache" "$root" "$index" ||
+                skill_fetch_git "$name" "$source" "$ref" "$path" "$cache" "$root" "$index" "$group" ||
                     fail "cannot fetch skill $name from $source ($ref)"
                 ;;
             tarball)
@@ -441,8 +492,10 @@ prepare_skill_library() {
                     fail "cannot fetch skill $name from $source"
                 ;;
         esac
-        skill_run_smoke "$name" "$root/$name" || fail "skill smoke check failed: $name"
-    done < "$catalog"
+        if [ "$smoke" = 1 ]; then
+            skill_run_smoke "$name" "$root/$name" || fail "skill smoke check failed: $name"
+        fi
+    done <<< "$plan"
     mkdir -p "$XDG_STATE_HOME/dotfiles"
     validate_skill_state "$state"
     staged_state=$(mktemp "$XDG_STATE_HOME/dotfiles/.skills.lock.XXXXXX")

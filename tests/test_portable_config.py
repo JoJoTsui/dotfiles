@@ -52,6 +52,13 @@ class PortableConfigTests(TemporaryDevice):
             self.assertEqual(actual, [python, python, rust])
             posix = subprocess.check_output(['/bin/sh', '-c', '. "$HOME/.env_core"; printf "%s\\n" "$PIP_INDEX_URL" "$UV_DEFAULT_INDEX" "$RUSTUP_DIST_SERVER"'], env=self.env, text=True)
             self.assertEqual(posix.splitlines(), actual)
+            registry = "https://registry.npmmirror.com" if mirror == "tuna" else "https://registry.npmjs.org"
+            self.assertEqual(json.loads(self.nu('[$env.DOTFILES_MIRROR $env.DOTFILES_NPM_REGISTRY] | to json',
+                                                rendered=True)), [mirror, registry])
+            route = subprocess.check_output(['/bin/sh', '-c', '. "$HOME/.env_core"; echo "$DOTFILES_MIRROR $DOTFILES_NPM_REGISTRY"'],
+                                            env=self.env, text=True)
+            self.assertEqual(route.strip(), f"{mirror} {registry}")
+            self.assertEqual((self.home / ".config/dotfiles/mirror").read_text().strip(), mirror)
             for path in ['.config/uv/uv.toml', '.config/pip/pip.conf']:
                 self.assertIn(python, (self.home / path).read_text())
             condarc = (self.home / '.condarc').read_text()

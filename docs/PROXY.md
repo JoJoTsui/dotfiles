@@ -216,6 +216,14 @@ direct codex exec -C . "task"
 Run `with-proxy --help` for output modes, overrides, and direct fallback. Use
 `--print-url-if-available` when persisting a known endpoint.
 
+Use `with-proxy --print-no-proxy` to inspect the bypass list shared with
+bootstrap without probing any ports. `PROXY_NO` overrides the default.
+The launcher ignores inherited `NO_PROXY` and reads `~/.config/dotfiles/mirror`
+when `DOTFILES_MIRROR` is unset. The default includes loopback. With
+`tuna`, it also includes [regional mirrors](MIRRORS.md), Feishu and the
+Qoder download host. Upstream npm and model endpoints retain the proxy.
+Restart existing OpenCode services to pick up a changed route.
+
 ### One endpoint decision
 
 `with-proxy` owns that decision, and every shell reads it from there. The

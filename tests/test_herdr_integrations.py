@@ -696,6 +696,22 @@ class HerdrCodexHookTests(unittest.TestCase, HerdrFixture):
                          'bash "$HOME/.codex/herdr-codex-resume.sh"')
         self.assertNotIn("integration install codex", self.fixture.invocations())
 
+    def test_batch_update_repairs_current_codex_hook_and_keeps_unselected_state(self):
+        self.fixture.write_state([("codex", "current"), ("pi", "missing"), ("kimi", "missing")])
+        state = self.fixture.home / ".local/state/dotfiles/herdr.tsv"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text("codex|codex|missing\npi|pi|missing\nkimi|kimi|outdated\n")
+        result = self.fixture.deploy("--agent-update", "--agents", "codex,pi,codex")
+        self.assertEqual(result.returncode, 0, result.stderr[-4000:])
+        installs = [line for line in self.fixture.invocations() if line.startswith("integration install")]
+        self.assertEqual(installs, ["integration install pi"])
+        self.assertCountEqual(self.fixture.state_rows("herdr.tsv"),
+                              ["codex|codex|current", "pi|pi|current", "kimi|kimi|outdated"])
+        hooks = json.loads((self.fixture.home / ".codex/hooks.json").read_bytes())
+        self.assertEqual(hooks["hooks"]["SessionStart"][-1]["hooks"][-1]["command"],
+                         'bash "$HOME/.codex/herdr-codex-resume.sh"')
+        self.assertFalse((self.fixture.home / ".agents/skills").exists())
+
     def test_a_registration_failure_can_be_retried_without_reinstalling_codex(self):
         arguments = ("--agents-only", "--agents", "codex")
         result = self.fixture.deploy(*arguments, env={"DOTFILES_TEST_HERDR_INVALID_SESSION": "1"})

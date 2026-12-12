@@ -22,7 +22,7 @@ class AgentTests(unittest.TestCase):
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(("DOTFILES_", "XDG_", "BUN_", "PIXI_", "UV_", "NPM_", "ATUIN_", "CARGO_", "RUSTUP_", "KIMI_", "PI_", "OPENCODE_", "CODEX_", "CLAUDE_"))
                     and key not in ("GLM_API_TOKEN", "KIMI_API_KEY", "GLM_BASE_URL", "HTTP_PROXY_URL", "NODE_OPTIONS", "ENV", "BASH_ENV", "ANTHROPIC_AUTH_TOKEN", "CONTEXT7_TOKEN")}
-        self.env.update(HOME=str(self.root / "original"), PATH="/usr/bin:/bin",
+        self.env.update(HOME=str(self.root / "original"), PATH="/usr/bin:/bin", DEPLOY_PROXY_PORTS="0",
                         DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library"))
 
     def deploy(self, *arguments, env=None):
@@ -102,6 +102,7 @@ class AgentTests(unittest.TestCase):
             ("--agents-only", "none", "bun"),
             ("--agents-only", "none", "cargo"),
             ("--agent-update", "fast-anything", "cargo"),
+            ("--agent-update", "fast-anything,pi,fast-anything", "cargo"),
         ):
             with self.subTest(action=action, provider=expected_provider):
                 self.fake_runtime(fast_anything_loader_warning=expected_provider == "cargo")
@@ -121,6 +122,9 @@ class AgentTests(unittest.TestCase):
                     rustup.chmod(0o755)
                 updated = self.deploy(action, "--agents", selection, env=env)
                 self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
+                if "pi" in selection.split(","):
+                    pi = subprocess.check_output([self.home / ".local/bin/pi", "--version"], env=env, text=True)
+                    self.assertEqual(pi.strip(), agent_pins()["pi"]["version"])
                 for launcher in launchers:
                     version_probe = subprocess.run([launcher, "--version"], capture_output=True, text=True,
                                                    env=env, timeout=10)
@@ -139,6 +143,24 @@ class AgentTests(unittest.TestCase):
                 else:
                     self.assertTrue(stable_toolchain.is_file())
                     self.assertEqual(builds.read_text().splitlines(), [version])
+
+    def test_frozen_registry_falls_back_and_preserves_private_configuration(self):
+        bun, node = self.fake_runtime()
+        log = self.root / "registries"
+        bun.write_text(bun.read_text().replace(
+            "for command in pins", f"with open({str(log)!r}, 'a') as out:\n"
+            "    print(sys.argv[sys.argv.index('--registry') + 1] if '--registry' in sys.argv else 'default', file=out)\n"
+            "if '--registry' in sys.argv: raise SystemExit(1)\nfor command in pins"))
+        env = dict(self.env, DOTFILES_BUN_BIN=str(bun), DOTFILES_NODE_BIN=str(node),
+                   DOTFILES_CHEZMOI_BIN=shutil.which("chezmoi") or os.environ["DOTFILES_TEST_CHEZMOI"])
+        for mirror, private in (("tuna", False), ("upstream", False), ("tuna", True)):
+            if private:
+                (self.home / ".npmrc").write_text("registry=https://device.invalid/\n")
+            result = self.deploy("--agent-update", "--agents", "pi", env=dict(env, DOTFILES_MIRROR=mirror))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = ["https://registry.npmmirror.com", "default"] if mirror == "tuna" and not private else ["default"]
+            self.assertEqual(log.read_text().splitlines(), expected)
+            log.unlink()
 
     def test_proxied_codex_terminal_keeps_the_herdr_pane(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
@@ -503,6 +525,49 @@ class AgentTests(unittest.TestCase):
         _journal, rows = self.launcher_recovery(live)
         self.assertEqual([row[0] for row in rows], [".local/bin/codex"])
         self.assertTrue(Path(rows[0][1]).is_symlink())
+
+    def test_batch_update_merges_selected_settings_and_preserves_shared_state(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual agent update requires Chezmoi")
+        bun, node = self.fake_runtime()
+        state = self.home / ".local/state/dotfiles"
+        state.mkdir(parents=True)
+        herdr = state / "herdr.tsv"
+        herdr.write_text("codex|codex|current\npi|pi|old\nopencode|opencode|old\n")
+        (state / "agents.lock.tsv").write_text("codex|bun|1.0.0\npnpm|bun|1.0.1\n")
+        stale = self.home / ".local/bin/old-common-command"
+        stale.parent.mkdir()
+        stale.write_text("#!/bin/sh\n# Managed by dotfiles common installer.\n")
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex/config.toml").write_text("unrelated invalid config\n")
+        result = self.deploy("--agent-update", "--agents", "opencode,pi,pi", env=dict(
+            self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
+            DOTFILES_NODE_BIN=str(node), DOTFILES_SKILLS_DIR=str(self.root / "unavailable")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("skipped shared source", result.stdout)
+        self.assertTrue((self.home / ".pi/agent/settings.json").is_file())
+        self.assertTrue((self.home / ".config/opencode/opencode.jsonc").is_file())
+        self.assertEqual((self.home / ".codex/config.toml").read_text(), "unrelated invalid config\n")
+        self.assertEqual(sorted(p.name for p in (self.home / ".bun/managed").iterdir()), ["opencode", "pi"])
+        self.assertIn("codex|bun|1.0.0", (state / "agents.lock.tsv").read_text())
+        self.assertIn("pnpm|bun|1.0.1", (state / "agents.lock.tsv").read_text())
+        self.assertTrue(stale.is_file())
+        self.assertEqual(set(herdr.read_text().splitlines()), {
+            "# agent|kind|state", "codex|codex|current", "pi|pi|unavailable", "opencode|opencode|unavailable"})
+        self.assertFalse((state / "generated-skills.tsv").exists())
+
+    def test_batch_update_checks_all_selected_state_roots_before_writes(self):
+        self.home.mkdir()
+        for name in (".qoder", ".minimax-code"):
+            with self.subTest(name=name):
+                link = self.home / name
+                link.symlink_to(self.root)
+                result = self.deploy("--agent-update", "--agents", "pi,qoder,minimax")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"target state root is a symlink: {link}", result.stderr)
+                self.assertEqual(list(self.home.iterdir()), [link])
+                link.unlink()
 
     def test_targeted_update_repairs_pi_and_preserves_unrelated_state(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")

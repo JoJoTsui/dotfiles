@@ -89,6 +89,35 @@ class CommonProviderTests(unittest.TestCase):
                 output = subprocess.check_output([str(launcher), "--version"], text=True)
                 self.assertEqual(output.strip(), "uv 1.2.0")
 
+    def test_common_reapply_preserves_exact_launchers_and_repairs_drift(self):
+        pixi = self.home / ".pixi/bin"
+        pixi.mkdir(parents=True)
+        self.state.parent.mkdir(parents=True)
+        self.state.write_text("uv-extra|adopted|1.0|1.0\n")
+        for name in ("uv", "uvx"):
+            self.binary(pixi, name, "uv 1.0.0")
+
+        def expose():
+            result = self.run_installer("installer_expose_common")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        expose()
+        uv, uvx = (self.home / ".local/bin" / name for name in ("uv", "uvx"))
+        before = uv.stat()
+        expected = uv.read_bytes()
+        expose()
+        self.assertEqual(uv.stat().st_ino, before.st_ino)
+        self.assertEqual(uv.stat().st_mtime_ns, before.st_mtime_ns)
+        uv.write_bytes(expected + b"\0")
+        uvx.chmod(0o777)
+        expose()
+        self.assertEqual(uv.read_bytes(), expected)
+        self.assertEqual(uvx.stat().st_mode & 0o7777, 0o755)
+        self.state.write_text("uv|adopted|1.0|1.0")
+        uv.write_text("device\n")
+        expose()
+        self.assertEqual(uv.read_text(), "device\n")
+
     def test_missing_alias_or_old_version_falls_back_without_homebrew_writes(self):
         self.binary(self.tools, "uv", "uv 1.2.0")
         result = self.run_installer()

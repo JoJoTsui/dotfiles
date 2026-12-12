@@ -1269,11 +1269,15 @@ release_lock_release "$CLAIM"
             holder.wait(timeout=120)
         self.assertEqual(holder.returncode, 0)
         # A killed run releases the lock: the helper notices its run is gone.
-        killed = subprocess.Popen(["bash", "-c", gate, "gate", "killed"], env=env)
+        killed = subprocess.Popen(["bash", "-c", gate, "gate", "killed"], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.wait_for_path(gates / "killed-acquired", killed,
                            "the helper never held the claim")
         killed.kill()
-        killed.wait(timeout=60)
+        try:
+            killed.communicate(timeout=5)
+        finally:
+            killed.wait(timeout=5)
         after = subprocess.Popen(["bash", "-c", gate, "gate", "after"], env=env)
         try:
             self.wait_for_path(gates / "after-acquired", after, "a killed run kept the claim")
@@ -1429,6 +1433,23 @@ release_lock_release "$CLAIM"
         result = self.deploy()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid installation record digest", result.stderr)
+
+    def test_policy_checks_each_platform_and_the_shared_probe_before_install(self):
+        catalog = self.source / "deployment/releases.tsv"
+        original = catalog.read_text().splitlines()
+        for field, value, message in ((5, "floor:1.0.0", "version of pixi"),
+                                      (9, "wrong {version}", "probe of pixi")):
+            with self.subTest(field=field):
+                rows = original.copy()
+                i = next(i for i, line in enumerate(rows) if line.startswith("pixi|github-tag|linux-aarch64|"))
+                fields = rows[i].split("|")
+                fields[field] = value
+                rows[i] = "|".join(fields)
+                catalog.write_text("\n".join(rows) + "\n")
+                result = self.deploy("--plan")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.fixture.requests(), [])
 
     def test_a_plaintext_artifact_url_is_rejected_by_the_policy(self):
         catalog = self.source / "deployment/releases.tsv"
