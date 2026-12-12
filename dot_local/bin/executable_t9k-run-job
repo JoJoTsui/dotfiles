@@ -371,6 +371,8 @@ if [[ "$DRY_RUN" == "1" ]]; then
   exit 0
 fi
 
+"${K[@]}" create -f - --dry-run=server <<< "$rendered" >/dev/null \
+  || die "server-side dry run failed; job was not submitted"
 "${K[@]}" create -f - <<< "$rendered"
 echo "submitted ${PROJECT}/${NAME}"
 

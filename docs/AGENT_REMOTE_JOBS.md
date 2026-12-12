@@ -13,29 +13,12 @@ and remote execution differ in ways an agent must account for.
 | resources | host view, cgroup may still cap | cgroup of the execution container |
 | scratch | operator tree | must be created on the execution host |
 
-The reference pattern is a project script for an authorized, trusted shared-mount
-workflow. Outside that case, expose read-only paths, copy wrappers, or use
-task-owned caches (`CARGO_HOME`, `RUSTUP_HOME`, `PIXI_HOME`). Keep the script's
-behavior:
+For T9K jobs, follow the [worker environment and links section](../dot_local/share/dotfiles/t9k-automation/README.md#worker-environment-and-links).
+Use the project's opt-in link step after its check-only run. Link missing
+prerequisites from an authorized, trusted mount and keep existing home
+entries and project opt-outs. Use read-only paths or task-owned caches for
+other remote work.
 
-```bash
-# source overridable, default to the operator tree
-CVC_DOTFILES=${CVC_DOTFILES_DIR:-/t9k/mnt/joey/SHELL}
-[[ -d $CVC_DOTFILES ]] || exit 2
-[[ $CVC_DOTFILES != "$(cd "$HOME" && pwd -P)" ]] || exit 2
-
-for name in .local .pixi .cargo .rustup .agents .env_core; do
-    src="$CVC_DOTFILES/$name"; dest="$HOME/$name"
-    [[ -e $src ]] || continue
-    [[ -e $dest || -L $dest ]] || ln -sT -- "$src" "$dest"
-done
-```
-
-Rules that follow:
-
-- Never replace an existing home entry; link only when absent.
-- Skip the whole step when the project sets a no-link flag, so a managed host can
-  opt out.
 - Verify the environment: `command -v` the tools you need, then source
   `.env_core` or the project's `env.sh` when present. A non-login shell does not
   do it for you.

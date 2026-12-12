@@ -153,6 +153,66 @@ prepare_shell() { :; }
             with self.subTest(arguments=arguments, enabled=enabled):
                 self.assertIs(self.plan(*arguments, env=environment)["t9kJobs"], enabled)
 
+    def test_t9k_submit_requires_server_admission_for_the_rendered_job(self):
+        kubectl = self.guards / "kubectl"
+        kubectl.write_text("""#!/bin/sh
+set -eu
+case "$3:${6-}" in
+  get:-o)
+    printf 'quota\\n' >> "$T9K_FIXTURE/calls"
+    printf '{"metadata":{"name":"admission-test"}}\\n'
+    ;;
+  create:--dry-run=server)
+    printf 'preview\\n' >> "$T9K_FIXTURE/calls"
+    cat > "$T9K_FIXTURE/preview"
+    if [ "$T9K_FIXTURE_MODE" = reject ]; then
+      printf 'fixture admission denied\\n' >&2
+      exit 1
+    fi
+    printf 'fixture preview\\n'
+    ;;
+  create:)
+    printf 'create\\n' >> "$T9K_FIXTURE/calls"
+    cat > "$T9K_FIXTURE/created"
+    printf 'fixture job created\\n'
+    ;;
+  *) exit 91 ;;
+esac
+""")
+        script = SOURCE / "dot_local/bin/executable_t9k-run-job"
+        for mode, flags, calls in (
+            ("print", ["--print"], []),
+            ("preview", ["--dry-run"], ["quota", "preview"]),
+            ("reject", [], ["quota", "preview"]),
+            ("submit", [], ["quota", "preview", "create"]),
+        ):
+            with self.subTest(mode=mode):
+                fixture = self.root / mode
+                fixture.mkdir()
+                result = subprocess.run(
+                    ["bash", script, "-n", "admission-smoke", "-p", "admission-test",
+                     "-c", "printf ok", "-g", "0", "--no-wait", *flags],
+                    env=dict(self.env, T9K_FIXTURE=str(fixture), T9K_FIXTURE_MODE=mode),
+                    capture_output=True, text=True, timeout=10,
+                )
+                calls_file = fixture / "calls"
+                self.assertEqual(calls_file.read_text().splitlines() if calls_file.exists() else [], calls)
+                self.assertEqual((fixture / "created").exists(), mode == "submit")
+                if mode == "reject":
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("fixture admission denied", result.stderr)
+                    self.assertNotIn("submitted", result.stdout)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if mode == "print":
+                    self.assertIn('name: "admission-smoke"', result.stdout)
+                elif mode == "preview":
+                    self.assertIn("fixture preview", result.stdout)
+                else:
+                    self.assertEqual((fixture / "preview").read_bytes(), (fixture / "created").read_bytes())
+                    self.assertNotIn("fixture preview", result.stdout)
+                    self.assertIn("submitted admission-test/admission-smoke", result.stdout)
+
     def test_explicit_cli_target_overrides_conflicting_inherited_presets(self):
         environment = dict(self.env, DOTFILES_CLASS="t9k", DOTFILES_PROFILE="linux-workstation")
         for arguments in (("--profile", "macos-workstation"),

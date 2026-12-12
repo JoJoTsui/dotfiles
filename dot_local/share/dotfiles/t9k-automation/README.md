@@ -20,14 +20,11 @@ the `aim-xzy` project and keep the token in its mounted file.
    of shared GPUs. Prefer the known `a40` queue. Use shared A100s when needed
    if an A100 queue is confirmed for the project. Pass its name with `-q`.
    Use `--standalone-gpu` only when the user requests dedicated GPUs.
-3. Run the launcher with `--dry-run` before `--`. It checks the current
-   TensorStack Project quota and sends the manifest through server-side
-   admission. This does not create a job or reserve quota. Use `--print`
-   to inspect the manifest locally. Keep credentials out of command
-   arguments, `--env`, and manifests.
-4. When the task authorizes submission and the dry-run succeeds, run the
-   same command with the same job name and resources, removing
-   `--dry-run`. The launcher waits and prints recent logs by default.
+3. Use `--dry-run` to preview quota and server admission without creating a
+   job or reserving quota. Use `--print` to inspect the manifest locally.
+   Keep credentials out of command arguments, `--env`, and manifests.
+4. Submit only when the task authorizes it. The launcher checks admission
+   before creating the job, then waits and prints recent logs by default.
    Use `--no-wait` to monitor GPU work from the submitting shell. If creation
    times out or monitoring fails, look up that name before retrying. Escalate
    quota or permission failures before using `--force` or `--skip-quota-check`.
