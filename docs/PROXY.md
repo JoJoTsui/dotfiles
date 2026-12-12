@@ -246,7 +246,7 @@ command, so exit status and signals pass through. Override the endpoint with
 
 The launcher and proxied bootstrap stages share the same default bypass.
 Loopback is always included in the default. With `DOTFILES_MIRROR=tuna`,
-TUNA, ZJU, npmmirror registry and CDN, Feishu and the Qoder download host
+[Regional package hosts](MIRRORS.md), Feishu and the Qoder download host
 go direct in clients that honor `NO_PROXY`. Upstream npm and model endpoints
 retain the proxy. The launcher ignores ambient bypass lists. It reads
 `~/.config/dotfiles/mirror` if the shell has not exported the profile.

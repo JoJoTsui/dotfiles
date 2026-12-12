@@ -8,30 +8,16 @@ win, and repeated initialization leaves each managed directory present once.
 Legacy `JOEY`, `GIZMO`, `BIO_GIZMO`, `NUSHELL_PATH`, and `JSHELL` remain
 compatibility variables; their directories never enter managed PATH.
 
-Set `DOTFILES_MIRROR=tuna` (default) or `DOTFILES_MIRROR=upstream` when running
-bootstrap. The selection is persisted in Chezmoi data and covers pip, uv,
-Cargo, Rustup, conda, Micromamba, and Pixi channels through one model. The
-conda/micromamba config maps conda-forge, bioconda, pytorch, and nvidia to TUNA
-(nvidia via ZJU) with an upstream fallback, and omits `defaults` so the
-Anaconda official repository is never fetched implicitly. Pixi's global config
-mirrors conda-forge, bioconda, and pytorch; it leaves nvidia upstream because
-ZJU returns 403 for non-mirrored subdirectories when Pixi enumerates all
-platforms. Environment overrides still win. Pinned release and skill download
-URLs are not rewritten.
+Choose [package mirrors](MIRRORS.md) with `DOTFILES_MIRROR=tuna` (default)
+or `DOTFILES_MIRROR=upstream` at bootstrap. The shell adapters and managed
+PowerShell environment take their defaults from `[mirrorEnv]` and the
+selected profile in `.chezmoidata.toml`. User and project npm configuration
+take priority over the managed public registry. For npm login and publishing
+select the intended registry explicitly.
 
-On macOS, the tuna profile selects the TUNA Homebrew bottle and JSON API
-mirrors in bootstrap and new shells. Existing Homebrew overrides win.
-Both shell adapters export the selected `DOTFILES_MIRROR` for subsequent
-updates. For public npm downloads use
-`npm ci --registry="$DOTFILES_NPM_REGISTRY"` in POSIX shells or
-`npm ci --registry $env.DOTFILES_NPM_REGISTRY` in Nu. This keeps npm login,
-publish and private registry configuration device-owned.
-
-Frozen Bun agent installs use npmmirror on tuna hosts, including targeted
-updates. A failed mirror attempt falls back to Bun's normal registry with
-the same lock. Registry environment overrides or existing user/project
-npm or Bun configuration disable the automatic switch. Latest-version
-probes and new lock generation keep their original authority.
+The regional Conda configuration maps conda-forge, bioconda and pytorch
+to TUNA. Pixi keeps nvidia upstream because ZJU lacks subdirectories that
+Pixi enumerates. The channel list excludes Anaconda's `defaults`.
 
 Conda/micromamba still use ZJU for nvidia, and mamba/micromamba fall back to
 upstream when a mirror lacks a package. Conda itself does not implement

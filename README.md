@@ -96,7 +96,7 @@ never enter git):
 | `arch` | `DOTFILES_ARCH` | detected; x86_64/aarch64 |
 | `class` | `DOTFILES_CLASS` (legacy input) | compatibility metadata |
 | `proxyUrl` | `HTTP_PROXY_URL` | `http://127.0.0.1:7890`; static value for the vscode-server setting — the shell helpers probe the port instead |
-| `mirror` | `DOTFILES_MIRROR` | `tuna`; select `upstream` outside the regional mirror setup |
+| `mirror` | `DOTFILES_MIRROR` | [`tuna` regional mirrors](docs/MIRRORS.md) or `upstream`. Ubuntu APT and WinGet use separate system commands |
 | `kimiApiKey` | `KIMI_API_KEY` | `REPLACE_ME` |
 | `mihomoSubscriptionUrl` | `MIHOMO_SUBSCRIPTION_URL` | `REPLACE_ME` |
 
