@@ -178,7 +178,14 @@ class MacOSProfileTests(unittest.TestCase):
             self.assertTrue(binary.is_file(), str(binary))
             launcher = self.home / ".pixi/bin" / command
             launcher.parent.mkdir(parents=True, exist_ok=True)
-            launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(str(binary)) + ' "$@"\n')
+            script = "#!/bin/sh\n"
+            if command == "nu" and sys.platform != "darwin":
+                # Preparation unsets each XDG override to ask Nu for its OS default.
+                script += (
+                    'export XDG_DATA_HOME="${XDG_DATA_HOME-$HOME/Library/Application Support}"\n'
+                    'export XDG_CONFIG_HOME="${XDG_CONFIG_HOME-$HOME/Library/Application Support}"\n'
+                )
+            launcher.write_text(script + 'exec ' + shlex.quote(str(binary)) + ' "$@"\n')
             launcher.chmod(0o755)
         pixi = self.home / ".pixi/bin/pixi"
         pixi.write_text('#!/bin/sh\nexec ' + shlex.quote(str(prefix / ".pixi/bin/pixi")) + ' "$@"\n')
@@ -187,7 +194,8 @@ class MacOSProfileTests(unittest.TestCase):
         # A launch outside the managed environment resolves Nu's data directory
         # from the operating system, which reads this copy instead of the one
         # the preparation writes.
-        native_autoload = self.home / "Library/Application Support/nushell/vendor/autoload"
+        native = self.home / "Library/Application Support/nushell"
+        native_autoload = native / "vendor/autoload"
         native_autoload.mkdir(parents=True, exist_ok=True)
         (native_autoload / "nu-scripts.nu").write_text("# earlier startup\n")
         (native_autoload / "device.nu").write_text("# device startup\n")
@@ -197,11 +205,12 @@ class MacOSProfileTests(unittest.TestCase):
             self.assertEqual(prepared.returncode, 0, prepared.stderr)
         prepared_root = self.home / ".local/share/nushell/vendor/autoload"
         for name in ("starship.nu", "pixi-completions.nu", "fzf.nu", "nu-scripts.nu", "wt.nu", "atuin.nu"):
-            self.assertEqual((native_autoload / name).read_bytes(), (prepared_root / name).read_bytes(), name)
-            self.assertEqual((native_autoload / name).stat().st_mode & 0o777, 0o600, name)
+            directory = native / "autoload" if name == "nu-scripts.nu" else native_autoload
+            self.assertEqual((directory / name).read_bytes(), (prepared_root / name).read_bytes(), name)
+            self.assertEqual((directory / name).stat().st_mode & 0o777, 0o600, name)
+        self.assertEqual((native_autoload / "nu-scripts.nu").read_text(), "# earlier startup\n")
         self.assertEqual((native_autoload / "device.nu").read_text(), "# device startup\n")
         self.assertEqual(self.deploy("--apply-only", "--role", "remote-compute").returncode, 0)
-        native = self.home / "Library/Application Support/nushell"
         # On Linux this verifies copied syntax at an explicit config directory.
         # Native macOS CI separately launches with no config/XDG overrides.
         command = [str(self.home / ".pixi/bin/nu"), "--config-home", str(native), "-e",

@@ -250,9 +250,11 @@ class WSLDeploymentTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 tools = self.home / ".pixi/bin"
                 tools.mkdir(parents=True, exist_ok=True)
-                for binary in (Path(tool_home) / ".pixi/bin").iterdir():
-                    if binary.is_file():
-                        (tools / binary.name).symlink_to(binary)
+                # Unrelated installed commands can trigger community completion downloads.
+                for name in ("nu", "pixi", "starship", "zoxide", "fzf", "python", "wt", "atuin", "vivid"):
+                    binary = Path(tool_home) / ".pixi/bin" / name
+                    self.assertTrue(binary.is_file(), str(binary))
+                    (tools / name).symlink_to(binary)
                 for command in ("dotfiles-shell-prepare", "dotfiles-history-prepare"):
                     prepared = subprocess.run([str(self.home / ".local/bin" / command)], env=environment,
                                               cwd=self.home, capture_output=True, text=True, timeout=30)
