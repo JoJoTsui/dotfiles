@@ -43,6 +43,8 @@ if ARGUMENTS[:2] == ["integration", "status"]:
 
 if ARGUMENTS[:2] == ["integration", "install"]:
     kind = ARGUMENTS[2]
+    if kind == os.environ.get("DOTFILES_TEST_HERDR_FAIL_KIND"):
+        raise SystemExit(f"fake Herdr could not install {kind}")
     updated = [(name, "current" if name == kind else value) for name, value in rows()]
     if not any(name == kind for name, _ in updated):
         updated.append((kind, "current"))
@@ -55,7 +57,7 @@ if ARGUMENTS[:2] == ["integration", "install"]:
         # hook file; the deployment registers the managed entry after it.
         hooks = pathlib.Path(os.environ["HOME"]) / ".codex" / "hooks.json"
         hooks.parent.mkdir(parents=True, exist_ok=True)
-        hooks.write_text(json.dumps({
+        data = {
             "hooks": {
                 "SessionStart": [{
                     "hooks": [{
@@ -65,7 +67,10 @@ if ARGUMENTS[:2] == ["integration", "install"]:
                     }],
                 }],
             },
-        }) + "\n", encoding="utf-8")
+        }
+        if os.environ.get("DOTFILES_TEST_HERDR_INVALID_SESSION"):
+            data["hooks"]["SessionStart"] = data["hooks"]["SessionStart"][0]
+        hooks.write_text(json.dumps(data) + "\n", encoding="utf-8")
     raise SystemExit(0)
 
 if ARGUMENTS[:1] == ["--skill"]:

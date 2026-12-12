@@ -385,6 +385,9 @@ class HerdrApplyOnlyTests(unittest.TestCase, HerdrFixture):
         self.assertEqual(self.result.returncode, 0, self.result.stderr[-4000:])
         self.assertEqual(self.fixture.invocations(), [])
         self.assertFalse(self.fixture.marker.exists())
+        hooks = self.fixture.home / ".codex/hooks.json"
+        if hooks.is_file():
+            self.assertNotIn("herdr-codex-resume.sh", hooks.read_text(encoding="utf-8"))
 
 
 @unittest.skipUnless(shutil.which("chezmoi"), "the deployment boundary requires chezmoi")
@@ -655,6 +658,66 @@ class HerdrCodexHookTests(unittest.TestCase, HerdrFixture):
         self.assertEqual(data["hooks"]["Stop"][0]["hooks"][0]["command"], "device-stop")
         # A current integration is not installed again.
         self.assertEqual(self.fixture.invocations().count("integration install codex"), 1)
+
+    def test_a_later_integration_failure_keeps_the_codex_resume_hook(self):
+        self.fixture.write_state([("codex", "missing"), ("qodercli", "missing")])
+        arguments = ("--agents-only", "--agents", "codex,qoder")
+        result = self.fixture.deploy(*arguments, env={"DOTFILES_TEST_HERDR_FAIL_KIND": "qodercli"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot install the Herdr qodercli integration", result.stderr)
+        installs = [line for line in self.fixture.invocations() if line.startswith("integration install")]
+        self.assertEqual(installs, ["integration install codex", "integration install qodercli"])
+
+        hooks = self.fixture.home / ".codex/hooks.json"
+        groups = json.loads(hooks.read_bytes())["hooks"]["SessionStart"]
+        commands = [hook["command"] for group in groups for hook in group["hooks"]]
+        self.assertEqual(commands, ['bash "$HOME/.codex/herdr-agent-state.sh"',
+                                    'bash "$HOME/.codex/herdr-codex-resume.sh"'])
+
+        registered = hooks.read_bytes()
+        retried = self.fixture.deploy(*arguments)
+        self.assertEqual(retried.returncode, 0, retried.stderr[-4000:])
+        self.assertEqual(self.fixture.invocations().count("integration install codex"), 1)
+        self.assertEqual(self.fixture.invocations().count("integration install qodercli"), 2)
+        self.assertEqual(hooks.read_bytes(), registered)
+
+    def test_current_integration_repairs_only_the_selected_home(self):
+        self.fixture.write_state([("codex", "current")])
+        other = self.fixture.root / "other" / ".codex" / "hooks.json"
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b"{}\n")
+        result = self.fixture.deploy("--agents-only", "--agents", "codex",
+                                     env={"DOTFILES_CODEX_HOOKS": str(other)})
+        self.assertEqual(result.returncode, 0, result.stderr[-4000:])
+        self.assertEqual(other.read_bytes(), b"{}\n")
+        self.assertEqual(list(other.parent.iterdir()), [other])
+        hooks = json.loads((self.fixture.home / ".codex/hooks.json").read_bytes())
+        self.assertEqual(hooks["hooks"]["SessionStart"][-1]["hooks"][-1]["command"],
+                         'bash "$HOME/.codex/herdr-codex-resume.sh"')
+        self.assertNotIn("integration install codex", self.fixture.invocations())
+
+    def test_a_registration_failure_can_be_retried_without_reinstalling_codex(self):
+        arguments = ("--agents-only", "--agents", "codex")
+        result = self.fixture.deploy(*arguments, env={"DOTFILES_TEST_HERDR_INVALID_SESSION": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot register the managed Codex resume hook", result.stderr)
+
+        hooks = self.fixture.home / ".codex/hooks.json"
+        data = json.loads(hooks.read_bytes())
+        self.assertIsInstance(data["hooks"]["SessionStart"], dict)
+        data["hooks"]["SessionStart"] = [data["hooks"]["SessionStart"]]
+        stop_hook = [{"hooks": [{"type": "command", "command": "device-stop"}]}]
+        data["hooks"]["Stop"] = stop_hook
+        hooks.write_text(json.dumps(data), encoding="utf-8")
+
+        retried = self.fixture.deploy(*arguments)
+        self.assertEqual(retried.returncode, 0, retried.stderr[-4000:])
+        self.assertEqual(self.fixture.invocations().count("integration install codex"), 1)
+        registered = json.loads(hooks.read_bytes())["hooks"]
+        self.assertEqual(registered["Stop"], stop_hook)
+        commands = [hook["command"] for group in registered["SessionStart"] for hook in group["hooks"]]
+        self.assertEqual(commands, ['bash "$HOME/.codex/herdr-agent-state.sh"',
+                                    'bash "$HOME/.codex/herdr-codex-resume.sh"'])
 
 
 class HerdrStatusHelperTests(unittest.TestCase):

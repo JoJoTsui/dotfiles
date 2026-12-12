@@ -279,7 +279,7 @@ class HerdrHookCommandTests(unittest.TestCase):
         self.assertIn("herdr-agent-state.sh", session[1]["hooks"][0]["command"])
         # The managed entry is last, so its resume argv wins.
         self.assertEqual(len(session), 3)
-        self.assertIn("herdr-codex-resume.sh", session[-1]["hooks"][0]["command"])
+        self.assertEqual(session[-1], {"hooks": [{"type": "command", "command": MANAGED_COMMAND, "timeout": 5}]})
         # Another event keeps the device's own command.
         self.assertEqual(data["hooks"]["Stop"], MIXED_HOOKS["hooks"]["Stop"])
 
@@ -340,6 +340,8 @@ class HerdrHookCommandTests(unittest.TestCase):
         group["hooks"].append({"type": "command",
                                "command": 'bash "$HOME/.codex/herdr-codex-resume.sh" --resume-all',
                                "timeout": 30})
+        compound = f"{MANAGED_COMMAND} && true"
+        group["hooks"].append({"type": "command", "command": compound, "timeout": 30})
         self.hooks.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         removed = self.command("remove")
         self.assertEqual(removed.returncode, 0, removed.stderr)
@@ -349,6 +351,7 @@ class HerdrHookCommandTests(unittest.TestCase):
         self.assertIn('bash "$HOME/.codex/herdr-codex-resume.sh.backup"', commands)
         self.assertIn("bash /some/other/.codex/herdr-codex-resume.sh", commands)
         self.assertIn('bash "$HOME/.codex/herdr-codex-resume.sh" --resume-all', commands)
+        self.assertIn(compound, commands)
         self.assertNotIn(MANAGED_COMMAND, commands)
         # An install keeps them beside the managed command.
         installed = self.command("install")
@@ -359,6 +362,7 @@ class HerdrHookCommandTests(unittest.TestCase):
         self.assertIn('bash "$HOME/.codex/herdr-codex-resume.sh.backup"', commands)
         self.assertIn("bash /some/other/.codex/herdr-codex-resume.sh", commands)
         self.assertIn('bash "$HOME/.codex/herdr-codex-resume.sh" --resume-all', commands)
+        self.assertIn(compound, commands)
         self.assertEqual(commands[-1], MANAGED_COMMAND)
 
     def test_a_literal_placeholder_is_a_device_command(self):
@@ -383,6 +387,9 @@ class HerdrHookCommandTests(unittest.TestCase):
         for literal in literals:
             self.assertIn(literal, commands)
         self.assertNotIn(MANAGED_COMMAND, commands)
+        status = self.command("status")
+        self.assertEqual(status.returncode, 1, status.stderr)
+        self.assertIn("not registered", status.stderr)
         # An install keeps them beside the managed command.
         installed = self.command("install")
         self.assertEqual(installed.returncode, 0, installed.stderr)
@@ -425,25 +432,22 @@ class HerdrHookCommandTests(unittest.TestCase):
                         "the expanding path did not run the managed script")
 
     def test_a_stored_path_of_the_managed_script_is_the_managed_command(self):
-        # The device may store the same script of this home as a tilde or as
-        # the expanded path of its own home. Those are the managed command,
-        # not a device command.
-        expanded = 'bash "%s/.codex/herdr-codex-resume.sh"' % self.home
-        tilde = "bash ~/.codex/herdr-codex-resume.sh"
+        script = self.home / ".codex/herdr-codex-resume.sh"
+        invocations = [f'bash "{script}"', f"bash '{script}'",
+                       "bash ~/.codex/herdr-codex-resume.sh", f'sh "{script}"',
+                       '"$HOME/.codex/herdr-codex-resume.sh"']
+        if not any(character.isspace() for character in str(script)):
+            invocations.extend([f"bash {script}", "sh $HOME/.codex/herdr-codex-resume.sh"])
         data = json.loads(self.hooks.read_text(encoding="utf-8"))
-        data["hooks"]["SessionStart"][0]["hooks"].append(
-            {"type": "command", "command": expanded, "timeout": 5})
-        data["hooks"]["SessionStart"][0]["hooks"].append(
-            {"type": "command", "command": tilde, "timeout": 5})
+        data["hooks"]["SessionStart"][0]["hooks"].extend(
+            {"type": "command", "command": invocation, "timeout": 5} for invocation in invocations)
         self.hooks.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         status = self.command("status")
         self.assertEqual(status.returncode, 0, status.stderr)
         removed = self.command("remove")
         self.assertEqual(removed.returncode, 0, removed.stderr)
         session, _ = self.session()
-        self.assertNotIn(expanded, self.commands(session))
-        self.assertNotIn(tilde, self.commands(session))
-        self.assertNotIn(MANAGED_COMMAND, self.commands(session))
+        self.assertEqual(self.commands(session), ["device-hook", 'bash "$HOME/.codex/herdr-agent-state.sh"'])
 
     def test_status_reports_the_managed_registration(self):
         status = self.command("status")

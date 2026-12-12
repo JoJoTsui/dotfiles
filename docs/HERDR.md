@@ -45,54 +45,19 @@ herdr integration install codex
 
 ## The deployment installs the integrations
 
-Herdr owns the integration bytes; the deployment owns the trigger, the
-ordering, and the check. After the agent step and before the final
-client-settings merge, the deployment maps every selected managed agent to its
-Herdr kind, reads `herdr integration status`, and runs
-`herdr integration install <kind>` for the kinds that are missing or outdated.
-A current integration is left alone, an agent outside the selection is never
-passed to Herdr, and the deployment never writes an integration file itself.
-The step runs in a full deployment and in `--agents-only`, never in
-`--apply-only`. A host without Herdr completes the deployment with nothing to
-do.
-
-The kind of each agent is a column of the provider catalog
-(`deployment/agents/providers.tsv`), and `deployment/agents/herdr-kinds.tsv`
-lists the kinds a record may name. `qoder` uses the kind `qodercli`; MiniMax
-Code and CodeGraph have no kind and are never passed to Herdr.
-
-How each managed agent reaches Herdr:
-
-| Agent | Herdr kind | State source |
-| --- | --- | --- |
-| kimi | `kimi` | its integration reports `working`, `blocked`, and `idle` |
-| pi | `pi` | its extension reports state and the session path |
-| opencode | `opencode` | its plugin reports state and the session id |
-| claude | `claude` | Herdr reads the screen; the hook reports the session |
-| codex | `codex` | Herdr reads the screen; the hook reports the session |
-| qoder | `qodercli` | Herdr reads the screen; the hook reports the session |
-| minimax | none | the managed `mcode-herdr-report` hook |
-| dsh, dsh-tui, codegraph | none | no Herdr support; the pane stays a plain terminal |
+Herdr owns its integration files. Use a full deployment or `--agents-only` to
+repair selected clients. `--apply-only` applies files and settings. The
+[provider catalog](../deployment/agents/providers.tsv) defines each client's
+Herdr kind. See the [integration tests](../tests/test_herdr_integrations.py) for
+selection, status checks, and recovery.
 
 DSH can import Claude Code or Codex hook configurations through experimental
 plugins, so a reporter for `dsh-tui` would build on those; the deployment does
 not enable them today.
 
-`~/.local/bin/dotfiles-herdr-status` owns Herdr's status vocabulary. It reads
-`herdr integration status` once and prints one `<kind>|<state>` line per
-requested kind, where the state is `current`, `outdated`, `missing`,
-`unsupported` (Herdr does not know the kind), or `unavailable` (Herdr is not
-installed). The deployment, `dotfiles-agents status`, and
-`dotfiles-agent-health --clients` all read that vocabulary, so the three
-reports agree.
-
-`dotfiles-agents status` reports the state of every selected agent in a
-`HERDR` column, and `dotfiles-agent-health --clients` reports the same drift
-as a warning without failing the check: integration drift affects restore and
-resume, not launch.
-
-The deployment records the observed state in
-`~/.local/state/dotfiles/herdr.tsv` as `agent|kind|state` rows.
+Read the `HERDR` column in `dotfiles-agents status` when troubleshooting
+restore or resume. `dotfiles-agent-health --clients` reports the same drift
+as a warning. Both use `dotfiles-herdr-status`.
 
 ## MiniMax Code under Herdr
 
@@ -275,41 +240,10 @@ register it once after `herdr integration install codex`:
 dotfiles-codex-herdr install
 ```
 
-The deployment runs that registration after every codex integration install or
-reinstall, because Herdr rewrites the hook file when it reinstalls. The final
-client-settings merge runs after the Herdr step, so the merge preserves both
-the Herdr entry and the managed resume hook.
-
-The installer reconciles at command granularity. The managed command is the
-one that runs the managed hook script, and only that command is replaced: a
-group that carries a device command beside it keeps its own commands, its own
-metadata, and its place in the list, and only a group that held nothing but
-the managed command disappears. Herdr's own entry and every other hook event
-are untouched. The managed entry is placed last so its resume argv wins, and
-a registration that finds it there already writes nothing. The managed
-command is the exact invocation of the managed script of this home: the
-location decides what a stored command runs, so a command that names another
-home's copy, that only mentions the script, or that runs a file beside it
-(`herdr-codex-resume.sh.backup`), is a device command and stays. The
-invocation has to be complete and simple — the script alone, or the script
-under `bash` or `sh`, with no extra argument and no operator — so
-`bash "$HOME/.codex/herdr-codex-resume.sh" --resume-all` is a device command
-too. A device may store the location of that same script with the path
-spelled another way — `$HOME/.codex/…`, `~/.codex/…`, or the expanded path
-of its own home — and those are the managed command.
-
-The spelling decides what the shell runs, so a placeholder counts only where
-the shell expands it: `$HOME` inside double quotes or unquoted, and a leading
-`~` unquoted. A single-quoted placeholder, an escaped placeholder, and a
-quoted `~` are literal, so they name a script of the working directory
-instead of the managed one, and a command that carries one is a device
-command and stays. An absolute path of this home needs no expansion, so every
-quoting of it — bare, double-quoted, or single-quoted — is the managed
-command. For reference, the entry is:
-
-```json
-{"hooks":[{"type":"command","command":"bash \"$HOME/.codex/herdr-codex-resume.sh\"","timeout":5}]}
-```
+Retry the deployment to repair an interrupted registration. The managed hook
+stays last so its resume arguments take precedence. The
+[registration tests](../tests/test_herdr_codex_restore.py) cover command
+ownership and repeated installs.
 
 The same command reports and removes the registration:
 
@@ -317,9 +251,6 @@ The same command reports and removes the registration:
 dotfiles-codex-herdr status
 dotfiles-codex-herdr remove
 ```
-
-`remove` takes the managed command out of the SessionStart groups and keeps
-the device's own commands, their metadata, and the other hook events.
 
 Codex asks for hook trust once; approve it or the override is skipped.
 

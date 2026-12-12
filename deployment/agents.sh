@@ -915,7 +915,8 @@ codex_herdr_register() {
         hook=$(command -v dotfiles-codex-herdr 2>/dev/null || true)
     fi
     [ -n "$hook" ] || fail 'the managed Codex resume hook installer is missing: dotfiles-codex-herdr'
-    "$hook" install >/dev/null || fail 'cannot register the managed Codex resume hook'
+    DOTFILES_CODEX_HOOKS="$HOME/.codex/hooks.json" "$hook" install >/dev/null ||
+        fail 'cannot register the managed Codex resume hook'
 }
 
 # Herdr ships its own skill for the agents it drives. The deployment
@@ -1023,7 +1024,7 @@ herdr_generated_skills_write() {
 # selection does not own. Herdr absent leaves nothing to do. The generated
 # skill belongs to no catalog row, so the agent selection does not gate it.
 install_herdr_integrations() {
-    local herdr helper name kind state installed=''
+    local herdr helper name kind state installed=false
     local states=''
     herdr=$(command -v herdr 2>/dev/null || true)
     # The helper is the managed command the status report and the health
@@ -1050,32 +1051,31 @@ install_herdr_integrations() {
         while IFS='|' read -r kind state; do
             [ -n "$kind" ] || continue
             case "$state" in
-                current) continue ;;
+                current) ;;
                 unavailable) continue ;;
                 unsupported)
                     printf 'dotfiles: Herdr does not support the %s integration; skipped\n' "$kind" >&2
                     continue ;;
+                *)
+                    [ -n "$herdr" ] || continue
+                    DEPLOY_STEP="install-agents.herdr.$kind"
+                    "$herdr" integration install "$kind" || fail "cannot install the Herdr $kind integration"
+                    installed=true ;;
             esac
-            [ -n "$herdr" ] || continue
-            DEPLOY_STEP="install-agents.herdr.$kind"
-            "$herdr" integration install "$kind" || fail "cannot install the Herdr $kind integration"
-            installed="$installed $kind"
+            # Herdr can mark Codex current before the resume hook is written.
+            # Reconcile it before proceeding, including when retrying that state.
+            if [ "$kind" = codex ]; then
+                DEPLOY_STEP=install-agents.herdr.codex-hook
+                codex_herdr_register
+            fi
         done <<< "$states"
         # The recorded state is the one the deployment left behind, so a
         # repaired integration is never reported as drift.
-        if [ -n "$installed" ]; then
+        if "$installed"; then
             states=$(bash "$helper" "${HERDR_KINDS[@]}")
         fi
         herdr_state_record "$states"
     fi
-    # Every codex install or reinstall is followed by the managed resume-hook
-    # registration, so the custom SessionStart entry stays last.
-    case " $installed " in
-        *' codex '*)
-            DEPLOY_STEP=install-agents.herdr.codex-hook
-            codex_herdr_register
-            ;;
-    esac
     if [ -n "${DEPLOY_TARGET_AGENT:-}" ]; then
         if [ -n "$(agent_herdr_kind "$DEPLOY_TARGET_AGENT")" ]; then
             DEPLOY_STEP=install-agents.herdr.state
