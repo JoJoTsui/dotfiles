@@ -724,6 +724,8 @@ release_lock_helper_run() {
     local lock=$1 seconds=$2
     local ready=$lock.ready.$$ release=$lock.release.$$
     rm -f "$ready" "$release"
+    # A caller capturing bootstrap output waits for EOF before reaping Bash.
+    # Inheriting that pipe leaves the helper polling a zombie publisher forever.
     zsh -c '
         zmodload zsh/system || exit 1
         zsystem flock -t "$2" "$1" || exit 1
@@ -732,7 +734,7 @@ release_lock_helper_run() {
             kill -0 "$5" 2>/dev/null || break
             sleep 0.1
         done
-    ' zsh "$lock.flock" "$seconds" "$ready" "$release" "$$" 2>/dev/null &
+    ' zsh "$lock.flock" "$seconds" "$ready" "$release" "$$" >/dev/null 2>&1 &
     RELEASE_LOCK_HELPER=$!
     local waited=0
     local limit=$((seconds * 10 + 30))

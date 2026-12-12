@@ -1269,11 +1269,15 @@ release_lock_release "$CLAIM"
             holder.wait(timeout=120)
         self.assertEqual(holder.returncode, 0)
         # A killed run releases the lock: the helper notices its run is gone.
-        killed = subprocess.Popen(["bash", "-c", gate, "gate", "killed"], env=env)
+        killed = subprocess.Popen(["bash", "-c", gate, "gate", "killed"], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.wait_for_path(gates / "killed-acquired", killed,
                            "the helper never held the claim")
         killed.kill()
-        killed.wait(timeout=60)
+        try:
+            killed.communicate(timeout=5)
+        finally:
+            killed.wait(timeout=5)
         after = subprocess.Popen(["bash", "-c", gate, "gate", "after"], env=env)
         try:
             self.wait_for_path(gates / "after-acquired", after, "a killed run kept the claim")
