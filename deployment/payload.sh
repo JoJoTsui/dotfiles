@@ -144,6 +144,7 @@ payload_write_instruction_block() {
     case "$existing" in
         *"$start"*)
             prefix=${existing%%"$start"*}
+            case "$prefix" in *"$end"*) fail "unexpected managed instruction end marker: $target" ;; esac
             remaining=${existing#*"$start"}
             case "$remaining" in *"$start"*) fail "duplicate managed instruction marker: $target" ;; esac
             case "$remaining" in *"$end"*) ;; *) fail "unfinished managed instruction block: $target" ;; esac
@@ -174,6 +175,7 @@ payload_retire_block() {
     case "$existing" in
         *"$start"*)
             prefix=${existing%%"$start"*}
+            case "$prefix" in *"$end"*) fail "unexpected managed instruction end marker: $target" ;; esac
             remaining=${existing#*"$start"}
             case "$remaining" in *"$start"*) fail "duplicate managed instruction marker: $target" ;; esac
             case "$remaining" in *"$end"*) ;; *) fail "unfinished managed instruction block: $target" ;; esac

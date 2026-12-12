@@ -468,6 +468,13 @@ class AgentPayloadTests(unittest.TestCase):
 
     def test_every_client_instruction_file_carries_the_current_block(self):
         targets = self.payload_targets()
+        destinations = [destination for kind, _, destination in targets if kind == "block"]
+        prefix = b"# Device instructions\r\n\r\n"
+        suffix = b"\n\nKeep this device note.\n\n"
+        for relative in destinations:
+            path = self.home / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(prefix + b"<!-- DOTFILES_AGENT_START -->\nstale\n<!-- DOTFILES_AGENT_END -->" + suffix)
         retired = [destination for kind, _, destination in targets if kind == "retire"]
         self.assertEqual(retired, [".kimi-code/AGENTS.md"])
         stale = self.home / retired[0]
@@ -476,7 +483,11 @@ class AgentPayloadTests(unittest.TestCase):
         result = self.deploy("--agents", "none")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(stale.exists(), "the retired Kimi instruction file must stay absent")
-        destinations = [destination for kind, _, destination in targets if kind == "block"]
+        for kind, source, destination in targets:
+            if kind == "file":
+                installed = self.home / destination
+                self.assertFalse(installed.is_symlink(), destination)
+                self.assertEqual(installed.read_bytes(), (SOURCE / "deployment/agent-payload" / source).read_bytes())
         expected_destinations = {
             ".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/CLAUDE.md",
             ".pi/agent/AGENTS.md", ".config/opencode/AGENTS.md",
@@ -489,11 +500,33 @@ class AgentPayloadTests(unittest.TestCase):
             path = self.home / relative
             with self.subTest(destination=relative):
                 self.assertTrue(path.is_file(), relative)
+                raw = path.read_bytes()
+                self.assertTrue(raw.startswith(prefix + b"<!-- DOTFILES_AGENT_START -->"), relative)
+                self.assertTrue(raw.endswith(b"<!-- DOTFILES_AGENT_END -->" + suffix), relative)
                 block = self.managed_instruction_block(path.read_text())
                 self.assertEqual(block, expected, relative)
                 self.assertIn("## Preferred workflows", block)
                 for choice in ("mattpocock", "Herdr", "Worktrunk", "RTK"):
                     self.assertIn(choice, block)
+
+    def test_malformed_instruction_markers_preserve_device_bytes(self):
+        target = self.root / "rules.md"
+        start = "<!-- DOTFILES_AGENT_START -->"
+        end = "<!-- DOTFILES_AGENT_END -->"
+        for action in ('payload_write_instruction_block "$2" new "$3" "$4"', 'payload_retire_block "$2"'):
+            for markers in (start, end, end + start, start + start + end,
+                            start + end + end, end + start + end):
+                with self.subTest(action=action, markers=markers):
+                    original = f"Local rule\n{markers}\nKeep my notes.\n".encode()
+                    target.write_bytes(original)
+                    result = subprocess.run(
+                        ["/bin/bash", "-c", 'fail() { echo "$*" >&2; exit 1; }; source "$1"; ' + action,
+                         "test", SOURCE / "deployment/payload.sh", target, start, end],
+                        capture_output=True, text=True, timeout=10, env=self.env,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("managed instruction", result.stderr)
+                    self.assertEqual(target.read_bytes(), original)
 
     def test_disabled_skills_are_quarantined_and_not_restored_from_an_override(self):
         old = self.home / ".agents/skills/pubmed-database/SKILL.md"

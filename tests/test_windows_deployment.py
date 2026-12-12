@@ -1888,6 +1888,7 @@ Remove-InstructionBlock $target
         environment = dict(self.env, DOTFILES_TEST_SOURCE=str(SOURCE), DOTFILES_TEST_TARGET_HOME=str(self.home))
         for content, expected in [(f'local\n\n{start}\nold\n{end}\n', 'local\n'),
                                   (f'{start}\nold\n{end}\n', None), ('local\n', 'local\n'),
+                                  (f'{end}\n{start}\nold\n{end}', 'unchanged'),
                                   (f'{start}\nunfinished', 'unchanged')]:
             target.write_text(content)
             result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-File', str(script)],
