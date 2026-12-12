@@ -9,6 +9,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 from deployment.update_versions import (
@@ -45,7 +46,7 @@ class VersionUpdateTests(unittest.TestCase):
 
     def test_current_version_sources_are_consistent(self):
         counts = check(SOURCE)
-        self.assertEqual(counts["agents"], 9)
+        self.assertEqual(counts["agents"], len(list((SOURCE / "deployment/agents").glob("*/bun.lock"))))
         self.assertEqual(counts["nativeAgents"], 1)
         self.assertGreater(counts["commonPins"], 20)
         self.assertGreater(counts["bundlePins"], 50)
@@ -145,7 +146,7 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertIn(Path(f"deployment/agents/{name}/package.json"), changed)
         self.assertIn(Path(f"deployment/agents/{name}/bun.lock"), changed)
         self.assertEqual(agent_rows(self.root)[name]["version"], "99.1.0")
-        self.assertEqual(check(self.root)["agents"], 9)
+        self.assertEqual(check(self.root)["agents"], len(list((self.root / "deployment/agents").glob("*/bun.lock"))))
 
     def test_an_agent_pin_moves_the_deployment_owned_record_and_keeps_the_floor(self):
         # The frozen Bun project carries the agent's pin and moves with it.
@@ -182,7 +183,7 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertEqual([record[4] for record in floor], ["0.169.0"])
         self.assertEqual(len([record for record in records if record[0] == name]), 2)
         self.assertEqual(common_versions(self.root)["codex"], "99.1.0")
-        self.assertEqual(check(self.root)["agents"], 9)
+        self.assertEqual(check(self.root)["agents"], len(list((self.root / "deployment/agents").glob("*/bun.lock"))))
 
     def test_codex_parallel_pixi_pin_cannot_drift_from_the_provider(self):
         path = self.root / "deployment/common-tools.tsv"
@@ -233,6 +234,26 @@ class VersionUpdateTests(unittest.TestCase):
             "        macos-aarch64) target=aarch64-apple-darwin; digest=", "        macos-aarch64) target=aarch64-apple-darwin; skipped=", 1))
         with self.assertRaisesRegex(VersionError, "digest rows do not cover every supported target"):
             check(self.root)
+
+    @patch("deployment.update_versions.probe_workers", return_value=2)
+    def test_proposals_overlap_and_keep_catalog_order(self, _workers):
+        both_started = Barrier(2, timeout=5)
+
+        def latest(package):
+            both_started.wait()
+            return "99.0.0"
+
+        with patch("deployment.update_versions.npm_latest", side_effect=latest):
+            proposal = propose_agents(self.root, "opencode,pi")
+        self.assertEqual(list(proposal["agents"]), ["pi", "opencode"])
+
+    def test_proposal_surfaces_first_registry_failure_in_catalog_order(self):
+        def failed(package):
+            raise VersionError(f"unavailable: {package}")
+
+        with patch("deployment.update_versions.npm_latest", side_effect=failed):
+            with self.assertRaisesRegex(VersionError, "unavailable: @earendil-works/pi-coding-agent"):
+                propose_agents(self.root, "opencode,pi")
 
     def test_propose_agents_reports_only_changed_pins(self):
         def latest(package):

@@ -150,6 +150,7 @@ status_agents() {
     need_source
     selection=$(selection_arg "$@")
     "$PYTHON" - "$SOURCE" "$selection" "$CALLER_PATH" <<'PY'
+import json
 import os
 import re
 import shlex
@@ -160,12 +161,13 @@ from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(root))
-from deployment.update_versions import provider_rows, selected_agents
+from deployment.update_versions import agent_rows, native_agent_rows, probe_agents, provider_rows, selected_agents
 
 catalog = provider_rows(root)
 platform = "macos" if sys.platform == "darwin" else "linux"
 # Report the same PATH that would select an executable for the caller. An
 # internally sourced .env_core may have moved managed paths to the front.
+managed_path = os.environ["PATH"]
 os.environ["PATH"] = sys.argv[3]
 version_pattern = re.compile(
     r"(?<![A-Za-z0-9._+\-])v?(\d+(?:\.\d+)+(?:-[\w.-]+)?(?:\+[\w.-]+)?)(?![A-Za-z0-9._+\-])"
@@ -177,20 +179,21 @@ launcher_pattern = re.compile(
 )
 
 
-def device_override(name):
+def device_overrides():
     path = Path.home() / ".config" / "dotfiles" / "versions.tsv"
+    overrides = {}
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
-        return ""
+        return overrides
     for line in lines:
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         fields = line.split("|")
-        if len(fields) >= 3 and fields[0] == "agent" and fields[1] == name:
-            return fields[2].strip()
-    return ""
+        if len(fields) >= 3 and fields[0] == "agent":
+            overrides.setdefault(fields[1], fields[2].strip())
+    return overrides
 
 
 def recorded_state():
@@ -347,6 +350,7 @@ def herdr_states(kinds):
 
 
 state = recorded_state()
+overrides = device_overrides()
 selected = selected_agents(root, sys.argv[2])
 kinds = []
 for name in selected:
@@ -354,12 +358,13 @@ for name in selected:
     if kind:
         kinds.append(kind)
 herdr = herdr_states(kinds)
-print("NAME       PROVIDER EVIDENCE")
-for name in selected:
+
+
+def status_row(name):
     chain = serving(name)
     policies = [(row["provider"], row["version"], row["policy"]) for row in chain]
     intent = ", ".join(f"{p} {'>=' if policy == 'floor' else '='}{v}" for p, v, policy in policies)
-    override = device_override(name)
+    override = overrides.get(name)
     if override:
         owned = next((p for p, _, policy in policies if policy == "exact"), "-")
         policies = [(owned, override, "exact")]
@@ -377,55 +382,23 @@ for name in selected:
     kind = herdr_kind(name)
     integration = "unsupported" if kind is None else herdr.get(kind, "unsupported")
     recorded = " ".join(state[name]) if name in state else "unavailable"
-    print(f"{name:<10} intent: {intent or 'unavailable'} | last apply: {recorded} | "
-          f"live: {status} | provider: {provider} | version: {observed} | "
-          f"command: {command or '-'} | path: {path} | herdr: {integration}")
-PY
-    # A Bun global copy of a managed client cannot run: the managed launcher
-    # owns the command. Report it so the leftover can be removed by name.
-    (
-        cd "$SOURCE"
-        "$PYTHON" - "$selection" <<'PY'
-import json
-import os
-import shutil
-import subprocess
-import sys
-from pathlib import Path
-from deployment.update_versions import agent_rows, native_agent_rows, selected_agents
+    return (f"{name:<10} intent: {intent or 'unavailable'} | last apply: {recorded} | "
+            f"live: {status} | provider: {provider} | version: {observed} | "
+            f"command: {command or '-'} | path: {path} | herdr: {integration}")
 
-root = Path.cwd()
+
+print("NAME       PROVIDER EVIDENCE")
+for row in probe_agents(selected, status_row):
+    print(row)
+
+# Probe the Bun registry with the managed PATH after all caller-PATH probes finish.
+os.environ["PATH"] = managed_path
+os.chdir(root)
 agents = agent_rows(root)
 native = native_agent_rows(root)
 managed = set()
 for entry in list(agents.values()) + list(native.values()):
     managed.update(entry["commands"].split(","))
-
-
-def device_override(name):
-    path = Path.home() / ".config" / "dotfiles" / "versions.tsv"
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return ""
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        fields = line.split("|")
-        if len(fields) >= 3 and fields[0] == "agent" and fields[1] == name:
-            return fields[2].strip()
-    return ""
-
-
-def package_bins(manifest):
-    try:
-        declared = json.loads(manifest.read_text(encoding="utf-8")).get("bin") or {}
-    except (OSError, ValueError):
-        return []
-    if isinstance(declared, str):
-        return [Path(declared).name]
-    return list(declared)
 
 
 def registries():
@@ -451,20 +424,23 @@ def registries():
 
 
 copies = []
-for name in selected_agents(root, sys.argv[1]):
+locations = registries() if any(name in agents for name in selected) else []
+for name in selected:
     entry = agents.get(name)
     if not entry:
         continue
     package = entry["package"]
-    for registry in registries():
+    for registry in locations:
         manifest = registry / package / "package.json"
         if not manifest.is_file():
             continue
         try:
-            version = json.loads(manifest.read_text(encoding="utf-8")).get("version", "")
+            metadata = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            version = ""
-        bins = package_bins(manifest)
+            metadata = {}
+        version = metadata.get("version", "")
+        declared = metadata.get("bin") or {}
+        bins = [Path(declared).name] if isinstance(declared, str) else list(declared)
         copies.append((package, version or "unknown", manifest.parent, bins,
                        [item for item in bins if item not in managed]))
         break
@@ -480,7 +456,6 @@ if copies:
             print(f"    bins: {note}")
         print(f"    remove with: bun remove -g {package}")
 PY
-    )
 }
 
 case "${1:-}" in

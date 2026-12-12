@@ -171,6 +171,13 @@ managed launcher keeps the command. The deployment reports every leftover it
 finds, and `dotfiles-agents status` lists each copy with its version, the
 commands it would provide, and the optional command that removes it.
 
+On Unix, `status` runs independent version probes concurrently and queries
+Bun's global registry location once per report. The pin proposal command
+also overlaps independent registry lookups, excluding device overrides.
+Both use at most four workers and retain catalog order. A probe failure
+stays visible in the status row. A failed registry request still stops
+the proposal before any repository changes.
+
 On the legacy T9K symlink home, a targeted `--agents-only` or `--agent-update`
 run made through `dotfiles-agents` identifies the persistent live tree shared
 by the core state links and uses that canonical tree as its home. It creates

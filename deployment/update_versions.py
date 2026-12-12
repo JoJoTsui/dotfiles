@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -1012,31 +1013,52 @@ def selected_agents(root: Path, selection: str) -> list[str]:
     return [name for name in ordered if name in requested]
 
 
+def probe_workers() -> int:
+    cores = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if quota != "max":
+            cores = min(cores, int(quota) // int(period))
+    except (OSError, ValueError, ZeroDivisionError):
+        pass
+    # Leave a CPU for the host and limit simultaneous CLI and registry requests.
+    return max(1, min(4, cores - 1))
+
+
+def probe_agents(names, probe):
+    """Yield independent reads in catalog order, including any failures."""
+    if len(names) < 2:
+        yield from map(probe, names)
+        return
+    with ThreadPoolExecutor(max_workers=probe_workers()) as pool:
+        yield from pool.map(probe, names)
+
+
 def propose_agents(root: Path, selection: str,
                    overrides: dict[str, str] | None = None) -> dict[str, dict[str, str]]:
     agents = agent_rows(root)
     native = native_agent_rows(root)
     overrides = overrides or {}
-    updates: dict[str, str] = {}
-    for name in selected_agents(root, selection):
-        # A device-owned exact version is not a repository pin. Advancing the
-        # shared catalog here would ignore the device's ownership decision.
-        if name in overrides:
-            continue
+    names = [name for name in selected_agents(root, selection) if name not in overrides]
+
+    def resolve(name: str) -> str | NativeBaselineUnavailable:
         if name in agents:
-            latest = npm_latest(agents[name]["package"])
-            current = agents[name]["version"]
-        else:
-            try:
-                latest = native_latest(native[name]["manifest"])
-            except NativeBaselineUnavailable as error:
-                print(
-                    f"dotfiles: version update: {name} {error.version} dropped the "
-                    "linux amd64-baseline build; keeping the repository pin",
-                    file=sys.stderr,
-                )
-                continue
-            current = native[name]["version"]
+            return npm_latest(agents[name]["package"])
+        try:
+            return native_latest(native[name]["manifest"])
+        except NativeBaselineUnavailable as error:
+            return error
+
+    updates: dict[str, str] = {}
+    for name, latest in zip(names, probe_agents(names, resolve)):
+        if isinstance(latest, NativeBaselineUnavailable):
+            print(
+                f"dotfiles: version update: {name} {latest.version} dropped the "
+                "linux amd64-baseline build; keeping the repository pin",
+                file=sys.stderr,
+            )
+            continue
+        current = (agents if name in agents else native)[name]["version"]
         if latest != current:
             updates[name] = latest
     return {"agents": updates}

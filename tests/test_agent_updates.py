@@ -339,6 +339,25 @@ class AgentUpdateTests(unittest.TestCase):
             updater.subprocess.run = original
         self.assertIn("cannot upgrade the Homebrew formula opencode-v2", str(raised.exception))
 
+    def test_status_queries_bun_once_and_reports_in_catalog_order(self):
+        registry = self.root / "custom bun"
+        package = registry / "install/global/node_modules/@earendil-works/pi-coding-agent"
+        package.mkdir(parents=True)
+        (package / "package.json").write_text('{"version": "7.8.9", "bin": {"pi": "pi.js"}}')
+        self.selected_bun.write_text(
+            '#!/bin/sh\n[ "$*" = "pm bin -g" ] || exit 99\n'
+            'echo probe >> "$HOME/bun-calls"\n'
+            f'echo {shlex.quote(str(registry / "bin"))}\n')
+        (self.home / ".env_core").write_text(f'export PATH={shlex.quote(str(self.common))}:"$PATH"\n')
+        path = self.root / "caller"
+        self.bun(path / "pi", "1.2.3")
+        self.bun(path / "opencode", "1.3.4")
+        result = self.run_command("status", "opencode,pi", PATH=f"{path}:/usr/bin:/bin")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.home / "bun-calls").read_text().splitlines(), ["probe"])
+        self.assertIn("@earendil-works/pi-coding-agent 7.8.9", result.stdout)
+        self.assertLess(result.stdout.index("version: 1.2.3"), result.stdout.index("version: 1.3.4"))
+
     def test_status_reports_a_shadowed_bun_global_copy(self):
         registry = self.home / ".bun/install/global/node_modules/@earendil-works/pi-coding-agent"
         registry.mkdir(parents=True)
