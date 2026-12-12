@@ -1434,6 +1434,23 @@ release_lock_release "$CLAIM"
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid installation record digest", result.stderr)
 
+    def test_policy_checks_each_platform_and_the_shared_probe_before_install(self):
+        catalog = self.source / "deployment/releases.tsv"
+        original = catalog.read_text().splitlines()
+        for field, value, message in ((5, "floor:1.0.0", "version of pixi"),
+                                      (9, "wrong {version}", "probe of pixi")):
+            with self.subTest(field=field):
+                rows = original.copy()
+                i = next(i for i, line in enumerate(rows) if line.startswith("pixi|github-tag|linux-aarch64|"))
+                fields = rows[i].split("|")
+                fields[field] = value
+                rows[i] = "|".join(fields)
+                catalog.write_text("\n".join(rows) + "\n")
+                result = self.deploy("--plan")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.fixture.requests(), [])
+
     def test_a_plaintext_artifact_url_is_rejected_by_the_policy(self):
         catalog = self.source / "deployment/releases.tsv"
         catalog.write_text(catalog.read_text().replace(

@@ -148,18 +148,27 @@ validate_release_catalog() {
     # component (Atuin from Pixi) where native Windows takes a native release,
     # but neither may install the same command from two sources on one
     # platform, and every row must probe the same diagnostic.
-    local rows rows_checked probes probes_checked
-    for component in $components; do
-        rows=$(awk -F'|' -v name="$component" '
-            $1 == name { split($3, target, "-"); print $2 "|" $5 "|" $6 "|" target[1] }' "$catalog")
-        rows_checked=$(printf '%s\n' "$rows" | sort -u | wc -l | tr -d ' ')
-        probes=$(printf '%s\n' "$rows" | cut -d'|' -f4 | sort -u | wc -l | tr -d ' ')
-        [ "$rows_checked" -eq "$probes" ] ||
-            fail "release policy rows disagree on the provider, channel, or version of $component"
-        probes_checked=$(awk -F'|' -v name="$component" '$1 == name { print $10 }' "$catalog" | sort -u | wc -l | tr -d ' ')
-        [ "$probes_checked" -eq 1 ] ||
-            fail "release policy rows disagree on the probe of $component"
-    done
+    local conflict
+    conflict=$(awk -F'|' '
+        /^#/ || !NF { next }
+        {
+            sub(/\r$/, "")
+            split($3, target, "-")
+            key = $1 SUBSEP target[1]
+            policy = $2 "|" $5 "|" $6
+            if (key in policies && policies[key] != policy) {
+                print "provider, channel, or version of " $1
+                exit
+            }
+            if ($1 in probes && probes[$1] != $10) {
+                print "probe of " $1
+                exit
+            }
+            policies[key] = policy
+            probes[$1] = $10
+        }
+    ' "$catalog") || fail 'cannot check release policy consistency'
+    [ -z "$conflict" ] || fail "release policy rows disagree on the $conflict"
     return 0
 }
 
