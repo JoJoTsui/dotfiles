@@ -18,21 +18,25 @@ download_verified() {
     # A partial transfer is a transient network failure that curl does not
     # retry on its own, so the whole download is attempted again a few times.
     # The digest is checked once, after the bytes are complete.
-    local attempt=1 status=1
+    local attempt=1 status=1 url=${4:-$1}
     while [ "$attempt" -le 3 ]; do
         # The manager archives are the largest downloads, and a slow link
         # needs more than the short timeout a small asset would.
         # The call is guarded: a bare failing command would be ended by the
         # errexit the bootstrap runs with, before the status is captured and
         # the attempt can be retried.
-        if curl -fsSL --connect-timeout 15 --max-time 600 --retry 2 "$1" -o "$2"; then
+        if curl -fsSL --connect-timeout 15 --max-time 600 --retry 2 "$url" -o "$2"; then
             status=0
             break
         else
             status=$?
         fi
         attempt=$((attempt + 1))
-        [ "$attempt" -le 3 ] && sleep 2
+        if [ "$url" != "$1" ]; then
+            url=$1
+        elif [ "$attempt" -le 3 ]; then
+            sleep 2
+        fi
     done
     [ "$status" -eq 0 ] || return "$status"
     verify_sha256 "$2" "$3"
@@ -397,7 +401,9 @@ install_rustup() {
         *) fail 'native Windows rustup provisioning requires the PowerShell adapter' ;;
     esac
     scratch=$(mktemp -d "$TMPDIR/rustup.XXXXXX")
-    download_verified "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$target/rustup-init" "$scratch/rustup-init" "$digest"
+    local asset="archive/$RUSTUP_VERSION/$target/rustup-init"
+    download_verified "https://static.rust-lang.org/rustup/$asset" "$scratch/rustup-init" "$digest" \
+        "${DEPLOY_RUSTUP_MIRROR:+$DEPLOY_RUSTUP_MIRROR/$asset}"
     chmod 755 "$scratch/rustup-init"
     "$scratch/rustup-init" -y --no-modify-path --default-toolchain none --profile minimal
     rm -rf "$scratch"

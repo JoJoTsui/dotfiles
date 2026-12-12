@@ -454,6 +454,7 @@ try {
     # available before the plan reports it.
     . (Join-Path $Source 'deployment/windows-releases.ps1')
     . (Join-Path $Source 'deployment/windows.ps1')
+    $mirrorDefaults = Get-MirrorEnvironment $selection.mirror
     # The release policy is finite data. It is validated before the plan is
     # printed or anything is written, and the explicit update scope is
     # resolved here so an invalid request leaves no state.

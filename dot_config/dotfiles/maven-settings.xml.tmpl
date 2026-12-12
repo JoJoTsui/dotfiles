@@ -1,0 +1,11 @@
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <mirrors>
+{{- if eq .mirror "tuna" }}
+    <mirror>
+      <id>dotfiles-central</id>
+      <mirrorOf>central</mirrorOf>
+      <url>{{ (index .mirrors .mirror).mavenCentral }}</url>
+    </mirror>
+{{- end }}
+  </mirrors>
+</settings>

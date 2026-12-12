@@ -252,6 +252,7 @@ adopt_legacy_agent_home
 # shellcheck source=deployment/profile.sh
 source "$DEPLOY_SOURCE/deployment/profile.sh"
 resolve_profile
+resolve_mirror_environment
 # shellcheck source=deployment/installers.sh
 source "$DEPLOY_SOURCE/deployment/installers.sh"
 # The release policy is finite data: validate it before the plan is printed or
@@ -566,27 +567,7 @@ export DOTFILES_PLATFORM="$DEPLOY_PLATFORM" DOTFILES_ROLE="$DEPLOY_ROLE" DOTFILE
 export DOTFILES_T9K_JOBS="$DEPLOY_T9K_JOBS"
 export DOTFILES_BUNDLES="$DEPLOY_BUNDLES_CSV"
 export DOTFILES_MIRROR="$DEPLOY_MIRROR"
-# Targeted installs can precede any Chezmoi apply. Read only public endpoints
-# from the selected table, without evaluating TOML as shell code.
-DEPLOY_NPM_MIRROR=''
-if [ "$DEPLOY_MIRROR" = tuna ]; then
-    in_tuna=0
-    while read -r key equals endpoint; do
-        case "$key" in
-            '[mirrors.tuna]') in_tuna=1; continue ;;
-            '['*) if [ "$in_tuna" = 1 ]; then break; fi; continue ;;
-            npmRegistry|brewApi|brewBottles) ;;
-            *) continue ;;
-        esac
-        [ "$in_tuna" = 1 ] && [ "$equals" = = ] || continue
-        endpoint=${endpoint#\"}; endpoint=${endpoint%\"}
-        case "$key" in
-            npmRegistry) DEPLOY_NPM_MIRROR=$endpoint ;;
-            brewApi) if [ "$DEPLOY_PLATFORM" = macos ]; then export HOMEBREW_API_DOMAIN="${HOMEBREW_API_DOMAIN:-$endpoint}"; fi ;;
-            brewBottles) if [ "$DEPLOY_PLATFORM" = macos ]; then export HOMEBREW_BOTTLE_DOMAIN="${HOMEBREW_BOTTLE_DOMAIN:-$endpoint}"; fi ;;
-        esac
-    done < "$DEPLOY_SOURCE/.chezmoidata.toml"
-fi
+apply_mirror_environment
 unset DOTFILES_CLASS DOTFILES_PROFILE
 
 DEPLOY_STEP=prepare-state

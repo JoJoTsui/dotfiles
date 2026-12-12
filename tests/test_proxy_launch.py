@@ -130,7 +130,8 @@ class ProxyLauncherTests(unittest.TestCase):
         direct = child["NO_PROXY"].split(",")
         self.assertEqual(child["NO_PROXY"], child["no_proxy"])
         self.assertEqual(set(direct), {"localhost", "127.0.0.1", "::1", "mirrors.tuna.tsinghua.edu.cn",
-                         "mirrors.zju.edu.cn", "registry.npmmirror.com", "cdn.npmmirror.com",
+                         "mirrors.ustc.edu.cn", "goproxy.cn", "rsproxy.cn", ".rsproxy.cn",
+                         "maven.aliyun.com", "mirrors.zju.edu.cn", "registry.npmmirror.com", "cdn.npmmirror.com",
                          "open.feishu.cn", "qoder-ide.oss-accelerate.aliyuncs.com"})
         for mirror, override, expected in [("tuna", "", child["NO_PROXY"]),
                                             ("upstream", "", "localhost,127.0.0.1,::1"),

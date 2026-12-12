@@ -24,11 +24,6 @@ defaults = [
   { name = "MAMBA_ROOT_PREFIX", base = "XDG_DATA_HOME", suffix = "micromamba" },
   { name = "EDITOR", value = "hx" },
   { name = "UV_PYTHON_PREFERENCE", setting = "pythonPreference" },
-  { name = "DOTFILES_NPM_REGISTRY", mirror = "npmRegistry" },
-  { name = "PIP_INDEX_URL", mirror = "pythonIndex" },
-  { name = "UV_DEFAULT_INDEX", mirror = "pythonIndex" },
-  { name = "RUSTUP_UPDATE_ROOT", mirror = "rustupUpdateRoot" },
-  { name = "RUSTUP_DIST_SERVER", mirror = "rustupDistServer" },
   { name = "CHOKIDAR_USEPOLLING", value = "0", remote = "1" },
   { name = "LESSCHARSET", value = "utf-8" },
   { name = "PAGER", value = "less" },
@@ -46,10 +41,6 @@ defaults = [
   { name = "TAILSPIN_THEME", base = "XDG_CONFIG_HOME", suffix = "tailspin/theme.toml" },
   { name = "FZF_DEFAULT_OPTS", value = "--color=bg+:#313244,bg:#1E1E2E,spinner:#F5E0DC,hl:#F38BA8 --color=fg:#CDD6F4,header:#F38BA8,info:#CBA6F7,pointer:#F5E0DC --color=marker:#B4BEFE,fg+:#CDD6F4,prompt:#CBA6F7,hl+:#F38BA8 --color=selected-bg:#45475A --color=border:#6C7086,label:#CDD6F4" },
   { name = "SKIM_DEFAULT_OPTIONS", value = "--color=fg:#cdd6f4,bg:#1e1e2e,matched:#313244,matched_bg:#f2cdcd,current:#cdd6f4,current_bg:#45475a,current_match:#1e1e2e,current_match_bg:#f5e0dc,spinner:#a6e3a1,info:#cba6f7,prompt:#89b4fa,cursor:#f38ba8,selected:#eba0ac,header:#94e2d5,border:#6c7086" },
-]
-macosMirrorDefaults = [
-  { name = "HOMEBREW_API_DOMAIN", mirror = "brewApi" },
-  { name = "HOMEBREW_BOTTLE_DOMAIN", mirror = "brewBottles" },
 ]
 windowsDefaults = [
   { name = "APPDATA", base = "HOME", suffix = "AppData/Roaming" },
@@ -74,13 +65,39 @@ pixi = { base = "PIXI_HOME", suffix = "bin" }
 cargo = { base = "CARGO_HOME", suffix = "bin" }
 gitbash = { base = "XDG_DATA_HOME", suffix = "dotfiles/git-bash/bin" }
 
+# Bootstrap reads the same simple key = "value" rows before Chezmoi exists.
+# An endpoint absent from the selected profile leaves the native default alone.
+[mirrorEnv]
+DOTFILES_NPM_REGISTRY = "npmRegistry"
+PIP_INDEX_URL = "pythonIndex"
+UV_DEFAULT_INDEX = "pythonIndex"
+RUSTUP_UPDATE_ROOT = "rustupUpdateRoot"
+RUSTUP_DIST_SERVER = "rustupDistServer"
+FNM_NODE_DIST_MIRROR = "nodeDist"
+MISE_NODE_MIRROR_URL = "nodeDist"
+NVM_NODEJS_ORG_MIRROR = "nodeDist"
+NODE_MIRROR = "nodeDist"
+GOPROXY = "goProxy"
+DOTFILES_UV_PYTHON_MIRROR = "uvPython"
+HOMEBREW_API_DOMAIN = "brewApi"
+HOMEBREW_BOTTLE_DOMAIN = "brewBottles"
+DOTFILES_BREW_GIT_REMOTE = "brewGit"
+
 [mirrors.tuna]
-# Bootstrap adapters also read these single-line regional endpoints before apply.
+ubuntu = "https://mirrors.tuna.tsinghua.edu.cn/ubuntu"
+ubuntuPorts = "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports"
+dockerUbuntu = "https://mirrors.tuna.tsinghua.edu.cn/docker-ce/linux/ubuntu"
+mavenCentral = "https://maven.aliyun.com/repository/central"
+winget = "https://mirrors.ustc.edu.cn/winget-source"
+brewGit = "https://mirrors.tuna.tsinghua.edu.cn/git/homebrew/brew.git"
+nodeDist = "https://mirrors.tuna.tsinghua.edu.cn/nodejs-release"
+goProxy = "https://goproxy.cn,https://proxy.golang.org,direct"
+uvPython = "https://mirrors.ustc.edu.cn/github-release/astral-sh/python-build-standalone/"
 npmRegistry = "https://registry.npmmirror.com"
 brewApi = "https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles/api"
 brewBottles = "https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles"
 pythonIndex = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
-cargoIndex = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
+cargoIndex = "sparse+https://rsproxy.cn/index/"
 rustupUpdateRoot = "https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup"
 rustupDistServer = "https://mirrors.tuna.tsinghua.edu.cn/rustup"
 condaChannelAlias = "https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud"
@@ -96,6 +113,7 @@ condaCustomChannels = { nvidia = "https://mirrors.zju.edu.cn/anaconda/cloud" }
 "nvidia" = ["https://mirrors.zju.edu.cn/anaconda/cloud/nvidia", "https://conda.anaconda.org/nvidia"]
 
 [mirrors.upstream]
+winget = "https://cdn.winget.microsoft.com/cache"
 npmRegistry = "https://registry.npmjs.org"
 pythonIndex = "https://pypi.org/simple"
 rustupUpdateRoot = "https://static.rust-lang.org/rustup"

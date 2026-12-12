@@ -64,7 +64,7 @@ if [[ -z ${PROXY_NO:-} ]]; then
         IFS= read -r mirror < "$marker" || :
     fi
     if [[ $mirror == tuna ]]; then
-        PROXY_NO+=,mirrors.tuna.tsinghua.edu.cn,mirrors.zju.edu.cn,registry.npmmirror.com,cdn.npmmirror.com,open.feishu.cn,qoder-ide.oss-accelerate.aliyuncs.com
+        PROXY_NO+=,mirrors.tuna.tsinghua.edu.cn,mirrors.ustc.edu.cn,goproxy.cn,rsproxy.cn,.rsproxy.cn,maven.aliyun.com,mirrors.zju.edu.cn,registry.npmmirror.com,cdn.npmmirror.com,open.feishu.cn,qoder-ide.oss-accelerate.aliyuncs.com
     fi
 fi
 mode=exec

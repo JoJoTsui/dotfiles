@@ -101,3 +101,40 @@ resolve_profile() {
         *) DEPLOY_CLASS=linux ;;
     esac
 }
+
+# Cold bootstrap has no TOML runtime. Read only public scalar rows in the
+# selected tables. Never evaluate the catalog or pass device values to awk.
+resolve_mirror_environment() {
+    DEPLOY_MIRROR_ENV=$(awk -v profile="[mirrors.$DEPLOY_MIRROR]" '
+        { sub(/\r$/, "") }
+        /^\[/ { section = $0; next }
+        /^#/ || !NF { next }
+        section == "[mirrorEnv]" {
+            if ($0 !~ /^[A-Z][A-Z0-9_]* = "[a-zA-Z]+"$/ || $1 in keys) exit 1
+            keys[$1] = substr($3, 2, length($3)-2)
+        }
+        section == profile && $3 ~ /^"https:\/\// {
+            if ($0 !~ /^[a-zA-Z]+ = "https:\/\/[a-zA-Z0-9.,:\/_-]+"$/ || $1 in urls) exit 1
+            urls[$1] = substr($3, 2, length($3)-2)
+        }
+        END {
+            if (!(keys["DOTFILES_NPM_REGISTRY"] in urls) || !(keys["RUSTUP_UPDATE_ROOT"] in urls)) exit 1
+            for (name in keys) if (keys[name] in urls) print name, urls[keys[name]]
+        }
+    ' "$DEPLOY_SOURCE/.chezmoidata.toml") || fail 'invalid mirror environment catalog'
+}
+
+apply_mirror_environment() {
+    local name endpoint
+    DEPLOY_NPM_MIRROR=''
+    DEPLOY_RUSTUP_MIRROR=''
+    while read -r name endpoint; do
+        if [ "$DEPLOY_MIRROR" = tuna ]; then
+            case "$name" in
+                DOTFILES_NPM_REGISTRY) DEPLOY_NPM_MIRROR=$endpoint ;;
+                RUSTUP_UPDATE_ROOT) DEPLOY_RUSTUP_MIRROR=$endpoint ;;
+            esac
+        fi
+        if [ -z "${!name:-}" ]; then export "$name=$endpoint"; fi
+    done <<< "$DEPLOY_MIRROR_ENV"
+}

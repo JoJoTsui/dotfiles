@@ -13,7 +13,11 @@ if command -v cygpath >/dev/null 2>&1; then
 fi
 {{ end -}}
 {{- $defaults := .sharedShell.defaults -}}
-{{- if and (eq .platform "macos") (eq .mirror "tuna") -}}{{- $defaults = concat $defaults .sharedShell.macosMirrorDefaults -}}{{- end -}}
+{{- range $name, $key := .mirrorEnv -}}
+{{- if and (hasKey (index $.mirrors $.mirror) $key) (or (ne $.platform "windows") (not (contains "BREW_" $name))) -}}
+{{- $defaults = append $defaults (dict "name" $name "mirror" $key) -}}
+{{- end -}}
+{{- end -}}
 {{- if eq .platform "windows" -}}{{- $defaults = concat $defaults .sharedShell.windowsDefaults -}}{{- end -}}
 {{- if (get . "t9kJobs") -}}
 {{- $kept := list -}}
@@ -83,6 +87,17 @@ _dotfiles_prepend_path() {
 {{ printf "_dotfiles_prepend_path \"${%s}/%s\"" $entry.base $entry.suffix }}
 {{ end -}}
 unset -f _dotfiles_prepend_path
+{{ if eq .mirror "tuna" -}}
+# Global priority lets project and user registry rules win. Never replace
+# either npmrc or redirect a device-selected global configuration.
+if [ -z "${NPM_CONFIG_GLOBALCONFIG:-}${npm_config_globalconfig:-}" ] &&
+    [ ! -e "$HOME/.npmrc" ] && [ ! -e "${npm_config_prefix:-${NPM_CONFIG_PREFIX:-$HOME/.local}}/etc/npmrc" ]; then
+    export NPM_CONFIG_GLOBALCONFIG="{{ if eq .platform "windows" }}$_dotfiles_native_home{{ else }}$HOME{{ end }}/.config/dotfiles/npm-mirror.npmrc"
+    if [ -z "${PNPM_CONFIG_USERCONFIG:-}${pnpm_config_userconfig:-}${NPM_CONFIG_USERCONFIG:-}${npm_config_userconfig:-}" ]; then
+        export PNPM_CONFIG_USERCONFIG="$NPM_CONFIG_GLOBALCONFIG"
+    fi
+fi
+{{ end -}}
 {{ if eq .platform "windows" -}}
 unset _dotfiles_native_home
 {{ end -}}

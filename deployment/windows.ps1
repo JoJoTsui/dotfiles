@@ -241,6 +241,30 @@ function Assert-ClientSettingsPaths {
         Assert-SafePath (Join-Path $TargetHome ".local/state/dotfiles/client-settings/$($row.columns[3]).json")
     }
 }
+# Read the public environment rows before Chezmoi or a TOML runtime exists.
+function Get-MirrorEnvironment([string]$ProfileName) {
+    $section = ''
+    $keys = @{}
+    $urls = @{}
+    foreach ($line in [IO.File]::ReadLines((Join-Path $Source '.chezmoidata.toml'))) {
+        if ($line.StartsWith('[')) { $section = $line; continue }
+        if (!$line -or $line.StartsWith('#')) { continue }
+        if ($section -eq '[mirrorEnv]') {
+            if ($line -cnotmatch '^([A-Z][A-Z0-9_]*) = "([a-zA-Z]+)"$') { Stop-Deployment 'invalid mirror environment row' }
+            if ($Matches[1] -notlike '*BREW_*') { $keys.Add($Matches[1], $Matches[2]) }
+        } elseif ($section -eq "[mirrors.$ProfileName]" -and $line -match '^[a-zA-Z]+ = "https://') {
+            if ($line -cnotmatch '^([a-zA-Z]+) = "(https://[a-zA-Z0-9.,:/_-]+)"$') { Stop-Deployment 'invalid mirror endpoint' }
+            $urls.Add($Matches[1], $Matches[2])
+        }
+    }
+    $defaults = @{}
+    foreach ($name in $keys.Keys) {
+        if ($urls.ContainsKey($keys[$name])) { $defaults[$name] = $urls[$keys[$name]] }
+    }
+    if (!$defaults.DOTFILES_NPM_REGISTRY -or !$defaults.RUSTUP_UPDATE_ROOT) { Stop-Deployment 'incomplete mirror environment' }
+    return $defaults
+}
+
 function Set-EnvironmentRoots {
     $script:DeviceEnvironment = [ordered]@{
         HOME = $TargetHome; USERPROFILE = $TargetHome; APPDATA = $roots.appData; LOCALAPPDATA = $roots.localAppData
@@ -262,6 +286,11 @@ function Set-EnvironmentRoots {
         DOTFILES_MIRROR = $selection.mirror
     }
     if ($selectedBundles.Count) { $DeviceEnvironment.DOTFILES_BUNDLES = $selectedBundles -join ',' }
+    foreach ($name in $mirrorDefaults.Keys) {
+        if (![Environment]::GetEnvironmentVariable($name)) {
+            [Environment]::SetEnvironmentVariable($name, $mirrorDefaults[$name], 'Process')
+        }
+    }
     foreach ($name in $DeviceEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $DeviceEnvironment[$name], 'Process') }
     foreach ($name in @('DOTFILES_CLASS', 'DOTFILES_PROFILE', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CLI_CONFIG_CONTENT', 'ATUIN_OTEL', 'MAVIS_DATA_DIR', 'QODER_HOME', 'QODER_USER_CONFIG_DIR')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
     $env:PATH = ((Join-Path $roots.bun 'bin'), (Join-Path $TargetHome '.local/bin'), (Join-Path $roots.pixi 'bin'), (Join-Path $roots.cargo 'bin'), (Join-Path $roots.data 'dotfiles/git-bash/bin')) -join [IO.Path]::PathSeparator
@@ -1163,6 +1192,20 @@ function Copy-NativeConfiguration {
         $literal = $DeviceEnvironment[$name].Replace("'", "''")
         $environmentScript += "[Environment]::SetEnvironmentVariable('$name', '$literal', 'Process')`n"
     }
+    # Generate only public defaults. Device overrides stay in the calling process.
+    foreach ($name in ($mirrorDefaults.Keys | Sort-Object)) {
+        $environmentScript += "if (!`$env:$name) { `$env:$name = '$($mirrorDefaults[$name])' }`n"
+    }
+    if ($selection.mirror -eq 'tuna') {
+        $environmentScript += @'
+if (!$env:NPM_CONFIG_GLOBALCONFIG -and !(Test-Path -LiteralPath (Join-Path $env:HOME '.npmrc')) -and
+    !(Test-Path -LiteralPath (Join-Path $env:npm_config_prefix 'etc/npmrc'))) {
+    $env:NPM_CONFIG_GLOBALCONFIG = Join-Path $env:HOME '.config/dotfiles/npm-mirror.npmrc'
+    if (!$env:PNPM_CONFIG_USERCONFIG) { $env:PNPM_CONFIG_USERCONFIG = $env:NPM_CONFIG_GLOBALCONFIG }
+}
+'@
+        $environmentScript += "`n"
+    }
     $environmentScript += '$dotfilesInheritedPath = $env:PATH; $env:PATH = @((Join-Path $env:BUN_INSTALL ''bin''), (Join-Path $env:HOME ''.local/bin''), (Join-Path $env:PIXI_HOME ''bin''), (Join-Path $env:CARGO_HOME ''bin''), (Join-Path $env:XDG_DATA_HOME ''dotfiles/git-bash/bin'')) -join '';''; $env:PATH += '';'' + $dotfilesInheritedPath; Remove-Variable dotfilesInheritedPath' + "`n"
     Write-Utf8 (Join-Path $roots.config 'dotfiles/windows-env.ps1') $environmentScript
     $literalConfig = (Join-Path $roots.config 'dotfiles/windows-env.ps1').Replace("'", "''")
@@ -1290,8 +1333,14 @@ function Download-Verified($Asset, [string]$Destination) {
     $sha256 = Get-AssetString $Asset 'sha256'
     if ($url -notmatch '^https://' -or $sha256 -notmatch '^[a-f0-9]{64}$') { Stop-Deployment "installer catalog requires HTTPS and a pinned SHA-256: $($Asset.name)" }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $candidate = $url
+    if ($Asset.name -eq 'rustup' -and $selection.mirror -eq 'tuna' -and
+        $url -match '^https://static\.rust-lang\.org/rustup/(archive/.+)$') {
+        $candidate = $mirrorDefaults.RUSTUP_UPDATE_ROOT + '/' + $Matches[1]
+    }
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
-        try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Destination -TimeoutSec 180; break }
+        if ($attempt) { $candidate = $url }
+        try { Invoke-WebRequest -UseBasicParsing -Uri $candidate -OutFile $Destination -TimeoutSec 180; break }
         catch { if ($attempt -eq 2) { Stop-Deployment "cannot download required pinned asset: $($Asset.name)" } }
     }
     $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -2302,21 +2351,13 @@ function Install-FrozenAgent([string]$Bun, [string]$Project, [switch]$Repair) {
         !(Test-Path -LiteralPath (Join-Path $roots.config '.bunfig.toml')) -and
         !(Test-Path -LiteralPath (Join-Path $Project '.npmrc')) -and
         !(Test-Path -LiteralPath (Join-Path $Project 'bunfig.toml'))) {
-        $inTuna = $false
-        foreach ($line in [IO.File]::ReadLines((Join-Path $Source '.chezmoidata.toml'))) {
-            if (!$inTuna) { $inTuna = $line -eq '[mirrors.tuna]'; continue }
-            if ($line.StartsWith('[')) { break }
-            if ($line -match '^npmRegistry = "(https://[^"]+)"$') {
-                $previousCode = $script:FailureCode
-                try {
-                    Invoke-Tool $Bun ($arguments + @('--registry', $Matches[1])) -Quiet | Out-Null
-                    return
-                } catch {
-                    $script:FailureCode = $previousCode
-                    [Console]::Error.WriteLine('dotfiles: retrying frozen install with the default registry')
-                }
-                break
-            }
+        $previousCode = $script:FailureCode
+        try {
+            Invoke-Tool $Bun ($arguments + @('--registry', $mirrorDefaults.DOTFILES_NPM_REGISTRY)) -Quiet | Out-Null
+            return
+        } catch {
+            $script:FailureCode = $previousCode
+            [Console]::Error.WriteLine('dotfiles: retrying frozen install with the default registry')
         }
     }
     Invoke-Tool $Bun $arguments -Quiet | Out-Null

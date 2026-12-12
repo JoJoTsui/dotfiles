@@ -1,10 +1,11 @@
 """The manager download retries a transient failure and fails closed."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+
 from pins import manager_pin
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -62,7 +63,7 @@ exit 0
             f"{verification}\n"
             "download_verified 'https://example.invalid/artifact' \"$CURL_OUTPUT\" digest\n",
             encoding="utf-8")
-        result = subprocess.run(["/bin/bash", str(script)], env=environment,
+        result = subprocess.run(["/bin/bash", str(script)], check=False, env=environment,
                                 capture_output=True, text=True, timeout=120)
         return result
 
@@ -108,7 +109,7 @@ exit 0
                     encoding="utf-8")
                 result = subprocess.run(
                     ["/bin/bash", str(script)],
-                    env={"HOME": str(home), "PATH": "/usr/bin:/bin", "TMPDIR": str(scratch),
+                    check=False, env={"HOME": str(home), "PATH": "/usr/bin:/bin", "TMPDIR": str(scratch),
                          "REQUEST_LOG": str(request), "DEPLOY_PLATFORM": platform, "DEPLOY_ARCH": "x86_64"},
                     capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -120,6 +121,38 @@ exit 0
                 target = home / ".local/bin/chezmoi"
                 self.assertEqual(target.read_text(), "synthetic-chezmoi")
                 self.assertTrue(os.access(target, os.X_OK))
+
+    def test_rustup_mirror_only_falls_back_on_transfer_failure(self):
+        version = manager_pin("RUSTUP_VERSION")
+        for mirror, failure, expected in (("tuna", "transfer", 2), ("tuna", "digest", 1), ("upstream", "digest", 1)):
+            self.count.touch()
+            result = subprocess.run(["/bin/bash", "-ec", """
+                set -uo pipefail
+                source deployment/profile.sh
+                source deployment/managers.sh
+                fail() { echo "$*" >&2; exit 1; }
+                resolve_mirror_environment
+                apply_mirror_environment
+                curl() {
+                    previous=$(wc -l < "$LOG")
+                    printf '%s\\n' "$8" >> "$LOG"
+                    if [ "$FAILURE" = transfer ] && [ "$previous" -eq 0 ]; then return 18; fi
+                    printf 'bad' > "${10}"
+                }
+                install_rustup
+                """], check=False, env={"PATH": "/usr/bin:/bin", "DEPLOY_SOURCE": str(SOURCE), "DEPLOY_MIRROR": mirror,
+                           "TMPDIR": str(self.root), "CARGO_HOME": str(self.root), "DEPLOY_ARCH": "x86_64",
+                           "DEPLOY_PLATFORM": "linux", "RUSTUP_VERSION": version, "LOG": str(self.count),
+                           "FAILURE": failure}, cwd=SOURCE, text=True, capture_output=True)
+            self.assertIn("SHA-256 mismatch", result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+            urls = self.count.read_text().splitlines()
+            self.count.unlink()
+            self.assertEqual(len(urls), expected)
+            self.assertIn("mirrors.tuna." if mirror == "tuna" else "static.rust-lang.org", urls[0])
+            if expected == 2:
+                self.assertIn("static.rust-lang.org", urls[-1])
+            self.assertTrue(all(url.endswith(f"/archive/{version}/x86_64-unknown-linux-gnu/rustup-init") for url in urls))
 
     def test_the_download_needs_no_command_besides_curl(self):
         self.assertTrue(shutil.which("curl"))
