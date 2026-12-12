@@ -2293,6 +2293,34 @@ function Test-BunAgentEntries($Row, [string]$Project, [string]$Node) {
     }
 }
 
+function Install-FrozenAgent([string]$Bun, [string]$Project, [switch]$Repair) {
+    $arguments = @('install', '--cwd', $Project, '--frozen-lockfile')
+    if ($Repair) { $arguments += '--force' }
+    if ($selection.mirror -eq 'tuna' -and !$env:NPM_CONFIG_REGISTRY -and !$env:BUN_CONFIG_REGISTRY -and
+        !(Test-Path -LiteralPath (Join-Path $TargetHome '.npmrc')) -and
+        !(Test-Path -LiteralPath (Join-Path $TargetHome '.bunfig.toml')) -and
+        !(Test-Path -LiteralPath (Join-Path $roots.config '.bunfig.toml')) -and
+        !(Test-Path -LiteralPath (Join-Path $Project '.npmrc')) -and
+        !(Test-Path -LiteralPath (Join-Path $Project 'bunfig.toml'))) {
+        $inTuna = $false
+        foreach ($line in [IO.File]::ReadLines((Join-Path $Source '.chezmoidata.toml'))) {
+            if (!$inTuna) { $inTuna = $line -eq '[mirrors.tuna]'; continue }
+            if ($line.StartsWith('[')) { break }
+            if ($line -match '^npmRegistry = "(https://[^"]+)"$') {
+                $previousCode = $script:FailureCode
+                try {
+                    Invoke-Tool $Bun ($arguments + @('--registry', $Matches[1])) -Quiet | Out-Null
+                    return
+                } catch {
+                    $script:FailureCode = $previousCode
+                    [Console]::Error.WriteLine('dotfiles: retrying frozen install with the default registry')
+                }
+                break
+            }
+        }
+    }
+    Invoke-Tool $Bun $arguments -Quiet | Out-Null
+}
 function Install-Agents {
     $script:Step = 'install-agents.runtime'
     $statePath = Join-Path (Get-DotfilesStateRoot) 'dotfiles/agents.lock.tsv'
@@ -2325,10 +2353,10 @@ function Install-Agents {
             foreach ($filename in @('package.json', 'bun.lock')) { Copy-RegularTree (Join-Path $Source "deployment/agents/$name/$filename") (Join-Path $project $filename) }
             $script:Step = "install-agents.$name.install"
             $env:npm_config_global = 'false'; $env:pnpm_config_global = 'false'; $env:npm_config_location = 'project'
-            Invoke-Tool $bun @('install', '--cwd', $project, '--frozen-lockfile') -Quiet | Out-Null
+            Install-FrozenAgent $bun $project
             if ($script:TargetedUpdate -and -not (Test-BunAgentEntries $row $project $node)) {
                 [Console]::Out.WriteLine("dotfiles: repairing the installed $name package before rebuilding its launchers")
-                Invoke-Tool $bun @('install', '--cwd', $project, '--frozen-lockfile', '--force') -Quiet | Out-Null
+                Install-FrozenAgent $bun $project -Repair
             }
             foreach ($command in $row.commands.Split(',')) {
                 $entry = Get-BunAgentEntry $row $project $command

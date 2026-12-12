@@ -19,6 +19,20 @@ ZJU returns 403 for non-mirrored subdirectories when Pixi enumerates all
 platforms. Environment overrides still win. Pinned release and skill download
 URLs are not rewritten.
 
+On macOS, the tuna profile selects the TUNA Homebrew bottle and JSON API
+mirrors in bootstrap and new shells. Existing Homebrew overrides win.
+Both shell adapters export the selected `DOTFILES_MIRROR` for subsequent
+updates. For public npm downloads use
+`npm ci --registry="$DOTFILES_NPM_REGISTRY"` in POSIX shells or
+`npm ci --registry $env.DOTFILES_NPM_REGISTRY` in Nu. This keeps npm login,
+publish and private registry configuration device-owned.
+
+Frozen Bun agent installs use npmmirror on tuna hosts, including targeted
+updates. A failed mirror attempt falls back to Bun's normal registry with
+the same lock. Registry environment overrides or existing user/project
+npm or Bun configuration disable the automatic switch. Latest-version
+probes and new lock generation keep their original authority.
+
 Conda/micromamba still use ZJU for nvidia, and mamba/micromamba fall back to
 upstream when a mirror lacks a package. Conda itself does not implement
 `mirrored_channels`, so its fallback is limited to the channels in its list;

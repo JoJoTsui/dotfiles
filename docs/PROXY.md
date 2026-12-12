@@ -240,9 +240,17 @@ direct codex exec -C . "task"
 ```
 
 `with-proxy` sets upper- and lower-case HTTP/HTTPS/ALL proxy variables plus a
-loopback `NO_PROXY`; `direct` removes every proxy variable. Both exec the
+bounded `NO_PROXY` list. `direct` removes every proxy variable. Both exec the
 command, so exit status and signals pass through. Override the endpoint with
 `PROXY_HTTP` and `PROXY_SOCKS`, and the bypass list with `PROXY_NO`.
+
+The launcher and proxied bootstrap stages share the same default bypass.
+Loopback is always included in the default. With `DOTFILES_MIRROR=tuna`,
+TUNA, ZJU, npmmirror registry and CDN, Feishu and the Qoder download host
+go direct in clients that honor `NO_PROXY`. Upstream npm and model endpoints
+retain the proxy. The launcher ignores ambient bypass lists. It reads
+`~/.config/dotfiles/mirror` if the shell has not exported the profile.
+Restart existing OpenCode services to inherit a changed route.
 
 The endpoint is resolved per call, not per platform. A port belongs to the
 proxy process that owns it — the deployment instance uses 7890, Clash Verge
@@ -275,6 +283,7 @@ keeps its own `with-proxy` keeps the plain proxied route instead of failing.
 | `with-proxy --if-available cmd ...` | runs the child directly when no endpoint is healthy |
 | `direct cmd ...` | runs the child without any proxy variable |
 | `with-proxy --print` | the export lines for a POSIX session |
+| `with-proxy --print-no-proxy` | the bypass list without probing a port |
 | `with-proxy --print-env` | the same variables as `KEY=VALUE` lines |
 | `with-proxy --print-url` | the endpoint, with the ordinary fallback |
 | `with-proxy --print-url-if-available` | the endpoint, or nothing |

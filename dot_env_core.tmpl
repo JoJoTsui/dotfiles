@@ -13,6 +13,7 @@ if command -v cygpath >/dev/null 2>&1; then
 fi
 {{ end -}}
 {{- $defaults := .sharedShell.defaults -}}
+{{- if and (eq .platform "macos") (eq .mirror "tuna") -}}{{- $defaults = concat $defaults .sharedShell.macosMirrorDefaults -}}{{- end -}}
 {{- if eq .platform "windows" -}}{{- $defaults = concat $defaults .sharedShell.windowsDefaults -}}{{- end -}}
 {{- if (get . "t9kJobs") -}}
 {{- $kept := list -}}
@@ -89,6 +90,7 @@ export PATH
 umask {{ .sharedShell.umask }}
 # The deployment platform belongs to the shared environment: the shell
 # adapters pick their managed runtime from it.
+export DOTFILES_MIRROR="${DOTFILES_MIRROR:-{{ .mirror }}}"
 export DOTFILES_PLATFORM={{ .platform | toJson }}
 
 if command -v vivid >/dev/null 2>&1; then

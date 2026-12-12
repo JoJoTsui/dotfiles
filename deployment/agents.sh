@@ -843,11 +843,19 @@ install_native_release() {
 
 # One attempt of a command that reaches the network can fail on its own.
 agent_retry() {
-    local attempts=3 attempt=1 status=1
+    local attempts=3 attempt=1 status=1 registry=''
+    if [ "$1" = --first-registry ]; then registry=$2; shift 2; fi
     while [ "$attempt" -le "$attempts" ]; do
         # The call is guarded: a bare failing command would be ended by the
         # errexit the bootstrap runs with, before the status is captured and
         # the attempt can be retried.
+        if [ -n "$registry" ]; then
+            "$@" --registry "$registry" && return 0
+            registry=''
+            printf '%s\n' 'dotfiles: retrying frozen install with the default registry' >&2
+            attempt=$((attempt + 1))
+            continue
+        fi
         if "$@"; then
             status=0
         else
@@ -1340,10 +1348,18 @@ install_bun_agent() {
         cp "$XDG_STATE_HOME/dotfiles/agents/$name/bun.lock" "$project/bun.lock"
     fi
     DEPLOY_STEP="install-agents.$name.install"
-    # A registry hiccup should not abort the deployment; the lock file keeps
-    # the result the same on every attempt.
-    agent_retry env npm_config_global=false pnpm_config_global=false \
-        npm_config_location=project "$bun" install --cwd "$project" --frozen-lockfile
+    # Only mirror packages whose integrity is already fixed by the lock.
+    # Respect private registries without opening any device configuration.
+    local retry=(agent_retry)
+    if [ -n "${DEPLOY_NPM_MIRROR:-}" ] &&
+        [ -z "${NPM_CONFIG_REGISTRY:-}${npm_config_registry:-}${BUN_CONFIG_REGISTRY:-}" ] &&
+        [ ! -e "$HOME/.npmrc" ] && [ ! -e "$HOME/.bunfig.toml" ] &&
+        [ ! -e "$XDG_CONFIG_HOME/.bunfig.toml" ] && [ ! -e "$project/.npmrc" ] && [ ! -e "$project/bunfig.toml" ]; then
+        retry+=(--first-registry "$DEPLOY_NPM_MIRROR")
+    fi
+    local frozen=(env npm_config_global=false pnpm_config_global=false
+        npm_config_location=project "$bun" install --cwd "$project" --frozen-lockfile)
+    "${retry[@]}" "${frozen[@]}"
     IFS=, read -r -a exposed_commands <<< "$commands"
     if [ -n "${DEPLOY_TARGET_AGENTS:-}" ]; then
         # A frozen install can report no changes when only its bin is broken.
@@ -1354,8 +1370,7 @@ install_bun_agent() {
                 ! diagnostic=$(PATH="$probe_path" "$project/node_modules/.bin/$command" --version) ||
                 ! agent_diagnostic_matches "$version" "$diagnostic" -; then
                 printf 'dotfiles: repairing the installed %s package before rebuilding its launchers\n' "$name"
-                agent_retry env npm_config_global=false pnpm_config_global=false \
-                    npm_config_location=project "$bun" install --cwd "$project" --frozen-lockfile --force
+                "${retry[@]}" "${frozen[@]}" --force
                 break
             fi
         done

@@ -1034,7 +1034,10 @@ deploy_proxy_env_on() {
     [ -n "$DEPLOY_PROXY_URL" ] || return 0
     export http_proxy="$DEPLOY_PROXY_URL" https_proxy="$DEPLOY_PROXY_URL"
     export HTTP_PROXY="$DEPLOY_PROXY_URL" HTTPS_PROXY="$DEPLOY_PROXY_URL"
-    export no_proxy="localhost,127.0.0.1,::1" NO_PROXY="localhost,127.0.0.1,::1"
+    local bypass
+    bypass=$(bash "$DEPLOY_SOURCE/dot_local/bin/executable_with-proxy" --print-no-proxy) ||
+        fail 'invalid proxy bypass settings'
+    export no_proxy="$bypass" NO_PROXY="$bypass"
 }
 
 deploy_proxy_env_off() {

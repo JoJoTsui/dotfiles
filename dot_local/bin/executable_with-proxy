@@ -29,7 +29,7 @@
 # Env knobs (an explicit value always skips the probe):
 #   PROXY_HTTP   default: probed, else http://127.0.0.1:7890
 #   PROXY_SOCKS  default: socks5h:// on the same host:port as PROXY_HTTP
-#   PROXY_NO     default localhost,127.0.0.1,::1
+#   PROXY_NO     default loopback plus regional origins on tuna devices
 #
 # Output modes (the interface the adapters read):
 #   --print                    export lines for the supported variables
@@ -55,11 +55,23 @@
 
 set -euo pipefail
 
-PROXY_NO=${PROXY_NO:-localhost,127.0.0.1,::1}
+if [[ -z ${PROXY_NO:-} ]]; then
+    PROXY_NO=localhost,127.0.0.1,::1
+    # GUI and Herdr launches can start without either shell adapter.
+    mirror=${DOTFILES_MIRROR:-}
+    marker=${HOME:-}/.config/dotfiles/mirror
+    if [[ -z $mirror && -f $marker && ! -L $marker ]]; then
+        IFS= read -r mirror < "$marker" || :
+    fi
+    if [[ $mirror == tuna ]]; then
+        PROXY_NO+=,mirrors.tuna.tsinghua.edu.cn,mirrors.zju.edu.cn,registry.npmmirror.com,cdn.npmmirror.com,open.feishu.cn,qoder-ide.oss-accelerate.aliyuncs.com
+    fi
+fi
 mode=exec
 if_available=0
 
 case ${1:-} in
+    --print-no-proxy) mode=bypass; shift ;;
     --print) mode=print; shift ;;
     --print-url) mode=url; shift ;;
     --print-url-if-available) mode=available-url; shift ;;
@@ -80,6 +92,10 @@ refuse_line_separator() {
 refuse_line_separator PROXY_HTTP "${PROXY_HTTP:-}"
 refuse_line_separator PROXY_SOCKS "${PROXY_SOCKS:-}"
 refuse_line_separator PROXY_NO "$PROXY_NO"
+if [[ $mode == bypass ]]; then
+    printf '%s\n' "$PROXY_NO"
+    exit 0
+fi
 
 # netcat is optional. Bash's own TCP redirection probes the same loopback ports
 # when nc is absent, so endpoint detection does not depend on an undeclared

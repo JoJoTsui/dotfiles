@@ -121,6 +121,27 @@ class ProxyLauncherTests(unittest.TestCase):
         self.assertEqual(variables["HTTP_PROXY"], "http://127.0.0.1:7890")
         self.assertEqual(variables["NO_PROXY"], "localhost,127.0.0.1,::1")
 
+    def test_regional_bypass_matches_bootstrap_and_unsourced_launches(self):
+        marker = Path(self.fixture.env["HOME"]) / ".config/dotfiles/mirror"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("tuna\n")
+        result, child = self.fixture.child_environment([], {"NO_PROXY": "*", "no_proxy": "*"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        direct = child["NO_PROXY"].split(",")
+        self.assertEqual(child["NO_PROXY"], child["no_proxy"])
+        self.assertEqual(set(direct), {"localhost", "127.0.0.1", "::1", "mirrors.tuna.tsinghua.edu.cn",
+                         "mirrors.zju.edu.cn", "registry.npmmirror.com", "cdn.npmmirror.com",
+                         "open.feishu.cn", "qoder-ide.oss-accelerate.aliyuncs.com"})
+        for mirror, override, expected in [("tuna", "", child["NO_PROXY"]),
+                                            ("upstream", "", "localhost,127.0.0.1,::1"),
+                                            ("tuna", "localhost", "localhost")]:
+            settings = dict(self.fixture.env, DOTFILES_MIRROR=mirror, PROXY_NO=override, DEPLOY_SOURCE=str(SOURCE))
+            bootstrap = subprocess.check_output(
+                ["/bin/bash", "-ec", 'source deployment/proxy.sh; DEPLOY_PROXY_URL=http://127.0.0.1:7890; deploy_proxy_env_on; '
+                 'test "$NO_PROXY" = "$no_proxy"; printf %s "$NO_PROXY"'], cwd=SOURCE, env=settings, text=True)
+            self.assertEqual(bootstrap, expected)
+            self.assertEqual(self.fixture.child_environment([], settings)[1]["NO_PROXY"], expected)
+
     def test_the_supported_overrides_reach_the_child(self):
         result, variables = self.fixture.child_environment(
             [], {"PROXY_HTTP": "http://proxy.example.invalid:8080",

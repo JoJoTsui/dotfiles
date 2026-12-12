@@ -55,6 +55,24 @@ class AgentTests(unittest.TestCase):
         node.chmod(0o755)
         return bun, node
 
+    def test_frozen_registry_falls_back_and_preserves_private_configuration(self):
+        bun, node = self.fake_runtime()
+        log = self.root / "registries"
+        bun.write_text(bun.read_text().replace(
+            "for command in pins", f"with open({str(log)!r}, 'a') as out:\n"
+            "    print(sys.argv[sys.argv.index('--registry') + 1] if '--registry' in sys.argv else 'default', file=out)\n"
+            "if '--registry' in sys.argv: raise SystemExit(1)\nfor command in pins"))
+        env = dict(self.env, DOTFILES_BUN_BIN=str(bun), DOTFILES_NODE_BIN=str(node),
+                   DOTFILES_CHEZMOI_BIN=shutil.which("chezmoi") or os.environ["DOTFILES_TEST_CHEZMOI"])
+        for mirror, private in (("tuna", False), ("upstream", False), ("tuna", True)):
+            if private:
+                (self.home / ".npmrc").write_text("registry=https://device.invalid/\n")
+            result = self.deploy("--agent-update", "--agents", "pi", env=dict(env, DOTFILES_MIRROR=mirror))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = ["https://registry.npmmirror.com", "default"] if mirror == "tuna" and not private else ["default"]
+            self.assertEqual(log.read_text().splitlines(), expected)
+            log.unlink()
+
     def test_proxied_codex_terminal_keeps_the_herdr_pane(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if not chezmoi:
