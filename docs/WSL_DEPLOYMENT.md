@@ -19,8 +19,7 @@ interactive launchers prefer Nu; explicit Bash/Zsh commands and agent scripts
 retain their suitable shell. Shared PATH entries precede the existing PATH, so
 WSL's Windows command discovery remains available when provided by the session.
 
-Common tools, all nine selectable agents (eight Bun-managed plus native Qoder),
-CodeGraph settings, instructions and skills deploy by default. Both TUNA Python
+The public plan lists the default tools and agent providers for WSL. Both TUNA Python
 configurations, zoxide, Tailspin `logs`, and Atuin hooks follow the Unix
 adapters. History initially reports
 pending activation; use `dotfiles-history first-device` or `join` deliberately.
@@ -88,14 +87,9 @@ rootfs and the ARM64 planning/render checks remain, so a runner can be added
 without new source state. Native Ubuntu ARM64 execution and Linux ARM64 package
 solving are recorded separately.
 
-| Rootfs target | Official versioned source | SHA256 |
-| --- | --- | --- |
-| x86-64 | [Ubuntu 24.04.5 WSL amd64](https://releases.ubuntu.com/24.04.5/ubuntu-24.04.5-wsl-amd64.wsl) | `bb415d824822c4b878125729af451a5d18fb13d1cf5cbed9a7393ad64ac6039e` |
-| ARM64 | [Ubuntu 24.04.5 WSL arm64](https://cdimage.ubuntu.com/releases/24.04.5/release/ubuntu-24.04.5-wsl-arm64.wsl) | `74478b5024d9047397ba79d17c27f73caf85ada4988f88cffc2892d65e6a806b` |
-
-Published hashes come from the adjacent [amd64 SHA256SUMS](https://releases.ubuntu.com/24.04.5/SHA256SUMS)
-and [ARM64 SHA256SUMS](https://cdimage.ubuntu.com/releases/24.04.5/release/SHA256SUMS).
-Provisioning follows [Microsoft's custom distro import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)
+The [native WSL fixture](../tests/native/wsl.ps1) declares the rootfs URLs and
+checksums from the adjacent Ubuntu release manifests. Provisioning follows
+[Microsoft's custom distro import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)
 and [WSL command reference](https://learn.microsoft.com/en-us/windows/wsl/basic-commands).
 
 ## The Codex app-server daemon in WSL

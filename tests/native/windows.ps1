@@ -26,7 +26,7 @@ $testLogPath = Join-Path $ReportDirectory ("windows-tests-$runId.log")
 # a long working root pushes those paths past the Windows path limit.
 $volumeRoot = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($ReportDirectory))
 $workingRoot = Join-Path $volumeRoot ('Users\Public\dw-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-[IO.Directory]::CreateDirectory($workingRoot) | Out-Null
+$workingRootCreated = $false
 $managerHome = Join-Path $workingRoot ('m-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 # Git writes its pack files under the skill cache, so the deepest path the
 # deployment reaches has to stay inside the Windows path limit. A working
@@ -147,6 +147,8 @@ try {
     $rendererReason = ''
     $testsPassed = $false
     if ($nativeExecution) {
+        [IO.Directory]::CreateDirectory($workingRoot) | Out-Null
+        $workingRootCreated = $true
         $env:DOTFILES_TEST_POWERSHELL = Join-Path $PSHOME 'powershell.exe'
         if (-not [IO.File]::Exists($env:DOTFILES_TEST_POWERSHELL)) { $env:DOTFILES_TEST_POWERSHELL = Join-Path $PSHOME 'pwsh.exe' }
         $env:DOTFILES_TEST_NATIVE_WINDOWS_INSTALL = '1'
@@ -297,8 +299,9 @@ try {
         [IO.File]::WriteAllText($reportPath, ($fallback | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
     } finally {
         # Never upload homes containing runtime authentication/history state.
-        if (Test-Path -LiteralPath $managerHome) { Remove-Item -LiteralPath $managerHome -Recurse -Force }
-        if (Test-Path -LiteralPath $workingRoot) { Remove-Item -LiteralPath $workingRoot -Recurse -Force }
+        if ($workingRootCreated -and (Test-Path -LiteralPath $workingRoot)) {
+            Remove-Item -LiteralPath $workingRoot -Recurse -Force
+        }
     }
 }
 $established = $false

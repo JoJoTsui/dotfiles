@@ -23,43 +23,18 @@ together and is not counted as execution.
 | Native Windows tool/agent execution | Full pinned install/reapply, `.cmd` and bare companion version diagnostics through Nu/Git Bash, Kimi shell doctor, resolved root/PATH behavior, uv/pip discovery | Passed in run 38524061998 |
 | Native client discovery/MCP | All five client discovery interfaces, native Node stdio command, Claude/Kimi/OpenCode connections, Codex registration, explicit temporary CodeGraph fixture | Passed in run 38524061998 |
 | Native console/history | Attached-console Unicode password and key input, wrong-key retry, normal/failed child mode restoration, two-device PASETOv4 loopback sync, Nu interactive recording/navigation/logs, non-console rejection, native explicit-file migration | Passed in run 38524061998 |
-| Git Bash interactive recording | The same token/navigation/log assertions for Git Bash through the managed rcfile | Deferred; see the interactive-shell boundary note below |
+| Git Bash interactive recording | Managed rcfile checks use piped interactive input | Attached-console coverage remains deferred; see the interactive-shell boundary below |
 | Unredirected Known Folder fallback | Ordinary native-home discovery with XDG absent | Deferred; see the deferred-gates note below |
 | Console cancellation/TOTP browser flow | Public wrapper terminates/waits in cancellation and masks all console input; fixture targets normal and failed child restoration | Deferred; see the deferred-gates note below |
 
 ## Native report
 
-`tests/native/windows.ps1` writes `windows.json` next to its test log. The
-report names the checkout it verified and the outcome of every scenario the
-run attempted:
-
-- `checkout` holds the commit, the tree it names, whether the working tree
-  carried uncommitted changes, a digest of the source bytes, and the state of
-  the revision. The identity is established before the first check runs, so it
-  names the source the scenarios actually exercised.
-- `scenarios` holds one record per scenario: the checkout identity, the native
-  runtime and architecture, the renderer preparation, the native deployment
-  tests, the native fixture scenarios (the full-to-narrow agent state and
-  status, the targeted repair and preservation, and the bundle exposure), and
-  the known folder fallback. Every record carries an outcome of `passed`,
-  `failed`, `skipped`, or `unavailable`, and every record that did not pass
-  carries the reason why.
-- The native fixture states the transition it reached for each of its own
-  scenarios: it reports that a scenario started before it works on it, and
-  that the scenario passed when the work succeeded. The adapter reads those
-  reports through the shared contract, which owns the marker vocabulary. A
-  scenario the fixture started and never passed failed inside it, so a broken
-  bundle exposure, a broken agent state, or a broken targeted repair is a
-  failed scenario instead of a skipped one. A scenario the fixture never
-  started was never reached, and that is a skipped scenario with its reason,
-  not a failure of that scenario. The deployment tests keep their own guard:
-  a failed test run is a failed scenario whatever the fixture reported.
-- `required` names the scenarios a native Windows run has to establish, with
-  the outcome each one reached. A required scenario that did not pass withholds
-  the acceptance instead of sitting beside it.
-- `status`, `acceptance`, and `counts` come from the shared contract in
-  `tests/native_report.py`, the same module the macOS, Linux, and WSL2
-  adapters use, so one owner decides the verdict.
+The [Windows runner](../../tests/native/windows.ps1) publishes `windows.json`
+next to its test log. See the [shared report contract](complete-matrix.md#public-adapters-and-the-report-contract)
+and its [automated checks](../../tests/test_native_report.py) for source
+identity, fixture outcomes, and acceptance rules. The Windows scenarios cover
+renderer preparation, native deployment, narrowing the installed agent set,
+targeted repair, bundle exposure, and known folder fallback.
 
 The renderer preparation applies the source without installing a package, so
 it cannot establish that a selected bundle is exposed. The bundle exposure is

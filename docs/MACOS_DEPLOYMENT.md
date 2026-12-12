@@ -21,9 +21,8 @@ From a source checkout:
 ```
 
 Darwin and its architecture are detected automatically. Explicit platform,
-architecture, and profile flags also support foreign planning/rendering. Both
-roles install all nine selectable agents (eight Bun-managed plus native Qoder)
-and CodeGraph by default. Optional bundles retain
+architecture, and profile flags also support foreign planning/rendering. Run
+the plan for your role to see the selected clients and providers. Optional bundles retain
 their target restrictions; the desktop bundle needs macOS 14.2 or newer. The
 [common package evidence](verification/common-tools.md) records macOS solves
 and the global-Pixi lock limitation.
@@ -66,7 +65,7 @@ See [Nu startup paths](https://www.nushell.sh/book/configuration.html),
 [uv storage](https://docs.astral.sh/uv/reference/storage/), and
 [pip configuration](https://pip.pypa.io/en/stable/topics/configuration/).
 
-`nu-login` prefers Nu for interactive managed terminals and retains Bash for
+`nu-login` prefers Nu for interactive managed terminals and uses Zsh for
 scripts and agent subprocesses. A terminal application can select
 `~/.local/bin/nu-login` as its startup command. Bootstrap leaves account shell
 selection unchanged by default; `--login-shell` opts in to registering the
@@ -194,41 +193,13 @@ projection. The helper refuses a linked input or output path, a projection
 inside the source home, an existing report path, and a missing required
 input.
 
-Every structured input is parsed before the helper writes anything. JSON and
-JSONC are parsed and re-emitted; TOML is parsed as TOML and re-emitted as
-validated TOML, so a malformed TOML file refuses the rehearsal before any
-artifact exists, a credential-named key inside an inline table or a nested
-table is redacted, and a credential held in a multi-line string is redacted
-instead of being copied. Comments are inspected but are not carried into the
-projection. A credential-named field is redacted before the helper writes any
-artifact, and credential-shaped content under an unknown field name — a
-freeform `NAME=value` assignment whose value carries no vendor prefix
-included — fails closed; `--unknown-credential-policy omit` omits such a
-field and counts it instead.
-
-A credential is also recognized inside a string that the helper does not
-interpret: a quoted assignment name (`"ANTHROPIC_AUTH_TOKEN":"…"`,
-`'ANTHROPIC_AUTH_TOKEN': '…'`) is credential content whatever the value looks
-like, and a URL that carries userinfo (`http://user:password@host`) is
-credential content as well. The string is never parsed, evaluated, or run; the
-rule is a name and shape check. A URL without userinfo and a provider's
-environment-variable name stay ordinary values and are preserved. The
-projection keeps private permissions, and the report holds paths, counts, and
-checksums only, with the source checksum taken from the bytes that were read
-and the mode and modification time sampled around the read.
-
-A field whose name says that it holds an integrity value is not a credential,
-even when its value has a credential shape: the last segment of the name is
-`hash`, `digest`, `checksum`, `fingerprint`, `sha`, `sha256`, `sha512`, or
-`comp_hash`. A hook trust digest (`trusted_hash`, `trusted_content_hash`)
-carries no secret, and it is the device-local state that the rehearsal has to
-carry into the projection, because the projection is what proves that the
-deployment preserves it. Such a value is projected as it is and counted as an
-integrity value in the value-free report. The credential-name rule wins over
-the integrity rule: `api_key_hash` is still redacted. Every other unknown
-credential-shaped value keeps the existing behaviour — the default policy fails
-the rehearsal closed, and `--unknown-credential-policy omit` drops the field
-and counts it.
+The helper validates and redacts structured inputs before writing the private
+projection. It fails closed on unrecognized credential-shaped fields. Use
+`--unknown-credential-policy omit` to drop those fields and count the omissions.
+The report carries paths, counts, and checksums. Hook trust digests stay in the
+projection so the rehearsal can prove their preservation. See the
+[rehearsal tests](../tests/test_existing_settings_rehearsal.py) for parsing,
+credential detection, redaction, and integrity-value cases.
 
 Rehearse the merge against the projection with the ordinary bootstrap:
 
