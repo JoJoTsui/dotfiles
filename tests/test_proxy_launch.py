@@ -135,13 +135,35 @@ class ProxyLauncherTests(unittest.TestCase):
                          "open.feishu.cn", "qoder-ide.oss-accelerate.aliyuncs.com"})
         for mirror, override, expected in [("tuna", "", child["NO_PROXY"]),
                                             ("upstream", "", "localhost,127.0.0.1,::1"),
-                                            ("tuna", "localhost", "localhost")]:
+                                            ("tuna", "localhost", "localhost," + child["NO_PROXY"].split(",", 3)[3])]:
             settings = dict(self.fixture.env, DOTFILES_MIRROR=mirror, PROXY_NO=override, DEPLOY_SOURCE=str(SOURCE))
             bootstrap = subprocess.check_output(
                 ["/bin/bash", "-ec", 'source deployment/proxy.sh; DEPLOY_PROXY_URL=http://127.0.0.1:7890; deploy_proxy_env_on; '
                  'test "$NO_PROXY" = "$no_proxy"; printf %s "$NO_PROXY"'], cwd=SOURCE, env=settings, text=True)
             self.assertEqual(bootstrap, expected)
             self.assertEqual(self.fixture.child_environment([], settings)[1]["NO_PROXY"], expected)
+
+    def test_direct_mirror_transfer_does_not_probe_or_inherit_a_proxy(self):
+        client = self.fixture.bin / "curl"
+        client.write_text("#!/bin/sh\nenv\n")
+        client.chmod(0o755)
+        probe = self.fixture.root / "probed"
+        self.fixture.nc.write_text('#!/bin/sh\ntouch "$HOME/../probed"\nexit 0\n')
+        inherited = {key: "stale" for key in INHERITED_VARIABLES}
+        inherited.update(DOTFILES_MIRROR="tuna", PROXY_NO="custom.invalid")
+        url = "https://mirrors.tuna.tsinghua.edu.cn:443/ubuntu/"
+        result, direct = self.fixture.child_environment([], inherited, command=("curl", "-fsSL", url))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(direct)
+        self.assertFalse(probe.exists())
+        for urls in [(url, "https://github.com/"), (url, "upstream.invalid/"), (url, "--url=upstream.invalid/"),
+                     ("-e", url, "upstream.invalid"), ("https://mirrors.tuna.tsinghua.edu.cn.invalid/",),
+                     ("https://mirrors.tuna.tsinghua.edu.cn@external.invalid/",)]:
+            result, mixed = self.fixture.child_environment([], inherited, command=("curl", *urls))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("127.0.0.1", mixed["HTTPS_PROXY"])
+            self.assertIn("mirrors.tuna.tsinghua.edu.cn", mixed["NO_PROXY"].split(","))
+            self.assertIn("custom.invalid", mixed["NO_PROXY"].split(","))
 
     def test_the_supported_overrides_reach_the_child(self):
         result, variables = self.fixture.child_environment(

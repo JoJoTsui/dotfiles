@@ -144,6 +144,21 @@ class AgentTests(unittest.TestCase):
                     self.assertTrue(stable_toolchain.is_file())
                     self.assertEqual(builds.read_text().splitlines(), [version])
 
+    def test_mirror_install_clears_proxy_for_one_attempt_and_restores_it_for_upstream(self):
+        result = subprocess.run(["/bin/bash", "-ec", """
+            source deployment/agents.sh
+            export HTTP_PROXY=http://proxy.invalid PROXY=stale all_proxy=stale
+            agent_retry --first-registry https://registry.npmmirror.com bash -c '
+                if [ "$#" -gt 0 ]; then
+                    [ -z "$HTTP_PROXY$PROXY$all_proxy" ] && echo direct
+                    exit 1
+                fi
+                test "$HTTP_PROXY" = http://proxy.invalid && echo restored
+            ' retry
+        """], cwd=SOURCE, env=dict(self.env, DEPLOY_SOURCE=str(SOURCE)), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["direct", "restored"])
+
     def test_frozen_registry_falls_back_and_preserves_private_configuration(self):
         bun, node = self.fake_runtime()
         log = self.root / "registries"

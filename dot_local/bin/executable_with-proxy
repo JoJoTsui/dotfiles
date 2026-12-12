@@ -63,17 +63,16 @@ case ${1:-} in
     --if-available) if_available=1; shift ;;
 esac
 
-if [[ -z ${PROXY_NO:-} ]]; then
-    PROXY_NO=localhost,127.0.0.1,::1
-    # GUI and Herdr launches can start without either shell adapter.
-    mirror=${DOTFILES_MIRROR:-}
-    marker=${HOME:-}/.config/dotfiles/mirror
-    if [[ -z $mirror && -f $marker && ! -L $marker ]]; then
-        IFS= read -r mirror < "$marker" || :
-    fi
-    if [[ $mirror == tuna ]]; then
-        PROXY_NO+=,mirrors.tuna.tsinghua.edu.cn,mirrors.ustc.edu.cn,goproxy.cn,rsproxy.cn,.rsproxy.cn,maven.aliyun.com,mirrors.zju.edu.cn,registry.npmmirror.com,cdn.npmmirror.com,open.feishu.cn,qoder-ide.oss-accelerate.aliyuncs.com
-    fi
+PROXY_NO=${PROXY_NO:-localhost,127.0.0.1,::1}
+# GUI and Herdr launches can start without either shell adapter.
+mirror=${DOTFILES_MIRROR:-}
+marker=${HOME:-}/.config/dotfiles/mirror
+if [[ -z $mirror && -f $marker && ! -L $marker ]]; then
+    IFS= read -r mirror < "$marker" || :
+fi
+if [[ $mirror == tuna ]]; then
+    mirrors=mirrors.tuna.tsinghua.edu.cn,mirrors.ustc.edu.cn,goproxy.cn,rsproxy.cn,.rsproxy.cn,maven.aliyun.com,mirrors.zju.edu.cn,registry.npmmirror.com,cdn.npmmirror.com
+    PROXY_NO+=,$mirrors,open.feishu.cn,qoder-ide.oss-accelerate.aliyuncs.com
 fi
 
 # The supported overrides are single-line values. A line separator inside one
@@ -92,6 +91,39 @@ refuse_line_separator PROXY_NO "$PROXY_NO"
 if [[ $mode == bypass ]]; then
     printf '%s\n' "$PROXY_NO"
     exit 0
+fi
+
+run_direct() {
+    unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
+    unset ALL_PROXY all_proxy FTP_PROXY ftp_proxy
+    unset NO_PROXY no_proxy PROXY
+    exec -- "$@"
+}
+
+# A mirror-only transfer needs no listener. Mixed transfers keep the
+# per-host bypass above so upstream URLs still use the selected endpoint.
+if [[ $mode == exec && $mirror == tuna && $# -gt 1 ]]; then
+    case ${1##*/} in
+        curl|wget)
+            direct=false
+            for arg in "${@:2}"; do
+                # Only skip flags that take no value. A bare host can be an
+                # upstream URL, and a mirror URL can itself be an option value.
+                if [[ ${1##*/} == curl && $arg =~ ^-[fsSLqI]+$ ]] ||
+                   [[ ${1##*/} == wget && ( $arg == -q || $arg == -qO- ) ]]; then
+                    continue
+                fi
+                if [[ $arg =~ ^https?://([a-zA-Z0-9.-]+)(:[0-9]+)?([/?#].*)?$ ]] &&
+                   [[ ,$mirrors, == *,"${BASH_REMATCH[1]}",* ]]; then
+                    direct=true
+                else
+                    direct=false
+                    break
+                fi
+            done
+            if "$direct"; then run_direct "$@"; fi
+            ;;
+    esac
 fi
 
 # netcat is optional. Bash's own TCP redirection probes the same loopback ports
@@ -220,10 +252,7 @@ fi
 # reachable endpoint it runs direct and drops inherited variables, so a stale
 # http_proxy in the parent cannot make the command fail against a dead port.
 if [[ $if_available == 1 && $available == 0 ]]; then
-    unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
-    unset ALL_PROXY all_proxy FTP_PROXY ftp_proxy
-    unset NO_PROXY no_proxy PROXY
-    exec -- "$@"
+    run_direct "$@"
 fi
 
 proxy_bindings apply

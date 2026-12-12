@@ -135,6 +135,10 @@ exit 0
                 apply_mirror_environment
                 curl() {
                     previous=$(wc -l < "$LOG")
+                    case "$8" in
+                        https://mirrors.tuna.*) [[ "$*" == *"--noproxy *"* ]] || return 44 ;;
+                        *) [[ "$*" != *"--noproxy *"* ]] || return 45 ;;
+                    esac
                     printf '%s\\n' "$8" >> "$LOG"
                     if [ "$FAILURE" = transfer ] && [ "$previous" -eq 0 ]; then return 18; fi
                     printf 'bad' > "${10}"

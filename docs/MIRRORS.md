@@ -56,7 +56,10 @@ configuration during agent installation. Version queries and new lock
 generation use the original authorities. GitHub releases, pinned skills,
 model APIs and private services have no blanket URL rewrite. The
 [proxy launcher](PROXY.md) gives regional destinations a direct route
-through both spellings of NO_PROXY. An explicit PROXY_NO replaces that list.
+through both spellings of NO_PROXY. A custom PROXY_NO changes the base list
+and keeps the regional exclusions. The frozen Bun install runs its mirror
+attempt with proxy variables cleared. Rustup's mirror transfer explicitly
+bypasses the proxy. Both return to the selected upstream route for retries.
 
 ## Optional tools
 

@@ -853,7 +853,7 @@ agent_retry() {
         # errexit the bootstrap runs with, before the status is captured and
         # the attempt can be retried.
         if [ -n "$registry" ]; then
-            "$@" --registry "$registry" && return 0
+            bash "$DEPLOY_SOURCE/dot_local/bin/executable_direct" "$@" --registry "$registry" && return 0
             registry=''
             printf '%s\n' 'dotfiles: retrying frozen install with the default registry' >&2
             attempt=$((attempt + 1))

@@ -483,7 +483,7 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
 
     def test_direct_section_clears_every_supported_proxy_variable(self):
         variables = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
-                     "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy")
+                     "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "PROXY", "FTP_PROXY", "ftp_proxy")
         self.env.update({name: "socks5h://127.0.0.1:19999" for name in variables})
         result = self.run_proxy('deploy_proxy_env_off\nenv\n')
         self.assertEqual(result.returncode, 0, result.stderr)
