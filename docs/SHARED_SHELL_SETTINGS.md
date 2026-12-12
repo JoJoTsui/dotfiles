@@ -1,12 +1,7 @@
 # Shared shell settings
 
-`.chezmoidata.toml` owns environment defaults, regional mirror endpoints and
-preference, POSIX umask, and managed PATH priority. Chezmoi renders the values
-into `.env_core` and `nushell/env.nu`; Bash and Zsh source `.env_core`, while
-standalone Nu loads its own guarded adapter. Existing nonempty device values
-win, and repeated initialization leaves each managed directory present once.
-Legacy `JOEY`, `GIZMO`, `BIO_GIZMO`, `NUSHELL_PATH`, and `JSHELL` remain
-compatibility variables; their directories never enter managed PATH.
+`.chezmoidata.toml` supplies defaults to Bash, Zsh, and Nushell. Preserve device
+overrides and keep legacy directories outside the managed PATH.
 
 Set `DOTFILES_MIRROR=tuna` (default) or `DOTFILES_MIRROR=upstream` when running
 bootstrap. The selection is persisted in Chezmoi data and covers pip, uv,
@@ -61,21 +56,10 @@ Use `micromamba run -n <name> <command>` or activate in Bash/Zsh for those
 environments. PATH overrides in environment metadata are also rejected; a
 partial activation is never reported as success.
 
-PATH priority is per platform. macOS resolves the managed launcher directory
-(`~/.local/bin`) before the Bun directory, so a launcher for an adopted
-Homebrew agent wins in an interactive shell. Linux, WSL, and native Windows
-keep the Bun directory first, because Bun is the agent provider there, and
-follow it with the managed launcher directory, the Pixi exposures, and Cargo.
-The shared path model in `.chezmoidata.toml` owns the order, and both shell
-adapters render it. `DOTFILES_COMMON_BIN` selects Pixi exposures on
-Linux/WSL/Windows and the regular common launchers on macOS. A source-only
-macOS upgrade retains Pixi discovery until those launchers exist. The agent
-installer invokes its
-selected Bun/Node explicitly, enforcing exact pins on other platforms and
-catalog floors on macOS. `MAMBA_EXE` follows the selected common directory,
-and its explicit device
-override is used by both shell adapters. Workstations default to normal
-watcher behavior (`CHOKIDAR_USEPOLLING=0`); remote compute defaults to polling.
+On macOS, common launchers take precedence over Bun and supply the default
+`MAMBA_EXE` once the common tool install is ready. Source-only upgrades with
+no ready marker use the Pixi exposure. Set `MAMBA_EXE` to choose a device
+installation.
 
 `noproxy` enables the configured URL in all four HTTP/HTTPS proxy variables;
 `unproxy` removes those variables. Nu retains `nuproxy` as a compatibility
@@ -83,11 +67,8 @@ alias. Ordinary initialization preserves existing proxy variables and does not
 enable a proxy implicitly. Values are escaped for each shell's syntax.
 
 Direct interactive Bash/Zsh keep their shell and initialize the same applicable
-Pixi, micromamba, Starship, zoxide, direnv, and fzf integrations. `.profile` and
-`.bash_profile` share one preferred-launcher guard. `nu-login` chooses Nu only
-for a real terminal without script arguments or a coding-agent/secondary-shell
-marker. `DOTFILES_SECONDARY_SHELL=1` provides an explicit opt-out. Scripts and
-non-TTY calls use Bash; neither account login-shell state nor `SHELL` is changed.
+Pixi, micromamba, Starship, zoxide, direnv, and fzf integrations. Set
+`DOTFILES_SECONDARY_SHELL=1` to keep the current shell during login startup.
 Non-interactive Bash follows its normal startup rules: source `.env_core` when
 starting from a deliberately minimal environment, or inherit the parent shell's
 managed environment. Standalone Nu inherits the process umask because it has no
@@ -216,24 +197,33 @@ device's rclone config and T9K forwarding stay device-owned. See
 
 ## Pane and agent shells
 
-The account shell is `/bin/bash` on Linux and WSL and `/bin/zsh` on macOS;
-`.profile`/`.bash_profile` and `.zprofile` exec Nu for an interactive login.
-macOS applies no Bash startup file, so its login path runs through
-`~/.zprofile`. Pane shells are separate:
+The account shell is `/bin/bash` on Linux and WSL and `/bin/zsh` on macOS.
+The [login regression test](../tests/test_deployment.py) sources the deployed
+Bash and Zsh login files and checks the terminal and agent guards in disposable
+homes.
 
-- Herdr: `terminal.default_shell = "nu-login"` with `shell_mode = "non_login"`.
-- Zellij: `default_shell` points at `nu-login`.
-- tmux: not configured; tmux is unused on this host.
+Herdr and Zellij start panes through `nu-login`. See the
+[Herdr config](../dot_config/herdr/config.toml) and
+[Zellij template](../dot_config/zellij/config.kdl.tmpl).
 
-`nu-login` starts Nu only for an interactive TTY and falls back to Bash for
-non-TTY calls, arguments, or agent-marked environments. Agent tool shells are
-client-owned and remain Bash/Zsh; Codex uses `bash -lc`, Claude honors
+`nu-login` uses Zsh on macOS and Bash on Linux and WSL when an invocation has
+arguments, lacks a terminal, or runs inside an agent session. Agent tool shells
+are client-owned and remain Bash/Zsh. Codex uses `bash -lc`, Claude honors
 `CLAUDE_CODE_SHELL`, and OpenCode uses a compatible `$SHELL` or Bash/Zsh. Do not
 export `SHELL=nu` from the login guard: keep `SHELL` as the account shell so
 `$SHELL`-based tools still find Bash. A legacy profile that exports it should be
 corrected on its next permitted apply.
 
 ## Checks and evidence
+
+Run the standalone startup check with `nu` and Chezmoi on PATH.
+
+```bash
+PYTHONPATH=tests python3 -m unittest -v \
+  test_deployment.DeploymentTests.test_standalone_nushell_uses_managed_paths_and_the_selected_micromamba
+```
+
+For checks using the pinned tool set, provide an isolated installed home.
 
 ```bash
 DOTFILES_TEST_CHEZMOI=/path/to/chezmoi \

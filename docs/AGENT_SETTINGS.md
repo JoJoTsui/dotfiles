@@ -31,12 +31,8 @@ known MCP objects and retains existing Serena plugin-enable entries as false.
 Other server entries and device values are preserved. The approved legacy
 integration adapter uses the same settings codec without replacing defaults.
 
-Mocha theme selectors are ordinary defaults in the same merger. Fresh homes use
-Catppuccin Mocha; an existing explicit theme choice survives. Custom discovery
-files live under each agent's own `themes/` directory. OpenCode V2's selection
-lives in the separate `cli.json`, not `opencode.jsonc`. Helix, Yazi, lazygit, and
-Zed use the same preservation boundary for their main settings files. See
-[Catppuccin Mocha](CATPPUCCIN.md) for the full matrix.
+See [Catppuccin Mocha](CATPPUCCIN.md) for desktop prerequisites and
+[theme tests](../tests/test_catppuccin.py) for client defaults and overrides.
 
 OpenCode's Magpie wiring is not a template default: `magpie opencode
 <group>` writes its model and the `providers.magpie` block during the Magpie
@@ -67,9 +63,9 @@ normalized layout instead.
 The gateway migration points Claude Code and pi at Magpie after readiness
 checks. Claude's endpoint is `http://127.0.0.1:3425`. The managed Haiku alias
 `ANTHROPIC_DEFAULT_HAIKU_MODEL` and its deprecated predecessor
-`ANTHROPIC_SMALL_FAST_MODEL` both select `group/workhorse`, the
-classifier-level route: the gateway's cheap group over two providers
-(MiniMax M3.1 Flash, then DeepSeek V4.1 Flash). A route pinned to one
+`ANTHROPIC_SMALL_FAST_MODEL` both select `group/workhorse`. See the
+[routing catalog](../deployment/magpie/groups.tsv) for its fallback order.
+A route pinned to one
 provider's model denies every checked action when that account is exhausted,
 so the route is a group that drains to its next member. Claude Code's
 documented environment variables

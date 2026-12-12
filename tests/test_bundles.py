@@ -156,7 +156,8 @@ class BundleTests(unittest.TestCase):
                     plan = self.plan("--platform", platform, "--arch", architecture, "--role", role)
                     self.assertEqual(plan["bundles"], [])
                     self.assertEqual(plan["bundlePackages"], [])
-                    for tool in ("samtools", "nvtop", "zed", "firefox", "herdr", "zellij", "lsd", "sk", "sk-tmux"):
+                    self.assertEqual("herdr" in plan["tools"], platform != "windows")
+                    for tool in ("samtools", "nvtop", "zed", "firefox", "zellij", "lsd", "sk", "sk-tmux"):
                         self.assertNotIn(tool, plan["tools"])
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if chezmoi:

@@ -84,8 +84,10 @@ export def --env activate [
     let target_path = ($available_envs | get $name)
     let variables = (environment-variables $target_path)
     let names = ($variables | columns)
+    # An empty select returns the whole record, including values activation does not own.
+    let saved_values = if ($names | is-empty) { {} } else { $env | select -o ...$names }
     $env.DOTFILES_CONDA_SAVED = ({
-        values: ($env | select -o ...$names)
+        values: $saved_values
         missing: ($names | where {|key| $key not-in $env })
     } | to nuon)
     

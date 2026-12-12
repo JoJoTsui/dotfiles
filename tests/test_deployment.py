@@ -3,10 +3,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pins import common_pin, manager_pin
 
@@ -48,6 +50,147 @@ class DeploymentTests(unittest.TestCase):
         result = self.deploy("--plan", *arguments, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def assert_posix_environment(self):
+        managed = [str(self.home / name) for name in
+                   (".bun/bin", ".local/bin", ".pixi/bin", ".cargo/bin")]
+        user_path = str(self.home / "personal tools")
+        original = [user_path, managed[2], "/usr/bin", managed[1], managed[0],
+                    "/bin", managed[3], managed[2]]
+        editor = "device editor"
+        mamba = str(self.home / "personal tools/micromamba")
+        result = subprocess.run(
+            ["/bin/sh", "-ec", '''
+for startup in first second; do
+    . "$HOME/.env_core"
+    printf '%s\n' "$PATH" "$EDITOR" "$MAMBA_EXE" "$GIZMO" "$BIO_GIZMO" "$NUSHELL_PATH"
+done
+'''], env={"HOME": str(self.home), "PATH": ":".join(original),
+           "EDITOR": editor, "MAMBA_EXE": mamba},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected_path = managed + [user_path, "/usr/bin", "/bin"]
+        legacy = [str(self.home / "joey" / name) for name in
+                  ("gizmo", "bio_gizmo", "gizmo/nushell")]
+        expected = [":".join(expected_path), editor, mamba, *legacy]
+        self.assertEqual(result.stdout.splitlines(), expected * 2)
+
+    def assert_applied_login_behavior(self, shell, options, login):
+        probe = '''
+case $- in *i*) interactive=yes ;; *) interactive=no ;; esac
+if [ -t 0 ]; then input=yes; else input=no; fi
+if [ -t 1 ]; then output=yes; else output=no; fi
+printf '%s %s %s %s\\n' "$$" "$interactive" "$input" "$output" > "$DOTFILES_TEST_LOGIN_RESULT"
+. "$HOME/$1"
+printf 'returned %s\\n' "$?" >> "$DOTFILES_TEST_LOGIN_RESULT"
+'''
+        result_path = self.root / "login-probe"
+        nu = self.guards / "nu"
+        nu.write_text('''#!/bin/sh
+printf 'nu %s %s\\n' "$$" "$#" >> "$DOTFILES_TEST_LOGIN_RESULT"
+printf '%s\\n' "$@" >> "$DOTFILES_TEST_LOGIN_RESULT"
+''')
+        nu.chmod(0o755)
+
+        def assert_case(terminal, *, startup=login, interactive=True, input_tty=True, output_tty=True,
+                        have_nu=True, marker=None, expect_nu=False):
+            result_path.unlink(missing_ok=True)
+            env = {"HOME": str(self.home), "ZDOTDIR": str(self.home), "TERM": "dumb",
+                   "PATH": str(self.guards if have_nu else self.root / "no-tools"),
+                   "DOTFILES_TEST_LOGIN_RESULT": str(result_path)}
+            if marker:
+                env[marker] = "synthetic"
+            run = subprocess.run([shell, *options, *(["-i"] if interactive else []),
+                                  "-c", probe, "dotfiles-login-probe", startup],
+                                 stdin=terminal if input_tty else subprocess.DEVNULL,
+                                 stdout=terminal if output_tty else subprocess.PIPE,
+                                 stderr=subprocess.PIPE, env=env, cwd=self.home, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            initial, *events = result_path.read_text().splitlines()
+            pid, *shell_state = initial.split()
+            self.assertEqual(shell_state, ["yes" if state else "no" for state in (interactive, input_tty, output_tty)])
+            self.assertEqual(events, [f"nu {pid} 1", "--login"] if expect_nu else ["returned 0"])
+
+        master, terminal = os.openpty()
+        try:
+            for case, settings in (
+                ("ordinary login", {"expect_nu": True}),
+                ("noninteractive", {"interactive": False}),
+                ("stdin-only terminal", {"output_tty": False}),
+                ("stdout-only terminal", {"input_tty": False}),
+                ("missing nu", {"have_nu": False}),
+            ):
+                with self.subTest(case=case):
+                    assert_case(terminal, **settings)
+            for marker in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+                           "CODEX_THREAD_ID", "DOTFILES_SECONDARY_SHELL"):
+                with self.subTest(marker=marker):
+                    assert_case(terminal, marker=marker)
+            if login == ".bash_profile":
+                with self.subTest(startup=".bashrc"):
+                    assert_case(terminal, startup=".bashrc")
+        finally:
+            os.close(terminal)
+            os.close(master)
+
+    def assert_pane_launcher_fallback(self, shell):
+        tools = self.home / "fixture-tools"
+        tools.mkdir()
+        for interpreter in ("bash", "zsh"):
+            shim = tools / interpreter
+            shim.write_text('''#!/bin/sh
+printf '%s\\n' "${0##*/}" "$@"
+''')
+            shim.chmod(0o755)
+        result = subprocess.run([self.home / ".local/bin/nu-login", "-c", "synthetic command"],
+                                env={"HOME": str(self.home), "PATH": str(tools)},
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [shell, "-c", "synthetic command"])
+
+    def read_jsonc_object(self, chezmoi, path):
+        result = subprocess.run(
+            [chezmoi, "--config", "/dev/null", "--config-format", "toml", "--no-tty",
+             "execute-template",
+             '{{ include (env "DOTFILES_TEST_JSONC") | fromJsonc | toJson }}'],
+            env={"HOME": str(self.original_home), "PATH": "/usr/bin:/bin",
+                 "DOTFILES_TEST_JSONC": str(path)},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, f"{path} must parse as JSONC")
+        parsed = json.loads(result.stdout)
+        self.assertIsInstance(parsed, dict, f"{path} must contain a JSONC object")
+        return parsed
+
+    def assert_remote_terminal_settings(self, settings):
+        profiles = settings["terminal.integrated.profiles.linux"]
+        terminal_environment = settings["terminal.integrated.env.linux"]
+        with self.subTest(setting="Bash default"):
+            name = settings["terminal.integrated.defaultProfile.linux"]
+            self.assertEqual(name, "bash")
+            self.assertEqual(profiles[name]["path"], str(self.home / ".pixi/bin/bash"))
+            self.assertEqual(profiles[name]["args"], ["--login", "-i"])
+            self.assertEqual(terminal_environment["SHELL"], profiles[name]["path"])
+        with self.subTest(setting="secondary-shell startup"):
+            nu = self.guards / "nu"
+            nu.write_text("#!/bin/sh\nexit 91\n")
+            nu.chmod(0o755)
+            environment = {"HOME": str(self.home), "PATH": f"{self.guards}:/usr/bin:/bin"}
+            command = ["/bin/bash", "-c", '. "$HOME/.env_core" && _dotfiles_can_start_nu']
+            primary, terminal = os.openpty()
+            try:
+                ordinary = subprocess.run(command, stdin=terminal, stdout=terminal,
+                                          env=environment, timeout=10)
+                editor = subprocess.run(command, stdin=terminal, stdout=terminal, timeout=10,
+                                        env=dict(environment, **profiles["bash"].get("env", {})))
+            finally:
+                os.close(terminal)
+                os.close(primary)
+            self.assertEqual(ordinary.returncode, 0)
+            self.assertEqual(editor.returncode, 1)
+        with self.subTest(setting="watcher polling"):
+            self.assertEqual(terminal_environment.get("CHOKIDAR_USEPOLLING"), "1")
 
     def test_plan_selects_role_independently_and_leaves_target_absent(self):
         plan = self.plan("--platform", "linux", "--role", "remote-compute")
@@ -252,6 +395,203 @@ esac
             self.assertNotIn(specialist, packages)
         self.assertFalse(self.home.exists())
 
+    def assert_pixi_manifests_match_plan(self, plan, subdir):
+        directory = self.home / ".config/dotfiles"
+        for field, filename in (("packages", "pixi-global.toml"), ("bundlePackages", "pixi-bundles.toml")):
+            with self.subTest(manifest=filename):
+                rendered = tomllib.loads((directory / filename).read_text(encoding="utf-8"))
+                expected = {package["environment"]: {
+                    "channels": package.get("channels", ["conda-forge"]),
+                    "platform": subdir,
+                    "dependencies": package["dependencies"],
+                    "exposed": package["exposed"],
+                } for package in plan[field]}
+                self.assertEqual(len(expected), len(plan[field]), "duplicate environment in public plan")
+                self.assertEqual(rendered.keys(), {"version", "envs"})
+                self.assertEqual(rendered["version"], 1)
+                self.assertEqual(rendered["envs"].keys(), expected.keys(),
+                                 f"{filename} disagrees with the public {field} plan environment list")
+                for name, package in sorted(expected.items()):
+                    with self.subTest(environment=name):
+                        self.assertEqual(rendered["envs"][name], package,
+                                         f"{filename} environment {name} disagrees with the public {field} plan")
+
+    def test_plans_supply_commands_used_by_rendered_settings(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual apply requires chezmoi")
+        environment = dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi)
+        cases = (
+            ("x86_64", "linux-64", ("--profile", "linux-workstation", "--bundles", "bio,developer")),
+            ("aarch64", "linux-aarch64", ("--profile", "linux-remote-compute")),
+            ("x86_64", "linux-64", ("--class", "t9k")),
+            ("x86_64", "linux-64", ("--profile", "wsl-workstation")),
+            ("aarch64", "osx-arm64", ("--profile", "macos-workstation")),
+            ("x86_64", "win-64", ("--profile", "windows-remote-compute")),
+        )
+        for architecture, subdir, arguments in cases:
+            profile = arguments[1]
+            with self.subTest(profile=profile):
+                self.home = self.root / profile
+                target = (*arguments, "--arch", architecture)
+                plan = self.plan(*target, env=environment)
+                result = self.deploy("--apply-only", *target, env=environment)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_pixi_manifests_match_plan(plan, subdir)
+                shell = subprocess.run(
+                    ["/bin/sh", "-ec", '. "$HOME/.env_core"; '
+                     'printf "%s\\n" "$EDITOR" "${RUSTUP_DIST_SERVER:-}" "${RUSTUP_UPDATE_ROOT:-}"'],
+                    env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(shell.returncode, 0, shell.stderr)
+                editor, rustup_dist, rustup_update = shell.stdout.splitlines()
+                self.assertIn(editor, plan["tools"], f"EDITOR={editor!r} has no tool in the {profile} plan")
+                if rustup_dist or rustup_update:
+                    self.assertIn("rustup", plan["tools"], f"{profile} sets Rustup mirrors without selecting rustup")
+                if (self.home / ".config/pip/pip.conf").is_file():
+                    packages = {item["environment"]: item for item in plan["packages"]}
+                    self.assertEqual(packages.get("python", {}).get("exposed", {}).get("pip"), "pip",
+                                     f"{profile} renders pip config without a Python pip exposure")
+                vscode = self.home / ".vscode-server/data/Machine/settings.json"
+                if plan["role"] == "remote-compute":
+                    settings = self.read_jsonc_object(chezmoi, vscode)
+                    if settings.get("ty.enabled"):
+                        self.assertIn("ty", plan["tools"], f"{profile} enables the VS Code ty extension without ty")
+                    windows = plan["platform"] == "windows"
+                    mamba = "micromamba.exe" if windows else "micromamba"
+                    self.assertEqual(Path(settings["python.condaPath"]), self.home / ".pixi/bin" / mamba)
+                    self.assertIn("micromamba", plan["tools"])
+                    suffix = "windows" if windows else "linux"
+                    profiles = settings[f"terminal.integrated.profiles.{suffix}"]
+                    nu = ".local/bin/dotfiles-shell.cmd" if windows else ".pixi/bin/nu"
+                    self.assertEqual(Path(profiles["nushell"]["path"]), self.home / nu)
+                    self.assertIn("nu", plan["tools"])
+                    bash = ".local/share/dotfiles/git-bash/bin/bash.exe" if windows else ".pixi/bin/bash"
+                    self.assertEqual(Path(profiles["bash"]["path"]), self.home / bash)
+                    if not windows:
+                        self.assertIn("bash", plan["tools"])
+                if "developer" in plan["bundles"]:
+                    self.assertIn("zellij", plan["tools"])
+                    config = (self.home / ".config/zellij/config.kdl").read_text()
+                    launcher = self.home / ".local/bin/nu-login"
+                    self.assertIn(f'default_shell "{launcher}"', config.splitlines())
+                    self.assertTrue(os.access(launcher, os.X_OK), f"Zellij shell is not executable: {launcher}")
+
+    @unittest.skipUnless(os.name == "posix", "Unix standalone Nushell startup")
+    def test_standalone_nushell_uses_managed_paths_and_the_selected_micromamba(self):
+        nu = os.environ.get("DOTFILES_TEST_NU") or shutil.which("nu")
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not nu or not chezmoi:
+            self.skipTest("standalone Nushell apply requires nu and chezmoi")
+        environment = dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi)
+        profiles = (
+            ("linux-workstation", (".bun/bin", ".local/bin", ".pixi/bin", ".cargo/bin")),
+            ("t9k", (".bun/bin", ".local/bin", ".pixi/bin", ".cargo/bin")),
+            ("macos-workstation", (".local/bin", ".bun/bin", ".pixi/bin", ".cargo/bin")),
+        )
+        for profile, order in profiles:
+            with self.subTest(profile=profile):
+                self.home = self.root / f"{profile} device"
+                applied = self.deploy("--apply-only", "--profile", profile, env=environment)
+                self.assertEqual(applied.returncode, 0, applied.stderr)
+                variants = [("managed", self.home / ".pixi/bin/micromamba")]
+                if profile == "macos-workstation":
+                    variants.append(("macos-ready", self.home / ".local/bin/micromamba"))
+                variants.append(("device", self.home / "device tools/chosen-mamba"))
+                managed_path = [str(self.home / entry) for entry in order]
+                startup_env = self.home / ".config/nushell/env.nu"
+                script = f'''
+let started = ($env | select JOEY GIZMO BIO_GIZMO NUSHELL_PATH JSHELL MAMBA_EXE PATH)
+source {json.dumps(str(startup_env))}
+let repeated_path = $env.PATH
+activate witness
+let prefix = $env.CONDA_PREFIX
+$env.UNRELATED_SESSION_VALUE = "changed while active"
+deactivate
+{{started: $started, repeated_path: $repeated_path, prefix: $prefix, restored_path: $env.PATH,
+  unrelated: $env.UNRELATED_SESSION_VALUE}} | to json --raw
+'''
+                for variant, executable in variants:
+                    with self.subTest(variant=variant):
+                        if variant == "macos-ready":
+                            marker = self.home / ".local/state/dotfiles/common-tools.ready"
+                            marker.parent.mkdir(parents=True, exist_ok=True)
+                            marker.touch()
+                        prefix = self.home / f"{variant} environments" / "witness"
+                        prefix.mkdir(parents=True)
+                        response = json.dumps({"envs": [str(prefix)], "root_prefix": str(prefix.parent)})
+                        executable.parent.mkdir(parents=True, exist_ok=True)
+                        executable.write_text(
+                            '#!/bin/sh\n[ "$#" -eq 3 ] && [ "$1" = env ] && [ "$2" = list ] && '
+                            '[ "$3" = --json ] || exit 37\n'
+                            f"printf '%s\\n' {shlex.quote(response)}\n",
+                            encoding="utf-8",
+                        )
+                        executable.chmod(0o755)
+                        startup = {"HOME": str(self.home),
+                                   "UNRELATED_SESSION_VALUE": "before activation",
+                                   "PATH": os.pathsep.join([managed_path[2], "/usr/bin", *managed_path, "/bin"])}
+                        joey = self.home / "joey"
+                        if variant == "device":
+                            joey = self.home / "device legacy"
+                            startup.update(JOEY=str(joey), MAMBA_EXE=str(executable))
+                        result = subprocess.run(
+                            [nu, "--config", str(startup_env.with_name("config.nu")),
+                             "--env-config", str(startup_env), "-c", script],
+                            env=startup, cwd=self.home, capture_output=True, text=True, timeout=15,
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stderr, "")
+                        state = json.loads(result.stdout)
+                        path = state["started"].pop("PATH")
+                        legacy = {
+                            "JOEY": str(joey), "GIZMO": str(joey / "gizmo"), "BIO_GIZMO": str(joey / "bio_gizmo"),
+                            "NUSHELL_PATH": str(joey / "gizmo/nushell"), "JSHELL": str(joey / "SHELL"),
+                        }
+                        self.assertEqual(state["started"], {**legacy, "MAMBA_EXE": str(executable)})
+                        self.assertEqual(path[:len(managed_path)], managed_path)
+                        original_path = [*managed_path, "/usr/bin", "/bin"]
+                        self.assertEqual([entry for entry in path if entry in original_path], original_path)
+                        self.assertTrue(set(legacy.values()).isdisjoint(path))
+                        self.assertEqual(state["repeated_path"], path)
+                        self.assertEqual(state["restored_path"], path)
+                        self.assertEqual(state["prefix"], str(prefix))
+                        self.assertEqual(state["unrelated"], "changed while active")
+
+    @unittest.skipUnless(os.name == "posix", "login paths need a Unix PTY")
+    def test_applied_bash_and_zsh_login_boundaries(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual apply requires chezmoi")
+        environment = dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi)
+        for profile, shell, options, login in (
+            ("linux-workstation", "bash", ("--noprofile", "--norc"), ".bash_profile"),
+            ("macos-workstation", "zsh", ("-f",), ".zprofile"),
+        ):
+            with self.subTest(profile=profile):
+                self.home = self.root / f"device {profile}"
+                applied = self.deploy("--apply-only", "--profile", profile, env=environment)
+                self.assertEqual(applied.returncode, 0, applied.stderr)
+                self.assertTrue((self.home / login).is_file())
+                if profile == "macos-workstation":
+                    plan = self.plan("--profile", profile, env=environment)
+                    self.assertNotIn("bash", plan["tools"])
+                    self.assertNotIn("bash", {package["environment"] for package in plan["packages"]})
+                    for startup in (".bash_profile", ".bashrc", ".bash_logout"):
+                        path = self.home / startup
+                        self.assertFalse(path.exists() or path.is_symlink(), startup)
+                posix = subprocess.run(["/bin/sh", "-ec", '. "$HOME/.profile"; printf "%s" "$DOTFILES_PLATFORM"'],
+                                       env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"},
+                                       capture_output=True, text=True, timeout=10)
+                self.assertEqual(posix.returncode, 0, posix.stderr)
+                self.assertEqual(posix.stdout, profile.split("-", 1)[0])
+                self.assert_pane_launcher_fallback(shell)
+                executable = shutil.which(shell)
+                if not executable:
+                    self.skipTest(f"{shell} unavailable for login execution")
+                self.assert_applied_login_behavior(executable, options, login)
+
     def test_invalid_or_conflicting_selections_fail_before_writing(self):
         cases = (
             ("--platform", "plan9"),
@@ -300,6 +640,7 @@ esac
                 self.assertEqual(observed, planned_steps)
                 self.assertIn("uncommitted-working-tree-marker", (self.home / ".env_core").read_text())
                 self.assertFalse((self.home / ".env_core").is_symlink())
+                self.assert_posix_environment()
                 self.assertFalse((self.home / ".local/lib/dotfiles/__pycache__").exists())
                 budget_probe = self.home / ".local/lib/dotfiles/resource_budget.py"
                 budget = subprocess.run(
@@ -313,7 +654,11 @@ esac
                 self.assertEqual(measured["child_parallelism"], 1)
                 self.assertEqual(measured["usable_memory_bytes"], 1048576)
                 self.assertTrue((self.home / ".local/bin/nu-login").stat().st_mode & 0o100)
-                self.assertEqual((self.home / ".vscode-server/data/Machine/settings.json").exists(), role == "remote-compute")
+                self.read_jsonc_object(chezmoi, self.home / ".config/opencode/opencode.jsonc")
+                vscode = self.home / ".vscode-server/data/Machine/settings.json"
+                self.assertEqual(vscode.exists(), role == "remote-compute")
+                if role == "remote-compute":
+                    self.assert_remote_terminal_settings(self.read_jsonc_object(chezmoi, vscode))
                 # Claude Code is device-owned off macOS: the Magpie branch is
                 # macOS-only, and the Linux render must not point at a gateway
                 # the platform cannot run.
@@ -421,6 +766,12 @@ esac
                 self.assertEqual(before, after)
         self.assertEqual(sentinel.read_text(), "other device state\n")
         self.assertEqual(list(self.original_home.iterdir()), [sentinel])
+
+    def test_windows_editor_example_is_jsonc(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("JSONC verification requires chezmoi")
+        self.read_jsonc_object(chezmoi, SOURCE / "docs/vscode-win-settings.jsonc")
 
     def test_wsl_apply_handles_crlf_deployment_catalogs(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")

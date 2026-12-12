@@ -47,6 +47,12 @@ class CommonInstallTests(unittest.TestCase):
             (home / f"install-{attempt}.log").write_text(result.stdout + result.stderr)
             self.assertEqual(result.returncode, 0, result.stderr[-7000:])
             self.assertIn("dotfiles: applied", result.stdout)
+            editor = subprocess.run(["/bin/sh", "-ec", '. "$HOME/.env_core"; command -v "$EDITOR"'],
+                                    env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(editor.returncode, 0, editor.stderr)
+            self.assertEqual(Path(editor.stdout.strip()).parent, home / ".pixi/bin",
+                             f"The rendered EDITOR must resolve to a managed exposure: {editor.stdout.strip()}")
             managed_path = f"{home}/.local/bin:{home}/.pixi/bin:{home}/.bun/bin:{home}/.cargo/bin:/usr/bin:/bin"
             diagnostic_environment = dict(environment, PATH=managed_path,
                 XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local/share"),

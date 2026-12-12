@@ -63,8 +63,7 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertIn("theme = Catppuccin Mocha", text("dot_config/ghostty/config.ghostty.tmpl"))
         starship = load_toml("dot_config/starship.toml")
         self.assertEqual(starship["palette"], "catppuccin_mocha")
-        self.assertEqual(starship["palettes"]["catppuccin_mocha"]["base"], MOCHA["base"])
-        self.assertEqual(starship["palettes"]["catppuccin_mocha"]["mauve"], MOCHA["mauve"])
+        self.assertEqual(starship["palettes"][starship["palette"]], MOCHA)
 
     def test_shell_and_cli_theme_assets_use_the_official_palette(self):
         nu = text("dot_config/nushell/catppuccin_mocha.nu")

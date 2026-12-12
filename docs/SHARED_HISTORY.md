@@ -26,9 +26,8 @@ sync runs with new commands after activation, on the configured interval.
 The canonical shell roots are `ATUIN_CONFIG_DIR=$XDG_CONFIG_HOME/atuin` and
 `ATUIN_DATA_DIR=$XDG_DATA_HOME/atuin`, with guarded device overrides. Atuin's key,
 history/record databases, and `meta.db` authentication remain device state and
-are excluded from the chezmoi payload and git. The pinned version stores auth
-in `meta.db`; checking only a legacy `session` file would misreport activation.
-Status uses Atuin's secret-safe offline doctor instead of exposing those tokens.
+are excluded from the chezmoi payload and git. Status checks local activation
+markers and the last recorded sync through a read-only metadata query.
 
 `sync.records = true` explicitly selects encrypted record sync. Existing-device
 rehearsal verifies that setting and the account endpoint against device choices
@@ -60,12 +59,11 @@ exactly one source exists. If both locations contain that format, select
 `--file PATH`; the helper does not choose between them. An explicit file also
 supports custom Nu history locations.
 
-The explicit format selects Atuin's native importer; Nu SQLite uses
-`nu-hist-db`. The pinned Nu importers ignore `HISTFILE`, so the helper snapshots
-only the selected file into isolated native discovery paths. SQLite backup
-includes committed WAL contents. Close the shell or flush its native history
-first when migrating an active device. Use `--file` for a custom Zsh history
-location such as `.zhistory`.
+On Unix, `nu` and `nu-db` stage the selected history for Atuin's native importer.
+`nu-file` and `nu-db-file` use the local file adapters and require `--file`.
+Windows uses the local file adapters for all four Nu format names. Close the
+shell or flush its history before migrating an active device. Use `--file` for
+a custom Zsh history location such as `.zhistory`.
 
 Atuin's pinned import command bypasses normal filters. This helper imports into
 private, unauthenticated staging with sync disabled, runs Atuin's own secret,
@@ -88,9 +86,9 @@ without importing again.
 
 The transfer reads the catalog-owned Atuin pin rendered into
 `$XDG_CONFIG_HOME/dotfiles/profile.json` as `atuinVersion`. Migration requires
-this deployed metadata and accepts a stable installed version at or above it,
-while refusing unequal native history schemas. This small SQLite transfer is needed to
-retain metadata because the public command-text export cannot do so. An Atuin
+this deployed metadata and accepts a stable installed version at or above it.
+It requires matching ordered history columns with the required fields present.
+The SQLite transfer preserves metadata that command-text export omits. An Atuin
 update must rerun migration and encrypted sync tests before changing this pin.
 
 ## Native-shell limits
