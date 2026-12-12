@@ -622,6 +622,12 @@ as it is and never passes a key to a command. The provider catalog's source
 fields describe the device stores; the `providers` status command can check
 whether those sources resolve without reporting their values.
 
+For an unprovisioned provider, `providers` and `status` report `unsafe` when
+the source is a symlink, is unreadable, belongs to another user or allows
+group or public access. They check the open file before parsing it. Use an
+owner-only regular file (mode 0600). The probe returns only a status word.
+An already provisioned provider stays under Magpie's control.
+
 | Source | Store | Notes |
 | --- | --- | --- |
 | `codex-account` | a ChatGPT account Magpie reads | `magpie accounts codex --json`; the apply never runs `accounts add` or `accounts import` |
@@ -652,6 +658,11 @@ argument. An existing provider remains untouched, and the credential-free
 
 The gateway can use a device proxy for provider traffic; loopback traffic to
 the gateway stays direct.
+
+Use a bare HTTP, HTTPS, SOCKS5 or SOCKS5H endpoint. Apply rejects embedded
+credentials, paths, queries and fragments before passing a proxy setting
+to the CLI. Reports hide existing private proxy details without changing
+the stored setting.
 
 `MAGPIE_PROXY_URL` takes precedence, followed by an explicitly supplied
 `HTTP_PROXY_URL`. Otherwise, a custom template `proxyUrl` is used as supplied.
@@ -900,8 +911,10 @@ role|model|state|detail
 conductor.deepseek|opencode-go/deepseek-v4.1-flash|ok|412
 ```
 
-`detail` is the round-trip in milliseconds on success and the gateway's own
-message on failure. The command exits non-zero when any role fails, and an
+`detail` gives the round-trip in milliseconds on success and the HTTP status
+on request failure. A transport failure can return `http 000` or `http none`.
+Provider error bodies can echo credentials, so the report omits them.
+The command exits non-zero when any role fails, and an
 unknown role fails by name before anything is sent. It never runs
 `magpie provider test`: a provider-level probe reports the provider's own
 endpoints, and the routers hold specific models of it.

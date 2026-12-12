@@ -691,34 +691,6 @@ magpie_python() {
     return 1
 }
 
-# One value of a JSON store, read by a dotted key path. The store is read
-# only, and the value never reaches a log or a report.
-magpie_json_value() {
-    local path=$1 key=$2 python
-    case "$path" in
-        '~/'*) path="$HOME/${path#\~/}" ;;
-    esac
-    [ -f "$path" ] || return 1
-    python=$(magpie_python) || return 1
-    "$python" - "$path" "$key" <<'PYTHON'
-import json
-import sys
-
-path, key = sys.argv[1], sys.argv[2]
-try:
-    with open(path, encoding="utf-8") as handle:
-        data = json.load(handle)
-except Exception:
-    raise SystemExit(1)
-for part in key.split("."):
-    if not isinstance(data, dict) or part not in data:
-        raise SystemExit(1)
-    data = data[part]
-if not isinstance(data, str) or not data:
-    raise SystemExit(1)
-sys.stdout.write(data)
-PYTHON
-}
 
 # Magpie's settings file. The app owns it; the deployment reads the picked
 # list and writes only the pickedModels block back.
@@ -821,47 +793,6 @@ PYTHON
     return "$status"
 }
 
-# One variable of the device credential store. The store is parsed, never
-# sourced, so a line in it cannot run a command.
-magpie_env_value() {
-    local name=$1 file line value=''
-    file="$HOME/$MAGPIE_ENV_FILE"
-    [ -f "$file" ] || return 1
-    while IFS= read -r line || [ -n "$line" ]; do
-        line=${line%$'\r'}
-        case "$line" in
-            '#'*) continue ;;
-            "$name="*) value=${line#*=} ;;
-        esac
-    done < "$file"
-    [ -n "$value" ] || return 1
-    case "$value" in
-        \"*\") value=${value#\"}; value=${value%\"} ;;
-        \'*\') value=${value#\'}; value=${value%\'} ;;
-    esac
-    [ -n "$value" ] || return 1
-    printf '%s' "$value"
-}
-
-# The credential of one provider row, read from the store the catalog names.
-# Status uses this only to report whether the source resolves.
-magpie_provider_credential() {
-    local source=$1 rest key path
-    case "$source" in
-        env:*)
-            magpie_env_value "${source#env:}"
-            return $?
-            ;;
-        json:*)
-            rest=${source#json:}
-            key=${rest##*:}
-            path=${rest%:*}
-            magpie_json_value "$path" "$key"
-            return $?
-            ;;
-    esac
-    return 1
-}
 
 # Whether the deployment runs against the real account home. The engine also
 # runs outside the deployment, so it resolves the account home itself.
@@ -2064,6 +1995,14 @@ magpie_proxy_resolve() {
     printf '%s' "$url"
 }
 
+# Proxy settings become CLI arguments and report fields. Only a bare
+# endpoint can safely travel through those channels.
+magpie_public_proxy() {
+    local endpoint=$1
+    [[ "$endpoint" =~ ^(https?|socks5h?)://[A-Za-z0-9._-]+(:[0-9]+)?/?$ ||
+       "$endpoint" =~ ^(https?|socks5h?)://\[[0-9a-fA-F:]+\](:[0-9]+)?/?$ ]]
+}
+
 # Whether a version is at least a floor.
 magpie_version_at_least() {
     local have=$1 want=$2
@@ -2474,8 +2413,8 @@ magpie_group_providers() {
     local id=$1 depth=$2 members member role candidates provider used=''
     local member_role
     local -a member_list MAGPIE_LOCAL_CANDIDATES
-    [ "$depth" -le 8 ] || return ''
-    members=$(magpie_list_value "$MAGPIE_GROUP_MEMBERS" "$id") || return ''
+    [ "$depth" -le 8 ] || return 1
+    members=$(magpie_list_value "$MAGPIE_GROUP_MEMBERS" "$id") || return 1
     IFS=, read -r -a member_list <<< "$members"
     for member in "${member_list[@]}"; do
         magpie_member_split "$member" || continue
@@ -4155,6 +4094,10 @@ magpie_apply() {
 
     DEPLOY_STEP=magpie-apply.proxy
     MAGPIE_PROXY=$(magpie_proxy_resolve || true)
+    if [ -n "$MAGPIE_PROXY" ] && ! magpie_public_proxy "$MAGPIE_PROXY"; then
+        magpie_fail 'use a proxy endpoint without credentials, path, query or fragment'
+        return 1
+    fi
     MAGPIE_PROXY_TEMPORARY=no
     if [ -n "$MAGPIE_PROXY" ] && magpie_deployment_proxy_url "$MAGPIE_PROXY" >/dev/null; then
         MAGPIE_PROXY_TEMPORARY=yes
@@ -4172,6 +4115,7 @@ proxy"
         # which stops with the deployment is worse than no setting at all.
         MAGPIE_PROXY=$(magpie_proxy_current)
         if [ -n "$MAGPIE_PROXY" ]; then
+            magpie_public_proxy "$MAGPIE_PROXY" || MAGPIE_PROXY='[redacted]'
             printf 'dotfiles: magpie: the providers keep the proxy %s\n' "$MAGPIE_PROXY"
         else
             printf 'dotfiles: magpie: the providers reach the vendors directly\n'
@@ -4942,14 +4886,62 @@ magpie_apply_summary() {
     done
 }
 
-# Whether one credential source resolves. The value is never printed.
-magpie_credential_resolves() {
-    local source=$1
+# Only a status word crosses the process boundary. A store with unsafe
+# permissions is reported without parsing its contents.
+magpie_credential_state() {
+    local source=$1 python
     case "$source" in
-        codex-account) magpie_account_present ;;
-        plugin-account) return 1 ;;
-        *) magpie_provider_credential "$source" >/dev/null 2>&1 ;;
+        codex-account)
+            if magpie_account_present; then printf resolves; else printf missing; fi
+            return ;;
+        plugin-account) printf missing; return ;;
     esac
+    python=$(magpie_python) || { printf missing; return; }
+    "$python" -IS - "$source" "$HOME/$MAGPIE_ENV_FILE" <<'PYTHON'
+import json
+import os
+import stat
+import sys
+
+def status(source, env_path):
+    kind, _, key = source.partition(":")
+    if kind == "json":
+        path, _, key = key.rpartition(":")
+        path = os.path.expanduser(path)
+    else:
+        path = env_path
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "unsafe"
+    info = os.fstat(fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077):
+        os.close(fd)
+        return "unsafe"
+    with os.fdopen(fd, encoding="utf-8") as handle:
+        if kind == "env":
+            value = ""
+            for line in handle:
+                if line.startswith(key + "="):
+                    value = line.partition("=")[2].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+        else:
+            value = json.load(handle)
+            for part in key.split("."):
+                if not isinstance(value, dict):
+                    return "missing"
+                value = value.get(part)
+    return "resolves" if isinstance(value, str) and value.strip() else "missing"
+
+try:
+    print(status(*sys.argv[1:]))
+except (OSError, ValueError):
+    print("missing")
+PYTHON
 }
 
 # Every model id the catalog knows, space separated.
@@ -4982,10 +4974,8 @@ magpie_providers() {
         source=${MAGPIE_PROVIDER_SOURCE[index]}; required=${MAGPIE_PROVIDER_REQUIRED[index]}
         if magpie_provider_present "$preset"; then
             state=present
-        elif magpie_credential_resolves "$source"; then
-            state=resolves
         else
-            state=missing
+            state=$(magpie_credential_state "$source") || return 1
         fi
         printf '%s|%s|%s|%s|%s\n' "$role" "$preset" "$source" "$required" "$state"
     done
@@ -5006,7 +4996,7 @@ magpie_now_ms() {
 # 16 tokens: the cost of the check is one short turn per role.
 magpie_test_role() {
     local role=$1 gateway=$2 live=$3 candidates candidate id response code body
-    local start end message
+    local start end
     local -a candidate_list
     candidates=$(magpie_list_value "$MAGPIE_MODEL_CANDIDATE_ROWS" "$role") || return 1
     IFS=, read -r -a candidate_list <<< "$candidates"
@@ -5034,7 +5024,7 @@ magpie_test_role() {
     body=${response%$'\n'*}
     case "$code" in
         [0-9][0-9][0-9]) ;;
-        *) body=$(printf '%s' "$response" | head -n1); code='' ;;
+        *) code='' ;;
     esac
     if [ "$code" = 200 ] && printf '%s' "$body" | grep -q '"choices"'; then
         if [ -n "$start" ] && [ -n "$end" ]; then
@@ -5044,14 +5034,8 @@ magpie_test_role() {
         fi
         return 0
     fi
-    message=$(printf '%s' "$body" |
-        sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)
-    [ -n "$message" ] || message=$body
-    [ -n "$message" ] || message="http ${code:-none}"
-    # The report is pipe-separated and one line per role.
-    message=${message//|//}
-    message=${message:0:120}
-    printf '%s|%s|error|%s\n' "$role" "$id" "$message"
+    # An error body can repeat a provider key or a request header.
+    printf '%s|%s|error|http %s\n' "$role" "$id" "${code:-none}"
     return 1
 }
 
@@ -5306,6 +5290,14 @@ magpie_status() {
     fi
     proxy=$(magpie_proxy_current)
     if [ -n "$proxy" ]; then
+        if [ "${1:-}" = --check-proxy ]; then
+            desired=$(magpie_proxy_resolve || true)
+            if [ -n "$desired" ] && [ "$proxy" != "$desired" ] &&
+                ! magpie_deployment_proxy_url "$desired"; then
+                missing="$missing matching proxy"
+            fi
+        fi
+        magpie_public_proxy "$proxy" || proxy='[redacted]'
         printf 'proxy|%s\n' "$proxy"
     else
         printf 'proxy|none\n'
@@ -5324,13 +5316,13 @@ magpie_status() {
             credential=owned
         else
             state=missing
-            if magpie_credential_resolves "$source"; then credential=resolves; else credential=missing; fi
+            credential=$(magpie_credential_state "$source") || return 1
         fi
         printf 'provider|%s|%s|credential %s\n' "$role" "$state" "$credential"
         if [ "$state" = missing ] && [ "$required" = yes ]; then
             missing="$missing provider $role"
         fi
-        if [ "$state" = missing ] && [ "$credential" = missing ] && [ "$required" = yes ]; then
+        if [ "$state" = missing ] && [ "$credential" != resolves ] && [ "$required" = yes ]; then
             missing="$missing credential $role"
         fi
     done

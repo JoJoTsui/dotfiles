@@ -1473,7 +1473,7 @@ class MagpieApplyHarness:
                 request = json.loads(self.rfile.read(length) or b"{}")
                 self.server.completions.append(request.get("model"))
                 if self.server.reject_completions:
-                    self.reply(500, {"error": {"message": "the provider refused the turn"}})
+                    self.reply(500, {"error": {"message": "the provider echoed a private-fixture-value"}})
                     return
                 self.reply(200, {"choices": [{"message": {"role": "assistant",
                                                           "content": "pong"}}]})
@@ -2876,6 +2876,15 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(json.loads((self.state / "proxy.txt").read_text()),
                          "http://proxy.example.invalid:8080")
         self.assertIn("no proxy endpoint available", result.stdout)
+    def test_proxy_credentials_never_enter_apply_output_or_settings_argv(self):
+        self.seed_home()
+        for value in ("http://user:private-fixture-value@localhost:7890",
+                      "https://proxy.invalid/?key=private-fixture-value"):
+            result = self.apply(environment={"MAGPIE_PROXY_URL": value})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("private-fixture-value", result.stdout + result.stderr)
+            self.assertFalse(any("private-fixture-value" in command for command in self.commands()))
+
     def test_a_custom_local_template_proxy_is_used_as_it_is(self):
         self.seed_home()
         config = self.home / ".config/chezmoi/chezmoi.toml"
@@ -4061,6 +4070,19 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.assertIn("group|workhorse|", result.stdout)
         self.assertIn("wiring|pi|group/workhorse", result.stdout)
 
+    def test_recovery_checks_a_changed_proxy_but_ignores_a_temporary_listener(self):
+        self.seed_home()
+        self.healthy_gateway()
+        endpoint = "http://127.0.0.1:7890"
+        env = {"MAGPIE_PROXY_URL": endpoint}
+        drift = self.run_command("status", "--check-proxy", environment=env)
+        self.assertNotEqual(drift.returncode, 0)
+        self.assertIn("matching proxy", drift.stderr)
+        env.update(DEPLOY_PROXY_PID="12345", DEPLOY_PROXY_URL=endpoint)
+        temporary = self.run_command("status", "--check-proxy", environment=env)
+        self.assertEqual(temporary.returncode, 0, temporary.stdout + temporary.stderr)
+        self.assertIn("proxy|http://127.0.0.1:7897", temporary.stdout)
+
     def test_the_status_accepts_the_migrated_claude_policy_without_a_subagent_key(self):
         self.seed_home()
         self.healthy_gateway()
@@ -4298,7 +4320,8 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.server.reject_completions = True
         result = self.run_command("test", "workhorse.minimax")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("workhorse.minimax|minimax-cn/MiniMax-M3.1-Flash|error|the provider refused the turn",
+        self.assertNotIn("private-fixture-value", result.stdout + result.stderr)
+        self.assertIn("workhorse.minimax|minimax-cn/MiniMax-M3.1-Flash|error|http 500",
                       result.stdout)
 
     def test_the_test_command_rejects_an_unknown_role(self):
@@ -4413,6 +4436,40 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
                 result = self.run_command(*arguments)
                 self.assertNotIn("sk-fixture", result.stdout)
                 self.assertNotIn("sk-fixture", result.stderr)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX credential file modes")
+    def test_providers_only_resolves_private_regular_files(self):
+        self.seed_home()
+        self.provision(["zed"])
+        stores = [self.home / ".config/dotfiles/magpie.env", self.home / ".pi/agent/auth.json"]
+
+        def check(state):
+            result = self.run_command("providers")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("sk-fixture", result.stdout + result.stderr)
+            for role in ("openai", "minimax-cn"):
+                row = next(line for line in result.stdout.splitlines() if line.startswith(role + "|"))
+                self.assertEqual(row.split("|")[-1], state)
+
+        for path in stores:
+            path.chmod(0o600)
+        check("resolves")
+        for path in stores:
+            path.chmod(0o640)
+        check("unsafe")
+        for path in stores:
+            path.chmod(0o600)
+            moved = path.rename(path.with_suffix(".backup"))
+            path.symlink_to(moved)
+        check("unsafe")
+
+    def test_status_omits_private_proxy_details(self):
+        self.seed_home()
+        self.healthy_gateway()
+        (self.state / "proxy.txt").write_text(json.dumps("https://proxy.invalid/private-fixture-value"))
+        result = self.run_command("status")
+        self.assertIn("proxy|[redacted]", result.stdout)
+        self.assertNotIn("private-fixture-value", result.stdout + result.stderr)
 
     def test_the_providers_report_names_the_source_and_never_the_value(self):
         self.seed_home(credentials=False)
