@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pins import common_pin, manager_pin
@@ -300,6 +301,17 @@ esac
                 self.assertIn("uncommitted-working-tree-marker", (self.home / ".env_core").read_text())
                 self.assertFalse((self.home / ".env_core").is_symlink())
                 self.assertFalse((self.home / ".local/lib/dotfiles/__pycache__").exists())
+                budget_probe = self.home / ".local/lib/dotfiles/resource_budget.py"
+                budget = subprocess.run(
+                    [sys.executable, budget_probe, "--cgroup-root", self.root / "no-cgroup",
+                     "--task-cpus", "1", "--task-memory-bytes", "1048576"],
+                    env={"HOME": str(self.home), "PATH": os.defpath},
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(budget.returncode, 0, budget.stderr)
+                measured = json.loads(budget.stdout)
+                self.assertEqual(measured["child_parallelism"], 1)
+                self.assertEqual(measured["usable_memory_bytes"], 1048576)
                 self.assertTrue((self.home / ".local/bin/nu-login").stat().st_mode & 0o100)
                 self.assertEqual((self.home / ".vscode-server/data/Machine/settings.json").exists(), role == "remote-compute")
                 # Claude Code is device-owned off macOS: the Magpie branch is

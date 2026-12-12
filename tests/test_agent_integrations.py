@@ -17,6 +17,9 @@ class AgentIntegrationTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.source = self.root / "repo"
         shutil.copytree(SOURCE / "deployment", self.source / "deployment")
+        probe = Path("dot_local/lib/dotfiles/resource_budget.py")
+        (self.source / probe.parent).mkdir(parents=True)
+        shutil.copyfile(SOURCE / probe, self.source / probe)
         self.script = self.source / "deployment/legacy/agent-integrations.sh"
         self.home = self.root / "home"
         self.live = self.root / "live"
@@ -303,6 +306,21 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(before, sorted(str(p) for p in backups.rglob("*")))
         checked = self.run_policy("--check")
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+    def test_legacy_instructions_ship_the_resource_probe_and_check_for_drift(self):
+        self.fetch()
+        result = self.run_policy("--apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        relative = ".local/lib/dotfiles/resource_budget.py"
+        probe = self.home / relative
+        self.assertIn("~/" + relative, (self.home / ".codex/AGENTS.md").read_text())
+        self.assertTrue(probe.is_file())
+        self.assertEqual(probe.read_bytes(), (SOURCE / "dot_local/lib/dotfiles/resource_budget.py").read_bytes())
+        probe.write_text("changed\n")
+        result = self.run_policy("--check")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("DRIFT " + relative, result.stdout)
+        self.assertEqual(probe.read_text(), "changed\n")
 
     def test_device_owned_graphify_entries_are_preserved(self):
         """A device skill with the selected name keeps its own bytes.

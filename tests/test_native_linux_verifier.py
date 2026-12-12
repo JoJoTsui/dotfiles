@@ -19,12 +19,12 @@ import native_linux
 class LinuxDefaultAgentSelectionTests(unittest.TestCase):
     """The native verifier checks the public all-agent selection, DSH agents included."""
 
-    def public_plan(self, agents=None):
+    def public_plan(self, agents=None, profile="linux-remote-compute"):
         with tempfile.TemporaryDirectory(prefix="dotfiles-linux-plan-") as temporary:
             home = Path(temporary) / "not-created"
             command = [
                 "/bin/bash", str(native_linux.SOURCE / "bootstrap.sh"), "--home", str(home),
-                "--plan", "--platform", "linux", "--arch", "x86_64",
+                "--plan", "--profile", profile, "--arch", "x86_64",
             ]
             if agents is not None:
                 command += ["--agents", ",".join(agents)]
@@ -33,6 +33,15 @@ class LinuxDefaultAgentSelectionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(home.exists())
             return json.loads(result.stdout)
+
+    def test_the_native_gate_accepts_only_the_ordinary_remote_compute_plan(self):
+        native_linux.require_remote_compute_plan(self.public_plan())
+        with self.assertRaisesRegex(RuntimeError, "excludes the T9K job surface"):
+            native_linux.require_remote_compute_plan(self.public_plan(profile="t9k"))
+        for profile in ("linux-workstation", "wsl-remote-compute", "macos-remote-compute"):
+            with self.subTest(profile=profile), self.assertRaisesRegex(
+                    RuntimeError, "does not target Linux x86_64 remote compute"):
+                native_linux.require_remote_compute_plan(self.public_plan(profile=profile))
 
     def test_the_native_verifier_expects_every_public_default_agent(self):
         plan = self.public_plan()
@@ -98,7 +107,7 @@ class LinuxDefaultAgentSelectionTests(unittest.TestCase):
         for missing in ("dsh", "dsh-tui"):
             with self.subTest(missing=missing):
                 narrowed = {**plan, "agents": [name for name in plan["agents"] if name != missing]}
-                with self.assertRaisesRegex(RuntimeError, "default agents and CodeGraph"):
+                with self.assertRaisesRegex(RuntimeError, "default agents"):
                     native_linux.require_default_agents(narrowed)
 
 
@@ -492,20 +501,26 @@ class LinuxOwnedSnapshotTests(unittest.TestCase):
 
 class LinuxIsolationTests(unittest.TestCase):
     def test_cgroup_v2_quota_is_the_budget_and_not_the_visible_host_cpu_count(self):
-        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(os, "cpu_count", return_value=14):
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(os, "cpu_count", return_value=14), \
+             mock.patch.object(os, "sched_getaffinity", return_value=set(range(9)), create=True):
             root = Path(temporary)
-            (root / "cpu.max").write_text("400000 100000\n")
-            (root / "memory.max").write_text("8589934592\n")
+            (root / "cpu.max").write_text("250000 100000\n")
+            (root / "memory.max").write_text("2147483648\n")
             (root / "cpu.stat").write_text("nr_throttled 4\nthrottled_usec 123\n")
             resources = native_linux.resource_snapshot(root)
         self.assertEqual(resources["host_visible_cpus"], 14)
-        self.assertEqual(resources["usable_cpus"], 4)
-        self.assertEqual(resources["child_parallelism"], 3)
-        self.assertEqual(resources["cgroup_memory_limit_bytes"], 8589934592)
+        self.assertEqual(resources["affinity_cpus"], 9)
+        self.assertEqual(resources["task_cpu_grant"], 4)
+        self.assertEqual(resources["task_memory_bytes"], 8589934592)
+        self.assertEqual(resources["usable_cpus"], 2.5)
+        self.assertEqual(resources["child_parallelism"], 1)
+        self.assertEqual(resources["cgroup_memory_limit_bytes"], 2147483648)
+        self.assertEqual(resources["usable_memory_bytes"], 2147483648)
         self.assertEqual(resources["cpu_stat"]["throttled_usec"], 123)
 
     def test_cgroup_v1_unlimited_sentinels_keep_the_explicit_task_grant(self):
-        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(os, "cpu_count", return_value=14):
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(os, "cpu_count", return_value=14), \
+             mock.patch.object(os, "sched_getaffinity", return_value=set(range(9)), create=True):
             root = Path(temporary)
             (root / "cpu").mkdir()
             (root / "memory").mkdir()
@@ -515,8 +530,89 @@ class LinuxIsolationTests(unittest.TestCase):
             resources = native_linux.resource_snapshot(root)
         self.assertIsNone(resources["cgroup_cpu_quota"])
         self.assertIsNone(resources["cgroup_memory_limit_bytes"])
+        self.assertEqual(resources["cgroup_cpu_state"], "unlimited")
+        self.assertEqual(resources["cgroup_memory_state"], "unlimited")
         self.assertEqual(resources["usable_cpus"], 4)
         self.assertEqual(resources["child_parallelism"], 3)
+        self.assertEqual(resources["usable_memory_bytes"], 8589934592)
+
+    def test_mixed_controllers_are_measured_independently(self):
+        probe = native_linux.resource_budget
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(os, "cpu_count", return_value=14), \
+             mock.patch.object(os, "sched_getaffinity", return_value={0, 1}, create=True):
+            root = Path(temporary)
+            combined = root / "cpu,cpuacct"
+            combined.mkdir()
+            (combined / "cpu.cfs_quota_us").write_text("300000\n")
+            (combined / "cpu.cfs_period_us").write_text("100000\n")
+            memory_v1 = root / "memory/memory.limit_in_bytes"
+            memory_v1.parent.mkdir()
+            memory_v1.write_text("3145728\n")
+            (root / "cpu.max").write_text("max 100000\n")
+            preferred = probe.resource_snapshot(root, task_memory_bytes=1048576)
+            self.assertEqual(preferred["cgroup_cpu_state"], "unlimited")
+            self.assertEqual(preferred["memory_cgroup"], str(memory_v1))
+            self.assertEqual(preferred["usable_memory_bytes"], 1048576)
+
+            (root / "cpu.max").unlink()
+            memory_v2 = root / "memory.max"
+            memory_v2.write_text("2097152\n")
+            measured = probe.resource_snapshot(root)
+            self.assertEqual(measured["cgroup_cpu_quota"], 3)
+            self.assertEqual(measured["cpu_cgroup"], str(combined))
+            self.assertEqual(measured["memory_cgroup"], str(memory_v2))
+            self.assertEqual(measured["usable_cpus"], 2)
+            self.assertEqual(measured["child_parallelism"], 1)
+
+    def test_unknown_limits_start_at_half_and_malformed_v2_does_not_use_stale_v1_cpu(self):
+        probe = native_linux.resource_budget
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(os, "cpu_count", return_value=14), \
+             mock.patch.object(os, "sched_getaffinity", return_value=set(range(8)), create=True):
+            root = Path(temporary)
+            missing = probe.resource_snapshot(root)
+            self.assertIsNone(missing["cpu_cgroup"])
+            self.assertIsNone(missing["usable_memory_bytes"])
+            self.assertEqual(missing["child_parallelism"], 4)
+
+            (root / "cpu").mkdir()
+            (root / "cpu/cpu.cfs_quota_us").write_text("300000\n")
+            (root / "cpu/cpu.cfs_period_us").write_text("100000\n")
+            (root / "cpu.max").write_text("300000 0\n")
+            (root / "memory.max").write_text("unknown-ceiling\n")
+            malformed = probe.resource_snapshot(root)
+            self.assertEqual(malformed["cgroup_cpu_state"], "unknown")
+            self.assertEqual(malformed["cgroup_memory_state"], "unknown")
+            self.assertEqual(malformed["cpu_cgroup"], str(root))
+            self.assertEqual(malformed["child_parallelism"], 4)
+
+    def test_resource_cli_reports_sub_cpu_quota_and_rejects_invalid_task_grants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "cpu.max").write_text("50000 100000\n")
+            (root / "memory.max").write_text("max\n")
+            command = [sys.executable, native_linux.resource_budget.__file__, "--cgroup-root", str(root)]
+            result = subprocess.run([*command, "--task-cpus", "2.5", "--task-memory-bytes", "1048576"],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            resources = json.loads(result.stdout)
+            self.assertEqual(resources["usable_cpus"], 0.5)
+            self.assertEqual(resources["child_parallelism"], 1)
+            self.assertEqual(resources["usable_memory_bytes"], 1048576)
+            for argument, value in (("--task-cpus", "nan"), ("--task-cpus", "0"),
+                                    ("--task-memory-bytes", "-1")):
+                with self.subTest(argument=argument, value=value):
+                    invalid = subprocess.run([*command, argument, value], capture_output=True,
+                                             text=True, timeout=10)
+                    self.assertEqual(invalid.returncode, 2)
+                    self.assertIn(argument, invalid.stderr)
+                    self.assertEqual(invalid.stdout, "")
+
+    def test_child_environment_applies_the_measured_worker_bound(self):
+        with mock.patch.object(native_linux, "resource_snapshot", return_value={"child_parallelism": 2}):
+            environment = native_linux.clean_environment(Path("/fixture"), Path("/fixture/tmp"))
+        self.assertEqual(environment["MAKEFLAGS"], "-j2")
+        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "RAYON_NUM_THREADS"):
+            self.assertEqual(environment[name], "2")
 
     def test_existing_or_overlapping_home_is_refused_before_writes(self):
         with tempfile.TemporaryDirectory() as temporary:

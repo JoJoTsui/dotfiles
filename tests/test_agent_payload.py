@@ -266,6 +266,11 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertFalse(any(p.is_symlink() for directory in (shared, claude) for p in directory.rglob("*")))
         self.assertFalse((self.home / ".kimi-code/AGENTS.md").exists(),
                          "the retired Kimi brand file must not be recreated")
+        resource_probe = ".local/lib/dotfiles/resource_budget.py"
+        installed_probe = self.home / resource_probe
+        self.assertFalse(installed_probe.is_symlink())
+        self.assertEqual(installed_probe.read_bytes(),
+                         (SOURCE / "dot_local/lib/dotfiles/resource_budget.py").read_bytes())
         for relative in (".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/CLAUDE.md",
                          ".pi/agent/AGENTS.md", ".config/opencode/AGENTS.md",
                          ".minimax/AGENTS.md", ".qoder/AGENTS.md"):
@@ -277,7 +282,7 @@ class AgentPayloadTests(unittest.TestCase):
             self.assertIn("Desired conflict policy", instructions)
             self.assertIn("Safety and authority", instructions)
             self.assertIn("Clean up only worktrees", instructions)
-            self.assertIn("max(1, usable - 1)", instructions)
+            self.assertIn(f"~/{resource_probe}", instructions)
             self.assertNotIn("commit every change", instructions)
             self.assertNotIn("PIXI_JOBS", instructions)
         self.assertNotIn("/t9k/", (self.home / ".agents/RTK.md").read_text())

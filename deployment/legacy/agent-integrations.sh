@@ -497,6 +497,9 @@ while IFS='|' read -r operation resource relative; do
         *) fail 'unsupported payload operation' ;;
     esac
 done < "$ROOT/deployment/agent-payload/targets.tsv"
+probe="$ROOT/dot_local/lib/dotfiles/resource_budget.py"
+[ -f "$probe" ] && [ ! -L "$probe" ] || fail 'missing or linked resource budget probe'
+plan_file "$probe" .local/lib/dotfiles/resource_budget.py 0644
 while IFS='|' read -r format relative; do
     case "$format" in ''|\#*) continue ;; esac
     [ -f "$HOME/$relative" ] || continue

@@ -13,6 +13,7 @@ default-port `magpie status` could otherwise reach the real account's gateway.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,11 @@ import native_report
 from pins import common_pin, manager_pin
 
 SOURCE = Path(__file__).resolve().parents[1]
+RESOURCE_PROBE = importlib.util.spec_from_file_location(
+    "dotfiles_resource_budget", SOURCE / "dot_local/lib/dotfiles/resource_budget.py",
+)
+resource_budget = importlib.util.module_from_spec(RESOURCE_PROBE)
+RESOURCE_PROBE.loader.exec_module(resource_budget)
 REQUIRED_SUITES = (
     "test_shell_behavior.py", "test_agent_payload.py", "test_codegraph.py",
     "test_history_behavior.py", "test_local_history_behavior.py", "test_portable_history_import.py",
@@ -63,6 +69,12 @@ def native_runtime_available():
     the Linux target, so its report is unavailable rather than passed.
     """
     return sys.platform == "linux" and platform.machine() == "x86_64"
+
+
+def require_remote_compute_plan(plan):
+    require(plan["platform"] == "linux" and plan["arch"] == "x86_64" and plan["role"] == "remote-compute",
+            "plan does not target Linux x86_64 remote compute")
+    require(plan.get("t9kJobs") is False, "native Linux acceptance excludes the T9K job surface")
 
 
 def require_default_agents(plan):
@@ -248,45 +260,9 @@ def validate_paths(home, artifacts, source=SOURCE):
             "artifacts must be absent or an empty directory")
 
 
-def resource_snapshot(cgroup=Path("/sys/fs/cgroup")):
-    host_cpus = os.cpu_count() or 1
-    cpu_quota = None
-    cpu_stat = {}
-    cpu_path = None
-    for root, quota_name, period_name in (
-            (cgroup, "cpu.max", None),
-            (cgroup / "cpu", "cpu.cfs_quota_us", "cpu.cfs_period_us"),
-            (cgroup / "cpu,cpuacct", "cpu.cfs_quota_us", "cpu.cfs_period_us")):
-        if not (root / quota_name).is_file():
-            continue
-        cpu_path = str(root)
-        if period_name is None:
-            quota, period = (root / quota_name).read_text().split()
-        else:
-            quota = (root / quota_name).read_text().strip()
-            period = (root / period_name).read_text().strip()
-        if quota != "max" and int(quota) > 0:
-            cpu_quota = int(quota) / int(period)
-        if (root / "cpu.stat").is_file():
-            cpu_stat = {name: int(value) for name, value in
-                        (line.split() for line in (root / "cpu.stat").read_text().splitlines())}
-        break
-    memory_limit = None
-    memory_path = None
-    for path in (cgroup / "memory.max", cgroup / "memory/memory.limit_in_bytes"):
-        if path.is_file():
-            memory_path = str(path)
-            value = path.read_text().strip()
-            if value != "max" and 0 < int(value) < 2 ** 60:
-                memory_limit = int(value)
-            break
-    usable = min(host_cpus, TASK_CPUS, cpu_quota if cpu_quota is not None else TASK_CPUS)
-    return {"host_visible_cpus": host_cpus, "task_cpu_grant": TASK_CPUS,
-            "cgroup_cpu_quota": cpu_quota, "usable_cpus": usable,
-            "child_parallelism": max(1, int(usable) - 1), "cpu_cgroup": cpu_path,
-            "cpu_stat": cpu_stat, "task_memory_bytes": TASK_MEMORY_BYTES,
-            "cgroup_memory_limit_bytes": memory_limit, "memory_cgroup": memory_path}
-
+def resource_snapshot(cgroup=resource_budget.CGROUP):
+    return resource_budget.resource_snapshot(cgroup, task_cpus=TASK_CPUS,
+                                             task_memory_bytes=TASK_MEMORY_BYTES)
 
 def clean_environment(home, temporary):
     parallelism = str(resource_snapshot()["child_parallelism"])
@@ -739,11 +715,8 @@ def main():
         def planning():
             selection_args = ["--agents", ",".join(selection)] if selection is not None else []
             plan = json.loads(command("remote-plan", [*bootstrap, "--profile", "linux-remote-compute", *selection_args, "--plan"]))
-            legacy = json.loads(command("legacy-plan", [*bootstrap, "--class", "t9k", *selection_args, "--plan"]))
-            require(plan == legacy, "legacy T9K and canonical remote-compute plans differ")
             require(not args.home.exists(), "planning created the validation home")
-            require(plan["platform"] == "linux" and plan["arch"] == "x86_64" and plan["role"] == "remote-compute",
-                    "plan does not target Linux x86_64 remote compute")
+            require_remote_compute_plan(plan)
             if selection is None:
                 require_default_agents(plan)
             else:

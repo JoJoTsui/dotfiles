@@ -6,49 +6,18 @@ use. Measure first, then cap parallelism and memory.
 
 ## Detect the budget
 
+Run the [resource probe](../dot_local/lib/dotfiles/resource_budget.py) on the
+execution host. Include the scheduler's grants when you have them:
+
 ```sh
-#!/bin/sh
-set -eu
-ncpu=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
-if [ -r /sys/fs/cgroup/cpu.max ]; then
-    set -- $(cat /sys/fs/cgroup/cpu.max)
-    quota=$1; period=$2
-elif [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ]; then
-    quota=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us)
-    period=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us)
-    [ "$quota" -le 0 ] 2>/dev/null && quota=max
-else
-    quota=max; period=0
-fi
-if [ "$quota" = max ] || [ "${quota:-0}" -le 0 ] 2>/dev/null; then
-    cpus=$ncpu
-else
-    cpus=$((quota / period)); [ "$cpus" -lt 1 ] && cpus=1
-    [ "$cpus" -gt "$ncpu" ] && cpus=$ncpu
-fi
-if [ -r /sys/fs/cgroup/memory.max ]; then
-    mem=$(cat /sys/fs/cgroup/memory.max)
-elif [ -r /sys/fs/cgroup/memory/memory.limit_in_bytes ]; then
-    mem=$(cat /sys/fs/cgroup/memory/memory.limit_in_bytes)
-else
-    mem=$(awk '/MemAvailable/{print $2*1024}' /proc/meminfo 2>/dev/null || echo unknown)
-fi
-case "$mem" in
-    max|unknown) ;;
-    *) [ "$mem" -ge 1152921504606846976 ] 2>/dev/null && mem=unlimited ;;
-esac
-echo "host_cpus=$ncpu effective_cpus=$cpus memory_limit_bytes=$mem"
+python3 "$HOME/.local/lib/dotfiles/resource_budget.py" --task-cpus 4 --task-memory-bytes 8589934592
 ```
 
-Example from this workstation (Docker, cgroup v1):
-
-```text
-host_cpus=64 effective_cpus=46 memory_limit_bytes=83751862272
-```
-
-`nproc` shows 64, the quota allows 46, and the memory ceiling is about 78 GiB.
-`MemAvailable` on this host describes the machine, not the container, so prefer
-the cgroup value.
+Use `child_parallelism` for tool-level worker limits and `usable_memory_bytes`
+for memory planning. The probe reads the visible cgroup controller mount and
+reports CPU affinity separately from the host's visible CPU count. Supply
+`--cgroup-root` when the job mounts its controller files elsewhere. The
+scheduler grant still applies if the container cannot see its full hierarchy.
 
 ## Signals and checks
 
@@ -72,7 +41,5 @@ the cgroup value.
 | OpenMP / BLAS | `OMP_NUM_THREADS=N`, `OPENBLAS_NUM_THREADS=N`, `MKL_NUM_THREADS=N` |
 | Node | `NODE_OPTIONS=--max-old-space-size=<MB>` |
 
-Use `max(1, usable - 1)` for `N`, where `usable` is the smallest of the scheduler
-or task grant, the cgroup quota, and `nproc`. Use half the budget when the limit
-is unknown. A throttled or OOM-killed run is evidence to reduce, not to retry
-unchanged.
+Use the probe's worker count for `N`. Reduce load after throttling or an
+out-of-memory kill.

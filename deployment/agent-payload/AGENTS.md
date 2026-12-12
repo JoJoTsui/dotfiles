@@ -87,12 +87,10 @@ wider; batch output for agent work; ShellCheck/shfmt, `just` recipes, and
 
 ## Resource limits
 
-Measure cgroup quota before builds/parallel jobs/downloads (`cpu.max`,
-`memory.max` on v2 win over host `nproc`/`MemAvailable`; sentinel values are
-unlimited). Cap parallelism at `max(1, usable - 1)` via the tool's own flags
-(`MAKEFLAGS`, `-j`, `-n`, thread env vars, Pixi operation flags). Unknown limit:
-start at half. Throttling/OOM means reduce, not retry. Check `df -h .` before
-large writes.
+Before builds or parallel jobs, run `python3 ~/.local/lib/dotfiles/resource_budget.py`
+on the execution host. Include scheduler grants and apply the worker count through
+the tool's own flags. Reduce load after throttling or OOM. Check `df -h .`
+before large writes.
 
 ## Shared hosts and remote jobs
 
