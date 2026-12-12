@@ -20,6 +20,8 @@ credentials
 credentials.*
 *.pem
 *.token
+.env
+magpie.env
 
 # Atuin runtime/auth/history are device state, never source payloads.
 dot_atuin/
