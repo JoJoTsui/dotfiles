@@ -360,6 +360,7 @@ function Stop-Deployment([string]$Message) { throw $Message }
 $Source = $env:DOTFILES_TEST_SOURCE
 $TargetHome = $env:DOTFILES_TEST_TARGET_HOME
 $script:FailureCode = 1
+. (Join-Path $env:DOTFILES_TEST_SOURCE 'deployment/windows-releases.ps1')
 . (Join-Path $env:DOTFILES_TEST_SOURCE 'deployment/windows.ps1')
 $exceptions = @([IO.File]::ReadAllText((Join-Path $env:DOTFILES_TEST_SOURCE 'deployment/windows-assets.json')) | ConvertFrom-Json)
 $script:FixtureDownloads = 0
