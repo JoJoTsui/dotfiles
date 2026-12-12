@@ -18,8 +18,10 @@ CAVEMAN_GROUP = (
     "caveman-optimize", "caveman-review", "caveman-setup", "caveman-stats",
     "megacave", "ultracave",
 )
-# Keep the distinct diagnosis, migration, and behavior-preservation workflows.
-GENERIC_ENGINEERING = ("investigate-first", "migration", "safe-refactor")
+DEFAULT_WORKFLOWS = (
+    "bro", "code-review", "diagnosing-bugs", "domain-modeling", "fast-anything",
+    "grilling", "migration", "poteto-help", "poteto-mode", "safe-refactor",
+)
 ACADEMIC_SUITE = {
     "academic-paper", "academic-paper-reviewer", "deep-research", "sr-screener",
 }
@@ -28,7 +30,8 @@ OPTIONAL_WORKFLOWS = (
     "setup-ts-deep-modules", "git-guardrails-claude-code", "chief-of-staff",
     "claude-handoff", "loop-me", "writing-fragments", "writing-shape",
     "writing-beats", "lean-build", "surgical-patch", "verify-and-stop", "reflect",
-    "wt-switch-create", "make-bot-ui",
+    "wt-switch-create", "make-bot-ui", "ask-matt", "grill-with-docs", "implement",
+    "investigate-first", "wait-what",
 )
 DESIGN_GROUP = ("baoyu-diagram", "baoyu-slide-deck", "guizang-ppt-skill", "impeccable")
 LARK_DOCS = ("lark-base", "lark-doc", "lark-drive", "lark-markdown",
@@ -143,12 +146,6 @@ console.log(JSON.stringify({ok: true}));
             receipt = json.loads(result.stdout)
             self.assertTrue(receipt["smoke"])
             self.assertEqual((receipt["widthMm"], receipt["heightMm"]), (183, 91.5))
-
-    def test_the_generic_engineering_skills_stay_automatic(self):
-        selections = catalog_selections()
-        for name in GENERIC_ENGINEERING:
-            with self.subTest(name=name):
-                self.assertEqual(selections[name], "auto")
 
     def test_pstack_and_fast_anything_keep_their_reviewed_selections_and_pins(self):
         rows = {}
@@ -273,9 +270,9 @@ console.log(JSON.stringify({ok: true}));
     def test_openapi_explorer_is_optional_and_daily_skills_stay_automatic(self):
         selections = catalog_selections()
         self.assertEqual(selections["lark-openapi-explorer"], "lark")
-        for name in ("grill-with-docs", "to-spec", "to-tickets", "implement-spec",
+        for name in (*DEFAULT_WORKFLOWS, "to-spec", "to-tickets", "implement-spec",
                      "improve-codebase-architecture", "humanizer", "humanizer-zh",
-                     "lark-doc", "caveman", "code-review"):
+                     "lark-doc", "caveman"):
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
 
@@ -333,7 +330,8 @@ class SkillSelectionTests(unittest.TestCase):
         # Tagged representatives plus every optional workflow make selection
         # and pruning observable without fetching upstream resources.
         for name in ("caveman-review", "impeccable", "lark-openapi-explorer",
-                     "worktrunk", "academic-pipeline", *OPTIONAL_WORKFLOWS, *sorted(ACADEMIC_SUITE)):
+                     "worktrunk", "academic-pipeline", *DEFAULT_WORKFLOWS, *OPTIONAL_WORKFLOWS,
+                     *sorted(ACADEMIC_SUITE)):
             skill = self.library / name
             skill.mkdir()
             (skill / "SKILL.md").write_text(
@@ -455,7 +453,7 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertEqual(selected.returncode, 0, selected.stderr)
         for root in MANAGED_ROOTS:
             self.assertTrue(set(OPTIONAL_WORKFLOWS) <= self.managed_names(root))
-        for name in ("reflect", "make-bot-ui"):
+        for name in ("reflect", "make-bot-ui", "investigate-first"):
             named = self.deploy(skills=name)
             self.assertEqual(named.returncode, 0, named.stderr)
             for root in MANAGED_ROOTS:
@@ -463,12 +461,15 @@ class SkillSelectionTests(unittest.TestCase):
                 self.assertIn((name, root), self.inventory())
         deselected = self.deploy()
         self.assertEqual(deselected.returncode, 0, deselected.stderr)
+        inventory = self.inventory()
         for root in MANAGED_ROOTS:
             self.assertTrue(set(OPTIONAL_WORKFLOWS).isdisjoint(self.managed_names(root)))
             for name in OPTIONAL_WORKFLOWS:
-                self.assertNotIn((name, root), self.inventory())
-        self.assertIn("tdd", self.managed_names())
-        self.assertIn("implement-spec", self.managed_names())
+                self.assertNotIn((name, root), inventory)
+            for name in (*DEFAULT_WORKFLOWS, "tdd", "implement-spec"):
+                self.assertIn((name, root), inventory)
+                self.assertEqual((self.home / root / name / "SKILL.md").read_bytes(),
+                                 (self.library / name / "SKILL.md").read_bytes())
 
     def test_a_tag_deploys_only_its_own_group(self):
         result = self.deploy(skills="caveman")

@@ -45,6 +45,24 @@ graph per question and initialize any new index explicitly. Register
 `graphify-mcp <absolute graph path>` for a project only when the installed
 package exposes the MCP server. See [CodeGraph verification](verification/codegraph.md).
 
+### Overlapping workflows
+
+The default profile keeps one entry point for each task below. To restore
+specific shortcuts, set `DOTFILES_SKILLS=grill-with-docs,implement` on each
+bootstrap apply. The `optional` tag installs the entire optional group.
+
+| Task | Default | Optional shortcut |
+| --- | --- | --- |
+| Choose a workflow | `poteto-help` checks the installed skills and playbooks | `ask-matt` describes the upstream Matt Pocock workflow, including optional steps |
+| Interview and document a decision | Use `grilling` for questions and `domain-modeling` for the glossary and ADRs | `grill-with-docs` calls both skills |
+| Implement work | Use `implement-spec` for a ticket graph or `tdd` and `code-review` for a single ticket | `implement` combines the single-ticket steps |
+| Diagnose a regression | `diagnosing-bugs` reproduces the failure and checks the fix | `investigate-first` stops at evidence and a cause |
+| Clarify a reply | `bro` restates the last reply in plain language | `wait-what` requests Simplified Technical English |
+
+Choose `baoyu-slide-deck` for slide images and `guizang-ppt-skill` for a
+single HTML presentation. Use `baoyu-diagram` for SVG and PNG exports and
+`show-me` for a visual explanation in the current conversation.
+
 ## Ownership and recovery
 
 Use the catalog and bootstrap to write managed skill roots. Keep manual
@@ -59,6 +77,10 @@ skills, and symlinks. A device directory with the selected bytes can be
 adopted on apply and pruned after a later deselection. A directory with
 different bytes stays device-owned until the operator resolves the collision.
 See the [copy and prune tests](../tests/test_skill_copy_roots.py).
+
+This selection takes effect on a source apply. Relinking a legacy T9K
+home leaves its existing library in place. The legacy integration adapter
+handles the Graphify opt-in separately.
 
 On Unix, one comparison checks names, types, permissions and bytes across
 the managed roots. Matching copies stay in place. A missing Python runtime

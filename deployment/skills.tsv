@@ -12,7 +12,7 @@ archify-figures|git|https://github.com/tt-a1i/archify|main|.|optional
 arboreto|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/arboreto|auto
 architect|git|https://github.com/cursor/plugins|main|pstack/skills/architect|auto
 arena|git|https://github.com/cursor/plugins|main|pstack/skills/arena|auto
-ask-matt|git|https://github.com/mattpocock/skills|main|skills/engineering/ask-matt|auto
+ask-matt|git|https://github.com/mattpocock/skills|main|skills/engineering/ask-matt|optional
 automate-me|git|https://github.com/cursor/plugins|main|pstack/skills/automate-me|auto
 baoyu-diagram|git|https://github.com/jimliu/baoyu-skills|main|skills/baoyu-diagram|auto
 baoyu-slide-deck|git|https://github.com/jimliu/baoyu-skills|main|skills/baoyu-slide-deck|auto
@@ -53,7 +53,7 @@ gget|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/gget|
 git-guardrails-claude-code|git|https://github.com/mattpocock/skills|main|skills/misc/git-guardrails-claude-code|optional
 graphify|git|https://github.com/Graphify-Labs/graphify|v0.9.103|graphify|graphify
 grill-me|git|https://github.com/mattpocock/skills|main|skills/productivity/grill-me|optional
-grill-with-docs|git|https://github.com/mattpocock/skills|main|skills/engineering/grill-with-docs|auto
+grill-with-docs|git|https://github.com/mattpocock/skills|main|skills/engineering/grill-with-docs|optional
 grilling|git|https://github.com/mattpocock/skills|main|skills/productivity/grilling|auto
 gtars|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/gtars|auto
 guizang-ppt-skill|git|https://github.com/op7418/guizang-ppt-skill|main|.|auto
@@ -63,12 +63,12 @@ hugging-science|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|s
 humanizer|git|https://github.com/blader/humanizer|main|.|auto
 humanizer-zh|git|https://github.com/op7418/Humanizer-zh|main|.|auto
 impeccable|git|https://github.com/pbakaus/impeccable|main|.agents/skills/impeccable|auto
-implement|git|https://github.com/mattpocock/skills|main|skills/engineering/implement|auto
+implement|git|https://github.com/mattpocock/skills|main|skills/engineering/implement|optional
 implement-spec|git|https://github.com/mattpocock/skills|main|skills/engineering/implement-spec|auto
 improve-codebase-architecture|git|https://github.com/mattpocock/skills|main|skills/engineering/improve-codebase-architecture|auto
 in-your-own-words|git|https://github.com/cursor/plugins|main|pstack/skills/in-your-own-words|auto
 interrogate|git|https://github.com/cursor/plugins|main|pstack/skills/interrogate|auto
-investigate-first|git|https://github.com/JuliusBrussee/caveman|main|skills/investigate-first|auto
+investigate-first|git|https://github.com/JuliusBrussee/caveman|main|skills/investigate-first|optional
 ketchup|git|https://github.com/cursor/plugins|main|pstack/skills/ketchup|auto
 ketchup-video|git|https://github.com/cursor/plugins|main|pstack/skills/ketchup-video|auto
 lamindb|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/lamindb|auto
@@ -177,7 +177,7 @@ typescript-best-practices|git|https://github.com/cursor/plugins|main|pstack/skil
 ultracave|git|https://github.com/JuliusBrussee/caveman|main|skills/ultracave|caveman
 unslop|git|https://github.com/cursor/plugins|main|pstack/skills/unslop|auto
 verify-and-stop|git|https://github.com/JuliusBrussee/caveman|main|skills/verify-and-stop|optional
-wait-what|git|https://github.com/mattpocock/skills|main|skills/productivity/wait-what|auto
+wait-what|git|https://github.com/mattpocock/skills|main|skills/productivity/wait-what|optional
 wayfinder|git|https://github.com/mattpocock/skills|main|skills/engineering/wayfinder|auto
 why|git|https://github.com/cursor/plugins|main|pstack/skills/why|auto
 wizard|git|https://github.com/mattpocock/skills|main|skills/engineering/wizard|auto
