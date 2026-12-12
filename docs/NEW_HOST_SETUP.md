@@ -31,8 +31,8 @@ native Windows currently supports x86-64 only. WSL runs the Unix bootstrap
 inside the distribution and provides Nushell, Bash, and Zsh.
 
 Headless hosts that need the loopback proxy can add `--proxy` to a full
-deployment. Set `MIHOMO_SUBSCRIPTION_URL` first; the action installs the pinned
-Mihomo release and refreshes the profile. See [headless proxy](PROXY.md).
+deployment. Set `MIHOMO_SUBSCRIPTION_URL` first. See [headless proxy](PROXY.md)
+for release verification and profile refresh.
 
 For native Windows, run PowerShell 5.1 or newer from the checkout:
 
@@ -53,9 +53,8 @@ role they intend to use.
 
 ## Choose optional tools and agents
 
-All nine supported coding agents (eight Bun-managed plus native Qoder),
-CodeGraph, and the common toolchain install by default. A selection controls
-new installation and does not uninstall an agent that is already present:
+The public plan shows the default agent and tool selection. Selecting agents
+controls new installation and preserves clients already on the device:
 
 ```sh
 bash bootstrap.sh --agents all
@@ -84,7 +83,7 @@ capabilities that must be configured separately.
 
 Use `--apply-only` to apply and validate files without installing tools or
 agents. Normal bootstrap installs pinned common tools and selected agents.
-`--agents-only` is for a host that already has the pinned Bun and Node runtime.
+`--agents-only` is for a host with [compatible Bun and Node runtimes](AGENT_INSTALLATION.md).
 
 On Linux, macOS, and WSL, system Bash defaults and account login-shell changes
 are separate explicit opt-ins:
@@ -109,21 +108,9 @@ Git Bash for agent subprocesses. Shell settings share one canonical set of
 values, with syntax and startup handled by each shell's adapter. The `logs`
 command opens Tailspin; `logs --print FILE` emits the log without paging.
 
-Atuin records local command history in all supported shells. New devices can
-record and search before sync activation; setup and history import are explicit
-actions:
-
-```text
-dotfiles-history status
-dotfiles-history first-device
-dotfiles-history join
-dotfiles-history import
-dotfiles-history import bash --file /path/to/selected-history
-dotfiles-history import zsh --file /path/to/selected-history
-dotfiles-history import nu --file /path/to/selected-history.txt
-dotfiles-history import nu-db --file /path/to/selected-history.sqlite3
-dotfiles-history sync
-```
+Atuin records local command history before sync activation. Run
+`dotfiles-history status` and see [shared history](SHARED_HISTORY.md) for
+explicit activation and import commands.
 
 Use `first-device` once, then `join` on other devices with the same Atuin
 account and privately backed-up encryption key. Import only the history files
@@ -143,8 +130,8 @@ tool-path variables removed:
 python3 tests/verify_portable.py
 ```
 
-To additionally install the pinned Linux common tools, install and diagnose all
-nine agents (including native Qoder), run shell/history checks, and resolve
+To additionally install the pinned Linux common tools, install and diagnose the
+default agents, run shell/history checks, and resolve
 every common and declared bundle target with Pixi, opt in to the network layer:
 
 ```sh

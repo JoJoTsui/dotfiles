@@ -47,53 +47,18 @@ fail explicitly without creating their target home.
 
 ## Public adapters and the report contract
 
-Every platform has its own public deployment adapter: `bootstrap.sh` for
-Linux, macOS, and WSL, and `bootstrap.ps1` for native Windows. The portable
-check reads each platform's plan from the adapter that owns it, so a native
-Windows plan is no longer asserted through the Unix adapter. The fields the
-two adapters share - the target selection, the source and target home, the
-agent and bundle selection, the common package and agent package inventories,
-the copy-mode settings, and the state roots - are compared between the two
-adapters for the same target. The tool list and the deployment steps stay with
-the adapter that owns them and are asserted in that adapter's own scenario; a
-plan that carries another adapter's steps is rejected.
+The [portable verifier](../../tests/verify_portable.py) runs the plans through
+each platform's public adapter and compares their shared fields. Missing
+PowerShell leaves the Windows checks skipped or fails the prerequisite under
+`--require-runtime`. See the [plan checks](../../tests/test_portable_plans.py)
+for the shared fields and platform-specific steps.
 
-A host without a PowerShell runtime cannot run the native Windows adapter. The
-Windows cells and the adapter comparison are then recorded as skipped
-scenarios with that reason, and the local layer reports no acceptance for
-them. `--require-runtime` treats the missing runtime as a failed prerequisite
-instead of a skip.
-
-A native verification report names the checkout it verified - the commit, the
-tree, and a digest of the source bytes - and records the outcome of every
-scenario it attempted. A scenario that did not run states why. A runner that
-cannot execute natively reports `status: unavailable` with `acceptance: false`,
-so an unavailable runner never counts as native acceptance. The shared contract
-in `tests/native_report.py` owns that report, and the native Windows adapter
-hands it the scenarios it observed instead of deciding the verdict itself. See
-[Windows evidence](windows.md) for the native Windows report shape.
-
-A native fixture states the transition it reached for each of its own
-scenarios, so the adapter reads what the fixture observed instead of inferring
-an outcome from an exit status. The shared contract owns that vocabulary: a
-scenario the fixture started and never passed failed inside it, and a scenario
-the fixture never started was never reached. A failed scenario withholds the
-acceptance; a scenario that was never reached stays visible with its reason and
-does not stand in for a passed one.
-
-The identity is established before the first check runs, so the report names
-the source the scenarios exercised rather than the source the run ended on. A
-run that cannot name a revision - because Git cannot answer, or because the
-revision it verified differs from the one it was asked to verify - establishes
-no acceptance. A transported source, which carries no repository metadata,
-names the revision its transport supplied and says so.
-
-A run can also declare the scenarios it has to establish. The required
-scenarios appear in the report with the outcome each one reached, and one that
-did not pass withholds the acceptance. The local layer of the portable check
-follows the same rule: it is accepted only after the version catalog, the skill
-pins, and the deterministic suite passed, and a failed report keeps the layer
-failed instead of claiming it.
+The [native report contract](../../tests/native_report.py) records the tested
+checkout, scenario outcomes, and reasons for skips. Acceptance requires a
+native run with a verified source identity and successful required scenarios.
+The [report tests](../../tests/test_native_report.py) exercise those rules and
+the fixture outcomes. See [Windows evidence](windows.md) for an adapter's
+report location and coverage.
 
 ## Original requests
 

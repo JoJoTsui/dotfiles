@@ -80,7 +80,7 @@ device does not have.
 _Avoid_: Install priority, tool priority
 
 **Adopted command**:
-A command the device already provides, used as it is and never reinstalled.
+A command the device already provides and ordinary deployment uses as it is.
 _Avoid_: Provisioned command
 
 **Provisioned command**:
@@ -217,8 +217,8 @@ _Avoid_: Overwrite, skill conflict
 
 **Generated skill**:
 A skill whose bytes come from a tool installed on the device, such as Herdr's
-own instructions, rather than from the pinned catalog. It is refreshed from the
-tool and included in every profile.
+own instructions. Deployment refreshes its copies from the tool and tracks
+them separately from the pinned catalog.
 _Avoid_: Vendored skill
 
 **Project initialization**:
@@ -352,10 +352,9 @@ The routing group a client's own sessions run on, and the group its
 _Avoid_: Main model, default model
 
 **Supervisor route**:
-The routing group the model that reviews an executor runs on. It is a second
-model on the same work, never a replacement: `group/advisor` for MiniMax Code
-and Claude Code, `group/conductor` for Codex and for the pairs that are
-declared but not yet enabled (Kimi Code, Qoder).
+The routing group used by the model reviewing an executor's work. The
+[supervision catalog](deployment/magpie/supervision.tsv) lists the live and
+parked client pairs.
 _Avoid_: Advisor model, reviewer (as a route)
 
 **Checkpoint supervision**:

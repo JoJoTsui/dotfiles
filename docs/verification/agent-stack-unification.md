@@ -14,7 +14,7 @@ is `~/.local/state/dotfiles/backups/20261117T092846Z-pre-agent-stack`.
 
 | Gate | Result |
 | --- | --- |
-| Simulated macOS apply, `--class t9k --apply-only`, hermetic skill library | exit 0 |
+| Simulated T9K profile apply on the Mac, `--class t9k --apply-only`, hermetic skill library | exit 0 |
 | Simulated Linux apply, `--class linux --apply-only`, hermetic skill library | exit 0 |
 | Existing-device rehearsal, private copy of this Mac's managed state | exit 0; credentials, instruction blocks, 33 Claude symlinks, and device settings preserved |
 | Windows boundary, PowerShell 7.6.9, symlink-free temporary root | 30 tests, 2 skips |

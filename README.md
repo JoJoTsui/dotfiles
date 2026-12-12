@@ -48,12 +48,9 @@ PowerShell 5.1 or newer. Its managed shells are Nushell and PortableGit's Git
 Bash; WSL supplies the full trio. See [Windows deployment](docs/WINDOWS_DEPLOYMENT.md)
 for native paths, pinned exceptions and pending runner evidence.
 
-Common tools, shared Nushell-first shell behavior, encrypted history setup, all
-ten supported agents (nine Bun-managed plus native Qoder), portable
-instructions/skills, and selectable specialist bundles are implemented. Use `--apply-only` for configuration validation, or
-`--agents-only` when a host already has the pinned Bun/Node toolchain. Follow
-the [new-host setup guide](docs/NEW_HOST_SETUP.md) for selection, activation,
-verification, and explicit updates.
+Use `--apply-only` for configuration validation. Follow the
+[new-host setup guide](docs/NEW_HOST_SETUP.md) for installation, activation,
+verification, and updates.
 
 ## Deployment profiles
 
@@ -102,99 +99,27 @@ never enter git):
 
 ## Layout (chezmoi source state)
 
-```
-.chezmoi.toml.tmpl          # profile data, copy mode, secrets from env
-.chezmoiignore              # bookkeeping + non-$HOME payloads never applied
-bootstrap.sh                # one-shot new-host setup (see above)
-deployment/                 # profile resolution/installers; legacy relinker
-tests/test_deployment.py    # public boundary checks in disposable homes
-tests/verify_portable.py    # fourteen-cell local and opt-in network matrix
-.chezmoidata.toml           # canonical shared shell defaults and PATH priority
-dot_env_core.tmpl           # generated POSIX env for bash+zsh: PATH, EDITOR,
-                            # rustup TUNA mirrors, noproxy/unproxy (rendered URL)
-dot_profile                 # login shells: exec-nu guard (TTY + no Claude session)
-dot_bashrc                  # bash init: pixi, mamba, starship, zoxide,
-                            # direnv, fzf, wt
-dot_zshenv                  # every zsh: env_core + umask (bash parity)
-dot_zshrc                   # interactive zsh: same inits as .bashrc (+ compinit)
-dot_local/bin/executable_nu-login   # guarded interactive Nu; Bash for scripts
-dot_local/bin/executable_dotfiles-shell-prepare # validated Nu startup artifacts
-dot_local/bin/executable_bat-modules    # bat syntax/module installer (bash)
-dot_local/bin/executable_fetchChromSizes  # UCSC chrom.sizes fetcher (POSIX sh)
-dot_gitconfig               # identity, delta pager (side-by-side), zdiff3,
-                            # rerere, lfs filters, gh credential helper
-dot_condarc.tmpl            # mirror channels with upstream fallback; community only
-deployment/releases.tsv      # release policy: provider, target, evidence
-deployment/release-adoption.tsv # one-time proof of pre-record installations
-deployment/common-tools.tsv  # exact common requirements and command exposures
-deployment/installer-tools.tsv # installer-owned commands: Homebrew casks
-deployment/agents/           # provider catalog + Herdr kinds, per-client
-                             # manifests + bun.lock, native release pins
-deployment/magpie/           # provider, model, routing group, agent wiring,
-                             # visibility, picked models, plugin pins,
-                             # visibility, and plugin catalogs for the gateway
-deployment/client-settings/  # default configs and preservation/CodeGraph catalog
-deployment/inventory/        # preserved optional/specialist inventory
-dot_config/
-  starship.toml             # Catppuccin powerline prompt
-  direnv/direnvrc           # layout_micromamba
-  git/ignore                # global gitignore incl. secret-pattern guardrails
-  ghostty/config.ghostty.tmpl # terminal: catppuccin theme, managed shell
-  herdr/config.toml         # agent muxer: catppuccin theme, default shell nu
-  pip/pip.conf              # PyPI via TUNA mirror
-  uv/uv.toml                # python-preference=managed + TUNA default index
-  dotfiles/pixi-global.toml.tmpl # desired tools merged into the local registry
-  zellij/config.kdl.tmpl    # multiplexer: custom keybinds, default_shell nu-login
-  nushell/                  # env.nu.tmpl, config.nu, adjacent managed resources
-dot_pixi/
-  config.toml.tmpl            # netfs cache policy + conda channel mirrors
-dot_vscode-server/…         # remote compute Machine settings
-system/bash.bashrc          # manual system banner payload; never auto-applied
-deployment/system/bashrc    # portable Bash defaults; installed only by --system-config
-docs/                       # CLAUDE_SETUP_T9K.md, CLASH.md, CATPPUCCIN.md, vscode-win-settings.jsonc
-clash/                      # Clash Verge merge, rules, groups, script (app config, not $HOME)
-                            # reference copies of profiles/ under Application Support
-```
+Edit the `dot_*` source for managed home files. Chezmoi renders `.tmpl` sources
+and applies the result in copy mode. Keep authentication and credential files
+on the device.
 
-Files ending `.tmpl` are rendered; everything else is applied verbatim.
-Auth/credential files (`auth.json`, `credentials`, `*keys.json`) are
-git-ignored and always stay host-local.
+- Bootstrap resolves profiles and applies installation policy. See the
+  [deployment contract](docs/DEPLOYMENT_BOUNDARY.md).
+- Shared shell defaults live in [`.chezmoidata.toml`](.chezmoidata.toml).
+- The [payload catalog](deployment/agent-payload/targets.tsv) maps resources
+  copied by bootstrap, including shared agent instructions and skills.
+- Use the [deployment tests](tests/test_deployment.py) to see what a public
+  apply creates or preserves in a disposable home.
 
 ## Shells
 
-**nushell is the preferred shell** — login shells exec into it via the TTY
-guard in `~/.profile` (exception for Claude Code sessions:
-`docs/CLAUDE_SETUP_T9K.md`). **bash and zsh are installed by default** from
-the pixi manifest, because coding agents spawn them (`SHELL=/bin/bash`,
-`#!/bin/sh` scripts, `zsh -c`). macOS is the exception: it runs **zsh**, applies
-no Bash startup file, and installs no managed Bash runtime.
+Nushell is the preferred interactive shell. Set `DOTFILES_SECONDARY_SHELL=1`
+to keep the account shell during login. For agent sessions, shell overrides,
+and completion recovery, see [shared shell settings](docs/SHARED_SHELL_SETTINGS.md).
 
-Shared settings are generated from one model:
-
-- `.chezmoidata.toml` owns shared values and managed PATH priority. Its POSIX
-  adapter `~/.env_core` is sourced by `.bashrc` and `~/.zshenv`; its guarded
-  Nu adapter gives standalone Nu the same defaults. Device overrides survive.
-- Interactive inits (pixi completion, micromamba, starship, zoxide,
-  direnv, fzf) are kept structurally identical across `.bashrc` and
-  `.zshrc`; zsh adds `compinit`, which its completion system requires.
-- Multiplexers start nu the same way: zellij panes launch the managed
-  `~/.local/bin/nu-login` (TTY/client guard → Nu), herdr starts the same
-  `nu-login` with `shell_mode = "non_login"`.
-
-zoxide and `logs` are available in all supported shells. `logs` runs Tailspin
-with the managed less pager; `logs --print file.log` prints without paging.
-Startup needs no external completion checkout. Bootstrap generates and validates
-Nu prompt/completion artifacts after installation. See
-[shared shell settings](docs/SHARED_SHELL_SETTINGS.md) for guards and test evidence.
-
-fzf is the common fuzzy finder across Nu, Bash, and Zsh; Atuin retains Ctrl-R.
-Community Nu completions are pinned and allowlisted, then filtered to declared
-and installed managed commands during preparation. eza is the maintained
-directory lister. The optional unified utilities use explicit
-`coreutils <command>` calls; system utility names keep their existing meaning.
-Sheldon remains unnecessary for the directly managed shell hooks. System
-package-source switching through LinuxMirrors remains an explicit host
-administration task, separate from user-level mirror selection and bootstrap.
+Use `logs --print file.log` for unpaged output. Atuin owns Ctrl-R, and optional
+unified utilities use `coreutils <command>`. System package-source changes
+remain explicit host administration.
 
 ## Shared command history
 
@@ -228,33 +153,15 @@ have now run; WSL2 ARM64 is unscheduled.
 
 ## Toolchain: pixi global
 
-The pinned Pixi bootstrap installs under `~/.pixi/bin`. Common tools are
-declared once in `deployment/common-tools.tsv` and rendered as per-tool
-conda-forge environments in `~/.config/dotfiles/pixi-global.toml`. Bootstrap
-merges owned entries into the device's Pixi registry, preserving unrelated
-environments, extra dependencies/exposures, and channels, then runs sync.
-RTK uses package `rtk-cli` and exposes `rtk`; Tailspin exposes `tspin` and
-includes `less`. Bun and Node are common defaults. Rclone is also a common
-default, with a managed `pvc:` SFTP overlay and `pvc-pull`, `pvc-push`, and
-`pvc-ls` shortcuts, except on the t9k profile whose host is the `pvc:` endpoint
-itself; see [managed rclone](docs/RCLONE.md). Python/pip and uv
-discover the rendered TUNA configuration. Pixi resolves conda-forge, bioconda, and
-pytorch through the rendered TUNA mirrors; nvidia stays upstream to keep
-`pixi search` usable.
+Use `--plan` to inspect the target's packages and exposed commands. The
+[common catalog](deployment/common-tools.tsv) and
+[bundle catalog](deployment/bundle-tools.tsv) own the declared pins.
 
-Pixi global has no lockfile. Exact direct pins are enforced, while solver-selected
-builds and transitive dependencies can drift. Update source pins deliberately
-and rerun validation; an unqualified global update is not the maintained update
-path. Chezmoi and the lightweight Rustup manager use checksum-verified pinned
-upstream assets. Rustup installs no compiler toolchain by default.
-
-Bioinformatics, GPU, desktop, and additional developer tools remain discoverable
-under `deployment/inventory`; they are opt-in rather than common defaults.
-Worktrunk is a common Unix tool: the `wt` command is the shared worktree
-manager for the agents, and native Windows excludes it because `wt` names
-Windows Terminal there. See [worktrunk](docs/WORKTRUNK.md).
-Native Windows bootstrap exceptions and execution are supplied by ticket 11;
-Unix-only conda entries are excluded from its desired manifest.
+The Pixi runtime registry belongs to the device. Bootstrap merges the managed
+entries and preserves custom entries. Reducing bundle selection retains
+existing installs. Direct versions are pinned. Solver-selected builds and
+transitive dependencies can drift. Use the
+[version update workflow](docs/verification/updates.md) to change pins.
 
 Select whole optional bundles explicitly:
 
@@ -264,25 +171,15 @@ bash bootstrap.sh --profile linux-workstation --bundles developer,developer-port
 bash bootstrap.sh --profile macos-workstation --bundles developer-portable
 ```
 
-`--bundles none` is the default. Invalid names and unsupported whole-bundle
-targets fail before creating state. Every selected tool has its own pinned Pixi
-environment and exposed command. Herdr/Zellij settings accompany `developer`,
-and `fetchChromSizes` accompanies `bio`. Reapplying with fewer bundles preserves
-previous installations. Read [bundle inventory](deployment/inventory/README.md)
-for target support, host prerequisites, and retained setup-on-use capabilities.
+`--bundles none` is the default. Check the
+[bundle inventory](deployment/inventory/README.md) for supported targets and
+prerequisites. The common Rustup setup leaves compiler installation to the
+user. Use the [native Windows guide](docs/WINDOWS_DEPLOYMENT.md) for that
+adapter's setup.
 
-Env vars and configs only ever reference binaries that this manifest (or a
-bootstrap step) installs — see the matching invariant in `AGENTS.md`.
-
-macOS adopts compatible common command groups already on the device, then
-tries Homebrew formulas before falling back to the exact Pixi catalog pins.
-Linux, WSL, and native Windows use Pixi, then declared native releases.
-`deployment/installer-tools.tsv` owns the macOS formula candidates, version
-floors, and the Ghostty cask selected by the `desktop` bundle. Homebrew comes
-from the device. Its installs require the real account home. Selected macOS
-commands have regular launchers under `~/.local/bin`, so existing Pixi entries
-can be retained safely during migration. See the
-[installer order](docs/adr/0008-installer-order.md).
+On macOS, bootstrap can use the device's Homebrew from an authorized
+account-home apply. See [installer order](docs/adr/0008-installer-order.md)
+for adoption and fallback.
 
 ## Desktop proxy (Clash Verge)
 
@@ -297,48 +194,24 @@ offline regression (`node --test clash/tests/`).
 
 ## Coding agents
 
-| Agent | Managed file(s) | Local-only / secrets | Notes |
-| --- | --- | --- | --- |
-| **Claude Code** | merged `~/.claude/settings.json`, owned MCP in `~/.claude.json` | OAuth fields, plugins, hooks, statusline, `settings.local.json` | Magpie gateway at `127.0.0.1:3425`, model `group/conductor`; CodeGraph stdio enabled; T9K workarounds → `docs/CLAUDE_SETUP_T9K.md` |
-| **Codex** | `~/.codex/config.toml` | `auth.json`, per-project trust, hook hashes | providers use `env_key` (`DEEPSEEK_API_KEY`, `OMNIROUTE_API_KEY`) — no tokens in the file; codegraph MCP included; resume a thread with `dotfiles-codex-resume`, which keeps its saved provider, model, and effort |
-| **kimi-code** | merged `~/.kimi-code/config.toml`, `tui.toml`, owned `mcp.json` entry | `credentials/`, `oauth/`, sessions | key default from `KIMI_API_KEY`; `kimi login` per host; CodeGraph stdio enabled |
-| **pi** | `~/.pi/agent/settings.json`; `models.json` is Magpie-owned | `auth.json` (MiniMax key), `sessions/`, `trust.json` | Magpie provider, model `group/workhorse`; Magpie generates `models.json`; `pi auth login` per host |
-| **opencode** | `~/.config/opencode/opencode.jsonc` | plugins, local auth/state | pinned OpenCode2 schema; CodeGraph MCP, no dotfiles-managed proxy providers; remote profile ignores update events; `dotfiles-opencode` gives the client and the background service it starts the managed proxy route |
-| **MiniMax Code** | merged `~/.minimax/AGENTS.md` | runtime state under `~/.minimax`; permission history under `~/.local/state/dotfiles/mcode-permissions`; vendor installer releases under `~/.minimax-code` and install logs | frozen Bun project exposing `mcode`; instructions deployed, skill discovery not declared; managed hooks record permission prompts and their outcomes |
-| **Qoder** | merged `~/.qoder/AGENTS.md` | login/session under `~/.qoder` | native release pin with manifest SHA-256 verification; `qoder` and `qodercli` launchers |
-| **dsh** | frozen Bun project; DSH profile under `~/.dsh` | profile state, credentials, sessions | version and Node floor come from `deployment/agents/providers.tsv`; Magpie route in `group/workhorse`; the official `llm-deepseek` row stays intact |
-| **dsh-tui** | frozen Bun project; `dsh-tui` and `dst` launchers | `~/.dsh-tui/settings.json` stays device-owned | version and Node floor come from the provider catalog; reads the DSH profile; `pnpm` is a managed common tool |
-| **Command Code** | frozen Bun project; `commandcode`, `command-code`, `cmdc` launchers | login/session and any BYOK keys stay device-owned; the GOAT hosted plan authenticates per host | open-model coding agent; version and Node floor come from the provider catalog; hosted billing is separate from Magpie; upstream `cmd` is left unmanaged so it cannot shadow `cmd.exe` on Windows |
-| **herdr** | `~/.config/herdr/config.toml` (catppuccin theme, `default_shell = "nu-login"`, `shell_mode = "non_login"`) | logs, sockets, `session.json`, `.plugins.lock`, release notes | agent terminal multiplexer/server (Rust, v0.9); binary from the pixi manifest (+ its self-updater in `~/.local/bin`); `herdr plugin install` state stays local |
-
-All ten clients install by default through a per-agent provider chain. macOS
-tries Homebrew first and adopts a formula or cask at or above the catalog floor;
-a missing or below-floor package falls back to the frozen Bun project. Linux,
-WSL, and native Windows use Bun, and Qoder keeps its pinned native release
-manifest. The Codex exact-match exception is now a floor, so a newer Homebrew
-Codex is adopted. `--agents none` or `--agents codex,qoder` controls installation
-without removing omitted clients; CodeGraph remains a default independent of
-selection. Both managed launchers point at the selected provider's executable
-and are revalidated on every apply; the frozen Bun project stays on disk as the
-offline fallback. Codex also has a parallel Pixi-managed copy from
-`deployment/common-tools.tsv`; it is a fallback/diagnostic installation, while
-the provider launcher remains primary and the two pins are checked for drift.
-Qoder's verified archive installs under `~/.qoder` with
-managed `qoder`/`qodercli` launchers. The existing global Bun registry remains
-intact. `dotfiles-agents install|update|status` wraps selection, pin refresh,
-lock regeneration, reinstallation, and provider/version reporting. See
-[agent installation](docs/AGENT_INSTALLATION.md),
-[ADR 0011](docs/adr/0011-agent-provider-chain.md), and the
-[device version overrides](docs/adr/0010-device-version-overrides.md).
+Run `bash bootstrap.sh --plan` (or `./bootstrap.ps1 -Plan` on Windows) to
+inspect the client installation for this host. The
+[provider catalog](deployment/agents/providers.tsv) declares commands, versions,
+and provider order. Use `--agents none` or `--agents codex,qoder` to control
+installation. Omitted clients keep their settings and local state. See
+[agent installation](docs/AGENT_INSTALLATION.md) for selection, updates, and
+launchers, and [client settings](docs/AGENT_SETTINGS.md) for configuration and
+credential ownership. [Claude on T9K](docs/CLAUDE_SETUP_T9K.md) covers watcher
+errors and legacy state recovery.
 
 Herdr integrations are installed or repaired for the selected managed agents
 after the agent step, and Herdr's own skill is generated into the shared tree.
 The shared skill library is one catalog with `auto` and the `caveman` and `lark`
 tags; the four design skills and the lark documentation cluster are in the
-default set, and `find-skills` is disabled. The 58-skill pstack suite and
-`fast-anything` are automatic too: pstack's two same-named skills stay with the
-reviewed rows that own those names, and `fast-anything` supplies instructions
-for a CLI the device installs separately. Claude and MiniMax receive filtered
+default set, and `find-skills` is disabled. The
+[skill catalog](deployment/skills.tsv) lists the pstack selections and
+`fast-anything`, which supplies instructions for its companion CLI.
+Claude and MiniMax receive filtered
 copies, the shared-tree
 clients read the same profile, and a managed inventory prunes only what the
 deployment wrote. The measured review gate and the client matrix are in
@@ -377,18 +250,12 @@ dotfiles-magpie providers                 # the catalog and its credential sourc
 dotfiles-magpie test                      # one small completion per model role
 ```
 
-The gateway step runs by default on macOS, Linux, and WSL and is turned off with
-`--no-magpie` or `DOTFILES_MAGPIE=false`. macOS adopts the Homebrew cask when it
-is present; app-absent macOS, Linux, and WSL use the pinned native CLI. Native
-Windows installs the CLI only and does not wire or start a gateway. Claude Code
-runs on `group/conductor`: Codex GPT-6.1 Sol at medium, then the paid OpenAI API's
-GPT-6.1 Sol, then Kimi
-K3.1 Pro at max. `group/openai-stack` keeps GPT-6.1 Terra for manual use. Pi
-and `dsh` run on `group/workhorse` (MiniMax and DeepSeek, both at max). The
-deployment writes the separate Magpie profile `~/.codex/magpie.config.toml`
-(mode 0600), which only `codex -p magpie` uses; plain `codex` keeps its own
-ChatGPT Pro configuration, which the deployment never writes. Provider
-credentials are read from the stores that already hold them; the Kimi Code
+The gateway step runs by default on macOS, Linux, and WSL. Use `--no-magpie`
+or `DOTFILES_MAGPIE=false` to skip it. Native Windows installs the CLI only.
+Use `dotfiles-magpie status` for current model routes. `codex -p magpie` uses
+the separate `~/.codex/magpie.config.toml` (mode 0600). Plain Codex keeps its
+device-owned configuration. Provider credentials are read from the stores that
+already hold them. The Kimi Code
 China plan key lives in `~/.config/dotfiles/magpie.env` as
 `KIMI_CODE_CN_API_KEY` (mode 0600). The Zed provider plugin is pinned and
 installed, and its browser sign-in stays the operator's step. See

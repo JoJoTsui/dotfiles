@@ -1,9 +1,8 @@
 """Managed scripts under dot_local/bin must carry the executable_ prefix.
 
 Chezmoi derives a target's exec bit from the source-name attribute, not the
-source file's mode: a 0755 source without the prefix renders 0644 (verified
-on chezmoi 2.59.1 and 2.72.2). This lint replaces the prose invariant in
-AGENTS.md; keep the two in sync by preferring this test when they disagree.
+source file's mode. A 0755 source without the prefix renders 0644, as verified
+on chezmoi 2.59.1 and 2.72.2.
 """
 import unittest
 from pathlib import Path

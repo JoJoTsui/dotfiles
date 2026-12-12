@@ -11,5 +11,5 @@ maps those roles to the label strings this repo's local tracker uses.
 | `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
 
-A completed ticket uses `done` with every acceptance box ticked; the five
-labels above are triage roles, and `done` records the outcome.
+`done` records a completed ticket. [The tracker check](../../tests/test_doc_links.py)
+validates its acceptance checklist.
