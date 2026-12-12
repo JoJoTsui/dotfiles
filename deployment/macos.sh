@@ -9,7 +9,8 @@ validate_macos_config() {
             case "$value" in ''|/*|..|../*|*/../*|*/..) fail 'macOS discovery catalog path must be relative' ;; esac
             payload_safe_destination "$DEPLOY_HOME/$value"
             [ ! -e "$DEPLOY_HOME/$value" ] || [ -f "$DEPLOY_HOME/$value" ] || fail "macOS discovery path must be a regular file: $value"
-            parent=$(dirname "$DEPLOY_HOME/$value")
+            parent="$DEPLOY_HOME/$value"
+            parent=${parent%/*}
             while [ "$parent" != "$DEPLOY_HOME" ]; do
                 [ ! -e "$parent" ] || [ -d "$parent" ] || fail "macOS discovery parent must be a directory: $parent"
                 parent=${parent%/*}
@@ -21,12 +22,13 @@ validate_macos_config() {
 deploy_macos_config() {
     [ "$DEPLOY_PLATFORM" = macos ] || return 0
     validate_macos_config
-    local source target optional
+    local source target optional parent
     while IFS=$'|\r' read -r source target optional; do
         case "$source" in ''|\#*) continue ;; esac
         if [ "$optional" = optional ] && [ ! -e "$HOME/$source" ] && [ ! -L "$HOME/$source" ]; then continue; fi
         payload_validate_tree "$HOME/$source" "$HOME/$target"
-        mkdir -p "$(dirname "$HOME/$target")"
+        parent="$HOME/$target"
+        [ -d "${parent%/*}" ] || mkdir -p "${parent%/*}"
         cp -p "$HOME/$source" "$HOME/$target"
     done < "$DEPLOY_SOURCE/deployment/macos-targets.tsv"
 }

@@ -244,6 +244,9 @@ Accepted device or Homebrew groups are recorded in installer state and
 excluded from new Pixi desired entries at merge time. Existing registry entries
 and device aliases are retained. Every common group has regular launchers in
 `~/.local/bin` on macOS, including groups using the Pixi fallback.
+Reapply checks the current providers and Pixi executables again. It keeps
+an existing common launcher only if its bytes and mode (`0755`) match the
+selected target. It replaces changed managed launchers atomically.
 
 The common installer uses `pixi exec` with the catalog's exact Python pin to
 run `deployment/merge_pixi.py` with common and selected-bundle desired manifests,

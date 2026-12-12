@@ -91,11 +91,24 @@ class OverridePlanTests(unittest.TestCase):
         self.assertEqual(floors["gh"], GH_OVERRIDE)
         self.assertEqual(floors["git"], installer_floor_pin("git"))
 
+    def test_multi_dependency_overrides_handle_crlf_and_unterminated_last_record(self):
+        self.overrides("tool|pip|1.2.3\r\ntool|gtk3|1.2.4")
+        result = self.deploy("--plan", "--bundles", "desktop")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        python = next(p for p in plan["packages"] if "pip" in p["dependencies"])
+        firefox = next(p for p in plan["bundlePackages"] if p["environment"] == "firefox")
+        self.assertEqual(python["dependencies"]["pip"], "==1.2.3")
+        self.assertEqual(firefox["dependencies"]["gtk3"], "==1.2.4")
+        self.assertEqual(plan["overrides"][0]["default"], common_pin("pip"))
+        self.assertTrue(plan["overrides"][1]["default"])
+
     def test_invalid_overrides_are_rejected_before_state_creation(self):
         cases = (
             ("agent|unknown-agent|1.0.0\n", "unknown agent"),
             ("tool|unknown-tool|1.0.0\n", "unknown tool"),
             ("cli|unknown-cli|1.0.0\n", "unknown installer tool"),
+            ("cli|gh|1.2.3foo\n", "invalid minimum version"),
             ("plugin|pi|1.0.0\n", "unknown version override kind"),
             ("agent|pi\n", "expected kind|name|version"),
             ("agent|pi|1.0.0|extra\n", "expected kind|name|version"),

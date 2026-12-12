@@ -18,20 +18,21 @@
 DEPLOY_OVERRIDE_FILE="${DEPLOY_HOME:-$HOME}/.config/dotfiles/versions.tsv"
 
 override_lookup() {
-    # $1 kind, $2 name. Prints the declared version, if any.
-    local kind=$1 name=$2
-    [ -f "$DEPLOY_OVERRIDE_FILE" ] || return 0
-    awk -F'|' -v kind="$kind" -v name="$name" '
-        { sub(/\r$/, "") }
-        /^[[:space:]]*#/ { next }
-        NF < 3 { next }
-        $1 == kind && $2 == name { print $3; exit }
-    ' "$DEPLOY_OVERRIDE_FILE"
+    # A caller rendering many rows can receive the value directly in a local
+    # variable, avoiding a subshell per package even on devices without pins.
+    local line value=''
+    if [ -f "$DEPLOY_OVERRIDE_FILE" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+                "$1|$2|"*) value=${line#*|*|}; value=${value%$'\r'}; break ;;
+            esac
+        done < "$DEPLOY_OVERRIDE_FILE"
+    fi
+    if [ -n "${3:-}" ]; then printf -v "$3" '%s' "$value"; else printf '%s' "$value"; fi
 }
 
 override_agent_version() { override_lookup agent "$1"; }
 override_tool_version() { override_lookup tool "$1"; }
-override_cli_minimum() { override_lookup cli "$1"; }
 
 override_agent_known() {
     local name=$1 entry
@@ -40,25 +41,6 @@ override_agent_known() {
         case "$entry" in ''|\#*) continue ;; esac
         if [ "$entry" = "$name" ]; then return 0; fi
     done < "$DEPLOY_SOURCE/deployment/agents/providers.tsv"
-    return 1
-}
-
-override_tool_known() {
-    local package=$1 specifications specification
-    [ -f "$DEPLOY_SOURCE/deployment/common-tools.tsv" ] || return 1
-    while IFS=$'|\r' read -r _ specifications _ _; do
-        case "${specifications:-}" in ''|\#*) continue ;; esac
-        for specification in $(printf '%s' "$specifications" | tr ',' ' '); do
-            if [ "${specification%%==*}" = "$package" ]; then return 0; fi
-        done
-    done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
-    [ -f "$DEPLOY_SOURCE/deployment/bundle-tools.tsv" ] || return 1
-    while IFS=$'|\r' read -r _ _ specifications _ _ _; do
-        case "${specifications:-}" in ''|\#*) continue ;; esac
-        for specification in $(printf '%s' "$specifications" | tr ',' ' '); do
-            if [ "${specification%%==*}" = "$package" ]; then return 0; fi
-        done
-    done < "$DEPLOY_SOURCE/deployment/bundle-tools.tsv"
     return 1
 }
 
@@ -82,21 +64,20 @@ override_rejects_atuin() {
 }
 
 validate_version_overrides() {
-    local file=$DEPLOY_OVERRIDE_FILE line kind name version rest fields seen=''
+    local file=$DEPLOY_OVERRIDE_FILE line kind name version rest seen=''
     [ -e "$file" ] || return 0
     [ -f "$file" ] || fail "the version override file is not a regular file: $file"
     [ ! -L "$file" ] || fail "the version override file is a symlink: $file"
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
-        fields=$(printf '%s\n' "$line" | awk -F'|' '{ print NF }')
-        if [ "$fields" != 3 ]; then
+        rest=${line#*|}
+        version=${rest#*|}
+        if [ "$rest" = "$version" ] || [[ $version == *'|'* ]]; then
             fail "invalid version override (expected kind|name|version): $line"
         fi
         kind=${line%%|*}
-        rest=${line#*|}
         name=${rest%%|*}
-        version=${rest#*|}
         case "$name" in
             ''|*[!0-9A-Za-z._-]*) fail "invalid version override name: $name" ;;
         esac
@@ -114,7 +95,7 @@ validate_version_overrides() {
                 fi
                 ;;
             tool)
-                if ! override_tool_known "$name"; then
+                if [ -z "$(override_default_version tool "$name")" ]; then
                     fail "unknown tool in version override: $name"
                 fi
                 override_rejects_atuin "$name"
@@ -138,7 +119,7 @@ validate_version_overrides() {
 # The catalog default of one component, so a plan can show both the declared
 # override and the version it replaces.
 override_default_version() {
-    local kind=$1 name=$2 entry
+    local kind=$1 name=$2 entry specifications specification version minimum provider catalog
     case "$kind" in
         agent)
             [ -f "$DEPLOY_SOURCE/deployment/agents/providers.tsv" ] || return 0
@@ -152,26 +133,21 @@ override_default_version() {
             done < "$DEPLOY_SOURCE/deployment/agents/providers.tsv"
             ;;
         tool)
-            [ -f "$DEPLOY_SOURCE/deployment/common-tools.tsv" ] || return 0
-            while IFS=$'|\r' read -r _ specifications _ _; do
-                case "${specifications:-}" in ''|\#*) continue ;; esac
-                for specification in $(printf '%s' "$specifications" | tr ',' ' '); do
-                    if [ "${specification%%==*}" = "$name" ]; then
-                        printf '%s' "${specification#*==}"
-                        return 0
-                    fi
-                done
-            done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
-            [ -f "$DEPLOY_SOURCE/deployment/bundle-tools.tsv" ] || return 0
-            while IFS=$'|\r' read -r _ _ specifications _ _ _; do
-                case "${specifications:-}" in ''|\#*) continue ;; esac
-                for specification in $(printf '%s' "$specifications" | tr ',' ' '); do
-                    if [ "${specification%%==*}" = "$name" ]; then
-                        printf '%s' "${specification#*==}"
-                        return 0
-                    fi
-                done
-            done < "$DEPLOY_SOURCE/deployment/bundle-tools.tsv"
+            for catalog in common-tools bundle-tools; do
+                [ -f "$DEPLOY_SOURCE/deployment/$catalog.tsv" ] || continue
+                while IFS=$'|\r' read -r entry specifications specification _; do
+                    case "$entry" in ''|\#*) continue ;; esac
+                    # Bundle rows have one extra leading field.
+                    if [ "$catalog" = bundle-tools ]; then specifications=$specification; fi
+                    specifications=,$specifications
+                    case "$specifications" in
+                        *",$name=="*)
+                            specification=${specifications#*",$name=="}
+                            printf '%s' "${specification%%,*}"
+                            return 0 ;;
+                    esac
+                done < "$DEPLOY_SOURCE/deployment/$catalog.tsv"
+            done
             ;;
         cli)
             [ -f "$DEPLOY_SOURCE/deployment/installer-tools.tsv" ] || return 0
