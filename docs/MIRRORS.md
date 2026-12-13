@@ -39,8 +39,7 @@ that should inherit the new route. Existing environment overrides win.
 | Maven | Aliyun for Central only | Explicit settings file below |
 
 Windows loads the managed environment from
-`$HOME\.config\dotfiles\windows-env.ps1` in its managed launchers. Dot-source
-it in a separate PowerShell session to use the same settings there.
+`$HOME\.config\dotfiles\windows-env.ps1` in its managed launchers.
 Bootstrap keeps system PATH and registry settings outside this profile.
 
 The npm fallback uses a private file at `~/.config/dotfiles/npm-mirror.npmrc`.

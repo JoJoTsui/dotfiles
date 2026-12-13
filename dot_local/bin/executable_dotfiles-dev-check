@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Inspect development tools or run a selected project's checks."""
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+TOOLS = {
+    "python": ("ruff", "ty"),
+    "rust": ("cargo", "cargo-fmt", "cargo-clippy"),
+    "shell": ("shellcheck", "shfmt"),
+    "nu": ("nu",),
+    "javascript": ("node",),
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="dotfiles-dev-check",
+        description=__doc__,
+        epilog="Use status [LANGUAGE], python [PATH ...], rust [WORKSPACE] or LANGUAGE FILE ...",
+    )
+    parser.add_argument(
+        "--plan", action="store_true", help="print checks without running them"
+    )
+    parser.add_argument(
+        "language", nargs="?", choices=["status", *TOOLS], default="status"
+    )
+    parser.add_argument("paths", nargs="*")
+    args = parser.parse_args()
+    status = args.language == "status"
+    if status and args.paths and (len(args.paths) != 1 or args.paths[0] not in TOOLS):
+        parser.error("status accepts at most one language")
+
+    tools = {}
+    missing = False
+    venv = Path.cwd() / ".venv"
+    languages = (args.paths or TOOLS) if status else [args.language]
+    for language in languages:
+        for name in TOOLS[language]:
+            path = None
+            if language == "python":
+                path = shutil.which(
+                    name, path=str(venv / ("Scripts" if os.name == "nt" else "bin"))
+                )
+            found = path or shutil.which(name)
+            if status:
+                print(f"{language:10} {name:13} {found or 'missing'}")
+            if found:
+                tools[name] = os.path.abspath(found)
+            else:
+                missing = True
+                if not status:
+                    print(f"missing {name}", file=sys.stderr)
+    if status:
+        return 127 if args.paths and missing else 0
+    if missing:
+        return 127
+
+    paths = [os.path.abspath(path) for path in args.paths]
+    env = os.environ.copy()
+    root = Path.cwd()
+    if args.language == "python":
+        targets = paths or ["."]
+        interpreter = ["--python", str(venv)] if (venv / "pyvenv.cfg").is_file() else []
+        # Pixi can export the prefix of a non-Python launcher. ty treats it as a Python environment.
+        prefix = env.get("CONDA_PREFIX")
+        python = "python.exe" if os.name == "nt" else "bin/python"
+        if prefix and not (Path(prefix) / python).is_file():
+            env.pop("CONDA_PREFIX")
+        checks = [
+            [
+                tools["ruff"],
+                "check",
+                "--no-cache",
+                "--no-fix",
+                "--no-fix-only",
+                "--",
+                *targets,
+            ],
+            [tools["ruff"], "format", "--no-cache", "--check", "--", *targets],
+            [tools["ty"], "check", *interpreter, "--", *targets],
+        ]
+    elif args.language == "rust":
+        root = Path(paths[0]) if paths else root
+        if len(paths) > 1 or not (root / "Cargo.toml").is_file():
+            parser.error("rust expects one directory containing Cargo.toml")
+        env.update(RUSTUP_AUTO_INSTALL="0", CARGO_NET_OFFLINE="true")
+        checks = [
+            [tools["cargo"], "fmt", "--all", "--check"],
+            [
+                tools["cargo"],
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--locked",
+                "--offline",
+            ],
+        ]
+    elif not paths or not all(Path(path).is_file() for path in paths):
+        parser.error(f"{args.language} requires one or more script files")
+    elif args.language == "shell":
+        checks = [
+            [tools["shellcheck"], "--", *paths],
+            [tools["shfmt"], "-d", "--", *paths],
+        ]
+    elif args.language == "javascript":
+        env.pop("NODE_OPTIONS", None)
+        checks = [[tools["node"], "--check", "--", path] for path in paths]
+    else:
+        # Pass paths as data so quotes and dollar signs stay literal.
+        env["DOTFILES_CHECK_FILES"] = json.dumps(paths)
+        script = (
+            "for p in ($env.DOTFILES_CHECK_FILES | from json) { nu-check --debug $p }"
+        )
+        checks = [[tools["nu"], "--no-config-file", "-c", script]]
+
+    if args.plan:
+        print(f"directory {root}")
+        if args.language == "nu":
+            print(f"DOTFILES_CHECK_FILES={shlex.quote(env['DOTFILES_CHECK_FILES'])}")
+    for command in checks:
+        if args.plan:
+            print(shlex.join(command))
+            continue
+        try:
+            result = subprocess.run(command, cwd=root, env=env, check=False)
+        except OSError as exc:
+            print(exc, file=sys.stderr)
+            return 126
+        if result.returncode:
+            return result.returncode
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
