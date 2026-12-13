@@ -12,6 +12,24 @@ and [port catalog](https://github.com/catppuccin/catppuccin/blob/main/resources/
 Retain the [MIT notice](licenses/catppuccin-mit.txt) and individual port licenses
 with vendored assets.
 
+## Shared colors
+
+Ghostty and the Zellij terminal read all 16 ANSI colors, foreground,
+background and cursor from the [Windows Terminal Mocha scheme](../deployment/catppuccin/windows-terminal/mocha.json)
+when Chezmoi renders them. The scheme comes from
+[Catppuccin for Windows Terminal](https://github.com/catppuccin/windows-terminal).
+Zellij's session theme controls its tabs and panes separately. Ghostty loads
+`~/.config/ghostty/config.local.ghostty` last for device overrides.
+
+Use mauve for focus and prompts, blue for functions and links, green for
+success, yellow for warnings and red for errors. In Nushell, the completion,
+history and help menus share the TUI and explore selection colors. Set local
+overrides in `~/.config/dotfiles/nu.local.nu`. Both Yazi appearance modes
+select Mocha by default. The settings merge keeps existing flavor choices.
+
+To check the rendered colors and the installed tools in temporary homes, run
+`PYTHONPATH=tests python3 -m unittest -v test_catppuccin test_agent_herdr.AgentHerdrTests.test_herdr_config_is_valid`.
+
 ## Limits
 
 - VS Code Remote needs the

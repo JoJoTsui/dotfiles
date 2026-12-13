@@ -18,7 +18,7 @@ gui:
     cherryPickedCommitBgColor:
       - '#45475a'
     markedBaseCommitFgColor:
-      - '#89b4fa'
+      - '#1e1e2e'
     markedBaseCommitBgColor:
       - '#f9e2af'
     unstagedChangesColor:

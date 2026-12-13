@@ -1,11 +1,11 @@
 "$schema" = 'https://starship.rs/config-schema.json'
 
 format = """
-[](red)\
+[](mauve)\
 $os\
 $shell\
 $username\
-[](bg:peach fg:red)\
+[](bg:peach fg:mauve)\
 $directory\
 [](bg:yellow fg:peach)\
 $git_branch\
@@ -33,7 +33,7 @@ palette = 'catppuccin_mocha'
 
 [os]
 disabled = false
-style = "bg:red fg:crust"
+style = "bg:mauve fg:crust"
 
 [os.symbols]
 Windows = ""
@@ -58,8 +58,8 @@ RedHatEnterprise = "󱄛"
 
 [username]
 show_always = true
-style_user = "bg:red fg:crust"
-style_root = "bg:red fg:crust"
+style_user = "bg:mauve fg:crust"
+style_root = "bg:mauve fg:crust"
 format = '[ $user]($style)'
 
 [directory]
@@ -160,8 +160,8 @@ vimcmd_visual_symbol = '[❮](bold fg:yellow)'
 
 [cmd_duration]
 show_milliseconds = true
-format = " in $duration "
-style = "bg:lavender"
+format = '[ in $duration ]($style)'
+style = "fg:lavender"
 disabled = false
 show_notifications = true
 min_time_to_notify = 45000
@@ -171,7 +171,7 @@ min_time_to_notify = 45000
 bash_indicator = ''
 nu_indicator = ''
 unknown_indicator = '*'
-style = "bg:red fg:crust"
+style = "bg:mauve fg:crust"
 format = '[ $indicator]($style)'
 disabled = false
 

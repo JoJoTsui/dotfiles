@@ -1,6 +1,17 @@
 # Managed by dotfiles. Device tweaks belong in config.local.ghostty, which
 # this file includes when it exists.
 theme = Catppuccin Mocha
+{{- $mocha := include "deployment/catppuccin/windows-terminal/mocha.json" | fromJson }}
+foreground = {{ $mocha.foreground }}
+background = {{ $mocha.background }}
+cursor-color = {{ $mocha.cursorColor }}
+selection-background = {{ $mocha.selectionBackground }}
+selection-foreground = {{ $mocha.foreground }}
+{{- $normal := list "black" "red" "green" "yellow" "blue" "purple" "cyan" "white" }}
+{{- $bright := list "brightBlack" "brightRed" "brightGreen" "brightYellow" "brightBlue" "brightPurple" "brightCyan" "brightWhite" }}
+{{- range $i, $name := concat $normal $bright }}
+palette = {{ $i }}={{ index $mocha $name }}
+{{- end }}
 font-size = 14
 command = {{ .chezmoi.homeDir }}/.local/bin/nu-login
 config-file = {{ .chezmoi.homeDir }}/.config/ghostty/config.local.ghostty

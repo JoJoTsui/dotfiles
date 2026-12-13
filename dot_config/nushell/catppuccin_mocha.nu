@@ -153,6 +153,35 @@ $env.config.color_config = {
   shape_externalarg: $scheme.string
 }
 $env.config.highlight_resolved_externals = true
+let selected_cell = { fg: $theme.text bg: $theme.surface1 }
+let menu_style = {
+  text: $theme.text
+  selected_text: $selected_cell
+  description_text: $theme.subtext0
+  match_text: { fg: $theme.mauve attr: b }
+  selected_match_text: { fg: $theme.mauve bg: $theme.surface1 attr: b }
+}
+$env.config.menus = ($env.config.menus | each {|menu|
+  if $menu.name in [completion_menu ide_completion_menu history_menu help_menu] {
+    $menu | update style $menu_style
+  } else {
+    $menu
+  }
+})
+$env.config.tui = ($env.config.tui | merge {
+  selected: $selected_cell
+  border: { fg: $theme.surface2 }
+  border_focused: { fg: $theme.mauve }
+  button: { fg: $theme.base bg: $theme.mauve }
+  title_bar: { fg: $theme.text bg: $theme.mantle attr: b }
+  tab_active: { fg: $theme.mauve attr: bu }
+  tab_inactive: { fg: $theme.subtext0 }
+  header: { fg: $theme.mauve attr: b }
+  progress: { fg: $theme.green }
+  muted: { fg: $theme.overlay2 }
+  highlight: { fg: $theme.yellow attr: b }
+  status_bar: { fg: $theme.text bg: $theme.mantle }
+})
 $env.config.explore = {
     status_bar_background: { fg: $theme.text, bg: $theme.mantle },
     command_bar_text: { fg: $theme.text },
@@ -162,5 +191,5 @@ $env.config.explore = {
         warn: $theme.yellow,
         info: $theme.blue,
     },
-    selected_cell: { bg: $theme.blue fg: $theme.base },
+    selected_cell: $selected_cell,
 }

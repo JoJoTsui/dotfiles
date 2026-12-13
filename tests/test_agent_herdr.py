@@ -218,7 +218,9 @@ class AgentHerdrTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         parsed = tomllib.loads(config.read_text(encoding="utf-8"))
         self.assertEqual(parsed["theme"]["name"], "catppuccin")
+        self.assertFalse(parsed["theme"]["auto_switch"])
         self.assertEqual(parsed["theme"]["custom"], {
+            "panel_bg": "#1e1e2e",
             "sidebar_bg": "#11111b",
             "active_row_bg": "#585b70",
             "selection_bg": "#6c7086",

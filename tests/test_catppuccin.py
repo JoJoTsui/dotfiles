@@ -1,6 +1,7 @@
 """Catppuccin Mocha source and simulated-home regressions."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -9,14 +10,16 @@ import unittest
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1]
-CHEZMOI = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
-NU = os.environ.get("DOTFILES_TEST_NU") or shutil.which("nu")
+CHEZMOI = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi") or ""
+NU = os.environ.get("DOTFILES_TEST_NU") or shutil.which("nu") or ""
 TSPIN = os.environ.get("DOTFILES_TEST_TSPIN") or shutil.which("tspin")
 BAT = os.environ.get("DOTFILES_TEST_BAT") or shutil.which("bat")
 FISH = os.environ.get("DOTFILES_TEST_FISH") or shutil.which("fish")
 NVIM = os.environ.get("DOTFILES_TEST_NVIM") or shutil.which("nvim")
 LSD = os.environ.get("DOTFILES_TEST_LSD") or shutil.which("lsd")
 SK = os.environ.get("DOTFILES_TEST_SK") or shutil.which("sk")
+FZF = shutil.which("fzf")
+ZELLIJ = shutil.which("zellij")
 
 MOCHA = {
     "rosewater": "#f5e0dc", "flamingo": "#f2cdcd", "pink": "#f5c2e7",
@@ -56,6 +59,8 @@ class CatppuccinSourceTests(unittest.TestCase):
         skim = defaults["SKIM_DEFAULT_OPTIONS"]["value"]
         for color in ("#1e1e2e", "#45475a", "#cba6f7", "#cdd6f4"):
             self.assertIn(color, skim)
+        for picker in (fzf, skim):
+            self.assertIn("prompt:" + MOCHA["mauve"], picker.lower())
         for relative in ("dot_env_core.tmpl", "dot_config/nushell/env.nu.tmpl"):
             self.assertIn("vivid generate catppuccin-mocha", text(relative))
             self.assertNotIn("generate dracula", text(relative))
@@ -64,6 +69,7 @@ class CatppuccinSourceTests(unittest.TestCase):
         starship = load_toml("dot_config/starship.toml")
         self.assertEqual(starship["palette"], "catppuccin_mocha")
         self.assertEqual(starship["palettes"][starship["palette"]], MOCHA)
+        self.assertIn("bg:mauve", starship["shell"]["style"])
 
     def test_shell_and_cli_theme_assets_use_the_official_palette(self):
         nu = text("dot_config/nushell/catppuccin_mocha.nu")
@@ -104,13 +110,14 @@ class CatppuccinSourceTests(unittest.TestCase):
         zed = load_json("deployment/client-settings/zed-settings.json")
         self.assertEqual(zed["theme"], "Catppuccin Mocha")
         self.assertTrue(zed["auto_install_extensions"]["catppuccin"])
-        self.assertEqual(load_toml("deployment/client-settings/yazi-theme.toml")["flavor"]["dark"],
-                         "catppuccin-mocha")
+        flavors = load_toml("deployment/client-settings/yazi-theme.toml")["flavor"]
+        self.assertEqual(flavors, dict.fromkeys(("light", "dark"), "catppuccin-mocha"))
         flavor = SOURCE / "dot_config/yazi/flavors/catppuccin-mocha.yazi"
         for name in ("flavor.toml", "tmtheme.xml", "LICENSE", "LICENSE-tmtheme"):
             self.assertTrue((flavor / name).is_file(), name)
         lazygit = text("deployment/client-settings/lazygit-settings.yml")
         self.assertIn("selectedLineBgColor:", lazygit)
+        self.assertIn("markedBaseCommitFgColor:\n      - '#1e1e2e'", lazygit)
         self.assertIn(MOCHA["surface0"], lazygit)
         self.assertIn(MOCHA["mauve"], lazygit)
         gitui = text("dot_config/gitui/theme.ron")
@@ -210,6 +217,22 @@ class CatppuccinSourceTests(unittest.TestCase):
             colors = {value.lower() for value in _hex_values(load_json(relative))}
             self.assertTrue(colors <= allowed, (relative, sorted(colors - allowed)))
 
+    def test_agent_highlights_assign_the_same_roles_to_mocha_colors(self):
+        pi = load_json("deployment/client-settings/pi-theme.json")
+        pi_colors = {key: pi["vars"].get(value, value) for key, value in pi["colors"].items()}
+        dsh = load_json("dot_dsh-tui/themes/catppuccin-mocha.json")["colors"]
+        minimax = load_json("dot_minimax/tui/themes/catppuccin-mocha.json")["colors"]
+        kimi = load_json("dot_kimi-code/themes/catppuccin-mocha.json")["colors"]
+        for colors in (pi_colors, dsh, minimax, kimi):
+            for role, color in (("accent", "mauve"), ("text", "text"), ("success", "green"),
+                                ("warning", "yellow"), ("error", "red")):
+                self.assertEqual(colors[role], MOCHA[color], role)
+        self.assertEqual(pi_colors["mdHeading"], minimax["markdownHeading"])
+        self.assertEqual(pi_colors["mdCode"], minimax["markdownCode"])
+        for key, color in pi_colors.items():
+            if key.startswith("syntax"):
+                self.assertEqual(color, dsh[key], key)
+
 
 def _hex_values(value):
     if isinstance(value, dict):
@@ -260,6 +283,39 @@ class CatppuccinDeploymentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
+    def test_rendered_terminal_palettes_match_windows_terminal(self):
+        scheme = load_json("deployment/catppuccin/windows-terminal/mocha.json")
+        names = ("black", "red", "green", "yellow", "blue", "purple", "cyan", "white")
+        slots = names + tuple("bright" + name.title() for name in names)
+
+        def render(path):
+            return subprocess.check_output(
+                [CHEZMOI, "--source", SOURCE, "--destination", self.home, "--config", "/dev/null",
+                 "--config-format", "toml", "execute-template", "--file", SOURCE / path],
+                env=self.env, text=True, timeout=30)
+
+        ghostty = render("dot_config/ghostty/config.ghostty.tmpl")
+        zellij = render("dot_config/zellij/config.kdl.tmpl")
+        palette = re.findall(r"^palette = (\d+)=(#[0-9A-Fa-f]{6})$", ghostty, re.MULTILINE)
+        self.assertEqual(palette, [(str(i), scheme[name]) for i, name in enumerate(slots)])
+        self.assertTrue(ghostty.rstrip().endswith("/.config/ghostty/config.local.ghostty"))
+        terminal = dict(re.findall(r'^\s+(\w+) "(#[0-9A-Fa-f]{6})"$', zellij, re.MULTILINE))
+        for index, slot in enumerate(slots):
+            name = ("bright_" if index >= 8 else "") + names[index % 8].replace("purple", "magenta")
+            self.assertEqual(terminal[name], scheme[slot], name)
+        for name, key in (("background", "background"), ("foreground", "foreground"),
+                          ("cursor", "cursorColor")):
+            self.assertEqual(terminal[name], scheme[key], name)
+            ghostty_key = "cursor-color" if name == "cursor" else name
+            self.assertIn(f'{ghostty_key} = {scheme[key]}', ghostty.splitlines())
+        if ZELLIJ:
+            config = self.home / "config.kdl"
+            config.write_text(zellij)
+            result = subprocess.run([ZELLIJ, "--config", config, "setup", "--check"], env=self.env,
+                                    text=True, capture_output=True, check=False, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("[CONFIG FILE]: Well defined", result.stdout)
+
     def test_simulated_home_receives_mocha_across_shells_editors_and_agents(self):
         self.deploy()
         posix = subprocess.check_output(
@@ -278,6 +334,16 @@ class CatppuccinDeploymentTests(unittest.TestCase):
         self.assertIn("selected-bg:#45475A", actual[4])
         self.assertEqual(actual[5], str(self.home / ".config/tailspin/theme.toml"))
         self.assertIn("current_bg:#45475a", actual[6])
+        nu_styles = json.loads(self.nu(
+            '{menus: ($env.config.menus | select name style), tui: $env.config.tui, '
+            'cell: $env.config.explore.selected_cell} | to json'))
+        menus = {menu["name"]: menu["style"] for menu in nu_styles["menus"]}
+        for name in ("completion_menu", "ide_completion_menu", "history_menu", "help_menu"):
+            self.assertEqual(menus[name]["match_text"]["fg"], MOCHA["mauve"])
+            self.assertEqual(menus[name]["selected_text"], nu_styles["tui"]["selected"])
+        self.assertEqual(nu_styles["cell"], nu_styles["tui"]["selected"])
+        self.assertEqual(nu_styles["tui"]["border_focused"]["fg"], MOCHA["mauve"])
+        self.assertEqual(nu_styles["cell"], {"fg": MOCHA["text"], "bg": MOCHA["surface1"]})
         if TSPIN:
             result = subprocess.run(
                 [TSPIN, "--print", "--theme", str(self.home / ".config/tailspin/theme.toml"),
@@ -310,10 +376,13 @@ class CatppuccinDeploymentTests(unittest.TestCase):
                  "--color", "always", "--icon", "never", "-1", str(SOURCE)],
                 env=self.env, capture_output=True, text=True, timeout=30, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-        if SK:
+        for picker, variable, options in ((FZF, "FZF_DEFAULT_OPTS", actual[4]),
+                                          (SK, "SKIM_DEFAULT_OPTIONS", actual[6])):
+            if not picker:
+                continue
             result = subprocess.run(
-                [SK, "--filter", "catppuccin"], input="catppuccin\nother\n",
-                env=dict(self.env, SKIM_DEFAULT_OPTIONS=actual[6]),
+                [picker, "--filter", "catppuccin"], input="catppuccin\nother\n",
+                env={**self.env, variable: options},
                 capture_output=True, text=True, timeout=30, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(), ["catppuccin"])
@@ -370,7 +439,8 @@ class CatppuccinDeploymentTests(unittest.TestCase):
             ".dsh-tui/theme.json": '{"theme":"device-theme","deviceSetting":true}\n',
             ".config/zed/settings.json": '{"theme":"device-theme","deviceSetting":true}\n',
             ".config/helix/config.toml": 'theme = "device-theme"\n[editor]\nline-number = "relative"\n',
-            ".config/yazi/theme.toml": '[flavor]\ndark = "device-theme"\n[manager]\nshow_hidden = true\n',
+            ".config/yazi/theme.toml": (
+                '[flavor]\ndark = "device-theme"\nlight = "device-light"\n[manager]\nshow_hidden = true\n'),
             ".config/lazygit/config.yml": (
                 'gui:\n  theme:\n    selectedLineBgColor: ["#000000"]\n'
                 '  expandFocusedSidePanel: true\n'),
@@ -381,7 +451,11 @@ class CatppuccinDeploymentTests(unittest.TestCase):
             path = self.home / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
+        local_nu = self.home / ".config/dotfiles/nu.local.nu"
+        local_nu.parent.mkdir(parents=True, exist_ok=True)
+        local_nu.write_text('$env.config.tui.border_focused = {fg: "#abcdef"}\n')
         self.deploy(bundles="desktop,developer,developer-portable")
+        self.assertEqual(self.nu("$env.config.tui.border_focused.fg"), "#abcdef")
         self.assertEqual(tomllib.loads((self.home / ".codex/config.toml").read_text())["tui"]["theme"],
                          "device-theme")
         for relative in (".claude/settings.json", ".pi/agent/settings.json",
@@ -401,6 +475,7 @@ class CatppuccinDeploymentTests(unittest.TestCase):
         self.assertEqual(helix["editor"]["line-number"], "relative")
         yazi = tomllib.loads((self.home / ".config/yazi/theme.toml").read_text())
         self.assertEqual(yazi["flavor"]["dark"], "device-theme")
+        self.assertEqual(yazi["flavor"]["light"], "device-light")
         self.assertTrue(yazi["manager"]["show_hidden"])
         lazygit = (self.home / ".config/lazygit/config.yml").read_text()
         self.assertIn("#000000", lazygit)

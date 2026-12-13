@@ -24,7 +24,7 @@ and sessions stay alive; `herdr server stop` is an explicit operator action.
 
 ## Theme and agent rows
 
-Herdr uses fixed Catppuccin Mocha. The custom surface tokens are crust
+Herdr uses fixed Catppuccin Mocha. Its panels use base `#1e1e2e`, with crust
 `#11111b` for the sidebar, surface2 `#585b70` for `active_row_bg`, overlay0
 `#6c7086` for `selection_bg`, rosewater `#f5e0dc` for the focused text, and
 mauve `#cba6f7` for the accent.
