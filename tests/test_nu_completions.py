@@ -429,10 +429,10 @@ class NuCompletionTests(unittest.TestCase):
         content = self.module_bytes[self.modules[0]["path"]]
         with (mock.patch.object(self.module.urllib.request, "urlopen",
                                 side_effect=[OSError("transient TLS failure"), io.BytesIO(content)]) as download,
-              mock.patch.object(self.module.time, "sleep") as sleep):
+              mock.patch.object(self.module, "time") as clock):
             self.assertEqual(self.prepare(), 1)
         self.assertEqual(download.call_count, 2)
-        sleep.assert_called_once_with(3)
+        clock.sleep.assert_called_once_with(3)
         cache = self.home / ".cache/dotfiles/nu-scripts"
         self.assertEqual([path.name for path in cache.iterdir()], [self.modules[0]["sha256"] + ".nu"])
         self.assertEqual(next(cache.iterdir()).read_bytes(), content)
@@ -451,10 +451,10 @@ class NuCompletionTests(unittest.TestCase):
         partial = InterruptedResponse(content + b"discard these trailing bytes")
         with (mock.patch.object(self.module.urllib.request, "urlopen",
                                 side_effect=[partial, io.BytesIO(content)]) as download,
-              mock.patch.object(self.module.time, "sleep") as sleep):
+              mock.patch.object(self.module, "time") as clock):
             self.assertEqual(self.prepare(), 1)
         self.assertEqual(download.call_count, 2)
-        sleep.assert_called_once_with(3)
+        clock.sleep.assert_called_once_with(3)
         cache = self.home / ".cache/dotfiles/nu-scripts"
         self.assertEqual([path.name for path in cache.iterdir()], [self.modules[0]["sha256"] + ".nu"])
         self.assertEqual(next(cache.iterdir()).read_bytes(), content)
@@ -467,11 +467,11 @@ class NuCompletionTests(unittest.TestCase):
         os.environ.pop("DOTFILES_NU_SCRIPTS_ARCHIVE")
         with (mock.patch.object(self.module.urllib.request, "urlopen",
                                 side_effect=OSError("persistent TLS failure")) as download,
-              mock.patch.object(self.module.time, "sleep") as sleep,
+              mock.patch.object(self.module, "time") as clock,
               self.assertRaisesRegex(OSError, "persistent TLS failure")):
             self.prepare()
         self.assertEqual(download.call_count, 3)
-        self.assertEqual(sleep.call_args_list, [mock.call(3), mock.call(3)])
+        self.assertEqual(clock.sleep.call_args_list, [mock.call(3), mock.call(3)])
         self.assertEqual(self.loader.read_bytes(), before_loader)
         self.assertEqual({path: path.read_bytes() for path in self.home.rglob("*-completions.nu")}, before_modules)
         self.assertEqual(list((self.home / ".cache/dotfiles/nu-scripts").iterdir()), [])
