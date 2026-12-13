@@ -8,11 +8,12 @@ the `aim-xzy` project and keep the token in its mounted file.
 
 ## Prepare and submit
 
-1. Identify the absolute script, working directory, data mounts, CPU, memory,
-   GPU count, and a new output directory on a PVC. Verify the script and
-   working directory are visible under the job's mounts. Treat input files
-   as read-only and direct outputs to the agreed directory. Use a short,
-   unique DNS-label job name, for example a task prefix and UTC timestamp.
+1. Map each path to the worker image or a [mounted PVC](#launcher-defaults).
+   Check the script (`-s`), existing working directory (`-w`), environment,
+   inputs and a fresh output directory. Follow symlink targets too. A path
+   available only on the submitting pod, including its `/tmp`, will be missing.
+   Use absolute paths as the worker sees them. Keep inputs read-only.
+   Choose CPU and memory limits and a short, unique DNS-label job name.
 2. For each job, put the environment check at the start of the worker script.
    Follow the [worker environment checks](#worker-environment-and-links)
    below and decide how to capture GPU samples before submission. Use
@@ -20,42 +21,90 @@ the `aim-xzy` project and keep the token in its mounted file.
    of shared GPUs. Prefer the known `a40` queue. Use shared A100s when needed
    if an A100 queue is confirmed for the project. Pass its name with `-q`.
    Use `--standalone-gpu` only when the user requests dedicated GPUs.
-3. Use `--dry-run` to preview quota and server admission without creating a
-   job or reserving quota. Use `--print` to inspect the manifest locally.
-   Keep credentials out of command arguments, `--env`, and manifests.
-4. Submit only when the task authorizes it. The launcher checks admission
-   before creating the job, then waits and prints recent logs by default.
+3. Inspect `--print` locally. Compare `workingDir`, `command`, `args`, `env`
+   and `volumeMounts` against the worker paths. Check whether the selected
+   image supplies tools that aren't mounted. Keep credentials out of
+   arguments, `--env` and manifests. Run `--dry-run` for quota and server
+   admission. Neither check runs the script or verifies files in the image.
+4. Submit only when authorized and the dry-run succeeds. The launcher checks
+   admission again, then waits and prints recent logs by default.
    Use `--no-wait` to monitor GPU work from the submitting shell. If creation
    times out or monitoring fails, look up that name before retrying. Escalate
    quota or permission failures before using `--force` or `--skip-quota-check`.
 
-Example dry-run for a CPU task. Substitute the paths and arguments for
-the actual script. Launcher flags go before `--`.
+For a CPU task, run this preview in Bash on the submitting pod. Replace
+`project` with the worker's mounted project root. The example uses the
+`worker.sh` below, an existing `runs/` directory and a project virtual
+environment. Launcher flags go before `--` and script arguments follow it.
 
 ```bash
 name="task-$(date -u +%Y%m%d-%H%M%S)"
-"$HOME/.local/bin/t9k-run-job" -n "$name" -s /t9k/mnt/joey/project/task.sh \
-  -w /t9k/mnt/joey/project -g 0 --cpu-limit 2 --mem-limit 4Gi --dry-run \
-  -- --out "/t9k/mnt/joey/project/runs/$name"
+project="/t9k/mnt/joey/project"
+job=("$HOME/.local/bin/t9k-run-job" -n "$name" -s "$project/worker.sh"
+     -w "$project" --env "JOB_ROOT=$project" -g 0 --cpu-limit 2 --mem-limit 4Gi)
+args=(-- "$project/data/input.tsv" "$project/runs/$name")
+"${job[@]}" --print "${args[@]}"
 ```
+
+In the same shell, reuse the name, mounts, resources and arguments for
+server validation. This reserves no quota and creates no job.
+
+```bash
+"${job[@]}" --dry-run "${args[@]}"
+```
+
+For an authorized submission after validation, run `"${job[@]}" "${args[@]}"`.
 
 ## Worker environment and links
 
-Use the project's check-only setup if it has one. In the worker, check the
-effective CPU and memory limits, free space in the output mount, required
-input and output paths, and the executable paths and versions the job needs.
-Check the worker even if the submitter has already run the same checks.
+With `-s`, the launcher runs `bash PATH` in the worker. Use a script for
+setup and quoting. The inline `-c` option splits its command on spaces.
+Assume a fresh home, a non-login shell and no activated environment. Set up
+the runtime inside `worker.sh`. Source a trusted worker `~/.env_core` or project `env.sh` when
+present. Use a mounted environment compatible with the image or an explicit
+interpreter in the image. Check that the interpreter's symlink target and
+required libraries exist there. Keep scratch files on the worker.
 
-The reference project's `scripts/setup.sh --check-only --link-dotfiles`
-shows the approach. It checks cgroup memory headroom and tool versions,
-prints potential links, and leaves the environment untouched. If the check
-finds that a link is needed, use the project's documented link step inside
-the worker with a trusted, mounted source. Link only missing destinations,
-preserve existing files and symlinks, and use the job's private home or
-workspace. Use read-only mounts for shared tooling where the job supports
-them. Recheck the resolved executable paths and versions before running the
-workload, and record the checks in the job log. Stop when a required tool,
-mount, or resource is missing.
+This example expects `task.py` to accept `--input` and `--out`. Add the
+project's required imports and version checks before creating the output
+directory. Use `command -v` to verify any external tools after setup.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+root=${JOB_ROOT:?pass --env JOB_ROOT=/mounted/project}
+input=${1:?missing input path}
+out=${2:?missing output path}
+[[ $root = /* && $PWD -ef $root ]] || { echo "Check -w and JOB_ROOT" >&2; exit 1; }
+[[ $input = /* && $out = /* ]] || { echo "Use absolute worker paths" >&2; exit 1; }
+if [[ -f $HOME/.env_core ]]; then source "$HOME/.env_core"; fi
+if [[ -f $root/env.sh ]]; then source "$root/env.sh"; fi
+python="$root/.venv/bin/python"
+[[ -x $python ]] || { echo "Missing runtime: $python" >&2; exit 1; }
+for file in "$root/task.py" "$input"; do
+    [[ -f $file && -r $file ]] || { echo "Unreadable file: $file" >&2; exit 1; }
+done
+export PATH="$root/.venv/bin:$PATH"
+printf 'workdir=%s input=%s output=%s\n' "$PWD" "$input" "$out"
+"$python" -c 'import sys; print(sys.executable, sys.version)'
+df -h -- "$(dirname "$out")"
+mkdir -- "$out"
+exec "$python" "$root/task.py" --input "$input" --out "$out"
+```
+
+Before builds or parallel work, run the resource probe with the worker's
+Python. For a mounted dotfiles checkout, use its absolute path to
+`dot_local/lib/dotfiles/resource_budget.py`. Pass the worker count to the
+workload and respect its CPU and memory limits. Check free space on the
+output mount. Stop when a required tool, mount or resource is missing.
+
+When the project provides a check-only setup, run it inside the worker first.
+For example, a project may support `scripts/setup.sh --check-only --link-dotfiles`
+to preview missing links. Use its documented link step only for missing
+prerequisites. Link from a trusted mounted source into the job's private
+home or workspace. Preserve existing files, symlinks and project opt-outs.
+Prefer read-only mounts for shared tools. Recheck paths and versions after
+setup and record them in the job log.
 
 ## Monitor and verify
 
