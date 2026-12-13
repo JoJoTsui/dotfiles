@@ -1,0 +1,2 @@
+# Python 3.13. SnapATAC2 brings its own AnnData and Arrow constraints.
+snapatac2==2.10.0

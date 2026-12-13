@@ -33,9 +33,9 @@ catalog selection: `transformers` for Hub models and fine-tuning, `hugging-scien
 scientific dataset/model discovery, `zarr-python` for chunked training tensors,
 `polars-bio` for coordinate-aware genomic frames, `scientific-visualization` for
 publication figures, `optimize-for-gpu` for moving numerical work onto the GPU,
-and `lamindb` for dataset and model lineage. Their runtime packages are not in
-the three environments above; create a project environment for them (or extend
-`ensure_envs.sh`) instead of mixing them into an existing stack.
+and `lamindb` for dataset and model lineage. Installing instructions does not
+install Python packages. Prefer the project's lockfile when it has one.
+For standalone work, choose a matching [environment](#environments).
 
 Not selected, on purpose: `deepchem` (chemistry/ADMET), `tiledbvcf` (variant
 storage), `pathogen-variant-surveillance` (viral epidemiology), `geniml`
@@ -55,19 +55,67 @@ bytes are not rewritten.
 
 ## Environments
 
-The three stacks are mutually incompatible, so each keeps its own environment
-under `~/.venvs`. `deployment/kdense/ensure_envs.sh` creates or reconciles all
-three from the pinned requirements files. It reuses an existing environment
-interpreter, so check its Python version if it was created separately. Run the
-helper after the first deployment and after a lock refresh.
+From the checkout on a Unix host with Python 3 and `uv`, request only the
+profiles you need. Bootstrap and reboot preparation never install these environments.
+With no options the [helper](../deployment/kdense/ensure_envs.sh) retains its
+original selection of `research,scvelo,arboreto`. The four other profiles are
+opt-in. Each uses an independent `~/.venvs/kdense-<name>` directory.
 
-| Environment | Python | Requirements | Serves |
+| Name | Python | Direct requirements | Use |
 | --- | --- | --- | --- |
-| `kdense-research` | 3.13 | `requirements-core.txt` | scanpy, anndata, scvi-tools, pysam, gtars, shap, lightning, gget, alphagenome, cellxgene-census, pyzotero |
-| `kdense-scvelo` | 3.13 | `requirements-velocity.txt` | scVelo velocity stack |
-| `kdense-arboreto` | 3.11 | `requirements-grn.txt` | Arboreto GRN stack |
+| `research` | 3.13 | [core](../deployment/kdense/requirements-core.txt) | Scanpy, AnnData, scvi-tools, Lightning and related analysis tools |
+| `scvelo` | 3.13 | [velocity](../deployment/kdense/requirements-velocity.txt) | scVelo with its compatible pandas and NumPy |
+| `arboreto` | 3.11 | [grn](../deployment/kdense/requirements-grn.txt) | Arboreto with the legacy Dask backend |
+| `intervals` | 3.13 | [intervals](../deployment/kdense/requirements-intervals.txt) | Polars and [polars-bio](https://pypi.org/project/polars-bio/0.36.0/) with compatible Arrow and DataFusion |
+| `figures` | 3.13 | [figures](../deployment/kdense/requirements-figures.txt) | Matplotlib and Seaborn for static figures, Polars and Altair for interactive charts |
+| `transformers` | 3.11 | [transformers](../deployment/kdense/requirements-transformers.txt) | CPU PyTorch and [Transformers](https://pypi.org/project/transformers/5.18.0/) for local model design |
+| `atac` | 3.13 | [atac](../deployment/kdense/requirements-atac.txt) | [SnapATAC2](https://pypi.org/project/snapatac2/2.10.0/) with its own AnnData and Arrow dependencies |
 
-Run a skill's helper with its environment's interpreter, never the ambient one:
+List profiles and check the existing installation without provisioning anything.
+The check returns a nonzero status when any selected profile needs attention.
+
+```bash
+bash deployment/kdense/ensure_envs.sh --list
+bash deployment/kdense/ensure_envs.sh --check --only intervals,figures
+```
+
+To provision or repair just those two profiles after reviewing the selection,
+omit `--check`. Use their interpreters directly.
+
+```bash
+bash deployment/kdense/ensure_envs.sh --only intervals,figures
+~/.venvs/kdense-intervals/bin/python -c 'import polars_bio, polars'
+~/.venvs/kdense-figures/bin/python -c 'import seaborn, altair'
+```
+
+Set `KDENSE_VENV_ROOT` to change the parent directory or `UV` to select the
+uv executable. Each run checks the interpreter, direct package versions,
+dependency consistency and imports. A current environment skips installation.
+A broken import with intact metadata triggers a reinstall of the selected
+stack. An unexpected interpreter or linked environment stops the install.
+Choose a fresh root to keep a pre-existing environment untouched. These files
+pin direct dependencies only. Lock the full graph in each research project.
+
+The [mirror profile](MIRRORS.md) keeps TUNA downloads direct. The
+`transformers` profile requests the [CPU wheel index](https://docs.astral.sh/uv/guides/integration/pytorch/)
+from uv. It refuses to replace CUDA or ROCm builds. Choose a separate
+`KDENSE_VENV_ROOT` for CPU experiments if the existing environment uses
+an accelerator. The model import probe downloads no weights. Keep GPU
+builds in a project environment matched to its drivers.
+The `atac` stack can require a C compiler to build MACS3 from source.
+
+With the four optional profiles installed, run the [offline examples](../tests/test_bioxai_runtime.py).
+They check half-open BED overlap, Altair and SVG output, masked attention
+and gradients against eager PyTorch, and a sparse AnnData round trip through
+SnapATAC2. The examples use synthetic data and random model weights.
+
+```bash
+DOTFILES_TEST_BIOXAI_VENVS="${KDENSE_VENV_ROOT:-$HOME/.venvs}" \
+  python3 -m unittest discover -s tests -p test_bioxai_runtime.py -v
+```
+
+For the three original profiles, run each skill's helper with the matching
+interpreter.
 
 ```bash
 ~/.venvs/kdense-research/bin/python <skill>/scripts/<script>.py
@@ -125,3 +173,10 @@ Add a row to `deployment/skills.tsv` and refresh the lock with
 row, so review the resulting diff before committing. Removing a skill is a
 catalog deletion plus a lock refresh. A removed skill's directory is pruned from
 each managed root on the next deployment because the inventory records it.
+
+## Software reference
+
+The interval and model profiles use the reviewed package combinations from
+the `polars-bio` and `transformers` skills. See Kassis, T., Agarwal, V.,
+He, Y., Patel, D., & Brueckner, A. M. (2026).
+[Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents](https://doi.org/10.48550/arXiv.2609.00065).

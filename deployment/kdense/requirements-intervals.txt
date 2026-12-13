@@ -1,0 +1,3 @@
+# Python 3.13. Keep Arrow and DataFusion separate from the single-cell stacks.
+polars==1.44.2
+polars-bio==0.36.0

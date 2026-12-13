@@ -1,0 +1,4 @@
+# Python 3.11. The helper uses the CPU backend for a portable design environment.
+torch==2.14.1
+transformers==5.18.0
+huggingface-hub==1.33.0
