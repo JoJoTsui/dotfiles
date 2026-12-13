@@ -58,6 +58,7 @@ nu_history.txt*
 **/nushell/history.txt*
 **/nushell/history.sqlite3*
 **/dotfiles/history-local/
+**/dotfiles/handoff/
 
 # Atuin runtime/auth/history are device state, never source payloads.
 dot_atuin/

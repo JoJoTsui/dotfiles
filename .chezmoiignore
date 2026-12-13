@@ -85,10 +85,12 @@ clash
 .bash_profile
 .bash_logout
 {{- end }}
+# The handoff mailbox requires Unix file permissions.
 # The Magpie model gateway runs the macOS application or the native CLI on
 # Linux and WSL. Its engine and catalogs stay out of the native Windows home,
 # which the PowerShell adapter owns.
 {{- if eq .platform "windows" }}
+.local/bin/dotfiles-handoff
 .config/dotfiles/magpie
 .local/share/dotfiles/magpie
 {{- end }}
@@ -123,6 +125,7 @@ claude/mcp.json
 **/nushell/history.txt*
 **/nushell/history.sqlite3*
 .local/state/dotfiles/history-local
+.local/state/dotfiles/handoff
 **/__pycache__
 **/*.pyc
 .atuin

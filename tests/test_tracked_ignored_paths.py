@@ -54,6 +54,7 @@ class TrackedIgnoredPathTests(unittest.TestCase):
         if not (SOURCE / ".git").exists():
             self.skipTest("Git index is unavailable in this source export")
         paths = [
+            "dot_local/state/dotfiles/handoff/task", ".local/state/dotfiles/handoff/task",
             "nushell/nu_history.txt", "dot_bash_history", ".zsh_history", "dot_config/nushell/history.txt",
             "dot_config/nushell/history.sqlite3-wal", "dot_local/state/dotfiles/history-local/current",
             "dot_local/share/atuin/meta.db", "claude/mcp.json", "claude/glm-settings.json",

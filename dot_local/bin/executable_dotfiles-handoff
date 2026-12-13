@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Exchange private task notes between local agent sessions. Never invoke a client."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROLE = r"[a-z][a-z0-9_-]{0,31}"
+UPDATES = ("working", "blocked", "done")
+MESSAGE = re.compile(
+    rf"([0-9a-f]{{16}})\.({ROLE})\.({ROLE})\.([0-9]+)\.(open|{'|'.join(UPDATES)})"
+)
+LIMIT = 65536
+
+
+def label(value):
+    if not re.fullmatch(ROLE, value):
+        raise argparse.ArgumentTypeError(
+            "use a lowercase name of up to 32 letters, digits, _ or -"
+        )
+    return value
+
+
+def mailbox(project, create):
+    if project:
+        key = b"name:" + project.encode()
+    else:
+        result = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        if result.returncode or not result.stdout.strip():
+            sys.exit("Run inside a Git worktree or specify --project NAME.")
+        key = b"git:" + result.stdout.rstrip(b"\n")
+
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    if not state.is_absolute():
+        sys.exit("The state directory must be absolute.")
+    root = state / "dotfiles" / "handoff"
+    folder = root / hashlib.sha256(key).hexdigest()
+    destination = folder.resolve()
+    if any((p / ".git").exists() for p in (destination, *destination.parents)):
+        sys.exit("Keep the mailbox outside Git worktrees.")
+    for path in (state / "dotfiles", root, folder):
+        if create:
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return folder
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            sys.exit("Unsafe mailbox path.")
+        if path in (root, folder) and info.st_mode & 0o077:
+            sys.exit("Mailbox directories must be private.")
+    return folder
+
+
+def publish(folder, task, sender, recipient, status):
+    body = sys.stdin.buffer.read(LIMIT + 1)
+    if not body.decode("utf-8").strip() or len(body) > LIMIT:
+        sys.exit("Send a nonempty UTF-8 note of at most 64 KiB on stdin.")
+    # Publish only a complete file. A second writer cannot replace an existing note.
+    with tempfile.NamedTemporaryFile(dir=folder) as note:
+        note.write(body)
+        note.flush()
+        os.fsync(note.fileno())
+        os.link(
+            note.name, folder / f"{task}.{sender}.{recipient}.{time.time_ns()}.{status}"
+        )
+    print(task)
+
+
+def content(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as note:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+        ):
+            sys.exit("Unsafe message file.")
+        data = note.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            sys.exit("Oversized message.")
+        return data.decode("utf-8")
+
+
+@dataclass
+class Thread:
+    id: str
+    sender: str
+    recipient: str
+    request: Path
+    updated_ns: int
+    replies: list[tuple[str, Path]] = field(default_factory=list)
+
+    def summary(self):
+        return {
+            "id": self.id,
+            "sender": self.sender,
+            "recipient": self.recipient,
+            "status": self.replies[-1][0] if self.replies else "open",
+            "updated_ns": self.updated_ns,
+        }
+
+
+def threads(folder, selected=None):
+    # Listing uses only filenames. Open message bodies only for an explicit read.
+    items = {}
+    for path in sorted(folder.iterdir()) if folder.exists() else ():
+        match = MESSAGE.fullmatch(path.name)
+        if not match:
+            continue
+        task, sender, recipient, timestamp, status = match.groups()
+        if selected is not None and task != selected:
+            continue
+        if status == "open":
+            if task in items:
+                sys.exit("Duplicate handoff ID.")
+            items[task] = Thread(task, sender, recipient, path, int(timestamp))
+            continue
+        thread = items.get(task)
+        if not thread or (sender, recipient) != (thread.sender, thread.recipient):
+            sys.exit("Inconsistent handoff thread.")
+        thread.updated_ns = int(timestamp)
+        thread.replies.append((status, path))
+    return items
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--project", type=label, help="explicit channel instead of this Git checkout"
+    )
+    commands = parser.add_subparsers(dest="action", required=True)
+    send = commands.add_parser("send", help="read a task from stdin and print its ID")
+    send.add_argument("sender", type=label)
+    send.add_argument("recipient", type=label)
+    listing = commands.add_parser(
+        "list", help="show incoming and outgoing tasks as JSON"
+    )
+    listing.add_argument("role", type=label, nargs="?")
+    read = commands.add_parser("read", help="show a task and all replies as JSON")
+    read.add_argument("id")
+    reply = commands.add_parser(
+        "reply", help="read an update from stdin for the sender"
+    )
+    reply.add_argument("id")
+    reply.add_argument("role", type=label)
+    reply.add_argument("status", choices=UPDATES)
+    args = parser.parse_args()
+    if os.name != "posix":
+        sys.exit("This mailbox requires Unix file permissions.")
+    folder = mailbox(args.project, args.action == "send")
+    if args.action == "send":
+        return publish(
+            folder, secrets.token_hex(8), args.sender, args.recipient, "open"
+        )
+    if args.action == "list":
+        items = sorted(
+            threads(folder).values(), key=lambda row: row.updated_ns, reverse=True
+        )
+        print(
+            json.dumps(
+                [
+                    row.summary()
+                    for row in items
+                    if not args.role or args.role in (row.sender, row.recipient)
+                ]
+            )
+        )
+        return
+    row = threads(folder, args.id).get(args.id)
+    if not row:
+        sys.exit("Unknown handoff ID in this project.")
+    if args.action == "reply":
+        if args.role != row.recipient:
+            sys.exit("Only the assigned recipient may reply.")
+        return publish(folder, args.id, row.sender, args.role, args.status)
+    replies = [
+        {"status": status, "body": content(path)} for status, path in row.replies
+    ]
+    print(
+        json.dumps({**row.summary(), "body": content(row.request), "replies": replies})
+    )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"Cannot access handoff data ({type(error).__name__}).")
