@@ -119,15 +119,14 @@ skill's own prerequisites first — deploying instructions never activates them.
 For bounded delegated work, choose a client whose model or tooling fits. Use
 its installed noninteractive command and check its help for supported options.
 
-Prefix Codex with `with-proxy` where the host requires it; confirm offered
+Prefix Codex with `with-proxy` where the host requires it. Confirm offered
 routes with `opencode models` / `pi --list-models` / `qoder --list-models`
-(discover, never guess a model name). Use the **conductor** for planning, review,
-and supervision; prefer a **workhorse** for bounded lightweight tasks. On a Magpie
-host these are `group/conductor` and `group/workhorse`; names describe intent,
-not a verified ranking. Keep a child no stronger than its parent: use supported
-parent-model inheritance or select and verify a suitable route. A new process may
-use a different configured default, and group fallback is not an enforced ceiling.
-If you cannot establish a suitable route, do not delegate.
+and never guess a model name. Use the **workhorse** for daily execution and
+ordinary children. Reserve the **conductor** for planning and hard failures.
+Keep a worker no stronger than its parent through model inheritance or a
+verified route. A new process can have a different configured default.
+If uncertain, do not delegate. Only read-only supervision may use a stronger
+route. See `~/.agents/COLLABORATION.md` for client choices.
 
 Rules: delegate only when context is separable (parallel research,
 clean-interface components, blackbox verification) — never split sequential
@@ -143,20 +142,18 @@ client's own CLI — credentials stay host-local.
 
 ## Supervision
 
-Work on the executor route: you do the task, and a supervisor reviews it. The
-routes come from the client's own wiring, so a client without a supervisor has
-no checkpoint to consult and loses nothing by reading this.
-
-Consult the supervisor at these checkpoints:
+Stay on the executor for implementation and tests. Handle small routine
+tasks locally. For substantive changes, consult a verified reviewer once
+per checkpoint. Reuse a native advisor's verdict on the same evidence.
 
 1. Before committing to a plan that touches more than one file.
 2. Before declaring a change verified.
 3. When a gate fails twice.
 
-Treat a supervisor answer as review to act on rather than a command: keep the
-context and the decision, and say why when you follow or overrule it. Never
-consult the supervisor about a supervisor answer; the loop stops at the first
-review.
+Share only approved material with an authorized provider. Limit the brief to
+the goal, constraints, relevant diff and test evidence. Treat the
+verdict as review to act on rather than a command. Explain your decision. Never
+consult the supervisor about a supervisor answer.
 
 ## pstack model roles
 

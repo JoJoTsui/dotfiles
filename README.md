@@ -261,9 +261,16 @@ accounts, the usage store, and the generated agent files.
 ```bash
 bash bootstrap.sh --plan | grep magpie    # what the run would do
 dotfiles-magpie status                    # gateway, plugins, providers, groups, visibility, picks
+dotfiles-magpie routes mcode              # declared worker and reviewer
+dotfiles-magpie ask plan                  # preview a review route without sending text
 dotfiles-magpie providers                 # the catalog and its credential sources
 dotfiles-magpie test                      # one small completion per model role
 ```
+
+The [daily routes](docs/MAGPIE.md#supervision-a-cheap-executor-and-a-strong-reviewer)
+use DeepSeek V4.1 Flash and MiniMax M3.1 Flash for work. Native advisors or
+supervisor agents review substantive changes. For Kimi, Pi, DSH and other
+sessions without a pair, see [one-shot consultation](docs/MAGPIE.md#one-shot-consultation).
 
 The gateway step runs by default on macOS, Linux, and WSL. Use `--no-magpie`
 or `DOTFILES_MAGPIE=false` to skip it. Native Windows installs the CLI only.

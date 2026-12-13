@@ -38,8 +38,9 @@
     "supervisor": {
       "mode": "subagent",
       "model": "magpie/group/advisor",
-      "description": "Reviews the executor's plan and diff at checkpoints and returns a verdict.",
-      "prompt": "You are the supervisor. Follow the Supervision section of the shared instructions: review the plan of a multi-file change, a claim that a change is verified, and a gate that failed twice. Name concrete risks and give a verdict. Do not edit files; return your review to the parent."
+      "description": "Give one read-only verdict at a shared Supervision checkpoint.",
+      "permission": {"edit": "deny", "bash": "deny", "task": "deny", "webfetch": "deny", "websearch": "deny"},
+      "prompt": "Follow the shared Supervision policy. Review only the assigned checkpoint. Return a brief verdict, blocking risks with evidence and the smallest next check. Do not edit, delegate or request another review."
     },
     "title": {"model": "magpie/group/workhorse"},
     "summary": {"model": "magpie/group/workhorse"},

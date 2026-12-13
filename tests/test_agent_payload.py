@@ -409,6 +409,8 @@ class AgentPayloadTests(unittest.TestCase):
             self.assertIn(checkpoint, section)
         self.assertIn("review to act on rather than a command", section)
         self.assertIn("Never\nconsult the supervisor about a supervisor answer", section)
+        self.assertIn("Reuse a native advisor's verdict", section)
+        self.assertIn("Handle small routine", section)
         # The policy names no client and no model: each client's own wiring
         # supplies the routes, so the sentence stays true without supervision.
         self.assertNotRegex(section, r"\b(OpenCode|Codex|Claude|Kimi|Qoder|MiniMax|Pi|DSH)\b")

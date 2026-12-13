@@ -636,7 +636,7 @@ class MagpieCatalogTests(unittest.TestCase):
             "chatgpt|chatgpt.sol:medium,chatgpt.terra:high|drain|auto|yes|weekly ChatGPT quota",
             "chatgpt|group/workhorse|drain|auto|no|nothing")
         text = text.replace(
-            "workhorse|conductor.deepseek:max,workhorse.zed,workhorse.minimax:max|drain|auto|yes|cheap executor: deepseek flash, then zed luna, minimax flash",
+            "workhorse|conductor.deepseek:high,workhorse.minimax:high|drain|auto|yes|daily execution on DeepSeek Flash then MiniMax Flash",
             "workhorse|group/chatgpt|drain|auto|yes|nothing")
         self.write_catalog("groups.tsv", text)
         result = self.validate()
@@ -666,9 +666,9 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertEqual(groups[1].split("|")[1],
                          "group/chatgpt,openai.sol:medium,openai.terra:high,conductor.kimi:max")
         self.assertEqual(groups[2].split("|")[1],
-                         "conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max,conductor.openai-sol:medium")
+                         "conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max")
         self.assertEqual(groups[3].split("|")[1],
-                         "conductor.deepseek:max,workhorse.zed,workhorse.minimax:max")
+                         "conductor.deepseek:high,workhorse.minimax:high")
 
     def test_an_unknown_reasoning_effort_is_rejected(self):
         self.catalog_copy()
@@ -825,7 +825,7 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertEqual(
             groups["advisor"],
             "conductor.minimax,conductor.kimi:max|drain|auto|yes|"
-            "MiniMax Code advisor: MiniMax M4, then K3.1 Pro")
+            "review on MiniMax M4 then K3.1 Pro")
         self.assertEqual(self.catalog_rows("wiring.tsv")["minimax-code"],
                          "group/workhorse|magpie|yes")
         # The agent sees everything the other agents see, plus its advisor
@@ -841,16 +841,19 @@ class MagpieCatalogTests(unittest.TestCase):
                 self.assertEqual(self.catalog_rows("picked.tsv")["minimax-code"],
                                  self.catalog_rows("picked.tsv")[agent] + ",group/advisor")
 
-    def test_the_other_group_rows_are_unchanged(self):
-        # Wiring MiniMax Code must not move another agent's main model.
-        groups = (CATALOG / "groups.tsv").read_text(encoding="utf-8").splitlines()
-        self.assertIn(
-            "conductor|conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max,"
-            "conductor.openai-sol:medium|drain|auto|yes|"
-            "strong supervisor route: subscription Sol, then M4, K3.1 Pro, API Sol", groups)
-        self.assertIn(
-            "workhorse|conductor.deepseek:max,workhorse.zed,workhorse.minimax:max|drain|auto|yes|"
-            "cheap executor: deepseek flash, then zed luna, minimax flash", groups)
+    def test_automatic_groups_only_use_the_selected_subscription_providers(self):
+        groups = self.catalog_rows("groups.tsv")
+        roles = self.catalog_rows("models.tsv")
+        for group, providers in {
+            "workhorse": ["opencode-go", "minimax-cn"],
+            "conductor": ["codex", "minimax-cn", "kimi-code-cn"],
+            "advisor": ["minimax-cn", "kimi-code-cn"],
+        }.items():
+            members = groups[group].split("|")[0].split(",")
+            self.assertEqual(len(members), len(providers))
+            for member, provider in zip(members, providers):
+                candidates = roles[member.partition(":")[0]].split("|")[0].split(",")
+                self.assertEqual({model.split("/")[0] for model in candidates}, {provider})
 
     def test_opencode_is_wired_and_supervised(self):
         self.assertEqual(self.catalog_rows("wiring.tsv")["opencode"],
@@ -895,9 +898,8 @@ class MagpieCatalogTests(unittest.TestCase):
 
     def test_the_advisor_route_must_be_a_declared_group(self):
         self.catalog_copy()
-        text = self.read_catalog("groups.tsv").replace(
-            "advisor|conductor.minimax,conductor.kimi:max|drain|auto|yes|"
-            "MiniMax Code advisor: MiniMax M4, then K3.1 Pro\n", "")
+        text = "".join(line for line in self.read_catalog("groups.tsv").splitlines(keepends=True)
+                       if not line.startswith("advisor|"))
         self.write_catalog("groups.tsv", text)
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
@@ -1472,6 +1474,7 @@ class MagpieApplyHarness:
                 length = int(self.headers.get("Content-Length") or 0)
                 request = json.loads(self.rfile.read(length) or b"{}")
                 self.server.completions.append(request.get("model"))
+                self.server.last_request = request
                 if self.server.reject_completions:
                     self.reply(500, {"error": {"message": "the provider echoed a private-fixture-value"}})
                     return
@@ -1693,7 +1696,7 @@ class MagpieApplyHarness:
         cache = self.home / ".cache/tmp"
         cache.mkdir(parents=True, exist_ok=True)
 
-    def run_command(self, *arguments, environment=None):
+    def run_command(self, *arguments, environment=None, brief=None):
         command = self.home / ".local/bin/dotfiles-magpie"
         if not command.exists():
             command.parent.mkdir(parents=True, exist_ok=True)
@@ -1722,7 +1725,7 @@ class MagpieApplyHarness:
             "TMPDIR": str(self.tmp),
         }
         environ.update(environment or {})
-        return subprocess.run([str(command), *arguments], env=environ,
+        return subprocess.run([str(command), *arguments], env=environ, input=brief,
                               capture_output=True, text=True, timeout=120)
 
     def commands(self):
@@ -2843,7 +2846,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         conductor = [command for command in commands if command.startswith("group add conductor")]
         self.assertEqual(conductor, [
             "group add conductor models=codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,"
-            "kimi-code-cn/k3.1-pro:max,openai/gpt-6.2-sol:medium routing=drain stays=auto listed=yes"],
+            "kimi-code-cn/k3.1-pro:max routing=drain stays=auto listed=yes"],
             commands)
         self.assertNotIn("gpt-6.1-terra", conductor[0])
     def test_a_local_proxy_is_resolved_at_call_time(self):
@@ -2930,20 +2933,20 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertIn("the provider minimax-cn needs its key provisioned interactively", result.stderr)
         self.assertFalse(any("sk-fixture" in command for command in self.commands()))
     def test_an_unavailable_optional_group_member_is_skipped_and_the_group_still_applies(self):
-        # The zed provider is absent, so the optional workhorse.zed role
-        # resolves to nothing. The workhorse group must still be written with
-        # its remaining members in order, instead of being left incomplete.
+        self.server.models = [model for model in MODELS if not model.endswith("/MiniMax-M4")]
         result = self.apply(setup=lambda: self.provision(
             ["opencode-go", "kimi-code-cn", "minimax-cn", "openai"]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("the optional member workhorse.zed of workhorse is not served; skipped",
+        self.assertIn("the optional member conductor.minimax of advisor is not served; skipped",
                       result.stderr)
+        groups = json.loads((self.state / "groups.json").read_text())
+        self.assertEqual(groups["advisor"], "kimi-code-cn/k3.1-pro:max")
         written = [command for command in self.commands()
                    if command.startswith(("group add workhorse", "group set workhorse"))]
         self.assertTrue(written, self.commands())
         models = written[0].split("models=")[1].split()[0]
         self.assertEqual(models,
-                         "opencode-go/deepseek-v4.1-flash:max,minimax-cn/MiniMax-M3.1-Flash:max")
+                         "opencode-go/deepseek-v4.1-flash:high,minimax-cn/MiniMax-M3.1-Flash:high")
     def test_an_absent_plugin_account_is_not_reported_as_a_tui_key(self):
         result = self.apply(shell=["DEPLOY_AGENTS=(claude pi dsh)"], setup=lambda: self.provision(
             ["opencode-go", "kimi-code-cn", "minimax-cn", "openai"]))
@@ -3006,15 +3009,13 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
         self.assertEqual(groups["conductor"],
-                         "codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max,"
-                         "openai/gpt-6.2-sol:medium")
+                         "codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max")
         self.server.models = [model for model in MODELS if "gpt-6.2-sol" not in model]
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
         self.assertEqual(groups["conductor"],
-                         "codex/gpt-6.1-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max,"
-                         "openai/gpt-6.1-sol:medium")
+                         "codex/gpt-6.1-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max")
     def test_new_chatgpt_provider_is_added_before_resolving_its_models(self):
         self.server.provider_state = self.state
         result = self.apply()
@@ -3543,6 +3544,8 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(data["agent"]["device"], {"mode": "primary"})
         self.assertEqual(data["agent"]["supervisor"]["mode"], "subagent")
         self.assertEqual(data["agent"]["supervisor"]["model"], "magpie/group/advisor")
+        for tool in ("edit", "bash", "task", "webfetch", "websearch"):
+            self.assertEqual(data["agent"]["supervisor"]["permission"][tool], "deny")
         # Every automatic model slot the deployment writes names only the
         # cheap route or the supervisor route: a manually selected heavy
         # session model may be picked by hand, but no automatic path (the
@@ -3567,6 +3570,33 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         status = self.run_command("status")
         self.assertIn("supervision|opencode|group/workhorse|group/advisor|subagent|on",
                       status.stdout)
+    def test_opencode_loads_an_advisor_without_shell_edit_or_delegation(self):
+        opencode = os.environ.get("DOTFILES_TEST_OPENCODE")
+        if not opencode or not self.chezmoi:
+            self.skipTest("requires the pinned OpenCode CLI and chezmoi")
+        result = self.apply(merger=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = {
+            "HOME": str(self.home), "PATH": "/usr/bin:/bin",
+            "XDG_CONFIG_HOME": str(self.home / ".config"),
+            "XDG_DATA_HOME": str(self.home / ".local/share"),
+            "XDG_STATE_HOME": str(self.home / ".local/state"),
+            "XDG_CACHE_HOME": str(self.home / ".cache"),
+            "OPENCODE_DISABLE_MODELS_FETCH": "true", "OPENCODE_DISABLE_AUTOUPDATE": "true",
+        }
+        result = subprocess.run([opencode, "debug", "agents", "--standalone"], env=env,
+                                cwd=self.home, capture_output=True, text=True, check=False, timeout=35)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        agents = {row["id"]: row for row in json.loads(result.stdout)}
+        supervisor = agents["supervisor"]
+        self.assertEqual(supervisor["model"], {"providerID": "magpie", "id": "group/advisor"})
+        self.assertEqual(supervisor["mode"], "subagent")
+        denied = {rule["action"] for rule in supervisor["permissions"] if rule["effect"] == "deny"}
+        self.assertTrue({"edit", "shell", "subagent"} <= denied, denied)
+        self.assertIn("Do not edit", supervisor["system"])
+        for name in ("explore", "general"):
+            self.assertEqual(agents[name]["model"], {"providerID": "magpie", "id": "group/workhorse"})
+
     def test_a_device_opencode_supervisor_is_preserved_and_reported(self):
         if not self.chezmoi:
             self.skipTest("client settings merge requires chezmoi")
@@ -4000,8 +4030,8 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         (self.state / "groups.json").write_text(json.dumps({
             "chatgpt": "codex/gpt-6.1-sol:medium,codex/gpt-6.1-terra:high",
             "openai-stack": "group/chatgpt,openai/gpt-6.1-sol:medium,openai/gpt-6.1-terra:high,kimi-code-cn/k3.1-pro:max",
-            "conductor": "codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max,openai/gpt-6.2-sol:medium",
-            "workhorse": "opencode-go/deepseek-v4.1-flash:max,zed/gpt-6-luna,minimax-cn/MiniMax-M3.1-Flash:max",
+            "conductor": "codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max",
+            "workhorse": "opencode-go/deepseek-v4.1-flash:high,minimax-cn/MiniMax-M3.1-Flash:high",
             "auto-gpt-6-astra": "codex/gpt-6.2-astra,openai/gpt-6.2-astra",
             "advisor": "minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max",
         }), encoding="utf-8")
@@ -4294,6 +4324,81 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.assertIn("visible|codex|" + self.catalog_column("visible.tsv", 1)["codex"], result.stdout)
         self.assertIn("visible|pi|" + self.catalog_column("visible.tsv", 1)["pi"], result.stdout)
         self.assertIn("visible|dsh|" + self.catalog_column("visible.tsv", 1)["dsh"], result.stdout)
+
+    def test_route_aliases_use_the_actual_wiring_without_contacting_magpie(self):
+        for client, alias in (("minimax", "mcode"), ("minimax", "minimax-code"), ("dsh", "dsh-tui")):
+            result = self.run_command("routes", alias)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, self.run_command("routes", client).stdout)
+        self.assertFalse(self.commands())
+
+    def test_ask_previews_locally_and_sends_only_an_explicit_brief(self):
+        self.seed_home()
+        self.healthy_gateway()
+        brief = "Synthetic fixture\nCheck the revised total of 42."
+        for task, group in (("work", "workhorse"), ("plan", "conductor"),
+                            ("verify", "advisor"), ("blocked", "conductor")):
+            with self.subTest(task=task):
+                before = list(self.server.completions)
+                plan = self.run_command("ask", task, brief=brief)
+                self.assertEqual(plan.returncode, 0, plan.stderr)
+                self.assertIn("group/" + group, plan.stdout)
+                self.assertNotIn(brief, plan.stdout)
+                self.assertEqual(self.server.completions, before)
+                sent = self.run_command("ask", task, "--send", brief=brief)
+                self.assertEqual(sent.returncode, 0, sent.stderr)
+                self.assertEqual(sent.stdout.strip(), "pong")
+                self.assertEqual(self.server.completions, before + ["group/" + group])
+                request = self.server.last_request
+                self.assertNotIn("tools", request)
+                self.assertEqual(len(request["messages"]), 2)
+                self.assertEqual(request["messages"][1], {"role": "user", "content": brief})
+                self.assertNotIn(brief, str(self.commands()))
+
+    def test_ask_and_status_reject_a_stale_review_group_before_spending(self):
+        self.seed_home()
+        self.healthy_gateway()
+        path = self.state / "groups.json"
+        groups = json.loads(path.read_text())
+        groups["conductor"] += ",openai/gpt-6.2-sol:medium"
+        groups["workhorse"] = ",".join(reversed(groups["workhorse"].split(",")))
+        path.write_text(json.dumps(groups))
+        status = self.run_command("status")
+        self.assertNotEqual(status.returncode, 0)
+        for group in ("workhorse", "conductor"):
+            self.assertIn("finding|group|" + group + "|routing drift", status.stdout)
+        for task in ("plan", "work"):
+            result = self.run_command("ask", task, "--send", brief="test")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("routing drift", result.stderr)
+        self.assertEqual(self.server.completions, [])
+
+    def test_ask_refuses_an_unpublished_group_or_nonlocal_gateway(self):
+        self.seed_home()
+        self.healthy_gateway()
+        self.server.models = [model for model in MODELS if model != "group/conductor"]
+        result = self.run_command("ask", "blocked", "--send", brief="test")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("routing drift", result.stderr)
+        result = self.run_command("ask", "plan", "--send", brief="test",
+                                  environment={"FAKE_MAGPIE_GATEWAY": "http://example.invalid:3425"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("loopback gateway", result.stderr)
+        self.assertEqual(self.server.completions, [])
+
+    def test_ask_rejects_bad_inputs_and_does_not_retry_or_echo_provider_errors(self):
+        self.seed_home()
+        self.healthy_gateway()
+        for args, brief in [(("plan", "--send"), " "), (("verify", "--send"), "a" * 32769),
+                            (("other", "--send"), "x"), (("work", "--unknown"), "x")]:
+            result = self.run_command("ask", *args, brief=brief)
+            self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.server.completions, [])
+        self.server.reject_completions = True
+        result = self.run_command("ask", "verify", "--send", brief="test")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.server.completions, ["group/advisor"])
+        self.assertNotIn("private-fixture-value", result.stdout + result.stderr)
 
     def test_the_test_command_probes_a_role_through_its_first_live_candidate(self):
         self.seed_home()

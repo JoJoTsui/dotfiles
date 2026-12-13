@@ -1313,7 +1313,12 @@ magpie_routes() {
         return 1
     fi
     if [ "$#" -eq 1 ]; then
-        first=$(magpie_supervision_index "$1") || { magpie_fail 'unknown supervision client'; return 1; }
+        case "$1" in
+            mcode|minimax-code) agent=minimax ;;
+            dsh-tui) agent=dsh ;;
+            *) agent=$1 ;;
+        esac
+        first=$(magpie_supervision_index "$agent") || { magpie_fail 'unknown supervision client'; return 1; }
         last=$first
     fi
     for (( index=first; index<=last; index++ )); do
@@ -1351,7 +1356,7 @@ magpie_catalog_validate() {
     local plugins="$dir/plugins.tsv" picked="$dir/picked.tsv"
     local families="$dir/families.tsv" supervision="$dir/supervision.tsv"
     local file line member role candidates candidate id provider agent names name family
-    local member_list_text entry executor mechanism enabled wired
+    local member_list_text entry executor mechanism enabled wired group owner
     local pair_index pick_index gateway_agent supervisor line_number
     local -a candidate_list member_list name_list entry_list
     for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
@@ -4990,6 +4995,96 @@ magpie_now_ms() {
     "$python" -c 'import time; print(int(time.time() * 1000))'
 }
 
+# Resolve against published IDs without running the installer's provider setup.
+# A former fallback can still be a valid model while changing who pays.
+magpie_group_current() {
+    local group=$1 output=$2 live=$3 index role model expected
+    local MAGPIE_ROLE_MODELS='' MAGPIE_ROLE_STATUS=''
+    for (( index=0; index<${#MAGPIE_MODEL_ROLE[@]}; index++ )); do
+        role=${MAGPIE_MODEL_ROLE[index]}
+        model=$(magpie_role_models "$role" "${MAGPIE_MODEL_CANDIDATES[index]}" "$live" "$MAGPIE_PROVIDER_PRESET_IDS")
+        if [ -n "$model" ]; then
+            MAGPIE_ROLE_MODELS="$MAGPIE_ROLE_MODELS|$role=$model|"
+            MAGPIE_ROLE_STATUS="$MAGPIE_ROLE_STATUS|$role=resolved|"
+        else
+            MAGPIE_ROLE_STATUS="$MAGPIE_ROLE_STATUS|$role=unresolved|"
+        fi
+    done
+    expected=$(magpie_group_models_for "$group") || return 1
+    [ -n "$expected" ] && [ "$expected" = "$(magpie_group_models "$output")" ] &&
+        [ "$(magpie_group_field "$output" routing)" = "$(magpie_list_value "$MAGPIE_GROUP_ROUTING_ROWS" "$group")" ] &&
+        [ "$(magpie_group_field "$output" stays)" = "$(magpie_list_value "$MAGPIE_GROUP_STAYS_ROWS" "$group")" ]
+}
+
+magpie_ask() {
+    local group task gateway published output python
+    case "${1:-}" in
+        work) group=workhorse; task='Answer this bounded implementation question. State what remains untested.' ;;
+        plan) group=conductor; task='Review the proposed plan. Flag material risks and recommend the smallest adequate verification.' ;;
+        blocked) group=conductor; task='Diagnose the repeated failure. Identify the disputed assumption and one discriminating test.' ;;
+        verify) group=advisor; task='Review the change against the stated goal and evidence. Report blocking findings and missing evidence, or give a verdict.' ;;
+        *) magpie_fail 'usage: dotfiles-magpie ask work|plan|blocked|verify [--send]'; return 1 ;;
+    esac
+    if [ "$#" -eq 1 ]; then
+        printf 'group/%s  %s\nPreview only. Use --send with an approved brief on stdin.\n' "$group" "$task"
+        return 0
+    fi
+    if [ "$#" -ne 2 ] || [ "$2" != --send ] || [ -t 0 ]; then
+        magpie_fail 'use --send with a nonempty brief on stdin'
+        return 1
+    fi
+    magpie_catalog_validate "$(magpie_catalog_dir)" || return 1
+    python=$(magpie_python) || { magpie_fail 'ask requires Python 3'; return 1; }
+    magpie_gateway_ready </dev/null || { magpie_fail 'gateway unavailable'; return 1; }
+    gateway=$MAGPIE_GATEWAY
+    [[ $gateway =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || { magpie_fail 'ask requires a loopback gateway'; return 1; }
+    published=$(magpie_models_fetch "$gateway") || { magpie_fail 'cannot read published routes'; return 1; }
+    published=$(magpie_published_ids "$published")
+    if ! magpie_list_contains "$published" "group/$group" ||
+       ! output=$(magpie_run group "$group" </dev/null 2>/dev/null) ||
+       ! magpie_group_current "$group" "$output" "$published"; then
+        magpie_fail "routing drift on group/$group, check dotfiles-magpie status"
+        return 1
+    fi
+    # Never pass the brief in argv, read project files or retry an uncertain spend.
+    "$python" -IB -c '
+import http.client
+import json
+import sys
+
+port, route, task = sys.argv[1:]
+raw = sys.stdin.buffer.read(32769)
+if not raw.strip() or len(raw) > 32768:
+    sys.exit("Provide a nonempty brief of at most 32 KiB.")
+try:
+    brief = raw.decode("utf-8")
+except UnicodeError:
+    sys.exit("Provide a UTF-8 brief.")
+payload = json.dumps({
+    "model": route,
+    "messages": [
+        {"role": "system", "content": task + " Use only the brief. No tools or delegation. Be concise."},
+        {"role": "user", "content": brief},
+    ],
+    "max_tokens": 2048,
+})
+try:
+    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=120)
+    conn.request("POST", "/v1/chat/completions", payload,
+                 {"Authorization": "Bearer magpie", "Content-Type": "application/json"})
+    response = conn.getresponse()
+    if response.status != 200:
+        sys.exit(f"Magpie request failed (HTTP {response.status}).")
+    choice = json.load(response)["choices"][0]
+    answer = choice["message"]["content"]
+    if choice.get("finish_reason") == "length" or not isinstance(answer, str) or not answer.strip():
+        sys.exit("Magpie returned an incomplete answer.")
+except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, IndexError):
+    sys.exit("No usable Magpie response. Check status before retrying.")
+print(answer)
+' "${gateway##*:}" "group/$group" "$task"
+}
+
 # One completion against the gateway, and its verdict. The model is the first
 # candidate the gateway serves for the role, so OpenCode Go is tested through
 # its DeepSeek model and never through its Gemini endpoint. The request is
@@ -5362,6 +5457,13 @@ magpie_status() {
         if output=$(magpie_run group "$group" 2>/dev/null); then
             models=$(magpie_group_models "$output")
             printf 'group|%s|%s\n' "$group" "$models"
+            case "$group" in
+                workhorse|conductor|advisor)
+                    if ! magpie_group_current "$group" "$output" "$published_ids"; then
+                        printf 'finding|group|%s|routing drift\n' "$group"
+                        missing="$missing routing of group $group"
+                    fi ;;
+            esac
             # A group the gateway does not publish is a route the picker
             # offers and the gateway cannot serve.
             if ! magpie_list_contains "$published_ids" "group/$group"; then

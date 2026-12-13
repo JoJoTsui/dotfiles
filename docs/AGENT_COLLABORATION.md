@@ -51,6 +51,7 @@ returns status. Other transports exist for the cases it cannot cover:
 | background job (`&`, `wait`) | several bounded tasks from one shell | log files, exit-status collection |
 | tmux / zellij | client must stay interactive or a human watches | a session to clean up |
 | Herdr | already inside it; pane and agent state are useful | guarded by `HERDR_ENV=1` |
+| [`dotfiles-magpie ask`](MAGPIE.md#one-shot-consultation) | an independent model can answer from an approved text brief | one explicit gateway request, no repository tools |
 | `dotfiles-handoff` | same-account clients need a durable brief and replies across sessions | each recipient checks its own queue |
 | `ssh host '<cmd>'` | work lives on another machine | host-local credentials and PATH |
 

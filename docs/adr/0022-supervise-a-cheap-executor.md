@@ -93,6 +93,19 @@ by the cheap model's quality everywhere, and the strong model is spent only
 where the mechanism consults it. `group/conductor` and `group/openai-stack`
 stay picked and visible as manual routes; neither is a default any more.
 
+Amendment (2026-12-13, daily use). The [automatic groups](../MAGPIE.md#supervision-a-cheap-executor-and-a-strong-reviewer)
+use both Flash subscriptions for execution, the advisor for routine
+review and the conductor for difficult decisions. Removing Zed and direct
+API fallback from these groups keeps automatic routing within the selected
+provider set. Manual pickers stay available. A stale group can still serve
+all its models, so status also checks order, effort and routing.
+
+A [one-shot consultation](../MAGPIE.md#one-shot-consultation) lets Kimi,
+Pi, DSH and other clients submit a bounded question without taking over the
+session. It requires an explicit send and has no tools or automatic retry.
+The executor keeps the context and verifies the result. A native verdict
+on the same evidence covers that checkpoint.
+
 Rollback is a catalog edit: `enabled=no` stops the adapter from writing, the
 `status` line reports the row as gated, and the previously written keys stay
 until an operator removes them or restores the backup the adapter took.

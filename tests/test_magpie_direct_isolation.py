@@ -22,7 +22,7 @@ CATALOG = SOURCE / "deployment/magpie"
 
 # A distinctive marker the command prints when it refuses a direct invocation.
 GUARD = "the gateway commands require the real account home on a supported platform"
-GUARDED = ("apply", "status", "providers", "test", "start", "stop")
+GUARDED = ("apply", "status", "providers", "test", "ask", "start", "stop")
 
 # The engine reads the deployment selector for its own behavior; the guard must
 # not trust it, so pin it to a supported value to exercise the engine in red.

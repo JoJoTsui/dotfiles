@@ -5,6 +5,50 @@ one reviewer a read-only scope, exact paths or commit, expected evidence,
 and a stop condition. Follow the shared delegation and model rules. Keep
 depth at one. Give concurrent writers separate persistent worktrees.
 
+## Choose the worker and reviewer
+
+Keep routine edits, tests, summaries and tools on the workhorse. Use a
+strong reviewer for the substantive checkpoints in the shared instructions.
+Keep the same executor responsible for the change. Skip duplicate reviews
+when a native advisor already checked the same plan, diff or failure.
+
+On a Magpie host check `dotfiles-magpie routes CLIENT` for declared intent
+and `dotfiles-magpie status` for live wiring. A configured pair needs a
+matching active session provider and a healthy route. A gated pair has no
+automatic reviewer.
+
+| Client | Daily work | Review |
+| --- | --- | --- |
+| Codex | Start `codex -p magpie` for the workhorse. Plain Codex keeps the device provider. | Use the `supervisor` child on the conductor only in a session serving that model. |
+| MiniMax Code (`mcode`) and Claude Code | Use the wired workhorse. | Use the native advisor. Respect device review cadence. |
+| OpenCode | Use the wired workhorse, including automatic helper agents. | Ask `@supervisor` for one read-only verdict on the advisor route. |
+| Pi and DSH (`dsh-tui`) | Use the workhorse session. DSH TUI inherits DSH. | Request one independent check below. Keep the session model unchanged. |
+| Kimi Code and Qoder | Their native sessions use device models. For a Flash-backed session use a wired client such as Pi. | Use the same independent check or a private handoff. |
+
+## Ask a model from any client
+
+The Unix command below lets a client without a native pair request a
+single answer. Preview with `dotfiles-magpie ask plan`. For a bounded
+implementation question use `work` (workhorse). Use `plan` or `blocked`
+(conductor) to review a decision or diagnose a repeated failure. Use
+`verify` (advisor) to look for missed requirements and regressions.
+
+Sending costs provider quota. Only use `--send` with permission for the
+brief to reach the route's providers. Write a short, sanitized brief from
+the goal, constraints, alternatives, relevant diff and test results.
+Exclude credentials, controlled data and raw transcripts. A filename
+alone gives the model no context. An authorized example with synthetic data
+is shown below.
+
+```bash
+printf '%s\n' 'Goal: reject empty files. Change: check length before parsing. Evidence: empty input fails, one row passes. Which boundary remains untested?' |
+  dotfiles-magpie ask verify --send
+```
+
+Treat the answer as advice. Check it against local evidence. On a timeout,
+check status before retrying. If routing is unavailable or the material
+must stay local, keep the review local and report its limits.
+
 ## Ask a running Herdr agent
 
 Only use Herdr commands inside a Herdr pane with `HERDR_ENV=1`. Check

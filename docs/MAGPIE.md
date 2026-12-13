@@ -514,14 +514,29 @@ from the configuration, which holds the official provider's key.
 
 ## Supervision: a cheap executor and a strong reviewer
 
+| Route | Members in drain order | Intended work |
+| --- | --- | --- |
+| `group/workhorse` | [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go), MiniMax M3.1 Flash | Daily implementation, tests and helper tasks. Both members request high effort. |
+| `group/advisor` | MiniMax M4 when served, Kimi K3.1 Pro | Native advice, OpenCode review and independent verification |
+| `group/conductor` | ChatGPT subscription Sol, MiniMax M4 when served, Kimi K3.1 Pro | Planning, repeated failures and Codex checkpoints |
+
+The three groups omit Zed and direct API fallback. A user can still select
+other routes, including `group/openai-stack`, explicitly. These choices
+limit the default provider set. Provider policies determine actual charges
+and reasoning effort. The catalog does not enforce a spending cap.
+
+Keep small routine changes on the executor. For substantive work, send a
+short brief per checkpoint. Reuse a native review of the same evidence.
+See the [client guide](../deployment/agent-payload/COLLABORATION.md#choose-the-worker-and-reviewer)
+for session selection and fallback.
+
 Each agent runs on one route. `supervision.tsv` adds the second model that
 reviews it: the executor does the work, the supervisor reads and guides. Two
 clients have a native mechanism and this deployment writes both.
 
 **MiniMax Code** runs its own advisor on the live session: the four scalars
-described above, on the fixed `group/advisor`. Review happens every tenth step
-whether or not anyone asks, and the client's `reviewEverySteps` stays the
-device's.
+described above, on `group/advisor`. The advisor can run proactively.
+The client owns the `reviewEverySteps` interval, which the merger preserves.
 
 **Claude Code** exposes the same idea as one field. Magpie owns the write:
 
@@ -540,7 +555,7 @@ route did not take. Magpie appends its context suffix to a model value
 group: the same route under another suffix is not a change, and it writes
 nothing when the route already matches.
 
-The remaining clients have no mechanism this deployment can write. Kimi Code
+Four clients use a separate [one-shot consultation](#one-shot-consultation). Kimi Code
 and Qoder could carry a supervisor as a child agent, but neither is wired to
 the gateway today, so enabling a pair for them would point at a route their
 sessions cannot reach. Pi and DSH hold one model per session. Their rows stay
@@ -551,7 +566,10 @@ and `status` reports it as `unimplemented`.
 OpenCode carries its supervisor as a child agent in the `supervisor` record of
 `~/.config/opencode/opencode.jsonc`, written by the client-settings merge only
 when the gateway migration runs. Its executor is wired to `group/workhorse`, and
-its own providers and model choice stay beside Magpie's provider.
+its own providers and model choice stay beside Magpie's provider. The
+managed reviewer denies edits, shell commands, further delegation and
+web requests. The [CLI check](../tests/test_magpie.py) inspects the effective
+permissions with `opencode debug agents --standalone`.
 
 Codex has no native advisor: a synthetic run against Codex 0.175.0 in a fresh
 `CODEX_HOME` found no advisor setting or command, and the guardian reviews
@@ -574,14 +592,7 @@ pair stays unbuilt for the reason ticket 06 recorded: a second `-p` profile
 would need a second copy of the gateway credential Magpie owns, and the
 deployment does not invent one.
 
-The cost direction was verified live for every enabled pair, because the
-names alone invite the wrong reading: `group/advisor` (MiniMax M4, then Kimi
-K3.1 Pro) sits below `group/conductor` (Sol first, then the same M4 and Kimi),
-and both sit above `group/workhorse` (DeepSeek V4.1 Flash, Zed Luna, MiniMax
-M3.1 Flash). No pair is inverted: each executor is the cheap flash group and
-each supervisor is a heavier route — `group/advisor` for MiniMax Code, Claude
-Code and OpenCode, `group/conductor` for Codex. The serving side has one
-further condition, also verified live: the supervisor route must be in the
+Each enabled pair needs more than a client setting. The supervisor route must be in the
 agent's `visible.tsv` row and its `picked.tsv` list, or the client cannot
 resolve it. OpenCode's supervisor failed live with `Model unavailable:
 magpie/group/advisor` while the record pointed at the route, because the
@@ -607,8 +618,8 @@ wiring row, or the selection leaves the pair alone, and `drift (<live>)`,
 `unreadable`, and `unimplemented` fail the status. The line never prints a
 value read from a client configuration.
 
-Two costs are worth stating. A proactive advisor reviews every tenth step and
-drains the same MiniMax M4 and Kimi accounts `group/conductor` falls back to,
+Two costs are worth stating. A proactive advisor draws from the same
+MiniMax M4 and Kimi accounts `group/conductor` falls back to,
 so a busy advisor can spend the account Codex's supervisor would use next. And a
 supervisor is only cheaper while the strong model is consulted rarely: on a
 client that asks on every turn, the executor's tokens are added to the
@@ -872,6 +883,7 @@ PowerShell or native Windows verification; see `docs/WINDOWS_DEPLOYMENT.md`.
 dotfiles-magpie apply       # apply the catalogs to the local gateway
 dotfiles-magpie status      # gateway, proxy, plugins, providers, groups, visibility, guard
 dotfiles-magpie routes codex  # installed catalog intent without a gateway request
+dotfiles-magpie ask verify    # preview one consultation without reading stdin
 dotfiles-magpie providers   # the provider catalog and its credential sources
 dotfiles-magpie test        # one tiny completion per model role
 dotfiles-magpie test conductor.deepseek   # one role
@@ -897,6 +909,39 @@ never a value.
 Magpie-owned agents. The repo-owned Claude Code and Pi settings migrate
 through the deployment's client-settings merger, which the standalone
 command does not carry; it reports that it leaves them to the deployment.
+
+### One-shot consultation
+
+`dotfiles-magpie ask work|plan|blocked|verify` previews the route and
+purpose locally. Use the installed command from an account on a supported
+Unix host. Confirm the route and the content approval before using
+`--send`. For example, a client that needs an independent review can run
+the following with a short, manually prepared, sanitized text file.
+
+```bash
+dotfiles-magpie routes dsh-tui
+dotfiles-magpie status
+dotfiles-magpie ask verify
+dotfiles-magpie ask verify --send < approved-brief.txt
+```
+
+`work` selects the workhorse. `plan` and `blocked` select the conductor.
+`verify` selects the advisor. Aliases `mcode` and `minimax-code` resolve to
+`minimax` for route inspection. `dsh-tui` resolves to `dsh`. Asking works
+independently of the caller's session. It does not move the session, change
+settings or grant repository tools.
+
+The sender accepts up to 32 KiB of UTF-8 on stdin to bound the input.
+It asks the local gateway once with an output budget of 2,048 tokens.
+The gateway forwards the brief to a provider, which can consume quota.
+There is no automatic retry by the command. A remote failure or incomplete
+answer exits nonzero. Inspect status before considering another request.
+
+`status` checks the membership, order, effort and routing settings of
+the three automatic groups against the installed catalogs. `ask --send`
+refuses an unpublished or drifted route, including an old API fallback.
+Refresh the deployed catalogs and gateway through the authorized deployment
+path before relying on the new policy.
 
 ### `dotfiles-magpie test`
 
