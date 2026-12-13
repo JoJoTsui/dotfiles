@@ -78,6 +78,9 @@ validate_agent_payload() {
     [ ! -L "$payload/targets.tsv" ] || fail 'agent payload catalog is a symlink'
     while IFS=$'|\r' read -r kind source target; do
         case "$kind" in ''|\#*) continue ;; tree|file|block|retire|agent-def) ;; *) fail "unknown agent payload kind: $kind" ;; esac
+        if [ "${1:-}" = guides ]; then
+            case "$kind" in file|block) ;; *) continue ;; esac
+        fi
         for value in "$source" "$target"; do
             case "$value" in ''|/*|..|../*|*/../*|*/..) fail "agent payload catalog path must be relative: $value" ;; esac
         done

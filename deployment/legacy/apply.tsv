@@ -6,6 +6,8 @@ agent|deployment/agents/codex-herdr-terminal.sh|.bun/bin/codex|0755
 agent|deployment/agents/codex-herdr-terminal.sh|.local/bin/codex|0755
 agent|dot_local/bin/executable_with-proxy|.local/bin/with-proxy|0755
 agent|dot_local/bin/executable_dotfiles-agent-health|.local/bin/dotfiles-agent-health|0755
+agent|dot_local/bin/executable_dotfiles-dev-check|.local/bin/dotfiles-dev-check|0755
+agent|dot_local/bin/executable_dotfiles-handoff|.local/bin/dotfiles-handoff|0755
 agent|dot_local/bin/executable_codex-herdr|.local/bin/codex-herdr|0755
 agent|dot_local/bin/executable_dotfiles-codex-resume|.local/bin/dotfiles-codex-resume|0755
 agent|dot_local/bin/executable_dotfiles-codex-herdr|.local/bin/dotfiles-codex-herdr|0755

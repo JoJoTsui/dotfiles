@@ -13,6 +13,20 @@ Device credentials, trust records, plugins, sessions, and caches stay with
 their clients. Account integrations and scientific dependencies use their own
 setup on first use.
 
+## Shared guides
+
+The copier owns `~/.agents/BIOXAI.md` and `~/.agents/COLLABORATION.md` alongside
+`CLIENTS.md` and `RTK.md`. The managed instruction block points to the guides
+so each client can load them on demand. Clients without a managed instruction
+block, including dsh-tui, can read these files directly.
+
+On a regular host, keep the existing profile, bundles, skill selection and
+overrides when using the authorized bootstrap `--apply-only` path. It also
+refreshes the rest of the payload and client settings. On legacy T9K use the
+[scoped procedure](LEGACY_APPLY.md#bioxai-commands-and-guides) to update just
+the commands or guides. Both paths leave the [Python environments](RESEARCH_SKILLS.md#environments)
+to a separate, explicit setup.
+
 ## Choose a skill
 
 The default selection is `auto`. Use `DOTFILES_SKILLS=<tag>` to add a group or

@@ -4,6 +4,8 @@ tree|skills|.claude/skills
 tree|skills|.minimax/skills
 file|RTK.md|.agents/RTK.md
 file|CLIENTS.md|.agents/CLIENTS.md
+file|BIOXAI.md|.agents/BIOXAI.md
+file|COLLABORATION.md|.agents/COLLABORATION.md
 block|AGENTS.md|.agents/AGENTS.md
 block|AGENTS.md|.codex/AGENTS.md
 block|AGENTS.md|.claude/CLAUDE.md

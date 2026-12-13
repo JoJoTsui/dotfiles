@@ -56,6 +56,25 @@ class LegacyApplyTests(unittest.TestCase):
         second = self.run_apply("--check", "--groups", "agent")
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
 
+    def test_bioxai_commands_install_independently_and_skip_a_repeat(self):
+        names = ("dotfiles-dev-check", "dotfiles-handoff")
+        args = ("--targets", ",".join(".local/bin/" + name for name in names))
+        preview = self.run_apply("--dry-run", *args)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertFalse(any((self.live / ".local/bin").iterdir()))
+        first = self.run_apply("--apply", *args)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        tools = [self.home / ".local/bin" / name for name in names]
+        for tool in tools:
+            self.assertEqual(tool.read_bytes(), (SOURCE / "dot_local/bin" / ("executable_" + tool.name)).read_bytes())
+            self.assertTrue(os.access(tool, os.X_OK))
+        before = [tool.stat().st_ctime_ns for tool in tools]
+        second = self.run_apply("--apply", *args)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual([tool.stat().st_ctime_ns for tool in tools], before)
+        self.assertCountEqual((self.live / ".local/bin").iterdir(),
+                              [self.live / ".local/bin" / name for name in names])
+
     def test_mode_drift_is_reported_and_repaired(self):
         result = self.run_apply("--apply", "--groups", "agent")
         self.assertEqual(result.returncode, 0, result.stderr)

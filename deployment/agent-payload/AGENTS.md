@@ -17,6 +17,8 @@ the named skill/section, not here:
 | --- | --- |
 | Engineering and productivity method | the mattpocock skills (`tdd`, `code-review`, `research`) |
 | Pane, agent, and workspace control inside a Herdr pane | Herdr |
+| BIOxAI research, model design, plots and language checks | Read `~/.agents/BIOXAI.md` before choosing tools |
+| Cross-client requests and replies | Read `~/.agents/COLLABORATION.md` before a handoff |
 | Worktrees | Worktrunk (`wt`) |
 | Shell output | RTK |
 

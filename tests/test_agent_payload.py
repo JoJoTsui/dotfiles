@@ -325,10 +325,17 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertFalse(installed_probe.is_symlink())
         self.assertEqual(installed_probe.read_bytes(),
                          (SOURCE / "dot_local/lib/dotfiles/resource_budget.py").read_bytes())
+        guides = ("BIOXAI.md", "COLLABORATION.md")
+        for guide in guides:
+            copy = self.home / ".agents" / guide
+            self.assertFalse(copy.is_symlink())
+            self.assertEqual(copy.read_bytes(), (SOURCE / "deployment/agent-payload" / guide).read_bytes())
         for relative in (".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/CLAUDE.md",
                          ".pi/agent/AGENTS.md", ".config/opencode/AGENTS.md",
                          ".minimax/AGENTS.md", ".qoder/AGENTS.md"):
             instructions = (self.home / relative).read_text()
+            for guide in guides:
+                self.assertIn(f"~/.agents/{guide}", instructions)
             self.assertIn("## Completion", instructions)
             self.assertIn("## CodeGraph", instructions)
             self.assertIn("~/.agents/RTK.md", instructions)

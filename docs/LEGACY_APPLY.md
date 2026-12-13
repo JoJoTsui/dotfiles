@@ -14,6 +14,7 @@ files listed in `deployment/legacy/apply.tsv`:
   `nu-login`, the Herdr status helper, and the custom Codex resume hook;
 - the shared history action helper, whose legacy opt-in routes through the
   local-storage launcher;
+- `dotfiles-dev-check` and `dotfiles-handoff` in the agent group;
 - the DeepSomatic installer, which copies the runtime tree into a prefix such
   as `/opt`;
 - the Herdr config.
@@ -77,6 +78,39 @@ bash deployment/legacy/apply.sh --check --targets .local/bin/dotfiles-agent-heal
 Use the same selection with `--dry-run` or an authorized `--apply`. Keep the
 legacy `nu-login` until its shared environment is migrated: the managed wrapper
 requires `_dotfiles_can_start_nu`, which older live `.env_core` files lack.
+
+## BIOxAI commands and guides
+
+Preview these two independent changes from the checkout. To select just one
+command, use its single target path. Neither preview needs a skill fetch.
+
+```bash
+targets=.local/bin/dotfiles-dev-check,.local/bin/dotfiles-handoff
+bash deployment/legacy/apply.sh --targets "$targets" --dry-run
+bash deployment/legacy/agent-integrations.sh --guides --dry-run
+```
+
+`--guides` selects the [catalog](../deployment/agent-payload/targets.tsv)'s
+file and block entries. It copies `BIOXAI.md`, `COLLABORATION.md`, `CLIENTS.md`
+and `RTK.md` into `~/.agents` and refreshes the shared Linux instructions in
+the seven listed destinations. Keep personal text outside the managed markers.
+The adapter preserves existing file modes and leaves settings, agent
+definitions, skills, retired destinations and the separate T9K jobs block alone.
+An apply with changes records its recovery journal under
+`~/.local/state/dotfiles/guides/`.
+
+After verification and explicit account-home authorization, apply the desired
+steps and check for remaining drift. A check exits nonzero on drift.
+
+```bash
+bash deployment/legacy/apply.sh --targets "$targets" --apply
+bash deployment/legacy/apply.sh --targets "$targets" --check
+bash deployment/legacy/agent-integrations.sh --guides --apply
+bash deployment/legacy/agent-integrations.sh --guides --check
+```
+
+Use [development checks](DEV_CHECKS.md) to inspect existing tools. Add
+[scientific environments](RESEARCH_SKILLS.md#environments) separately as needed.
 
 ## Incremental deployment on the legacy T9K host
 

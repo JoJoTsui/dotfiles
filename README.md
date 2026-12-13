@@ -192,6 +192,23 @@ final `MATCH` rule and routes to the `兜底` group. See
 [the desktop proxy](docs/CLASH.md) for the pipeline, the invariant, and the
 offline regression (`node --test clash/tests/`).
 
+## BIOxAI development and research
+
+Run `dotfiles-dev-check status` in a project to see which tools it can use.
+Preview checks with `dotfiles-dev-check --plan python src` or
+`dotfiles-dev-check --plan rust .`. See [development checks](docs/DEV_CHECKS.md)
+for supported languages and tool ownership.
+
+Agents consult [BIOXAI.md](deployment/agent-payload/BIOXAI.md) for libraries,
+model validation and figures. Keep project dependencies in their lockfiles.
+For standalone work, [research environments](docs/RESEARCH_SKILLS.md#environments)
+let you add `intervals`, `figures`, `transformers` (CPU) or `atac` independently.
+
+Use the [collaboration guide](deployment/agent-payload/COLLABORATION.md) to
+ask an idle Herdr agent for a review or exchange local notes across clients
+with `dotfiles-handoff`. See the [transport choices](docs/AGENT_COLLABORATION.md)
+and [incremental T9K rollout](docs/LEGACY_APPLY.md#bioxai-commands-and-guides).
+
 ## Coding agents
 
 Run `bash bootstrap.sh --plan` (or `./bootstrap.ps1 -Plan` on Windows) to
@@ -215,10 +232,8 @@ Claude and MiniMax receive filtered
 copies, the shared-tree
 clients read the same profile, and a managed inventory prunes only what the
 deployment wrote. The measured review gate and the client matrix are in
-[skill review](docs/SKILL_REVIEW.md). The filtered research analysis subset —
-17 K-Dense skills for single-cell, variant interpretation, and bioinformatics
-deep learning, with three isolated environments — is in
-[research analysis skills](docs/RESEARCH_SKILLS.md). The optional
+[skill review](docs/SKILL_REVIEW.md). See [research analysis skills](docs/RESEARCH_SKILLS.md)
+for the 24 selected K-Dense skills and their optional environments. The optional
 `archify-figures` skill deploys only Archify's workflow renderer for
 presentation and Nature-style journal figures; it tracks Archify's pinned
 upstream commit and passes an offline export smoke check on refresh. See

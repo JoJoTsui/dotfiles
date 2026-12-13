@@ -343,6 +343,67 @@ class AgentIntegrationTests(unittest.TestCase):
         checked = self.run_policy("--check")
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
+    def test_guides_only_preserve_settings_modes_and_skills_without_fetch(self):
+        settings = self.home / ".codex/config.toml"
+        instruction = self.home / ".codex/AGENTS.md"
+        instruction.chmod(0o600)
+        before = settings.read_bytes()
+        self.env["DOTFILES_CHEZMOI_BIN"] = str(self.root / "not-installed")
+        preview = self.run_policy("--dry-run", "--guides")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn("WOULD WRITE .agents/BIOXAI.md", preview.stdout)
+        self.assertFalse((self.home / ".agents/BIOXAI.md").exists())
+        self.assertNotIn("BIOXAI.md", instruction.read_text())
+        applied = self.run_policy("--apply", "--guides")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertIn("personal rules", instruction.read_text())
+        self.assertIn("~/.agents/BIOXAI.md", instruction.read_text())
+        self.assertEqual(instruction.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(settings.read_bytes(), before)
+        self.assertTrue((self.home / ".agents/skills/pubmed-database/SKILL.md").is_file())
+        self.assertFalse((self.home / ".agents/skills/graphify").exists())
+        self.assertFalse((self.home / ".local/lib/dotfiles/resource_budget.py").exists())
+        checked = self.run_policy("--check", "--guides")
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+    def test_guides_reject_conflicts_before_installing_any_files(self):
+        for options in (("--apply", "--t9k-jobs"), ("--fetch",)):
+            self.assertNotEqual(self.run_policy("--guides", *options).returncode, 0)
+        target = self.home / ".agents/COLLABORATION.md"
+        target.symlink_to(self.live / ".codex/AGENTS.md")
+        refused = self.run_policy("--apply", "--guides")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertFalse((self.home / ".agents/BIOXAI.md").exists())
+        self.assertNotIn("BIOXAI.md", target.read_text())
+
+    def test_guides_validate_catalog_before_publishing(self):
+        catalog = self.source / "deployment/agent-payload/targets.tsv"
+        with catalog.open("a") as manifest:
+            manifest.write("file|BIOXAI.md|.agents/../unexpected.md\n")
+        result = self.run_policy("--guides", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.live / "unexpected.md").exists())
+        self.assertFalse((self.home / ".agents/BIOXAI.md").exists())
+
+    def test_legacy_guides_repair_only_the_missing_copy(self):
+        self.fetch()
+        first = self.run_policy("--apply")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        guides = self.home / ".agents"
+        kept = guides / "BIOXAI.md"
+        removed = guides / "COLLABORATION.md"
+        before = kept.stat().st_ctime_ns
+        removed.unlink()
+        check = self.run_policy("--check")
+        self.assertNotEqual(check.returncode, 0)
+        self.assertFalse(removed.exists())
+        repair = self.run_policy("--apply")
+        self.assertEqual(repair.returncode, 0, repair.stderr)
+        self.assertEqual(kept.stat().st_ctime_ns, before)
+        for guide in (kept, removed):
+            self.assertEqual(guide.read_bytes(), (SOURCE / "deployment/agent-payload" / guide.name).read_bytes())
+            self.assertIn("~/.agents/" + guide.name, (guides / "AGENTS.md").read_text())
+
     def test_legacy_instructions_ship_the_resource_probe_and_check_for_drift(self):
         self.fetch()
         result = self.run_policy("--apply")
