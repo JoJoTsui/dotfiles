@@ -106,7 +106,7 @@ payload = {
     "env": {
         key: value
         for key, value in os.environ.items()
-        if key.startswith("DOTFILES_CODEX_RESUME_")
+        if key.startswith("DOTFILES_CODEX_RESUME_") or key == "CODEX_HOME"
     },
 }
 record.write_text(json.dumps(payload, indent=2))
@@ -907,6 +907,86 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         self.assertIn("continue please", argv)
         self.assertEqual(argv[argv.index("--cd") + 1], str(other))
         self.assertEqual(self.rpc_params("thread/fork")[-1]["cwd"], str(work))
+
+    def install_command_copy(self, live_root):
+        destination = live_root / ".local" / "bin"
+        destination.mkdir(parents=True, exist_ok=True)
+        copied = destination / "dotfiles-codex-resume"
+        copied.write_text(COMMAND.read_text())
+        copied.chmod(0o755)
+        return copied
+
+    def run_path(self, path, *args, env_extra=None):
+        env = dict(self.env)
+        env.update(env_extra or {})
+        return subprocess.run([str(path), *args], env=env, capture_output=True, text=True)
+
+    def linked_home_setup(self, target_name="live"):
+        live_root = self.root / target_name
+        live_home = live_root / ".codex"
+        live_home.mkdir(parents=True)
+        account = self.root / ("account-" + target_name)
+        account.mkdir()
+        link = account / ".codex"
+        link.symlink_to(live_home, target_is_directory=True)
+        self.codex_home = live_home
+        return live_root, live_home, account, link
+
+    def test_a_linked_codex_home_resolves_only_for_the_installed_command(self):
+        live_root, live_home, account, link = self.linked_home_setup()
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000b1"
+        fork = "0199abcd-0000-4000-8000-0000000000b2"
+        self.write_rollout(source, "openai", str(live_home), model="gpt-6.1-astra", effort="low")
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        copied = self.install_command_copy(live_root)
+        env = {"HOME": str(account), "CODEX_HOME": str(link)}
+        # From the repository source path the alias is not proven: the
+        # layer degrades and the fork resolver refuses, exactly as before.
+        refused = self.run_path(COMMAND, "--to", "magpie", source, env_extra=env)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("symlink", refused.stderr)
+        self.assertFalse((self.root / "rpc-record.json").exists())
+        # Installed under the live tree's .local/bin the same link is the
+        # proven legacy alias: the command reads the resolved home, the
+        # layer and the fork proceed, and the resumed child still sees
+        # the original CODEX_HOME the caller set.
+        result = self.run_path(copied, "--to", "magpie", source, env_extra=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("reading the resolved home", result.stderr)
+        self.assertEqual(self.rpc_params("thread/fork")[-1]["threadId"], source)
+        payload = self.recorded()
+        self.assertEqual(payload["env"]["CODEX_HOME"], str(link))
+        self.assertTrue(
+            any(value.startswith("model_providers.magpie.base_url=") for value in self.overrides(payload))
+        )
+
+    def test_a_linked_codex_home_to_another_directory_is_not_followed(self):
+        live_root, live_home, account, link = self.linked_home_setup("live")
+        other_root, other_home, other_account, other_link = self.linked_home_setup("other")
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000c1"
+        self.write_rollout(source, "openai", str(other_home), model="gpt-6.1-astra", effort="low")
+        copied = self.install_command_copy(live_root)
+        # The link points at the other tree, not at the install tree the
+        # copied command proves, so the alias is not followed.
+        env = {"HOME": str(other_account), "CODEX_HOME": str(other_link)}
+        result = self.run_path(copied, "--to", "magpie", source, env_extra=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink", result.stderr)
+        self.assertFalse((self.root / "rpc-record.json").exists())
+
+    def test_a_linked_codex_home_with_a_missing_target_degrades_as_before(self):
+        live_root, live_home, account, link = self.linked_home_setup()
+        missing = self.root / "missing-home"
+        broken = account / "broken-link"
+        broken.symlink_to(missing, target_is_directory=True)
+        copied = self.install_command_copy(live_root)
+        env = {"HOME": str(account), "CODEX_HOME": str(broken)}
+        result = self.run_path(copied, env_extra=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.overrides(), [])
+        self.assertIn("symlink", result.stderr)
 
     def test_the_command_is_a_managed_executable_script(self):
         self.assertTrue(COMMAND.exists(), "the managed command is missing")

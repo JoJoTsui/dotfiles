@@ -338,9 +338,33 @@ if [ "$?" -ne 0 ]; then
     exit 2
 fi
 
+# A legacy account home aliases its Codex home into the persistent install
+# tree, the same tree this command was installed from. When the command's
+# physical location proves that alias and the Codex home resolves exactly
+# to the install tree's own .codex, this command reads the resolved home
+# for its own steps only. CODEX_HOME itself is never changed for the
+# processes resumed below: device hook trust is keyed by the symlinked
+# path, and changing it would make every hook look untrusted. Inner files
+# keep their alias checks unchanged, and any other symlinked home keeps
+# the degrading and refusing behavior below.
+codex_home_arg=${CODEX_HOME:-$HOME/.codex}
+codex_home_read=$codex_home_arg
+canonical_install_home=''
+script_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || script_dir=''
+case "$script_dir" in
+    */.local/bin) canonical_install_home=${script_dir%/.local/bin} ;;
+esac
+if [ -n "$canonical_install_home" ] && [ -L "$codex_home_arg" ]; then
+    aliased_codex_home=$(CDPATH='' cd -- "$codex_home_arg" 2>/dev/null && pwd -P) || aliased_codex_home=''
+    if [ "$aliased_codex_home" = "$canonical_install_home/.codex" ]; then
+        codex_home_read=$aliased_codex_home
+        printf 'dotfiles-codex-resume: the Codex home at %s is a symlink to %s; reading the resolved home, inner alias checks unchanged\n' "$codex_home_arg" "$aliased_codex_home" >&2
+    fi
+fi
+
 # The provider layer comes from Magpie's own profile. It carries definitions
 # only; the credential travels in the environment, never in an override.
-layer=$("$python" - <<'PY'
+layer=$(CODEX_HOME="$codex_home_read" "$python" - <<'PY'
 import os
 import sys
 
@@ -605,7 +629,7 @@ PY
 fork_mode=0
 fork_cwd=''
 if [ -n "$fork_to" ]; then
-    resolved=$("$python" - "$session" "$fork_to" <<'PY'
+    resolved=$(CODEX_HOME="$codex_home_read" "$python" - "$session" "$fork_to" <<'PY'
 import glob
 import json
 import os
@@ -912,7 +936,7 @@ PY
         fi
         FORK_SRC_ROOTS_JSON=$("$python" -c 'import json, sys; print(json.dumps(sys.argv[1:]))' ${src_roots[@]+"${src_roots[@]}"})
         export FORK_SRC_ROOTS_JSON
-        new_id=$("$python" - "$session" "$source_path" "$target_provider" "$target_model" "$target_effort" "$target_catalog" "$src_cwd" ${server_overrides[@]+"${server_overrides[@]}"} <<'PY'
+        new_id=$(CODEX_HOME="$codex_home_read" "$python" - "$session" "$source_path" "$target_provider" "$target_model" "$target_effort" "$target_catalog" "$src_cwd" "${CODEX_HOME:-}" ${server_overrides[@]+"${server_overrides[@]}"} <<'PY'
 import glob
 import json
 import os
@@ -924,8 +948,8 @@ import threading
 import time
 
 (session, source_path, target_provider, target_model,
- target_effort, catalog, source_cwd) = sys.argv[1:8]
-server_args = sys.argv[8:]
+ target_effort, catalog, source_cwd, original_codex_home) = sys.argv[1:9]
+server_args = sys.argv[9:]
 try:
     expected_roots = [root for root in json.loads(os.environ.get("FORK_SRC_ROOTS_JSON") or "[]") if isinstance(root, str)]
 except ValueError:
@@ -967,6 +991,15 @@ if not codex:
     note("codex is not installed; no cross-profile fork was started")
     sys.exit(3)
 
+# This client reads the resolved home itself, but the server it spawns
+# keeps the caller's original CODEX_HOME: hook trust on the device is
+# keyed by the symlinked path, and the fork server must see the same home
+# the resumed session will see.
+server_env = dict(os.environ)
+if original_codex_home:
+    server_env["CODEX_HOME"] = original_codex_home
+else:
+    server_env.pop("CODEX_HOME", None)
 process = subprocess.Popen(
     [codex, "app-server", "--stdio", *server_args],
     stdin=subprocess.PIPE,
@@ -974,6 +1007,7 @@ process = subprocess.Popen(
     text=True,
     bufsize=1,
     cwd=source_cwd,
+    env=server_env,
 )
 messages = []
 lock = threading.Lock()
@@ -1219,7 +1253,7 @@ if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ] && [ -n "${HERDR_SOCK
     herdr_terminal=true
 fi
 if [[ "$session" =~ $session_id_pattern ]] && { [ "$cd_named" -eq 0 ] || [ "$herdr_terminal" = true ]; }; then
-    codex_home=${CODEX_HOME:-$HOME/.codex}
+    codex_home=$codex_home_read
     if [ "$fork_mode" -eq 1 ]; then
         # The fork row may not be visible to the lookup yet, and the resume
         # must never wait on a directory picker: pin the source directory

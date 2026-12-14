@@ -76,6 +76,18 @@ cross-profile form of the managed resume command:
   request and verified on the fork before it is resumed, so the fork
   continues in the source worktree. Creating a fresh worktree remains
   the interactive fork command's `--worktree` choice, not this path's.
+- A legacy Codex home that is itself a symlink into the install tree is
+  read through its resolved target for this command's own steps only,
+  when the command's physical location proves that alias and the home
+  resolves exactly to the install tree's own `.codex`. The resolution
+  is read-only and does not extend to writes: `CODEX_HOME` handed to the
+  app-server child and to the resumed session stays the caller's
+  original value, because device hook trust is keyed by the symlinked
+  path. Inner profile, configuration, and state files keep their alias
+  refusals. On such a home the neutral path also reads the Magpie
+  definition it previously skipped, exporting the profile credential
+  environment variable to the resumed agent exactly as ADR 0015
+  documents for profiled devices.
 - The Magpie credential reaches the fork server and the final resume
   through the environment only, exactly as on the neutral path. The
   command prints the source and fork ids; no credential reaches argv, a

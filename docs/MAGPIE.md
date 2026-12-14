@@ -462,7 +462,10 @@ configuration, with the source directory pinned on both the fork and the
 final resume, so no directory picker can wait headless. The source
 thread's runtime workspace roots are carried into the fork and verified
 on it, so the fork stays in the same worktree instead of opening a new
-one. The fork retains
+one. On a legacy home whose `.codex` links into the install tree, the
+command reads the resolved home for its own steps and leaves
+`CODEX_HOME` for resumed sessions unchanged, so hook trust keyed by the
+symlinked path keeps matching. The fork retains
 the full conversation history and the conversation context built from
 it; the first turn on the new provider re-reads that history, because no
 prompt cache crosses providers. The command prints the source and fork
