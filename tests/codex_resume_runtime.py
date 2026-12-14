@@ -6,6 +6,7 @@ binds an ephemeral loopback port, so the live Magpie gateway on 127.0.0.1:3425
 is never part of an experiment.
 """
 import errno
+import hashlib
 import itertools
 import json
 import os
@@ -159,6 +160,37 @@ def user_text(payload):
     return "\n".join(parts)[-200:]
 
 
+def item_texts(payload):
+    """One normalized text per input item, for context equality checks.
+
+    The cross-profile fork must feed the model the same conversation items
+    the source thread carried. Each item becomes one string prefixed by its
+    role or kind, truncated, so a report stays small and value free.
+    """
+    texts = []
+    for item in payload.get("input") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type") or ""
+        if kind == "function_call":
+            texts.append("call:%s:%s" % (item.get("name") or "", item.get("arguments") or ""))
+            continue
+        if kind == "function_call_output":
+            texts.append("out:%s" % str(item.get("output") or "")[:500])
+            continue
+        role = item.get("role") or kind
+        content = item.get("content")
+        if isinstance(content, str):
+            texts.append("%s:%s" % (role, content[:500]))
+            continue
+        parts = []
+        for piece in content or []:
+            if isinstance(piece, dict) and piece.get("type") in ("input_text", "output_text", "text"):
+                parts.append(str(piece.get("text") or ""))
+        texts.append("%s:%s" % (role, "\n".join(parts)[:500]))
+    return texts
+
+
 class FakeProvider:
     """A Responses API over SSE that records what the client sent."""
 
@@ -192,6 +224,7 @@ class FakeProvider:
                     "prompt_cache_key": payload.get("prompt_cache_key"),
                     "input_items": len(items),
                     "input_chars": len(json.dumps(items)),
+                    "item_texts": item_texts(payload),
                     "user_text": user_text(payload),
                 }
                 with provider.lock:
@@ -328,6 +361,17 @@ class AppServerClient:
         )
         return self.wait_for(request_id)
 
+    def goal_get(self, thread_id):
+        request_id = self.send("thread/goal/get", {"threadId": thread_id})
+        return self.wait_for(request_id)
+
+    def goal_set(self, thread_id, objective, status, token_budget=None):
+        params = {"threadId": thread_id, "objective": objective, "status": status, "origin": "user"}
+        if token_budget is not None:
+            params["tokenBudget"] = token_budget
+        request_id = self.send("thread/goal/set", params)
+        return self.wait_for(request_id)
+
     def close(self):
         try:
             self.process.stdin.close()
@@ -387,6 +431,39 @@ def error_of(response):
     }
 
 
+def catalog_entry(slug, context_window):
+    """One model catalog entry with the shape Codex parses from a catalog."""
+    return {
+        "slug": slug,
+        "display_name": slug,
+        "description": "synthetic catalog entry",
+        "base_instructions": "You are a synthetic coding agent.",
+        "default_reasoning_level": "medium",
+        "supported_reasoning_levels": [
+            {"effort": "low", "description": ""},
+            {"effort": "medium", "description": ""},
+            {"effort": "high", "description": ""},
+        ],
+        "shell_type": "unified_exec",
+        "visibility": "list",
+        "supported_in_api": True,
+        "priority": 1,
+        "support_verbosity": False,
+        "default_verbosity": None,
+        "apply_patch_tool_type": "freeform",
+        "truncation_policy": {"mode": "tokens", "limit": 10000},
+        "experimental_supported_tools": [],
+        "input_modalities": ["text", "image"],
+        "context_window": context_window,
+        "effective_context_window_percent": 95,
+        "auto_compact_token_limit": context_window // 2,
+        "service_tiers": [],
+        "supports_search_tool": False,
+        "supports_parallel_tool_calls": True,
+        "supports_reasoning_summaries": True,
+    }
+
+
 class Device:
     """A synthetic Codex home with two fake providers and a Magpie profile."""
 
@@ -406,7 +483,7 @@ class Device:
         shim.write_text(SHIM)
         shim.chmod(0o755)
 
-    def write_config(self, alpha, magpie, other):
+    def write_config(self, alpha, magpie, other, magpie_model="gpt-6.1-terra", magpie_catalog_window=None):
         (self.codex_home / "config.toml").write_text(
             'model = "gpt-6.1-sol"\n'
             'model_provider = "alpha"\n'
@@ -432,10 +509,12 @@ class Device:
             'wire_api = "responses"\n'
             'env_key = "PROBE_OTHER_KEY"\n' % (self.work, alpha, other)
         )
+        catalog_line = 'model_catalog_json = "magpie-models.json"\n' if magpie_catalog_window else ""
         (self.codex_home / "magpie.config.toml").write_text(
             'model_provider = "magpie"\n'
-            'model = "gpt-6.1-terra"\n'
-            "\n"
+            'model = "%s"\n' % magpie_model
+            + catalog_line
+            + "\n"
             "[model_providers.magpie]\n"
             'name = "magpie"\n'
             'base_url = "%s"\n'
@@ -443,6 +522,10 @@ class Device:
             'experimental_bearer_token = "probe-placeholder-token"\n'
             'http_headers = { "x-openai-actor-authorization" = "magpie" }\n' % magpie
         )
+        if magpie_catalog_window:
+            (self.codex_home / "magpie-models.json").write_text(
+                json.dumps({"models": [catalog_entry(magpie_model, magpie_catalog_window)]})
+            )
 
     def env(self, extra=None, use_shim=True):
         # The command under test resolves its python the way the deployment
@@ -1059,6 +1142,211 @@ def run_scenarios(codex_bin, command):
                     ]
                     picker["screen"] = result["screen"]
                 report["scenarios"].append(picker)
+    finally:
+        for provider in (alpha, magpie, other):
+            provider.close()
+    return report
+
+
+CROSS_MARKER = "shared continuation marker"
+CROSS_GOAL = "synthetic cross-profile goal objective for fork retention"
+FORK_LINE = re.compile(r"forked (\S+) -> (\S+) \(")
+
+
+def run_cross_scenarios(codex_bin, command):
+    """Both cross-profile directions against the fake providers.
+
+    A thread is created on one provider, resumed once on that provider to
+    capture the exact conversation items its next turn fed the model, given
+    an active goal, and then handed to the managed command with --to. The
+    fork turn must reach the other fake provider carrying the same
+    conversation items, the fork must report the target provider and model,
+    its goal must read back active with the source objective, and the
+    source rollout must stay byte-identical.
+    """
+    report = {
+        "codex_version": codex_version(codex_bin),
+        "codex_binary": codex_bin,
+        "command": str(command),
+        "scenarios": [],
+    }
+    alpha = FakeProvider("alpha")
+    magpie = FakeProvider("magpie")
+    other = FakeProvider("other")
+    report["ports"] = {
+        "alpha": alpha.port,
+        "magpie": magpie.port,
+        "other": other.port,
+        "live_gateway_excluded": LIVE_GATEWAY_PORT,
+    }
+    try:
+        for provider in (alpha, magpie, other):
+            assert provider.port != LIVE_GATEWAY_PORT
+        with tempfile.TemporaryDirectory(prefix="dotfiles-codex-cross-runtime-") as root:
+            root_path = Path(root)
+
+            def make_device(name, **kwargs):
+                device = Device(str(root_path / name), codex_bin, command)
+                device.write_config(alpha.base_url, magpie.base_url, other.base_url, **kwargs)
+                return device
+
+            def create(device, kind):
+                provider = alpha if kind == "alpha" else magpie
+                marker = "%s cross creation marker" % kind
+                extra_root = device.root / "extra-root"
+                extra_root.mkdir(exist_ok=True)
+                if kind == "alpha":
+                    arguments = [
+                        "exec", "--skip-git-repo-check",
+                        "-c", "model_provider=alpha",
+                        "-c", "model=gpt-6.1-sol",
+                        "-c", "model_reasoning_effort=medium",
+                        "--add-dir", str(extra_root),
+                        marker,
+                    ]
+                else:
+                    arguments = [
+                        "exec", "--skip-git-repo-check",
+                        "-p", "magpie",
+                        "-c", "model_reasoning_effort=high",
+                        "--add-dir", str(extra_root),
+                        marker,
+                    ]
+                known_before = {thread["id"] for thread in thread_ids(device.codex_home)}
+                before = len(provider.received())
+                created = device.run_codex(arguments)
+                creation = [
+                    request
+                    for request in provider.received()[before:]
+                    if marker in (request.get("user_text") or "")
+                ]
+                fresh = [
+                    thread
+                    for thread in thread_ids(device.codex_home)
+                    if thread["id"] not in known_before and thread["provider"] == kind
+                ]
+                return {
+                    "id": fresh[-1]["id"] if fresh else None,
+                    "cache_key": creation[-1].get("prompt_cache_key") if creation else None,
+                    "exit": created.returncode,
+                    "extra_root": str(extra_root),
+                }
+
+            def baseline_turn(device, thread_id, provider, cache_key):
+                before = len(provider.received())
+                client = AppServerClient([str(command)], device.env(), device.work)
+                response = client.resume(thread_id)
+                resumed = (response or {}).get("result") or {}
+                roots = resumed.get("runtimeWorkspaceRoots") or (resumed.get("thread") or {}).get("runtimeWorkspaceRoots") or []
+                client.turn(thread_id, CROSS_MARKER)
+                time.sleep(3)
+                client.close()
+                return thread_request(provider.received()[before:], cache_key, CROSS_MARKER), roots
+
+            def goal_call(device, method, thread_id, **extra):
+                client = AppServerClient([codex_bin, "app-server", "--stdio"], device.env(use_shim=False), device.work)
+                try:
+                    if method == "set":
+                        response = client.goal_set(thread_id, CROSS_GOAL, "active")
+                    else:
+                        response = client.goal_get(thread_id)
+                finally:
+                    client.close()
+                return response
+
+            def rollout_hash(device, thread_id):
+                for thread in thread_ids(device.codex_home):
+                    if thread["id"] == thread_id:
+                        return hashlib.sha256(Path(thread["path"]).read_bytes()).hexdigest()
+                return None
+
+            def cross_turn(device, source_id, target_name, target_provider):
+                before = len(target_provider.received())
+                argv_before = len(device.recorded_argv())
+                client = AppServerClient(
+                    [str(command), "--to", target_name, source_id],
+                    device.env(),
+                    device.work,
+                    timeout=180,
+                )
+                fork_id = None
+                deadline = time.time() + 120
+                while time.time() < deadline and not fork_id:
+                    for line in list(client.errors):
+                        match = FORK_LINE.search(line)
+                        if match:
+                            fork_id = match.group(2)
+                            break
+                    if not fork_id:
+                        time.sleep(0.2)
+                entry = {"fork_id": fork_id, "shim_argv": device.recorded_argv()[argv_before:]}
+                if fork_id:
+                    response = client.resume(fork_id)
+                    resumed = (response or {}).get("result") or {}
+                    entry["resume"] = {
+                        "model": resumed.get("model"),
+                        "modelProvider": resumed.get("modelProvider"),
+                        "reasoningEffort": (resumed.get("thread") or {}).get("reasoningEffort"),
+                        "runtimeWorkspaceRoots": resumed.get("runtimeWorkspaceRoots") or (resumed.get("thread") or {}).get("runtimeWorkspaceRoots") or [],
+                        "error": error_of(response),
+                    }
+                    client.turn(fork_id, CROSS_MARKER)
+                    time.sleep(3)
+                stderr_lines = list(client.errors)
+                client.close()
+                entry["command_stderr"] = [
+                    line for line in stderr_lines if "dotfiles-codex-resume" in line or "Model metadata" in line
+                ][-20:]
+                entry["stderr_tail"] = stderr_lines[-20:]
+                received = target_provider.received()[before:]
+                entry["received"] = received
+                calls = [request for request in received if CROSS_MARKER in (request.get("user_text") or "")]
+                entry["thread_request"] = calls[-1] if calls else None
+                return entry
+
+            def direction(device, kind, name):
+                source_provider = alpha if kind == "alpha" else magpie
+                target_name = "magpie" if kind == "alpha" else "plain"
+                target_provider = magpie if kind == "alpha" else alpha
+                created = create(device, kind)
+                entry = {"name": name, "source": created["id"], "creation_exit": created["exit"], "extra_root": created.get("extra_root")}
+                if not created["id"]:
+                    entry["error"] = "source thread was not created"
+                    report["scenarios"].append(entry)
+                    return entry
+                entry["baseline_request"], entry["baseline_roots"] = baseline_turn(device, created["id"], source_provider, created["cache_key"])
+                goal_response = goal_call(device, "set", created["id"])
+                entry["goal_set_error"] = error_of(goal_response)
+                hash_before = rollout_hash(device, created["id"])
+                entry.update(cross_turn(device, created["id"], target_name, target_provider))
+                if entry.get("fork_id"):
+                    response = goal_call(device, "get", entry["fork_id"])
+                    entry["goal_after"] = ((response or {}).get("result") or {}).get("goal")
+                hash_after = rollout_hash(device, created["id"])
+                entry["source_hash_before"] = hash_before
+                entry["source_hash_after"] = hash_after
+                entry["source_hash_unchanged"] = bool(hash_before) and hash_before == hash_after
+                report["scenarios"].append(entry)
+                return entry
+
+            device = make_device("main")
+            base_before = (device.codex_home / "config.toml").read_bytes()
+            direction(device, "alpha", "alpha-to-magpie")
+            direction(device, "magpie", "magpie-to-plain")
+            base_after = (device.codex_home / "config.toml").read_bytes()
+            report["base_config_unchanged"] = base_before == base_after
+            report["other_provider_preserved"] = "[model_providers.other]" in base_after.decode()
+
+            group_device = make_device("group", magpie_model="group/chatgpt", magpie_catalog_window=424242)
+            created = create(group_device, "alpha")
+            group_entry = {"name": "alpha-to-magpie-group-catalog", "source": created["id"], "creation_exit": created["exit"], "extra_root": created.get("extra_root")}
+            if created["id"]:
+                goal_call(group_device, "set", created["id"])
+                group_entry.update(cross_turn(group_device, created["id"], "magpie", magpie))
+                if group_entry.get("fork_id"):
+                    response = goal_call(group_device, "get", group_entry["fork_id"])
+                    group_entry["goal_after"] = ((response or {}).get("result") or {}).get("goal")
+            report["scenarios"].append(group_entry)
     finally:
         for provider in (alpha, magpie, other):
             provider.close()

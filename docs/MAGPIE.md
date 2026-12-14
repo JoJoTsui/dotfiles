@@ -435,6 +435,73 @@ Primary sources: [Magpie's pinned profile adapter](https://github.com/yetone/mag
 [Codex resume configuration](https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/app-server/src/config_manager.rs#L521-L594),
 and the Codex 0.172.0 runtime harness recorded by this audit.
 
+### Resume across profiles by forking
+
+A thread keeps the provider it saved, and quota exhaustion makes that a
+dead end: the subscription thread cannot continue until its allowance
+resets, and a plain resume under the Magpie profile is refused. The
+managed command therefore has an explicit cross-profile form. It never
+reselects a thread in place; it forks the thread under the target
+profile and resumes the fork, leaving the original thread and rollout
+untouched:
+
+```bash
+dotfiles-codex-resume --to magpie <session-id> [prompt]
+dotfiles-codex-resume --to plain <session-id> [prompt]
+```
+
+`--to magpie` continues the work on the Magpie profile route. `--to
+plain` forks a Magpie thread back to the base configuration's provider.
+An explicit session id is required; `--last` and the picker are refused
+here because the fork is built from that thread's own record. A thread
+already on the target provider delegates to the neutral resume above and
+keeps its own thread id, model, and effort.
+
+The fork is created through a short-lived app-server on the target
+configuration, with the source directory pinned on both the fork and the
+final resume, so no directory picker can wait headless. The source
+thread's runtime workspace roots are carried into the fork and verified
+on it, so the fork stays in the same worktree instead of opening a new
+one. The fork retains
+the full conversation history and the conversation context built from
+it; the first turn on the new provider re-reads that history, because no
+prompt cache crosses providers. The command prints the source and fork
+ids, verifies the fork response and the fork rollout against the
+requested provider and directory, and deletes an unverified fork instead
+of resuming it.
+
+A thread goal is carried into the fork (`deferGoalContinuation`) and
+verified with `thread/goal/get` on both threads; when the server does
+not carry it, the command restores it with `thread/goal/set` from the
+server's own source goal record. A usage-limited goal becomes active on
+the fresh route; paused, blocked, budget-limited (with its token
+budget), and complete goals keep their recorded state. The Magpie fork
+config also carries the profile's model catalog by absolute path: that
+carrying is scoped to the one forked thread, unlike the neutral resume,
+where the catalog is deliberately not carried and group models run on
+fallback metadata (see [ADR 0023](adr/0023-cross-profile-codex-resume.md)).
+
+Model mapping is explicit. To Magpie, the fork takes the profile's
+model and effort. To plain, the source thread's last model loses its
+provider prefix (`openai/gpt-6.3-astra` becomes `gpt-6.3-astra` on the
+plain provider) and keeps its last effort; a Magpie routing group has
+no plain equivalent and is refused. Herdr automatic restore stays on
+the neutral route; the fork form is an explicit operator action, after
+which the pane record points at the fork.
+
+**Verification boundary:** the deterministic tests in
+`tests/test_codex_resume.py` cover delegation, both fork directions,
+the refusal set, goal fallback and status mapping, abort cleanup, and
+that no credential reaches argv. The opt-in runtime scenarios in
+`tests/codex_resume_runtime.py` prove both directions on the installed
+Codex against fake loopback providers: the fork turn reaches the target
+provider carrying the source conversation items, the goal reads back
+active on the fork, a group model runs from the carried catalog without
+the unknown-model warning, and the source rollout stays byte-identical.
+That evidence was produced on Codex 0.177.4; the command's floor remains
+0.169.0 for the neutral path, and the goal fallback covers a server that
+ignores `deferGoalContinuation`.
+
 ## MiniMax Code: Magpie's entry and the advisor
 
 MiniMax Code is installed as the agent `minimax` and is Magpie's agent

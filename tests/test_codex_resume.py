@@ -41,6 +41,65 @@ if "--version" in sys.argv[1:]:
     print("codex-cli " + os.environ.get("FAKE_CODEX_VERSION", "0.169.0"))
     raise SystemExit(0)
 
+if sys.argv[1:2] == ["app-server"]:
+    # A canned app-server for the cross-profile fork: it answers the RPCs
+    # the command sends from the configuration the test wrote, records
+    # every message, and persists a fork rollout the way the real server
+    # does, so the command verification reads the same record it reads
+    # from Codex.
+    config_path = os.environ.get("FAKE_RPC_CONFIG", "")
+    config = {}
+    if config_path and pathlib.Path(config_path).exists():
+        config = json.loads(pathlib.Path(config_path).read_text())
+    messages = []
+    fork_roots = {}
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except ValueError:
+            continue
+        messages.append(request)
+        method = request.get("method")
+        request_id = request.get("id")
+        params = request.get("params") or {}
+        response = None
+        if method == "initialize":
+            response = {"jsonrpc": "2.0", "id": request_id, "result": {"userAgent": "fake-codex"}}
+        elif method == "thread/read":
+            roots = fork_roots.get(params.get("threadId"), [])
+            response = {"jsonrpc": "2.0", "id": request_id, "result": {"thread": {"id": params.get("threadId"), "runtimeWorkspaceRoots": roots}, "runtimeWorkspaceRoots": roots}}
+        elif method == "thread/goal/get":
+            goal = (config.get("goals") or {}).get(params.get("threadId"))
+            response = {"jsonrpc": "2.0", "id": request_id, "result": {"goal": goal}}
+        elif method == "thread/fork":
+            if config.get("fork_error"):
+                response = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32600, "message": config["fork_error"]}}
+            else:
+                fork_id = config["fork_id"]
+                home = pathlib.Path(os.environ.get("CODEX_HOME") or (pathlib.Path.home() / ".codex"))
+                sessions = home / "sessions" / "2026" / "01" / "01"
+                sessions.mkdir(parents=True, exist_ok=True)
+                meta = {"timestamp": "2026-01-01T00:00:00Z", "type": "session_meta", "payload": {"id": fork_id, "model_provider": config.get("fork_provider", params.get("modelProvider")), "cwd": params.get("cwd")}}
+                (sessions / ("rollout-2026-01-01T00-00-00-" + fork_id + ".jsonl")).write_text(json.dumps(meta) + "\\n")
+                roots = config.get("fork_roots", params.get("runtimeWorkspaceRoots") or [])
+                fork_roots[fork_id] = roots
+                response = {"jsonrpc": "2.0", "id": request_id, "result": {"thread": {"id": fork_id, "cwd": params.get("cwd"), "runtimeWorkspaceRoots": roots}, "modelProvider": config.get("fork_provider", params.get("modelProvider")), "model": config.get("fork_model", params.get("model")), "cwd": config.get("fork_cwd", params.get("cwd")), "runtimeWorkspaceRoots": roots}}
+        elif method == "thread/goal/set":
+            response = {"jsonrpc": "2.0", "id": request_id, "result": {"goal": {"threadId": params.get("threadId"), "objective": params.get("objective"), "status": params.get("status")}}}
+        elif method == "thread/delete":
+            response = {"jsonrpc": "2.0", "id": request_id, "result": {}}
+        elif request_id is not None:
+            response = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "fake codex: method not canned"}}
+        if response is not None:
+            print(json.dumps(response), flush=True)
+    rpc_record = os.environ.get("FAKE_RPC_RECORD", "")
+    if rpc_record:
+        pathlib.Path(rpc_record).write_text(json.dumps({"argv": sys.argv[1:], "messages": messages}, indent=2))
+    raise SystemExit(0)
+
 record = pathlib.Path(os.environ["FAKE_CODEX_RECORD"])
 payload = {
     "argv": sys.argv[1:],
@@ -96,6 +155,7 @@ class CodexResumeCommandTests(unittest.TestCase):
             "HOME": str(self.home),
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "FAKE_CODEX_RECORD": str(self.record),
+            "FAKE_RPC_RECORD": str(self.root / "rpc-record.json"),
             "CODEX_HOME": str(self.codex_home),
         }
 
@@ -571,6 +631,283 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         self.assertIn("tomllib", result.stderr)
         self.assertFalse(self.record.exists(), "the refused run reached codex")
 
+    def write_rollout(self, session_id, provider, cwd, model="", effort="", goal=None, roots=None):
+        sessions = self.codex_home / "sessions" / "2026" / "01" / "01"
+        sessions.mkdir(parents=True, exist_ok=True)
+        lines = [
+            {
+                "timestamp": "2026-01-01T00:00:00Z",
+                "type": "session_meta",
+                "payload": {
+                    "id": session_id,
+                    "model_provider": provider,
+                    "cwd": cwd,
+                },
+            }
+        ]
+        recorded_roots = roots if roots is not None else [cwd]
+        if model or effort:
+            lines.append(
+                {
+                    "timestamp": "2026-01-01T00:01:00Z",
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "thread_settings_applied",
+                        "thread_id": session_id,
+                        "thread_settings": {
+                            "model": model,
+                            "reasoning_effort": effort,
+                            "runtime_workspace_roots": recorded_roots,
+                        },
+                    },
+                }
+            )
+        lines.append(
+            {
+                "timestamp": "2026-01-01T00:01:30Z",
+                "type": "turn_context",
+                "payload": {
+                    "type": "turn_context",
+                    "thread_id": session_id,
+                    "cwd": cwd,
+                    "workspace_roots": recorded_roots,
+                },
+            }
+        )
+        if goal is not None:
+            lines.append(
+                {
+                    "timestamp": "2026-01-01T00:02:00Z",
+                    "type": "event_msg",
+                    "payload": {"type": "thread_goal_updated", "threadId": session_id, "goal": goal},
+                }
+            )
+        path = sessions / ("rollout-2026-01-01T00-00-00-" + session_id + ".jsonl")
+        path.write_text("".join(json.dumps(entry) + "\n" for entry in lines))
+        return path
+
+    def write_rpc_config(self, config):
+        path = self.root / "rpc-config.json"
+        path.write_text(json.dumps(config))
+        self.env["FAKE_RPC_CONFIG"] = str(path)
+        return path
+
+    def rpc_recorded(self):
+        record = self.root / "rpc-record.json"
+        self.assertTrue(record.exists(), "the fake app-server was never run")
+        return json.loads(record.read_text())
+
+    def rpc_params(self, method):
+        record = self.rpc_recorded()
+        found = [item.get("params") or {} for item in record["messages"] if item.get("method") == method]
+        self.assertTrue(found, "the fake app-server never saw %s" % method)
+        return found
+
+    def test_cross_to_magpie_forks_and_restores_a_usage_limited_goal(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000001"
+        fork = "0199abcd-0000-4000-8000-000000000002"
+        work = self.root / "work"
+        work.mkdir()
+        goal = {"objective": "synthetic cross goal objective", "status": "usageLimited", "threadId": source}
+        other = self.root / "other-root"
+        other.mkdir()
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low", goal=goal, roots=[str(work), str(other)])
+        self.write_rpc_config({"fork_id": fork, "goals": {source: goal}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fork_params = self.rpc_params("thread/fork")[-1]
+        self.assertEqual(fork_params["threadId"], source)
+        self.assertEqual(fork_params["modelProvider"], "magpie")
+        self.assertEqual(fork_params["model"], "magpie/conductor")
+        self.assertEqual(fork_params["cwd"], str(work))
+        self.assertEqual(fork_params["runtimeWorkspaceRoots"], [str(work), str(other)])
+        self.assertTrue(fork_params["deferGoalContinuation"])
+        set_params = self.rpc_params("thread/goal/set")[-1]
+        self.assertEqual(set_params["threadId"], fork)
+        self.assertEqual(set_params["objective"], "synthetic cross goal objective")
+        self.assertEqual(set_params["status"], "active")
+        self.assertEqual(set_params["origin"], "user")
+        payload = self.recorded()
+        argv = payload["argv"]
+        self.assertIn(fork, argv)
+        self.assertEqual(argv[argv.index("--cd") + 1], str(work))
+        values = self.overrides(payload)
+        self.assertIn('model_provider="magpie"', values)
+        self.assertIn('model="magpie/conductor"', values)
+        self.assertTrue(any(value.startswith("model_providers.magpie.base_url=") for value in values))
+        self.assertIn("forked %s -> %s (magpie)" % (source, fork), result.stderr)
+        self.assertIn("goal restored", result.stderr)
+        # The credential travels in the environment of both children and in
+        # no argv or RPC message the command sent.
+        self.assertNotIn(MAGPIE_TOKEN, " ".join(argv))
+        self.assertNotIn(MAGPIE_TOKEN, (self.root / "rpc-record.json").read_text())
+        self.assertEqual(payload["env"]["DOTFILES_CODEX_RESUME_MAGPIE_TOKEN"], MAGPIE_TOKEN)
+
+    def test_cross_to_plain_forks_back_to_the_base_provider(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000011"
+        fork = "0199abcd-0000-4000-8000-000000000012"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="openai/gpt-6.3-astra", effort="low")
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        result = self.run_command("--to", "plain", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fork_params = self.rpc_params("thread/fork")[-1]
+        self.assertEqual(fork_params["modelProvider"], "openai")
+        self.assertEqual(fork_params["model"], "gpt-6.3-astra")
+        # The fork server needs no Magpie definition to fork into openai;
+        # the resumed session still carries the neutral definitions layer.
+        self.assertNotIn("model_providers.magpie", " ".join(self.rpc_recorded()["argv"]))
+        values = self.overrides()
+        self.assertIn('model_provider="openai"', values)
+        self.assertIn('model="gpt-6.3-astra"', values)
+        self.assertIn('model_reasoning_effort="low"', values)
+        self.assertTrue(any(value.startswith("model_providers.magpie.base_url=") for value in values))
+
+    def test_cross_to_the_saved_provider_delegates_without_a_fork(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000021"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="magpie/conductor", effort="high")
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "rpc-record.json").exists(), "a same-provider cross resume forked")
+        argv = self.recorded()["argv"]
+        self.assertIn(source, argv)
+        selected = [value for value in self.overrides() if value.startswith("model_provider=")]
+        self.assertEqual(selected, [], "the delegated resume selected a provider")
+        self.assertIn("already runs on magpie", result.stderr)
+
+    def test_cross_to_without_a_session_id_is_refused(self):
+        result = self.run_command("--to", "magpie")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.record.exists(), "the refused run reached codex")
+        self.assertIn("session id", result.stderr)
+
+    def test_cross_to_with_last_is_refused(self):
+        result = self.run_command("--to", "magpie", "--last", "0199abcd-0000-4000-8000-000000000031")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.record.exists(), "the refused run reached codex")
+
+    def test_cross_to_an_unknown_target_is_refused(self):
+        result = self.run_command("--to", "bogus", "0199abcd-0000-4000-8000-000000000032")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.record.exists(), "the refused run reached codex")
+
+    def test_cross_to_a_non_uuid_positional_is_refused(self):
+        result = self.run_command("--to", "magpie", "hello")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.record.exists(), "the refused run reached codex")
+
+    def test_cross_provider_mismatch_aborts_and_deletes_the_fork(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000041"
+        fork = "0199abcd-0000-4000-8000-000000000042"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low")
+        self.write_rpc_config({"fork_id": fork, "fork_provider": "alpha", "goals": {}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 5, result.stderr)
+        delete_params = self.rpc_params("thread/delete")[-1]
+        self.assertEqual(delete_params["threadId"], fork)
+        self.assertFalse(self.record.exists(), "the aborted fork was resumed anyway")
+        self.assertIn(fork, result.stderr)
+
+    def test_cross_workspace_root_mismatch_aborts_and_deletes_the_fork(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-00000000009a"
+        fork = "0199abcd-0000-4000-8000-00000000009b"
+        work = self.root / "work"
+        work.mkdir()
+        other = self.root / "other-root"
+        other.mkdir()
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low", roots=[str(work), str(other)])
+        self.write_rpc_config({"fork_id": fork, "fork_roots": [str(work)], "goals": {}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 5, result.stderr)
+        self.assertEqual(self.rpc_params("thread/delete")[-1]["threadId"], fork)
+        self.assertFalse(self.record.exists(), "the aborted fork was resumed anyway")
+
+    def test_cross_a_paused_goal_carried_by_the_fork_stays_paused(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000051"
+        fork = "0199abcd-0000-4000-8000-000000000052"
+        work = self.root / "work"
+        work.mkdir()
+        goal = {"objective": "synthetic paused goal", "status": "paused", "threadId": source}
+        fork_goal = {"objective": "synthetic paused goal", "status": "paused", "threadId": fork}
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low", goal=goal)
+        self.write_rpc_config({"fork_id": fork, "goals": {source: goal, fork: fork_goal}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        methods = [item.get("method") for item in self.rpc_recorded()["messages"]]
+        self.assertNotIn("thread/goal/set", methods)
+        self.assertIn("goal carried", result.stderr)
+
+    def test_cross_a_null_goal_answer_falls_back_to_the_rollout_goal(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000a1"
+        fork = "0199abcd-0000-4000-8000-0000000000a2"
+        work = self.root / "work"
+        work.mkdir()
+        goal = {"objective": "rollout only goal objective", "status": "usageLimited", "threadId": source}
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low", goal=goal)
+        # The fake server answers goal/get with null for every thread.
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        set_params = self.rpc_params("thread/goal/set")[-1]
+        self.assertEqual(set_params["objective"], "rollout only goal objective")
+        self.assertEqual(set_params["status"], "active")
+
+    def test_cross_a_budget_limited_goal_fallback_carries_its_budget(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000061"
+        fork = "0199abcd-0000-4000-8000-000000000062"
+        work = self.root / "work"
+        work.mkdir()
+        goal = {"objective": "synthetic budgeted goal", "status": "budgetLimited", "tokenBudget": 12345, "threadId": source}
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low", goal=goal)
+        self.write_rpc_config({"fork_id": fork, "goals": {source: goal}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        set_params = self.rpc_params("thread/goal/set")[-1]
+        self.assertEqual(set_params["status"], "budgetLimited")
+        self.assertEqual(set_params["tokenBudget"], 12345)
+        self.assertEqual(set_params["origin"], "user")
+
+    def test_cross_to_plain_refuses_a_gateway_group_model(self):
+        source = "0199abcd-0000-4000-8000-000000000071"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="group/chatgpt", effort="high")
+        result = self.run_command("--to", "plain", source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "rpc-record.json").exists(), "the refused fork reached the app-server")
+        self.assertIn("group/chatgpt", result.stderr)
+
+    def test_cross_prompt_and_named_directory_pass_through(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000081"
+        fork = "0199abcd-0000-4000-8000-000000000082"
+        work = self.root / "work"
+        work.mkdir()
+        other = self.root / "other"
+        other.mkdir()
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low")
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        result = self.run_command("--to", "magpie", source, "continue please", "--cd", str(other))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.recorded()["argv"]
+        self.assertIn(fork, argv)
+        self.assertIn("continue please", argv)
+        self.assertEqual(argv[argv.index("--cd") + 1], str(other))
+        self.assertEqual(self.rpc_params("thread/fork")[-1]["cwd"], str(work))
+
     def test_the_command_is_a_managed_executable_script(self):
         self.assertTrue(COMMAND.exists(), "the managed command is missing")
         body = COMMAND.read_text()
@@ -696,6 +1033,129 @@ class CodexResumeRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(request["model"], saved["model"])
         self.assertEqual(request["effort"], saved["effort"])
+
+
+@unittest.skipUnless(
+    os.environ.get("DOTFILES_TEST_CODEX_RESUME") == "1",
+    "the cross-profile runtime class is opt-in: set DOTFILES_TEST_CODEX_RESUME=1 and run "
+    "`DOTFILES_TEST_CODEX_RESUME=1 python3 -m unittest tests.test_codex_resume -v`",
+)
+class CodexCrossResumeRuntimeTests(unittest.TestCase):
+    """The cross-profile fork against two fake loopback providers."""
+
+    @classmethod
+    def setUpClass(cls):
+        codex_bin = os.environ.get("DOTFILES_TEST_CODEX") or shutil.which("codex")
+        if not codex_bin:
+            raise unittest.SkipTest("the real Codex CLI is not installed")
+        cls.report = codex_resume_runtime.run_cross_scenarios(codex_bin, str(COMMAND))
+
+    def scenario(self, name):
+        for entry in self.report["scenarios"]:
+            if entry["name"] == name:
+                return entry
+        self.fail("the scenario %s did not run" % name)
+
+    def history_texts(self, request):
+        # Conversation items only: developer/system items are provider
+        # dressing, and a goal context item is lifecycle state, not part
+        # of the history the fork must retain.
+        kept = []
+        for text in (request or {}).get("item_texts") or []:
+            if text.startswith(("developer:", "system:")):
+                continue
+            if codex_resume_runtime.CROSS_GOAL in text:
+                continue
+            kept.append(text)
+        return kept
+
+    def assert_context_retained(self, entry):
+        # The baseline turn is part of the source history by fork time, so
+        # the fork request carries the baseline request items followed by
+        # that turn's own exchange and the fork turn prompt. Anything else
+        # differing is lost or duplicated history.
+        baseline = self.history_texts(entry["baseline_request"])
+        forked = self.history_texts(entry["thread_request"])
+        self.assertEqual(forked[:len(baseline)], baseline)
+        self.assertEqual(
+            forked[len(baseline):],
+            ["assistant:ok", "user:" + codex_resume_runtime.CROSS_MARKER],
+        )
+
+    def assert_roots_retained(self, entry):
+        # The extra --add-dir root must be observed in the roots the
+        # server reports for the source thread, so an empty source field
+        # fails loudly here instead of passing as an equal empty set.
+        extra = os.path.realpath(entry["extra_root"])
+        baseline = {os.path.realpath(root) for root in entry["baseline_roots"]}
+        forked = {os.path.realpath(root) for root in entry["resume"]["runtimeWorkspaceRoots"]}
+        self.assertIn(extra, baseline)
+        self.assertEqual(forked, baseline)
+
+    def test_the_live_gateway_is_never_part_of_the_experiment(self):
+        for name, port in self.report["ports"].items():
+            if name == "live_gateway_excluded":
+                continue
+            self.assertNotEqual(port, 3425)
+
+    def test_alpha_to_magpie_retains_context_and_goal(self):
+        entry = self.scenario("alpha-to-magpie")
+        self.assertEqual(entry["creation_exit"], 0)
+        self.assertIsNotNone(entry["fork_id"])
+        self.assertEqual(entry["resume"]["modelProvider"], "magpie")
+        self.assertEqual(entry["resume"]["model"], "gpt-6.1-terra")
+        request = entry["thread_request"]
+        self.assertIsNotNone(request, "the fork turn reached no endpoint")
+        self.assertEqual(request["label"], "magpie")
+        self.assertEqual(request["model"], "gpt-6.1-terra")
+        self.assertEqual(request["effort"], entry["resume"]["reasoningEffort"])
+        self.assert_context_retained(entry)
+        self.assert_roots_retained(entry)
+        goal = entry["goal_after"]
+        self.assertIsNotNone(goal, "the fork carries no goal")
+        self.assertEqual(goal["objective"], codex_resume_runtime.CROSS_GOAL)
+        self.assertEqual(goal["status"], "active")
+        notes = "\n".join(entry["command_stderr"])
+        self.assertTrue("goal carried" in notes or "goal restored" in notes, notes)
+
+    def test_magpie_to_plain_retains_context_and_goal(self):
+        entry = self.scenario("magpie-to-plain")
+        self.assertIsNotNone(entry["fork_id"])
+        self.assertEqual(entry["resume"]["modelProvider"], "alpha")
+        self.assertEqual(entry["resume"]["model"], "gpt-6.1-terra")
+        request = entry["thread_request"]
+        self.assertIsNotNone(request, "the fork turn reached no endpoint")
+        self.assertEqual(request["label"], "alpha")
+        self.assertEqual(request["model"], "gpt-6.1-terra")
+        self.assertEqual(request["effort"], "high")
+        self.assert_context_retained(entry)
+        self.assert_roots_retained(entry)
+        goal = entry["goal_after"]
+        self.assertIsNotNone(goal, "the fork carries no goal")
+        self.assertEqual(goal["objective"], codex_resume_runtime.CROSS_GOAL)
+        self.assertEqual(goal["status"], "active")
+
+    def test_source_rollouts_are_byte_identical(self):
+        for name in ("alpha-to-magpie", "magpie-to-plain"):
+            entry = self.scenario(name)
+            self.assertTrue(entry["source_hash_unchanged"], name)
+
+    def test_a_group_model_runs_from_the_carried_catalog(self):
+        entry = self.scenario("alpha-to-magpie-group-catalog")
+        request = entry["thread_request"]
+        self.assertIsNotNone(request, "the group fork turn reached no endpoint")
+        self.assertEqual(request["label"], "magpie")
+        self.assertEqual(request["model"], "group/chatgpt")
+        self.assertIn(
+            os.path.realpath(entry["extra_root"]),
+            {os.path.realpath(root) for root in entry["resume"]["runtimeWorkspaceRoots"]},
+        )
+        transcript = "\n".join(entry["command_stderr"] + entry["stderr_tail"])
+        self.assertNotIn("Model metadata", transcript)
+
+    def test_the_base_config_and_its_other_providers_are_preserved(self):
+        self.assertTrue(self.report["base_config_unchanged"])
+        self.assertTrue(self.report["other_provider_preserved"])
 
 
 class PickerListTests(unittest.TestCase):

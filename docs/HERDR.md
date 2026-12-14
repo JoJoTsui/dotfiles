@@ -205,6 +205,12 @@ A launcher that cannot answer `--if-available` receives the plain form of
 both routes, `with-proxy codex --no-daemon` and
 `with-proxy dotfiles-codex-resume --no-daemon <id>`.
 
+An explicit cross-profile continuation is never part of an automatic
+restore. `dotfiles-codex-resume --to magpie <id>` (or `--to plain`)
+forks the thread under the other profile with its history and goal
+retained, and the pane record then points at the fork. See
+[resume across profiles](MAGPIE.md#resume-across-profiles-by-forking).
+
 The resume also pins the directory the thread recorded. Codex asks which
 directory a resumed thread should use when that directory differs from the
 current one, and its picker waits for an answer: a restore runs headless, so

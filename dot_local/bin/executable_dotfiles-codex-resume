@@ -11,6 +11,12 @@
 # The options that are passed through select nothing either: --cd,
 # --no-alt-screen, and --no-daemon change where the session runs, not which
 # provider, model, or reasoning effort the thread uses.
+#
+# --to is the deliberate exception. It forks the thread under another
+# profile because Codex refuses a provider change on resume: the original
+# thread is never reselected or rewritten, and a new thread under the
+# target provider continues its history and its goal. A thread already on
+# the target provider resumes as itself through the neutral path above.
 set -uo pipefail
 
 usage() {
@@ -32,6 +38,11 @@ options:
   -C, --cd DIR   the working directory to resume in
   --no-alt-screen  run the picker without the alternate screen
   --no-daemon    run without the shared background server
+  --to PROFILE   fork-resume the thread under another profile: magpie
+                 continues it on the configured Magpie route, plain on
+                 the base configuration's provider. The original thread
+                 is left untouched and a new thread continues its
+                 history under the target profile.
 
 Without --cd the thread resumes in the directory it recorded. Codex asks
 which directory a resumed thread should use when that directory differs from
@@ -44,6 +55,22 @@ The resume covers every working directory and the resumable non-interactive
 threads. An explicit model, provider, reasoning effort, or profile is refused:
 it would defeat the per-thread preservation of the saved provider, the saved
 model, and the saved reasoning effort.
+
+--to is the one selection the command makes, and it never reselects a thread
+in place: Codex refuses a provider change on resume, so a thread whose saved
+provider differs from the target is forked under the target profile and the
+fork is resumed instead. The fork retains the full conversation history and
+the context built from it; its first turn re-reads that history on the new
+provider, because no prompt cache crosses providers. A thread goal is carried
+into the fork when the server supports it and restored from the source goal
+otherwise, with a usage-limited goal becoming active on the fresh route.
+A
+thread already on the target provider resumes as itself, exactly like a
+resume without --to. --to needs an explicit session id and refuses --last.
+The fork stays in the source thread's worktree and runtime workspace roots.
+--to has no version floor of its own beyond the 0.169.0 floor below: the
+fork path needs a server with thread/fork and thread/goal support, and
+without them the fork fails before any resume.
 
 The command needs Codex 0.169.0 or newer: the preservation depends on the
 selection rule of that release, and an older Codex refuses a resume whose
@@ -95,6 +122,7 @@ prompt=''
 positional=0
 last=0
 cd_named=0
+fork_to=''
 passthrough=()
 user_overrides=()
 
@@ -149,6 +177,25 @@ while [ "$#" -gt 0 ]; do
             passthrough+=("$1")
             shift
             ;;
+        --to)
+            [ "$#" -ge 2 ] || refuse "$1" "a target profile is needed: magpie or plain."
+            case "$2" in
+                magpie|plain) ;;
+                *) refuse "--to $2" "only magpie or plain are accepted as a cross-profile target." ;;
+            esac
+            [ -z "$fork_to" ] || refuse "--to" "the cross-profile target is named twice."
+            fork_to="$2"
+            shift 2
+            ;;
+        --to=*)
+            case "${1#--to=}" in
+                magpie|plain) ;;
+                *) refuse "$1" "only magpie or plain are accepted as a cross-profile target." ;;
+            esac
+            [ -z "$fork_to" ] || refuse "--to" "the cross-profile target is named twice."
+            fork_to="${1#--to=}"
+            shift
+            ;;
         --)
             shift
             break
@@ -187,6 +234,22 @@ done
 session_id_pattern='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 if [ "$last" -eq 1 ] && [ -n "$session" ] && [[ "$session" =~ $session_id_pattern ]]; then
     refuse "--last $session" "with --last, codex resume reads the first positional as the prompt of the most recent thread, not as a session id; drop --last to resume that thread."
+fi
+
+# A cross-profile fork is built from one named thread: its rollout carries
+# the provider, the directory, the last model settings, and the goal. The
+# picker and --last cannot name that thread here, so both are refused
+# instead of forking whatever the selection rule would have picked.
+if [ -n "$fork_to" ]; then
+    if [ "$last" -eq 1 ]; then
+        refuse "--to $fork_to --last" "a cross-profile fork needs the explicit session id; drop --last and name the thread to fork."
+    fi
+    if [ -z "$session" ]; then
+        refuse "--to $fork_to" "a cross-profile fork needs an explicit session id."
+    fi
+    if ! [[ "$session" =~ $session_id_pattern ]]; then
+        refuse "--to $fork_to $session" "a cross-profile fork needs a session id (UUID); the first positional here is not one."
+    fi
 fi
 
 # Codex trims the key of a configuration override before it applies it
@@ -534,13 +597,637 @@ for candidate in sorted(candidates, key=os.path.getmtime, reverse=True):
 PY
 }
 
+# Cross-profile fork (--to): resolve the source thread from its own rollout,
+# then fork it under the target profile through a short-lived app-server.
+# The fork's conversation history and goal are carried by the server; the
+# goal record above is only the fallback for a server that cannot answer
+# thread/goal/get. Nothing here writes to the source rollout.
+fork_mode=0
+fork_cwd=''
+if [ -n "$fork_to" ]; then
+    resolved=$("$python" - "$session" "$fork_to" <<'PY'
+import glob
+import json
+import os
+import sqlite3
+import sys
+
+import tomllib
+
+session, fork_to = sys.argv[1], sys.argv[2]
+
+
+def note(message):
+    print("N\t" + message)
+
+
+def fail(message):
+    print("E\t" + message)
+    sys.exit(3)
+
+
+def linked(path):
+    if os.path.islink(path):
+        return "is a symlink"
+    if os.path.exists(path) and not os.path.isfile(path):
+        return "is not a regular file"
+    try:
+        links = os.stat(path).st_nlink
+    except OSError:
+        return None
+    if links > 1:
+        return "has another name"
+    return None
+
+
+def literal(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value)
+    text = str(value)
+    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    text = text.replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+    return '"' + text + '"'
+
+
+def load_toml(path):
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except Exception:
+        return None
+
+
+codex_home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+if os.path.islink(codex_home):
+    fail("the Codex home at %s is a symlink; a cross-profile fork does not read through the link" % codex_home)
+
+candidates = sorted(
+    glob.glob(os.path.join(codex_home, "sessions", "**", "rollout-*" + session + "*.jsonl"), recursive=True),
+    key=os.path.getmtime,
+    reverse=True,
+)
+if not candidates:
+    fail("no rollout for session %s under %s; a cross-profile fork needs the thread file" % (session, os.path.join(codex_home, "sessions")))
+
+meta = None
+source_path = None
+last_model = ""
+last_effort = ""
+goal = None
+last_settings_roots = None
+last_turn_roots = None
+for candidate in candidates:
+    found_meta = None
+    found_model = ""
+    found_effort = ""
+    found_goal = None
+    found_settings_roots = None
+    found_turn_roots = None
+    try:
+        with open(candidate, errors="replace") as handle:
+            for line in handle:
+                if found_meta is None and '"session_meta"' in line[:400]:
+                    try:
+                        payload = json.loads(line).get("payload") or {}
+                    except ValueError:
+                        payload = {}
+                    if payload.get("id") == session:
+                        found_meta = payload
+                if '"thread_settings_applied"' in line:
+                    try:
+                        settings = (json.loads(line).get("payload") or {}).get("thread_settings") or {}
+                    except ValueError:
+                        settings = {}
+                    if isinstance(settings.get("model"), str) and settings["model"]:
+                        found_model = settings["model"]
+                    if isinstance(settings.get("reasoning_effort"), str) and settings["reasoning_effort"]:
+                        found_effort = settings["reasoning_effort"]
+                    if isinstance(settings.get("runtime_workspace_roots"), list):
+                        found_settings_roots = settings["runtime_workspace_roots"]
+                    elif isinstance(settings.get("workspace_roots"), list):
+                        found_settings_roots = settings["workspace_roots"]
+                elif '"thread_goal_updated"' in line:
+                    try:
+                        value = ((json.loads(line).get("payload") or {}).get("goal") or {})
+                    except ValueError:
+                        value = {}
+                    if isinstance(value, dict) and value.get("objective"):
+                        found_goal = value
+                elif '"thread_goal_cleared"' in line:
+                    found_goal = None
+                elif '"turn_context"' in line:
+                    try:
+                        context = json.loads(line).get("payload") or {}
+                    except ValueError:
+                        context = {}
+                    nested = context.get("thread_settings") or {}
+                    for source in (context, nested):
+                        for key in ("workspace_roots", "runtime_workspace_roots"):
+                            if isinstance(source.get(key), list):
+                                found_turn_roots = source[key]
+    except OSError:
+        continue
+    if found_meta is not None:
+        meta, source_path = found_meta, candidate
+        last_model, last_effort, goal = found_model, found_effort, found_goal
+        last_settings_roots, last_turn_roots = found_settings_roots, found_turn_roots
+        break
+
+if meta is None:
+    fail("no rollout records session %s; a cross-profile fork needs the thread file" % session)
+
+provider = meta.get("model_provider")
+if not isinstance(provider, str) or not provider:
+    fail("the rollout for session %s records no model provider; it cannot be forked across profiles" % session)
+
+cwd = meta.get("cwd")
+if not isinstance(cwd, str) or not cwd.startswith("/") or not os.path.isdir(cwd):
+    cwd = ""
+    for candidate in sorted(glob.glob(os.path.join(codex_home, "state_*.sqlite")), key=os.path.getmtime, reverse=True):
+        if os.path.islink(candidate) or not os.path.isfile(candidate):
+            continue
+        try:
+            connection = sqlite3.connect("file:%s?mode=ro" % candidate, uri=True)
+            try:
+                row = connection.execute("select cwd from threads where id = ?", (session,)).fetchone()
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            continue
+        if row and isinstance(row[0], str) and row[0].startswith("/") and os.path.isdir(row[0]):
+            cwd = row[0]
+            note("the rollout records no usable directory; the thread state directory is used for the fork")
+            break
+if not cwd:
+    fail("the thread for session %s records no working directory that exists; a cross-profile fork needs one" % session)
+
+# The thread's runtime workspace roots are its worktree plus any added
+# directories. Depending on the Codex version that wrote the thread they
+# are recorded on the session metadata, in the last applied thread
+# settings, or in the last turn context, so every source is read and the
+# union taken. The fork stays in that same worktree: the roots are
+# carried into the fork request and verified on the fork before it is
+# resumed. A root that no longer exists is dropped with a note rather
+# than failing the fork, because the primary directory above is already
+# verified.
+roots = []
+
+
+def keep_roots(values):
+    if not isinstance(values, list):
+        return
+    for candidate_root in values:
+        if isinstance(candidate_root, str) and candidate_root.startswith("/") and os.path.isdir(candidate_root):
+            if candidate_root not in roots:
+                roots.append(candidate_root)
+        elif isinstance(candidate_root, str) and candidate_root:
+            note("dropping a recorded workspace root that no longer exists: %s" % candidate_root)
+
+
+keep_roots(meta.get("runtime_workspace_roots"))
+keep_roots(meta.get("workspace_roots"))
+keep_roots(last_settings_roots)
+keep_roots(last_turn_roots)
+if cwd not in roots:
+    roots.insert(0, cwd)
+
+catalog = ""
+if fork_to == "magpie":
+    profile_path = os.path.join(codex_home, "magpie.config.toml")
+    profile_link = linked(profile_path)
+    if profile_link:
+        fail("the Magpie profile at %s %s; a cross-profile fork to magpie does not read through the link" % (profile_path, profile_link))
+    profile = load_toml(profile_path) if os.path.isfile(profile_path) else None
+    if profile is None:
+        fail("no readable Magpie profile at %s; run the Magpie apply first" % profile_path)
+    target_provider = "magpie"
+    target_model = profile.get("model")
+    if not isinstance(target_model, str) or not target_model:
+        fail("the Magpie profile at %s names no model; a cross-profile fork to magpie needs one" % profile_path)
+    target_effort = profile.get("model_reasoning_effort") or ""
+    if not isinstance(target_effort, str):
+        target_effort = ""
+    catalog_field = profile.get("model_catalog_json") or ""
+    if isinstance(catalog_field, str) and catalog_field:
+        resolved_catalog = catalog_field if os.path.isabs(catalog_field) else os.path.join(codex_home, catalog_field)
+        if os.path.isfile(resolved_catalog):
+            catalog = resolved_catalog
+        else:
+            note("the Magpie profile names a model catalog that is not present (%s); forking without it, so group models run on fallback metadata" % catalog_field)
+else:
+    base_path = os.path.join(codex_home, "config.toml")
+    target_provider = "openai"
+    if linked(base_path):
+        note("the base Codex configuration is aliased; the plain target uses the built-in openai provider")
+    else:
+        base = load_toml(base_path) or {}
+        named = base.get("model_provider")
+        if isinstance(named, str) and named:
+            target_provider = named
+    if not last_model:
+        fail("the source thread records no model; its plain-provider model cannot be derived")
+    if last_model.startswith("group/"):
+        fail("the source model %s is a Magpie routing group with no plain-provider equivalent; reselect a concrete model on the Magpie route first" % last_model)
+    target_model = last_model.split("/", 1)[1] if "/" in last_model else last_model
+    if not target_model:
+        fail("the source model %s has no plain-provider model after its prefix" % last_model)
+    target_effort = last_effort
+
+
+def field(key, value):
+    print("F\t" + key + "\t" + str(value))
+
+
+def override(key, value):
+    print("O\t" + key + "=" + literal(value))
+
+
+field("provider", provider)
+field("cwd", cwd)
+for root in roots:
+    field("root", root)
+field("target_provider", target_provider)
+field("target_model", target_model)
+field("target_effort", target_effort)
+field("catalog", catalog)
+field("path", source_path)
+override("model_provider", target_provider)
+override("model", target_model)
+if target_effort:
+    override("model_reasoning_effort", target_effort)
+if catalog:
+    override("model_catalog_json", catalog)
+PY
+    )
+    resolved_status=$?
+    src_provider=''
+    src_cwd=''
+    src_roots=()
+    target_provider=''
+    target_model=''
+    target_effort=''
+    target_catalog=''
+    source_path=''
+    target_overrides=()
+    resolve_failed=0
+    while IFS=$'\t' read -r kind first second; do
+        case "$kind" in
+            F)
+                case "$first" in
+                    provider) src_provider=$second ;;
+                    cwd) src_cwd=$second ;;
+                    root) src_roots+=("$second") ;;
+                    target_provider) target_provider=$second ;;
+                    target_model) target_model=$second ;;
+                    target_effort) target_effort=$second ;;
+                    catalog) target_catalog=$second ;;
+                    path) source_path=$second ;;
+                esac
+                ;;
+            O) target_overrides+=("$first") ;;
+            N) printf 'dotfiles-codex-resume: %s\n' "$first" >&2 ;;
+            E) printf 'dotfiles-codex-resume: refusing cross-profile fork: %s\n' "$first" >&2; resolve_failed=1 ;;
+        esac
+    done <<< "$resolved"
+    if [ "$resolve_failed" -ne 0 ] || [ "$resolved_status" -ne 0 ]; then
+        exit 3
+    fi
+
+    if [ "$src_provider" = "$target_provider" ]; then
+        printf 'dotfiles-codex-resume: the thread already runs on %s; resuming it as saved\n' "$target_provider" >&2
+        fork_to=''
+    else
+        server_overrides=()
+        for override in ${user_overrides[@]+"${user_overrides[@]}"}; do
+            server_overrides+=(-c "$override")
+        done
+        if [ "$fork_to" = magpie ]; then
+            for override in ${generated[@]+"${generated[@]}"}; do
+                server_overrides+=(-c "$override")
+            done
+        fi
+        FORK_SRC_ROOTS_JSON=$("$python" -c 'import json, sys; print(json.dumps(sys.argv[1:]))' ${src_roots[@]+"${src_roots[@]}"})
+        export FORK_SRC_ROOTS_JSON
+        new_id=$("$python" - "$session" "$source_path" "$target_provider" "$target_model" "$target_effort" "$target_catalog" "$src_cwd" ${server_overrides[@]+"${server_overrides[@]}"} <<'PY'
+import glob
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+(session, source_path, target_provider, target_model,
+ target_effort, catalog, source_cwd) = sys.argv[1:8]
+server_args = sys.argv[8:]
+try:
+    expected_roots = [root for root in json.loads(os.environ.get("FORK_SRC_ROOTS_JSON") or "[]") if isinstance(root, str)]
+except ValueError:
+    expected_roots = []
+
+
+def note(message):
+    print("dotfiles-codex-resume: " + message, file=sys.stderr, flush=True)
+
+
+def scan_goal(path):
+    goal = None
+    try:
+        with open(path, errors="replace") as handle:
+            for line in handle:
+                if '"thread_goal_updated"' in line:
+                    try:
+                        value = ((json.loads(line).get("payload") or {}).get("goal") or {})
+                    except ValueError:
+                        value = {}
+                    if isinstance(value, dict) and value.get("objective"):
+                        goal = value
+                elif '"thread_goal_cleared"' in line:
+                    goal = None
+    except OSError:
+        return None
+    return goal
+
+
+def mapped(status):
+    # Only a usage-limited goal changes state: its quota was spent on the
+    # provider being left, and the fork continues on a fresh route. Every
+    # other status, budgetLimited included, is carried as recorded.
+    return "active" if (status or "active") == "usageLimited" else (status or "active")
+
+
+codex = shutil.which("codex")
+if not codex:
+    note("codex is not installed; no cross-profile fork was started")
+    sys.exit(3)
+
+process = subprocess.Popen(
+    [codex, "app-server", "--stdio", *server_args],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    text=True,
+    bufsize=1,
+    cwd=source_cwd,
+)
+messages = []
+lock = threading.Lock()
+
+
+def read_stdout():
+    for line in process.stdout:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        with lock:
+            messages.append(message)
+
+
+threading.Thread(target=read_stdout, daemon=True).start()
+next_id = [1]
+
+
+def rpc(method, params, timeout=120):
+    request_id = next_id[0]
+    next_id[0] += 1
+    try:
+        process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}) + "\n")
+        process.stdin.flush()
+    except (BrokenPipeError, ValueError, OSError):
+        return None
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with lock:
+            for message in messages:
+                if message.get("id") == request_id:
+                    return message
+        if process.poll() is not None:
+            break
+        time.sleep(0.05)
+    return None
+
+
+def notify(method):
+    try:
+        process.stdin.write(json.dumps({"jsonrpc": "2.0", "method": method}) + "\n")
+        process.stdin.flush()
+    except Exception:
+        pass
+
+
+def error_text(response):
+    error = (response or {}).get("error") or {}
+    message = error.get("message") if isinstance(error, dict) else None
+    return message or ("no response from the app-server" if not response else json.dumps(response)[:300])
+
+
+def stop(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGINT, stop)
+signal.signal(signal.SIGTERM, stop)
+
+try:
+    response = rpc("initialize", {
+        "clientInfo": {"name": "dotfiles-codex-resume", "title": "dotfiles Codex cross-profile resume", "version": "0.1"},
+        "capabilities": {"experimentalApi": True},
+    }, timeout=60)
+    if not response or "result" not in response:
+        note("the app-server did not initialize: " + error_text(response))
+        sys.exit(4)
+    notify("initialized")
+
+    # The server's own goal record is authoritative; the rollout stream is
+    # only the fallback when the server cannot answer for the source.
+    source_goal = None
+    response = rpc("thread/goal/get", {"threadId": session}, timeout=120)
+    if response and "result" in response:
+        source_goal = (response["result"] or {}).get("goal")
+    if source_goal is None:
+        # A null answer is not proof of no goal: a server that cannot see
+        # the goal record answers null for a thread that has one. The
+        # rollout scan is clear-aware, so it cannot resurrect a goal the
+        # thread actually cleared.
+        source_goal = scan_goal(source_path)
+
+    # The fork is verified against the roots the server itself reports
+    # for the source thread, not only against the resolver's reading of
+    # the rollout: the server record is what a resumed session uses, and
+    # a resolver miss must not pass verification vacuously.
+    response = rpc("thread/read", {"threadId": session, "includeTurns": False}, timeout=120)
+    if response and "result" in response:
+        read_result = response["result"]
+        reported = read_result.get("runtimeWorkspaceRoots") or (read_result.get("thread") or {}).get("runtimeWorkspaceRoots") or []
+        existing = [r for r in reported if isinstance(r, str) and os.path.isdir(r)]
+        if existing:
+            merged = []
+            for candidate_root in existing + [r for r in expected_roots if r not in existing]:
+                if candidate_root not in merged:
+                    merged.append(candidate_root)
+            if source_cwd not in merged:
+                merged.insert(0, source_cwd)
+            expected_roots = merged
+
+    config = {}
+    if target_effort:
+        config["model_reasoning_effort"] = target_effort
+    if catalog:
+        config["model_catalog_json"] = catalog
+    fork_params = {
+        "threadId": session,
+        "modelProvider": target_provider,
+        "model": target_model,
+        "cwd": source_cwd,
+        "deferGoalContinuation": True,
+    }
+    if expected_roots:
+        fork_params["runtimeWorkspaceRoots"] = expected_roots
+    if config:
+        fork_params["config"] = config
+    response = rpc("thread/fork", fork_params, timeout=300)
+    if not response or "result" not in response:
+        note("the cross-profile fork failed: " + error_text(response))
+        sys.exit(4)
+    result = response["result"]
+    thread = result.get("thread") or {}
+    new_id = thread.get("id")
+    if not new_id:
+        note("the fork response carried no thread id; no resume was started")
+        sys.exit(4)
+
+    problems = []
+    if new_id == session:
+        problems.append("the fork kept the source thread id")
+    if result.get("modelProvider") != target_provider:
+        problems.append("the fork reports provider %r, not %r" % (result.get("modelProvider"), target_provider))
+    reported_cwd = result.get("cwd") or thread.get("cwd") or ""
+    if reported_cwd and os.path.realpath(reported_cwd) != os.path.realpath(source_cwd):
+        problems.append("the fork reports cwd %r, not %r" % (reported_cwd, source_cwd))
+    if expected_roots:
+        reported_roots = result.get("runtimeWorkspaceRoots") or thread.get("runtimeWorkspaceRoots") or []
+        if not reported_roots:
+            read_response = rpc("thread/read", {"threadId": new_id, "includeTurns": False}, timeout=120)
+            read_result = (read_response or {}).get("result") or {}
+            reported_roots = read_result.get("runtimeWorkspaceRoots") or (read_result.get("thread") or {}).get("runtimeWorkspaceRoots") or []
+        if sorted(os.path.realpath(r) for r in reported_roots if isinstance(r, str)) != sorted(os.path.realpath(r) for r in expected_roots):
+            problems.append("the fork reports workspace roots %r, not %r" % (reported_roots, expected_roots))
+    if problems:
+        deleted = rpc("thread/delete", {"threadId": new_id}, timeout=60)
+        if deleted and "result" in deleted:
+            note("refusing to resume an unverified fork (%s); the fork %s was deleted" % ("; ".join(problems), new_id))
+        else:
+            note("refusing to resume an unverified fork (%s); the fork %s was left in place, delete it with: codex delete %s" % ("; ".join(problems), new_id, new_id))
+        sys.exit(5)
+
+    if source_goal and source_goal.get("objective") and (source_goal.get("status") or "") != "complete":
+        wanted = mapped(source_goal.get("status"))
+        fork_goal = None
+        response = rpc("thread/goal/get", {"threadId": new_id}, timeout=120)
+        if response and "result" in response:
+            fork_goal = (response["result"] or {}).get("goal")
+        if not fork_goal or fork_goal.get("objective") != source_goal.get("objective"):
+            params = {"threadId": new_id, "objective": source_goal.get("objective"), "status": wanted, "origin": "user"}
+            if wanted == "budgetLimited" and source_goal.get("tokenBudget") is not None:
+                params["tokenBudget"] = source_goal["tokenBudget"]
+            response = rpc("thread/goal/set", params, timeout=120)
+            if not response or "result" not in response:
+                note("the fork %s was created but its goal could not be restored: %s; resume that thread and set the goal there" % (new_id, error_text(response)))
+                sys.exit(6)
+            note("goal restored on the fork from the source thread")
+        elif fork_goal.get("status") != wanted:
+            params = {"threadId": new_id, "status": wanted, "origin": "user"}
+            if wanted == "budgetLimited" and source_goal.get("tokenBudget") is not None:
+                params["tokenBudget"] = source_goal["tokenBudget"]
+            response = rpc("thread/goal/set", params, timeout=120)
+            if not response or "result" not in response:
+                note("the fork %s was created but its goal status could not be updated: %s; resume that thread and check the goal there" % (new_id, error_text(response)))
+                sys.exit(6)
+            note("goal status updated on the fork")
+        else:
+            note("goal carried into the fork")
+
+    # The fork persists before its response returns, so the new rollout is
+    # the record of what was actually created. A provider mismatch there is
+    # an abort with the same cleanup as a response mismatch.
+    codex_home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+    rollout_path = thread.get("path") if isinstance(thread.get("path"), str) else None
+    candidates = [rollout_path] if rollout_path else []
+    for _ in range(20):
+        if candidates:
+            break
+        candidates = glob.glob(os.path.join(codex_home, "sessions", "**", "rollout-*" + new_id + "*.jsonl"), recursive=True)
+        if not candidates:
+            time.sleep(0.5)
+    if candidates:
+        recorded_provider = None
+        try:
+            with open(candidates[0], errors="replace") as handle:
+                for line in handle:
+                    if '"session_meta"' in line[:400]:
+                        recorded_provider = (json.loads(line).get("payload") or {}).get("model_provider")
+                        break
+        except (OSError, ValueError):
+            recorded_provider = None
+        if recorded_provider is not None and recorded_provider != target_provider:
+            deleted = rpc("thread/delete", {"threadId": new_id}, timeout=60)
+            if deleted and "result" in deleted:
+                note("refusing to resume an unverified fork (its rollout records provider %r); the fork %s was deleted" % (recorded_provider, new_id))
+            else:
+                note("refusing to resume an unverified fork (its rollout records provider %r); the fork %s was left in place, delete it with: codex delete %s" % (recorded_provider, new_id, new_id))
+            sys.exit(5)
+    else:
+        note("the fork rollout was not found yet; continuing from the verified fork response")
+
+    print(new_id)
+finally:
+    try:
+        process.stdin.close()
+    except Exception:
+        pass
+    try:
+        process.wait(timeout=5)
+    except Exception:
+        try:
+            process.kill()
+        except Exception:
+            pass
+PY
+        )
+        client_status=$?
+        if [ "$client_status" -ne 0 ]; then
+            exit "$client_status"
+        fi
+        printf 'dotfiles-codex-resume: forked %s -> %s (%s)\n' "$session" "$new_id" "$fork_to" >&2
+        fork_mode=1
+        fork_cwd=$src_cwd
+        session=$new_id
+    fi
+fi
+
 herdr_terminal=false
 if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ] && [ -n "${HERDR_SOCKET_PATH:-}" ] && [ -t 0 ] && [ -t 1 ]; then
     herdr_terminal=true
 fi
 if [[ "$session" =~ $session_id_pattern ]] && { [ "$cd_named" -eq 0 ] || [ "$herdr_terminal" = true ]; }; then
     codex_home=${CODEX_HOME:-$HOME/.codex}
-    directory=$(thread_directory "$session" "$codex_home") || directory=''
+    if [ "$fork_mode" -eq 1 ]; then
+        # The fork row may not be visible to the lookup yet, and the resume
+        # must never wait on a directory picker: pin the source directory
+        # the fork was created in, on both the --cd below and the report.
+        directory=$fork_cwd
+    else
+        directory=$(thread_directory "$session" "$codex_home") || directory=''
+    fi
     if [ -n "$directory" ] && [ "$cd_named" -eq 0 ]; then
         passthrough+=(--cd "$directory")
         printf 'dotfiles-codex-resume: resuming in the directory the thread recorded: %s\n' "$directory" >&2
@@ -578,6 +1265,15 @@ args=(resume --all --include-non-interactive)
 for option in ${passthrough[@]+"${passthrough[@]}"}; do
     args+=("$option")
 done
+# A forked thread resumes under the profile it was forked into: the
+# selection the fork was created with is stated here, so the resume
+# provider check passes by construction. The neutral path above never
+# reaches this loop.
+if [ "$fork_mode" -eq 1 ]; then
+    for override in ${target_overrides[@]+"${target_overrides[@]}"}; do
+        args+=(-c "$override")
+    done
+fi
 for override in ${user_overrides[@]+"${user_overrides[@]}"}; do
     args+=(-c "$override")
 done
