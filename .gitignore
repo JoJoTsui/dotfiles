@@ -65,3 +65,8 @@ dot_atuin/
 dot_local/share/atuin/
 .atuin/
 .local/share/atuin/
+
+# Transient local evidence/backups under .scratch stay untracked; tracked
+# specs and issues in the same directory are unaffected.
+.scratch/native-evidence-*/
+.scratch/pull-backup-*/
