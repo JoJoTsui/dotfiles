@@ -100,6 +100,16 @@ API fallback from these groups keeps automatic routing within the selected
 provider set. Manual pickers stay available. A stale group can still serve
 all its models, so status also checks order, effort and routing.
 
+Amendment (2026-12-14, API Astra fallback). Conductor and advisor now place
+OpenAI API GPT-6.3 Astra directly behind subscription Astra. The ChatGPT
+weekly quota can be exhausted while API quota remains, so the strong routes
+keep serving Astra without waiting for the subscription reset. This narrows
+the 2026-12-13 rule above. The automatic groups still omit Zed and every
+other direct API model, and a catalog test pins each openai member behind a
+codex member. Drain does not return to an earlier member until the stay rule
+allows it, so after a subscription reset the routes can keep spending API
+credit until the gateway returns to the subscription member.
+
 A [one-shot consultation](../MAGPIE.md#one-shot-consultation) lets Kimi,
 Pi, DSH and other clients submit a bounded question without taking over the
 session. It requires an explicit send and has no tools or automatic retry.

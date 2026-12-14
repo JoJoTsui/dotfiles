@@ -22,7 +22,7 @@
 # purpose   what the group is for.
 chatgpt|chatgpt.sol:medium,chatgpt.terra:high|drain|auto|yes|weekly ChatGPT quota
 openai-stack|group/chatgpt,openai.sol:medium,openai.terra:high,conductor.kimi:max|drain|auto|yes|manual OpenAI stack with Terra
-conductor|chatgpt.astra,conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max|drain|auto|yes|planning and diagnosis on subscription Astra then Sol, M4 and K3.1 Pro
+conductor|chatgpt.astra,openai.astra,conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max|drain|auto|yes|planning and diagnosis on subscription Astra then API Astra, Sol, M4 and K3.1 Pro
 workhorse|conductor.deepseek:high,workhorse.minimax-deepseek:high|drain|auto|yes|daily execution on DeepSeek V4.1 Flash via OpenCode Go then MiniMax
 auto-gpt-6-astra|chatgpt.astra,openai.astra|drain|auto|yes|GPT-6 Astra: codex, openai
-advisor|chatgpt.astra,conductor.minimax,conductor.kimi:max|drain|auto|yes|review on subscription Astra then MiniMax M4 and K3.1 Pro
+advisor|chatgpt.astra,openai.astra,conductor.minimax,conductor.kimi:max|drain|auto|yes|review on subscription Astra then API Astra, MiniMax M4 and K3.1 Pro

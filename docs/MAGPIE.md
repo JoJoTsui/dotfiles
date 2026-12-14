@@ -473,8 +473,8 @@ Magpie owns that entry. The deployment owns exactly four scalars beside it:
 | `defaultAdvisor.model` | `custom_provider:magpie/group~advisor` |
 
 The advisor route is the fixed `group/advisor`: subscription GPT-6.3 Astra
-first, then MiniMax M4, then Kimi K3.1 Pro. The step is planned before the
-backup and runs right after the wiring
+first, then API GPT-6.3 Astra, then MiniMax M4, then Kimi K3.1 Pro. The step
+is planned before the backup and runs right after the wiring
 loop. A standard-library-only, line-based editor keeps every other key,
 comment, blank line and order, appends a missing block at the end, writes
 through a temporary file beside the target at the file's own mode, and writes
@@ -503,10 +503,11 @@ the file at start-up and does not watch it, so running sessions keep their
 model and advisor; new sessions pick up the new default.
 
 Proactive review sends the session's context to the advisor every ten steps.
-The advisor route drains the same subscription Astra, MiniMax M4 and Kimi
-accounts `group/conductor` uses, so a busy advisor can exhaust the accounts
-Codex's supervisor route would use next; the routes then stay on K3.1 Pro until
-the gateway's stay rule lets them return. `status` prints
+The advisor route drains the same subscription and API Astra, MiniMax M4 and
+Kimi accounts `group/conductor` uses, so a busy advisor can exhaust the accounts
+Codex's supervisor route would use next. While the subscription is spent the
+routes serve API Astra, and they stay on K3.1 Pro only after that path is
+exhausted too, until the gateway's stay rule lets them return. `status` prints
 `advisor|minimax-code|on|custom_provider:magpie/group~advisor` when the live
 file matches, `advisor|minimax-code|drift (<key paths>)` or
 `advisor|minimax-code|unreadable` otherwise (both fail the status), and no line
@@ -518,19 +519,24 @@ from the configuration, which holds the official provider's key.
 | Route | Members in drain order | Intended work |
 | --- | --- | --- |
 | `group/workhorse` | [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go), DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`) | Daily implementation, tests and helper tasks. Both members request high effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
-| `group/advisor` | ChatGPT subscription GPT-6.3 Astra, MiniMax M4 when served, Kimi K3.1 Pro | Native advice, OpenCode review and independent verification |
-| `group/conductor` | ChatGPT subscription GPT-6.3 Astra and Sol, MiniMax M4 when served, Kimi K3.1 Pro | Planning, repeated failures and Codex checkpoints |
+| `group/advisor` | ChatGPT subscription GPT-6.3 Astra, OpenAI API GPT-6.3 Astra, MiniMax M4 when served, Kimi K3.1 Pro | Native advice, OpenCode review and independent verification |
+| `group/conductor` | ChatGPT subscription GPT-6.3 Astra, OpenAI API GPT-6.3 Astra, subscription Sol, MiniMax M4 when served, Kimi K3.1 Pro | Planning, repeated failures and Codex checkpoints |
 
-The three groups omit Zed and direct API fallback. A user can still select
-other routes, including `group/openai-stack`, explicitly. These choices
-limit the default provider set. Provider policies determine actual charges
-and reasoning effort. The catalog does not enforce a spending cap.
+The three groups omit Zed. Conductor and advisor use OpenAI API Astra only
+as the fallback behind subscription Astra, so they still serve Astra when
+the ChatGPT quota is exhausted. A user can still select other routes,
+including `group/openai-stack`, explicitly. These choices limit the default
+provider set. Provider policies determine actual charges and reasoning
+effort. The catalog does not enforce a spending cap.
 
 Subscription Astra and Sol draw on the same weekly ChatGPT account, so
 Astra-then-Sol in `group/conductor` is a model preference, not a quota
-fallback, and the two fail together when that account is exhausted. The
-advisor fires every ten steps, so routine review spends the same quota
-planning depends on.
+fallback, and the two fail together when that account is exhausted. API
+Astra draws on the OpenAI API quota instead and still serves during a
+subscription outage. Drain does not return to an earlier member until the
+stay rule allows it, so after a subscription reset the routes can keep
+spending API credit for a while. The advisor fires every ten steps, so
+routine review spends the same quotas planning depends on.
 
 Keep small routine changes on the executor. For substantive work, send a
 short brief per checkpoint. Reuse a native review of the same evidence.
@@ -626,8 +632,8 @@ wiring row, or the selection leaves the pair alone, and `drift (<live>)`,
 value read from a client configuration.
 
 Two costs are worth stating. A proactive advisor draws from the same
-subscription Astra, MiniMax M4 and Kimi accounts `group/conductor` uses,
-so a busy advisor can spend the accounts Codex's supervisor would use next.
+subscription and API Astra, MiniMax M4 and Kimi accounts `group/conductor`
+uses, so a busy advisor can spend the accounts Codex's supervisor would use next.
 And a supervisor is only cheaper while the strong model is consulted rarely: on a
 client that asks on every turn, the executor's tokens are added to the
 supervisor's instead of replacing them. The pair is declared per agent, so

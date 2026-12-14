@@ -666,7 +666,7 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertEqual(groups[1].split("|")[1],
                          "group/chatgpt,openai.sol:medium,openai.terra:high,conductor.kimi:max")
         self.assertEqual(groups[2].split("|")[1],
-                         "chatgpt.astra,conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max")
+                         "chatgpt.astra,openai.astra,conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max")
         self.assertEqual(groups[3].split("|")[1],
                          "conductor.deepseek:high,workhorse.minimax-deepseek:high")
 
@@ -824,8 +824,8 @@ class MagpieCatalogTests(unittest.TestCase):
         groups = self.catalog_rows("groups.tsv")
         self.assertEqual(
             groups["advisor"],
-            "chatgpt.astra,conductor.minimax,conductor.kimi:max|drain|auto|yes|"
-            "review on subscription Astra then MiniMax M4 and K3.1 Pro")
+            "chatgpt.astra,openai.astra,conductor.minimax,conductor.kimi:max|drain|auto|yes|"
+            "review on subscription Astra then API Astra, MiniMax M4 and K3.1 Pro")
         self.assertEqual(self.catalog_rows("wiring.tsv")["minimax-code"],
                          "group/workhorse|magpie|yes")
         # The agent sees everything the other agents see, plus its advisor
@@ -841,19 +841,26 @@ class MagpieCatalogTests(unittest.TestCase):
                 self.assertEqual(self.catalog_rows("picked.tsv")["minimax-code"],
                                  self.catalog_rows("picked.tsv")[agent] + ",group/advisor")
 
-    def test_automatic_groups_only_use_the_selected_subscription_providers(self):
+    def test_automatic_groups_only_use_the_selected_providers(self):
         groups = self.catalog_rows("groups.tsv")
         roles = self.catalog_rows("models.tsv")
         for group, providers in {
             "workhorse": ["opencode-go", "minimax-cn"],
-            "conductor": ["codex", "codex", "minimax-cn", "kimi-code-cn"],
-            "advisor": ["codex", "minimax-cn", "kimi-code-cn"],
+            "conductor": ["codex", "openai", "codex", "minimax-cn", "kimi-code-cn"],
+            "advisor": ["codex", "openai", "minimax-cn", "kimi-code-cn"],
         }.items():
             members = groups[group].split("|")[0].split(",")
             self.assertEqual(len(members), len(providers))
             for member, provider in zip(members, providers):
                 candidates = roles[member.partition(":")[0]].split("|")[0].split(",")
                 self.assertEqual({model.split("/")[0] for model in candidates}, {provider})
+            # API Astra is only the fallback behind subscription Astra. An
+            # openai member anywhere else would spend API credit while the
+            # subscription quota remains.
+            for index, provider in enumerate(providers):
+                if provider == "openai":
+                    self.assertGreater(index, 0, group)
+                    self.assertEqual(providers[index - 1], "codex", group)
 
     def test_opencode_is_wired_and_supervised(self):
         self.assertEqual(self.catalog_rows("wiring.tsv")["opencode"],
@@ -2845,7 +2852,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
             "kimi-code-cn/k3.1-pro:max routing=drain stays=auto listed=yes"], commands)
         conductor = [command for command in commands if command.startswith("group add conductor")]
         self.assertEqual(conductor, [
-            "group add conductor models=codex/gpt-6.3-astra,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,"
+            "group add conductor models=codex/gpt-6.3-astra,openai/gpt-6.3-astra,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,"
             "kimi-code-cn/k3.1-pro:max routing=drain stays=auto listed=yes"],
             commands)
         self.assertNotIn("gpt-6.1-terra", conductor[0])
@@ -2940,7 +2947,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertIn("the optional member conductor.minimax of advisor is not served; skipped",
                       result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
-        self.assertEqual(groups["advisor"], "codex/gpt-6.3-astra,kimi-code-cn/k3.1-pro:max")
+        self.assertEqual(groups["advisor"], "codex/gpt-6.3-astra,openai/gpt-6.3-astra,kimi-code-cn/k3.1-pro:max")
         written = [command for command in self.commands()
                    if command.startswith(("group add workhorse", "group set workhorse"))]
         self.assertTrue(written, self.commands())
@@ -3009,13 +3016,13 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
         self.assertEqual(groups["conductor"],
-                         "codex/gpt-6.3-astra,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max")
+                         "codex/gpt-6.3-astra,openai/gpt-6.3-astra,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max")
         self.server.models = [model for model in MODELS if "gpt-6.2-sol" not in model]
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
         self.assertEqual(groups["conductor"],
-                         "codex/gpt-6.3-astra,codex/gpt-6.1-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max")
+                         "codex/gpt-6.3-astra,openai/gpt-6.3-astra,codex/gpt-6.1-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max")
     def test_new_chatgpt_provider_is_added_before_resolving_its_models(self):
         self.server.provider_state = self.state
         result = self.apply()
@@ -4030,10 +4037,10 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         (self.state / "groups.json").write_text(json.dumps({
             "chatgpt": "codex/gpt-6.1-sol:medium,codex/gpt-6.1-terra:high",
             "openai-stack": "group/chatgpt,openai/gpt-6.1-sol:medium,openai/gpt-6.1-terra:high,kimi-code-cn/k3.1-pro:max",
-            "conductor": "codex/gpt-6.3-astra,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max",
+            "conductor": "codex/gpt-6.3-astra,openai/gpt-6.3-astra,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max",
             "workhorse": "opencode-go/deepseek-v4.1-flash:high,minimax-cn/DeepSeek-Flash:high",
             "auto-gpt-6-astra": "codex/gpt-6.3-astra,openai/gpt-6.3-astra",
-            "advisor": "codex/gpt-6.3-astra,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max",
+            "advisor": "codex/gpt-6.3-astra,openai/gpt-6.3-astra,minimax-cn/MiniMax-M4,kimi-code-cn/k3.1-pro:max",
         }), encoding="utf-8")
         (self.state / "visible.json").write_text(
             json.dumps(self.catalog_column("visible.tsv", 1)), encoding="utf-8")
