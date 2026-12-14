@@ -268,7 +268,7 @@ dotfiles-magpie test                      # one small completion per model role
 ```
 
 The [daily routes](docs/MAGPIE.md#supervision-a-cheap-executor-and-a-strong-reviewer)
-use DeepSeek V4.1 Flash and MiniMax M3.1 Flash for work. Native advisors or
+use DeepSeek V4.1 Flash (via OpenCode Go, then via MiniMax) for work. Native advisors or
 supervisor agents review substantive changes. For Kimi, Pi, DSH and other
 sessions without a pair, see [one-shot consultation](docs/MAGPIE.md#one-shot-consultation).
 
