@@ -465,6 +465,25 @@ def first_line_version_matches(output, pin):
     return pin in tokens
 
 
+def recorded_agent_versions(home):
+    """The version and floor an install recorded for each agent.
+
+    A Bun install may resolve the newest published release, so the catalog pin
+    is the recorded floor rather than the version the launcher must report.
+    """
+    path = home / ".local/state/dotfiles/agents.lock.tsv"
+    rows = {}
+    if not path.is_file():
+        return rows
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("|")
+        if len(fields) >= 4:
+            rows[fields[0]] = (fields[2], fields[3])
+    return rows
+
+
 def snapshot_fingerprint(path, home):
     require(path.is_file() and not path.is_symlink(), f"managed file must be regular: {path.relative_to(home)}")
     contents = path.read_bytes()
@@ -767,15 +786,25 @@ def main():
             tools.update(("pixi", "chezmoi", "rustup"))
             pins = {"pixi": manager_pin("PIXI_VERSION"), "chezmoi": manager_pin("CHEZMOI_VERSION"),
                     "rustup": manager_pin("RUSTUP_VERSION")}
+            recorded = recorded_agent_versions(args.home)
             for package in plan["agentPackages"]:
                 for exposed in package["commands"]:
                     tools.add(exposed)
-                    pins[exposed] = package["version"]
                     launcher = args.home / ".local/bin" / exposed
                     require(launcher.is_file() and not launcher.is_symlink(), f"missing regular agent launcher: {exposed}")
                     if package["manager"] == "bun":
                         require(launcher.read_bytes() == (args.home / ".bun/bin" / exposed).read_bytes(),
                                 f"agent launcher copies differ: {exposed}")
+                        # A resolution row may install the newest published
+                        # release; the device record names what was installed
+                        # and the floor it was installed against.
+                        installed_version = recorded.get(package["name"])
+                        require(installed_version is not None, f"recorded agent version: {exposed}")
+                        require(installed_version[1] == package["version"],
+                                f"recorded agent floor: {exposed}")
+                        pins[exposed] = installed_version[0]
+                    else:
+                        pins[exposed] = package["version"]
             versions = {}
             for exposed in sorted(tools):
                 require(re.fullmatch(r"[a-zA-Z0-9_.+-]+", exposed), "catalog has an invalid command name")

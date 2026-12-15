@@ -16,6 +16,25 @@ import native_report
 SOURCE = Path(__file__).resolve().parents[2]
 
 
+def recorded_agent_versions(home):
+    """The version and floor an install recorded for each agent.
+
+    A Bun install may resolve the newest published release, so the catalog pin
+    is the recorded floor rather than the version the launcher must report.
+    """
+    path = home / ".local/state/dotfiles/agents.lock.tsv"
+    rows = {}
+    if not path.is_file():
+        return rows
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("|")
+        if len(fields) >= 4:
+            rows[fields[0]] = (fields[2], fields[3])
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -192,6 +211,7 @@ def main():
                 return tuple(int(part) if part.isdecimal() else part for part in value.split("."))
 
             seen = {}
+            recorded = recorded_agent_versions(home)
             inventory = json.loads(run([home / ".pixi/bin/pixi", "global", "list", "--json"], env=managed).stdout)
             installed = {item["name"]: item for item in inventory}
             expected_platform = "linux-64" if arguments.arch == "x86_64" else "linux-aarch64"
@@ -211,14 +231,29 @@ def main():
                     # reports only major/minor. Their exact package ownership
                     # is checked through Pixi above, separately from CLI output.
                     commands[exposed] = None if binary in ("npm", "npx", "fzf") else package["dependencies"][dependency].removeprefix("==")
+            agent_packages = {}
             for package in plan["agentPackages"]:
                 for command in package["commands"]:
                     commands[command] = package["version"]
+                    agent_packages[command] = package
             for exposed, version in commands.items():
                 location = run(["/bin/sh", "-c", f"command -v {exposed}"], env=managed).stdout.strip()
                 require(location.startswith(str(home) + "/"), f"{exposed} is outside the managed home")
                 diagnostic = run([location, "--version"], env=managed)
                 output = diagnostic.stdout + diagnostic.stderr
+                package = agent_packages.get(exposed)
+                if package is not None and package["manager"] != "native":
+                    # A resolution row may install the newest published
+                    # release; the device record names what was installed and
+                    # the floor it was installed against.
+                    installed_version = recorded.get(package["name"])
+                    require(installed_version is not None, f"{exposed} has no recorded agent version")
+                    require(installed_version[1] == package["version"],
+                            f"{exposed} recorded floor {installed_version[1]} differs from the catalog pin {package['version']}")
+                    require(installed_version[0] in output,
+                            f"{exposed} did not report its installed version {installed_version[0]}")
+                    seen[exposed] = output.splitlines()[0]
+                    continue
                 if version:
                     require(version in output, f"{exposed} did not report its pinned version {version}")
                 seen[exposed] = version or output.splitlines()[0]
