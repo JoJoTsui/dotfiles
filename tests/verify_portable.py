@@ -81,9 +81,14 @@ def clean_environment(root: Path, *, network: bool = False) -> dict[str, str]:
     # Explicit borrowed executables are read-only prerequisites, not inherited
     # host state. Keep their paths while all runtime writes use disposable roots.
     for name in ("DOTFILES_TEST_CHEZMOI", "DOTFILES_TEST_NU", "DOTFILES_TEST_MAMBA",
-                 "DOTFILES_TEST_POWERSHELL", "DOTFILES_TEST_PWSH", "DOTFILES_TEST_TOOL_HOME"):
+                 "DOTFILES_TEST_NODE", "DOTFILES_TEST_POWERSHELL", "DOTFILES_TEST_PWSH",
+                 "DOTFILES_TEST_TOOL_HOME"):
         if os.environ.get(name):
             environment[name] = str(Path(os.environ[name]).resolve())
+    node = environment.get("DOTFILES_TEST_NODE")
+    if node:
+        # Skill smoke checks look up Node on PATH, as they do on a managed host.
+        environment["PATH"] = f"{Path(node).parent}:{environment['PATH']}"
     if network:
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"):
             if os.environ.get(name):
@@ -429,7 +434,8 @@ def verify_local(report: dict[str, Any], *, require_runtime: bool = False) -> No
     if require_runtime:
         require(sys.version_info >= (3, 11), "required runtime checks need Python 3.11 or newer")
         for variable, command in (("DOTFILES_TEST_CHEZMOI", "chezmoi"), ("DOTFILES_TEST_NU", "nu"),
-                                  ("DOTFILES_TEST_MAMBA", "micromamba"), ("DOTFILES_TEST_POWERSHELL", "pwsh")):
+                                  ("DOTFILES_TEST_MAMBA", "micromamba"), ("DOTFILES_TEST_NODE", "node"),
+                                  ("DOTFILES_TEST_POWERSHELL", "pwsh")):
             executable = os.environ.get(variable) or shutil.which(command)
             require(bool(executable) and Path(executable).is_file(), f"required prerequisite missing: {variable}")
             os.environ[variable] = str(Path(executable).resolve())

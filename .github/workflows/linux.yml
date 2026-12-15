@@ -39,12 +39,15 @@ jobs:
           install_pixi
           nu_pin=$(awk -F'|' '$1 == "nushell" { print $2 }' deployment/common-tools.tsv)
           mamba_pin=$(awk -F'|' '$1 == "micromamba" { print $2 }' deployment/common-tools.tsv)
+          node_pin=$(awk -F'|' '$1 == "nodejs" { print $2 }' deployment/common-tools.tsv)
           "$DEPLOY_PIXI" global install --environment nushell --expose nu "$nu_pin"
           "$DEPLOY_PIXI" global install --environment micromamba --expose micromamba "$mamba_pin"
+          "$DEPLOY_PIXI" global install --environment nodejs --expose node "$node_pin"
           {
             echo "DOTFILES_TEST_CHEZMOI=$DEPLOY_CHEZMOI"
             echo "DOTFILES_TEST_NU=$PIXI_HOME/bin/nu"
             echo "DOTFILES_TEST_MAMBA=$PIXI_HOME/bin/micromamba"
+            echo "DOTFILES_TEST_NODE=$PIXI_HOME/bin/node"
             echo "DOTFILES_TEST_POWERSHELL=$(command -v pwsh)"
           } >> "$GITHUB_ENV"
       - name: Verify plans, real simulated applies, and shell settings
