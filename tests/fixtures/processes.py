@@ -15,7 +15,8 @@ def stop_client(process):
         # POSIX clients are launched in a private session so their helpers and
         # telemetry children cannot outlive a disposable home.
         os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
+        # macOS reports EPERM when the group holds only an unreaped zombie.
         if process.poll() is None:
             process.terminate()
     try:
@@ -24,7 +25,7 @@ def stop_client(process):
         pass
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         if process.poll() is None:
             process.kill()
     if process.poll() is None:
@@ -39,6 +40,6 @@ def stop_client(process):
     while time.monotonic() < deadline:
         try:
             os.killpg(process.pid, 0)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             break
         time.sleep(0.05)
