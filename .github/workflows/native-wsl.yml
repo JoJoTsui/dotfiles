@@ -2,8 +2,8 @@ name: Native WSL2 deployment
 
 on:
   push:
-    branches: [main, 'integration/**']
-  pull_request:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:

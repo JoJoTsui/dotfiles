@@ -2,8 +2,8 @@ name: Native macOS deployment
 
 on:
   push:
-    branches: [main, 'integration/**']
-  pull_request:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:

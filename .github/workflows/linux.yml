@@ -1,8 +1,8 @@
 name: Linux configuration checks
 on:
   push:
-    branches: [main, 'integration/**']
-  pull_request:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       network:

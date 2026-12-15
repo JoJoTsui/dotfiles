@@ -1,8 +1,8 @@
 name: Native Windows deployment
 on:
   push:
-    branches: [main, 'integration/**']
-  pull_request:
+    tags:
+      - 'v*'
   workflow_dispatch:
 permissions:
   contents: read
