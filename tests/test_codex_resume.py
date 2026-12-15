@@ -62,6 +62,7 @@ if sys.argv[1:2] == ["app-server"]:
         except ValueError:
             continue
         messages.append(request)
+        extra_lines = []
         method = request.get("method")
         request_id = request.get("id")
         params = request.get("params") or {}
@@ -74,11 +75,42 @@ if sys.argv[1:2] == ["app-server"]:
         elif method == "thread/goal/get":
             goal = (config.get("goals") or {}).get(params.get("threadId"))
             response = {"jsonrpc": "2.0", "id": request_id, "result": {"goal": goal}}
+        elif method == "thread/resume":
+            response = {"jsonrpc": "2.0", "id": request_id, "result": {"thread": {"id": params.get("threadId")}, "modelProvider": config.get("resume_provider", "magpie"), "model": config.get("resume_model", "gpt-6.1-terra")}}
+        elif method == "thread/compact/start":
+            if config.get("compact_error"):
+                response = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32600, "message": config["compact_error"]}}
+            elif config.get("compact_mode") == "silent":
+                response = {"jsonrpc": "2.0", "id": request_id, "result": {}}
+            elif config.get("compact_mode") == "turn_failed":
+                response = {"jsonrpc": "2.0", "id": request_id, "result": {}}
+                extra_lines.append({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": params.get("threadId"), "turnId": "compact-turn", "item": {"type": "contextCompaction", "id": "cmp_synthetic"}}})
+                extra_lines.append({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": params.get("threadId"), "turnId": "compact-turn", "turn": {"id": "compact-turn", "status": "failed", "error": {"message": "synthetic compact turn failure"}}}})
+            elif config.get("compact_mode") == "early_turn":
+                response = {"jsonrpc": "2.0", "id": request_id, "result": {}}
+                extra_lines.append({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": params.get("threadId"), "turnId": "compact-turn", "turn": {"id": "compact-turn", "status": "completed"}}})
+                extra_lines.append({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": params.get("threadId"), "turnId": "compact-turn", "item": {"type": "contextCompaction", "id": "cmp_synthetic"}}})
+            elif config.get("compact_mode") == "wrong_turn":
+                response = {"jsonrpc": "2.0", "id": request_id, "result": {}}
+                extra_lines.append({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": params.get("threadId"), "turnId": "compact-turn", "item": {"type": "contextCompaction", "id": "cmp_synthetic"}}})
+                extra_lines.append({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": params.get("threadId"), "turnId": "other-turn", "turn": {"id": "other-turn", "status": "completed"}}})
+            else:
+                response = {"jsonrpc": "2.0", "id": request_id, "result": {}}
+                extra_lines.append({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": params.get("threadId"), "turnId": "compact-turn", "item": {"type": "contextCompaction", "id": "cmp_synthetic"}}})
+                extra_lines.append({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": params.get("threadId"), "turnId": "compact-turn", "turn": {"id": "compact-turn", "status": "completed"}}})
         elif method == "thread/fork":
             if config.get("fork_error"):
                 response = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32600, "message": config["fork_error"]}}
             else:
-                fork_id = config["fork_id"]
+                if params.get("modelProvider") == "magpie" and "temp_fork_id" in config:
+                    fork_id = config["temp_fork_id"]
+                elif params.get("modelProvider") == "magpie" and config.get("expect_temp_fork"):
+                    # Older fixtures name only the final fork; the
+                    # temporary fork id is derived so the two never alias.
+                    base_id = config["fork_id"]
+                    fork_id = base_id[:-1] + ("f" if base_id[-1] != "f" else "e")
+                else:
+                    fork_id = config["fork_id"]
                 home = pathlib.Path(os.environ.get("CODEX_HOME") or (pathlib.Path.home() / ".codex"))
                 sessions = home / "sessions" / "2026" / "01" / "01"
                 sessions.mkdir(parents=True, exist_ok=True)
@@ -95,6 +127,8 @@ if sys.argv[1:2] == ["app-server"]:
             response = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "fake codex: method not canned"}}
         if response is not None:
             print(json.dumps(response), flush=True)
+            for extra in extra_lines:
+                print(json.dumps(extra), flush=True)
     rpc_record = os.environ.get("FAKE_RPC_RECORD", "")
     if rpc_record:
         pathlib.Path(rpc_record).write_text(json.dumps({"argv": sys.argv[1:], "messages": messages}, indent=2))
@@ -751,15 +785,16 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         work = self.root / "work"
         work.mkdir()
         self.write_rollout(source, "magpie", str(work), model="openai/gpt-6.3-astra", effort="low")
-        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        self.write_rpc_config({"fork_id": fork, "expect_temp_fork": True, "goals": {}})
         result = self.run_command("--to", "plain", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         fork_params = self.rpc_params("thread/fork")[-1]
         self.assertEqual(fork_params["modelProvider"], "openai")
         self.assertEqual(fork_params["model"], "gpt-6.3-astra")
-        # The fork server needs no Magpie definition to fork into openai;
-        # the resumed session still carries the neutral definitions layer.
-        self.assertNotIn("model_providers.magpie", " ".join(self.rpc_recorded()["argv"]))
+        # The fork server carries the Magpie definitions for the
+        # compaction phase; the resumed session still carries the
+        # neutral definitions layer.
+        self.assertIn("model_providers.magpie", " ".join(self.rpc_recorded()["argv"]))
         values = self.overrides()
         self.assertIn('model_provider="openai"', values)
         self.assertIn('model="gpt-6.3-astra"', values)
@@ -993,7 +1028,7 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         work = self.root / "work"
         work.mkdir()
         self.write_rollout(source, "magpie", str(work), model="group/workhorse", effort="ultra")
-        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        self.write_rpc_config({"fork_id": fork, "expect_temp_fork": True, "goals": {}})
         result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", "--effort", "medium", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         fork_params = self.rpc_params("thread/fork")[-1]
@@ -1011,7 +1046,7 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         work = self.root / "work"
         work.mkdir()
         self.write_rollout(source, "magpie", str(work), model="minimax-cn/MiniMax-M4", effort="max")
-        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        self.write_rpc_config({"fork_id": fork, "expect_temp_fork": True, "goals": {}})
         result = self.run_command("--to", "plain", "--model", "openai/gpt-6.3-astra", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.rpc_params("thread/fork")[-1]["model"], "gpt-6.3-astra")
@@ -1022,7 +1057,7 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         work = self.root / "work"
         work.mkdir()
         self.write_rollout(source, "magpie", str(work), model="minimax-cn/MiniMax-M4", effort="max")
-        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        self.write_rpc_config({"fork_id": fork, "expect_temp_fork": True, "goals": {}})
         result = self.run_command("--to", "plain", source)
         self.assertEqual(result.returncode, 0, result.stderr)
         fork_params = self.rpc_params("thread/fork")[-1]
@@ -1088,6 +1123,180 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         self.assertNotIn("thread/delete", methods)
         self.assertFalse(self.record.exists(), "the source thread was resumed as a fork")
         self.assertIn("source thread is preserved", result.stderr)
+
+    def test_cross_to_plain_compacts_a_temporary_fork_first(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000f1"
+        temp = "0199abcd-0000-4000-8000-0000000000f2"
+        fork = "0199abcd-0000-4000-8000-0000000000f3"
+        work = self.root / "work"
+        work.mkdir()
+        other = self.root / "other-root"
+        other.mkdir()
+        goal = {"objective": "synthetic compact goal", "status": "active", "threadId": source}
+        temp_goal = {"objective": "synthetic compact goal", "status": "active", "threadId": temp}
+        source_path = self.write_rollout(
+            source, "magpie", str(work), model="group/workhorse", effort="ultra",
+            goal=goal, roots=[str(work), str(other)],
+        )
+        before_hash = __import__("hashlib").sha256(source_path.read_bytes()).hexdigest()
+        self.write_rpc_config({"fork_id": fork, "temp_fork_id": temp, "goals": {source: goal, temp: temp_goal}})
+        result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", "--effort", "medium", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        forks = self.rpc_params("thread/fork")
+        self.assertEqual(len(forks), 2)
+        self.assertEqual(forks[0]["threadId"], source)
+        self.assertEqual(forks[0]["modelProvider"], "magpie")
+        self.assertEqual(forks[0]["model"], "group/workhorse")
+        self.assertEqual(forks[1]["threadId"], temp)
+        self.assertEqual(forks[1]["modelProvider"], "openai")
+        self.assertEqual(forks[1]["model"], "gpt-6.3-astra")
+        self.assertEqual(self.rpc_params("thread/compact/start")[-1]["threadId"], temp)
+        self.assertIn(fork, self.recorded()["argv"])
+        self.assertIn("compacted temporary fork %s -> %s" % (source, temp), result.stderr)
+        after_hash = __import__("hashlib").sha256(source_path.read_bytes()).hexdigest()
+        self.assertEqual(before_hash, after_hash)
+
+    def test_cross_compaction_failure_aborts_before_the_target_fork(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000f4"
+        temp = "0199abcd-0000-4000-8000-0000000000f5"
+        fork = "0199abcd-0000-4000-8000-0000000000f6"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="group/workhorse", effort="ultra")
+        self.write_rpc_config({
+            "fork_id": fork,
+            "temp_fork_id": temp,
+            "goals": {},
+            "compact_error": "synthetic compact failure",
+        })
+        result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", source)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(len(self.rpc_params("thread/fork")), 1)
+        self.assertEqual(self.rpc_params("thread/delete")[-1]["threadId"], temp)
+        self.assertFalse(self.record.exists(), "the aborted conversion resumed a fork")
+        self.assertIn("compaction could not be started", result.stderr)
+
+    def test_cross_compaction_turn_failure_aborts_before_the_target_fork(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000f9"
+        temp = "0199abcd-0000-4000-8000-0000000000fa"
+        fork = "0199abcd-0000-4000-8000-0000000000fb"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="group/workhorse", effort="ultra")
+        self.write_rpc_config({
+            "fork_id": fork,
+            "temp_fork_id": temp,
+            "goals": {},
+            "compact_mode": "turn_failed",
+        })
+        result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", source)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(len(self.rpc_params("thread/fork")), 1)
+        self.assertEqual(self.rpc_params("thread/delete")[-1]["threadId"], temp)
+        self.assertFalse(self.record.exists(), "the aborted conversion resumed a fork")
+        self.assertIn("synthetic compact turn failure", result.stderr)
+
+    def test_cross_compaction_timeout_aborts_before_the_target_fork(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000fc"
+        temp = "0199abcd-0000-4000-8000-0000000000fd"
+        fork = "0199abcd-0000-4000-8000-0000000000fe"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="group/workhorse", effort="ultra")
+        self.write_rpc_config({
+            "fork_id": fork,
+            "temp_fork_id": temp,
+            "goals": {},
+            "compact_mode": "silent",
+        })
+        self.env["DOTFILES_CODEX_RESUME_COMPACT_TIMEOUT"] = "2"
+        result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", source)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(len(self.rpc_params("thread/fork")), 1)
+        self.assertEqual(self.rpc_params("thread/delete")[-1]["threadId"], temp)
+        self.assertFalse(self.record.exists(), "the aborted conversion resumed a fork")
+        self.assertIn("timed out", result.stderr)
+
+    def test_cross_compaction_wrong_turn_completion_does_not_satisfy(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000111"
+        temp = "0199abcd-0000-4000-8000-000000000112"
+        fork = "0199abcd-0000-4000-8000-000000000113"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="group/workhorse", effort="ultra")
+        self.write_rpc_config({
+            "fork_id": fork,
+            "temp_fork_id": temp,
+            "goals": {},
+            "compact_mode": "wrong_turn",
+        })
+        self.env["DOTFILES_CODEX_RESUME_COMPACT_TIMEOUT"] = "2"
+        result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", source)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(len(self.rpc_params("thread/fork")), 1)
+        self.assertEqual(self.rpc_params("thread/delete")[-1]["threadId"], temp)
+        self.assertFalse(self.record.exists(), "the aborted conversion resumed a fork")
+        self.assertIn("timed out", result.stderr)
+
+    def test_cross_compaction_completion_before_the_item_does_not_satisfy(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000121"
+        temp = "0199abcd-0000-4000-8000-000000000122"
+        fork = "0199abcd-0000-4000-8000-000000000123"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="group/workhorse", effort="ultra")
+        self.write_rpc_config({
+            "fork_id": fork,
+            "temp_fork_id": temp,
+            "goals": {},
+            "compact_mode": "early_turn",
+        })
+        self.env["DOTFILES_CODEX_RESUME_COMPACT_TIMEOUT"] = "2"
+        result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", source)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(len(self.rpc_params("thread/fork")), 1)
+        self.assertEqual(self.rpc_params("thread/delete")[-1]["threadId"], temp)
+        self.assertFalse(self.record.exists(), "the aborted conversion resumed a fork")
+        self.assertIn("timed out", result.stderr)
+
+    def test_cross_compaction_goal_status_drift_aborts(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-000000000101"
+        temp = "0199abcd-0000-4000-8000-000000000102"
+        fork = "0199abcd-0000-4000-8000-000000000103"
+        work = self.root / "work"
+        work.mkdir()
+        goal = {"objective": "synthetic drift goal", "status": "paused", "threadId": source}
+        drifted = {"objective": "synthetic drift goal", "status": "active", "threadId": temp}
+        self.write_rollout(source, "magpie", str(work), model="group/workhorse", effort="ultra", goal=goal)
+        self.write_rpc_config({"fork_id": fork, "temp_fork_id": temp, "goals": {source: goal, temp: drifted}})
+        result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", source)
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(len(self.rpc_params("thread/fork")), 1)
+        self.assertEqual(self.rpc_params("thread/delete")[-1]["threadId"], temp)
+        self.assertFalse(self.record.exists(), "the aborted conversion resumed a fork")
+        self.assertIn("status", result.stderr)
+
+    def test_cross_to_magpie_never_compacts(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000f7"
+        fork = "0199abcd-0000-4000-8000-0000000000f8"
+        work = self.root / "work"
+        work.mkdir()
+        goal = {"objective": "synthetic reverse goal", "status": "usageLimited", "threadId": source}
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low", goal=goal)
+        self.write_rpc_config({"fork_id": fork, "goals": {source: goal}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        methods = [item.get("method") for item in self.rpc_recorded()["messages"]]
+        self.assertNotIn("thread/compact/start", methods)
+        self.assertEqual(len(self.rpc_params("thread/fork")), 1)
 
     def install_command_copy(self, live_root):
         destination = live_root / ".local" / "bin"
@@ -1389,7 +1598,15 @@ class CodexCrossResumeRuntimeTests(unittest.TestCase):
         self.assertEqual(request["label"], "alpha")
         self.assertEqual(request["model"], "gpt-6.1-terra")
         self.assertEqual(request["effort"], "high")
-        self.assert_context_retained(entry)
+        # This direction compacts a temporary fork first, so the fork
+        # turn carries the compacted context: the creation prompt text
+        # survives verbatim in the retained tail and the turn prompt is
+        # last, while the full baseline item sequence is superseded by
+        # the compact summary the command created.
+        forked = self.history_texts(entry["thread_request"])
+        self.assertIn("user:magpie cross creation marker", forked)
+        self.assertEqual(forked[-1], "user:" + codex_resume_runtime.CROSS_MARKER)
+        self.assertIn("compacted temporary fork", "\n".join(entry["command_stderr"]))
         self.assert_roots_retained(entry)
         goal = entry["goal_after"]
         self.assertIsNotNone(goal, "the fork carries no goal")

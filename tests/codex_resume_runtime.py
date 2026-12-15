@@ -229,10 +229,62 @@ class FakeProvider:
                 }
                 with provider.lock:
                     provider.requests.append(record)
-                body = "".join(
-                    "event: %s\ndata: %s\n\n" % (kind, json.dumps(data))
-                    for kind, data in SSE_EVENTS
-                ).encode()
+                compact_path = "/responses/compact" in self.path
+                trigger = any(
+                    isinstance(item, dict) and item.get("type") == "compaction_trigger"
+                    for item in (payload.get("input") or [])
+                )
+                if compact_path:
+                    body = json.dumps({
+                        "id": "resp_compact",
+                        "object": "response",
+                        "output": [{"type": "compaction", "encrypted_content": "synthetic-compact-summary"}],
+                        "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+                    }).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if trigger:
+                    compact_events = (
+                        ("response.created", {"type": "response.created", "response": {"id": "resp_compact"}}),
+                        (
+                            "response.output_item.done",
+                            {
+                                "type": "response.output_item.done",
+                                "item": {
+                                    "type": "compaction",
+                                    "id": "cmp_synthetic",
+                                    "encrypted_content": "synthetic-compact-summary",
+                                },
+                            },
+                        ),
+                        (
+                            "response.completed",
+                            {
+                                "type": "response.completed",
+                                "response": {
+                                    "id": "resp_compact",
+                                    "usage": {
+                                        "input_tokens": 10,
+                                        "output_tokens": 5,
+                                        "total_tokens": 15,
+                                    },
+                                },
+                            },
+                        ),
+                    )
+                    body = "".join(
+                        "event: %s\ndata: %s\n\n" % (kind, json.dumps(data))
+                        for kind, data in compact_events
+                    ).encode()
+                else:
+                    body = "".join(
+                        "event: %s\ndata: %s\n\n" % (kind, json.dumps(data))
+                        for kind, data in SSE_EVENTS
+                    ).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(body)))

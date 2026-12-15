@@ -1006,6 +1006,8 @@ def override(key, value):
 
 field("provider", provider)
 field("cwd", cwd)
+field("model", last_model)
+field("effort", last_effort)
 for root in roots:
     field("root", root)
 field("target_provider", target_provider)
@@ -1024,6 +1026,8 @@ PY
     resolved_status=$?
     src_provider=''
     src_cwd=''
+    src_model=''
+    src_effort=''
     src_roots=()
     target_provider=''
     target_model=''
@@ -1038,6 +1042,8 @@ PY
                 case "$first" in
                     provider) src_provider=$second ;;
                     cwd) src_cwd=$second ;;
+                    model) src_model=$second ;;
+                    effort) src_effort=$second ;;
                     root) src_roots+=("$second") ;;
                     target_provider) target_provider=$second ;;
                     target_model) target_model=$second ;;
@@ -1063,14 +1069,14 @@ PY
         for override in ${user_overrides[@]+"${user_overrides[@]}"}; do
             server_overrides+=(-c "$override")
         done
-        if [ "$fork_to" = magpie ]; then
+        if [ "$fork_to" = magpie ] || [ "$src_provider" = magpie ]; then
             for override in ${generated[@]+"${generated[@]}"}; do
                 server_overrides+=(-c "$override")
             done
         fi
         FORK_SRC_ROOTS_JSON=$("$python" -c 'import json, sys; print(json.dumps(sys.argv[1:]))' ${src_roots[@]+"${src_roots[@]}"})
         export FORK_SRC_ROOTS_JSON
-        new_id=$(CODEX_HOME="$codex_home_read" "$python" - "$session" "$source_path" "$target_provider" "$target_model" "$target_effort" "$target_catalog" "$src_cwd" "${CODEX_HOME:-}" ${server_overrides[@]+"${server_overrides[@]}"} <<'PY'
+        new_id=$(CODEX_HOME="$codex_home_read" "$python" - "$session" "$source_path" "$target_provider" "$target_model" "$target_effort" "$target_catalog" "$src_cwd" "$src_provider" "$src_model" "$src_effort" "${CODEX_HOME:-}" ${server_overrides[@]+"${server_overrides[@]}"} <<'PY'
 import glob
 import json
 import os
@@ -1082,8 +1088,9 @@ import threading
 import time
 
 (session, source_path, target_provider, target_model,
- target_effort, catalog, source_cwd, original_codex_home) = sys.argv[1:9]
-server_args = sys.argv[9:]
+ target_effort, catalog, source_cwd, source_provider,
+ source_model, source_effort, original_codex_home) = sys.argv[1:12]
+server_args = sys.argv[12:]
 try:
     expected_roots = [root for root in json.loads(os.environ.get("FORK_SRC_ROOTS_JSON") or "[]") if isinstance(root, str)]
 except ValueError:
@@ -1246,13 +1253,160 @@ try:
                 merged.insert(0, source_cwd)
             expected_roots = merged
 
+    # A Magpie-to-plain fork first compacts a temporary Magpie fork of
+    # the source. The source rollout itself is never rewritten here: its
+    # stored-item references and compaction model belong to the Magpie
+    # side, and the subscription fork below is built from the compacted
+    # temporary thread, whose parent is the source. Any compaction
+    # failure aborts before the target fork exists and deletes only the
+    # temporary fork.
+    effective_source_id = session
+    if source_provider == "magpie" and target_provider != "magpie":
+        if not source_model:
+            note("cannot compact the source thread before forking: it records no model; compact it manually in its own session first")
+            sys.exit(7)
+        temp_config = {}
+        if source_effort:
+            temp_config["model_reasoning_effort"] = source_effort
+        source_catalog = os.path.join(os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex"), "magpie-models.json")
+        if os.path.isfile(source_catalog):
+            temp_config["model_catalog_json"] = source_catalog
+        temp_params = {
+            "threadId": session,
+            "modelProvider": "magpie",
+            "model": source_model,
+            "cwd": source_cwd,
+            "deferGoalContinuation": True,
+        }
+        if expected_roots:
+            temp_params["runtimeWorkspaceRoots"] = expected_roots
+        if temp_config:
+            temp_params["config"] = temp_config
+        response = rpc("thread/fork", temp_params, timeout=300)
+        if not response or "result" not in response:
+            note("the temporary fork for compaction failed: " + error_text(response))
+            sys.exit(7)
+        temp_result = response["result"]
+        temp_thread = temp_result.get("thread") or {}
+        temp_id = temp_thread.get("id")
+        if not temp_id:
+            note("the temporary fork response carried no thread id")
+            sys.exit(7)
+        if temp_id == session:
+            note("the temporary fork returned the source thread id %s; refusing to compact or delete the source thread" % temp_id)
+            sys.exit(7)
+
+        def delete_temp(reason):
+            deleted = rpc("thread/delete", {"threadId": temp_id}, timeout=60)
+            if deleted and "result" in deleted:
+                note("%s; temporary fork %s was deleted" % (reason, temp_id))
+            else:
+                note("%s; temporary fork %s was left in place, delete it with: codex delete %s" % (reason, temp_id, temp_id))
+
+        if temp_result.get("modelProvider") != "magpie":
+            delete_temp("the temporary fork reports provider %r, not magpie" % temp_result.get("modelProvider"))
+            sys.exit(7)
+        response = rpc("thread/resume", {"threadId": temp_id}, timeout=180)
+        if not response or "result" not in response:
+            delete_temp("the temporary fork could not be resumed for compaction: " + error_text(response))
+            sys.exit(7)
+        with lock:
+            mark = len(messages)
+        response = rpc("thread/compact/start", {"threadId": temp_id}, timeout=120)
+        if not response or "result" not in response:
+            delete_temp("compaction could not be started: " + error_text(response))
+            sys.exit(7)
+        # The compaction item completing is not enough: the compact turn
+        # itself must complete successfully before anything is forked
+        # from the temporary thread. Transient error notifications
+        # (reconnects) are recorded but only a failed or timed-out turn
+        # aborts the conversion.
+        try:
+            compact_timeout = int(os.environ.get("DOTFILES_CODEX_RESUME_COMPACT_TIMEOUT") or 900)
+        except ValueError:
+            compact_timeout = 900
+        if compact_timeout <= 0:
+            compact_timeout = 900
+        compacted = False
+        turn_completed = False
+        turn_failed = False
+        compact_error = None
+        compaction_turn_id = None
+        deadline = time.time() + compact_timeout
+        cursor = mark
+        while time.time() < deadline:
+            with lock:
+                snapshot = list(messages[cursor:])
+                cursor = len(messages)
+            for message in snapshot:
+                method = message.get("method") or ""
+                params = message.get("params") or {}
+                item = params.get("item") or {}
+                if params.get("threadId") == temp_id and (
+                    method == "thread/compacted"
+                    or (method == "item/completed" and item.get("type") in ("contextCompaction", "compaction"))
+                ):
+                    compacted = True
+                    compaction_turn_id = params.get("turnId") or compaction_turn_id
+                elif method == "turn/completed" and params.get("threadId") == temp_id:
+                    turn = params.get("turn") or {}
+                    turn_id = params.get("turnId") or turn.get("id")
+                    # Only the compaction turn itself can satisfy or fail
+                    # this wait. A completion seen before the compaction
+                    # item named its turn is not evidence about compaction,
+                    # and neither is a completion for any other turn. When
+                    # the item carried no turn id, stream order is the
+                    # correlation: the item completes inside its turn, so
+                    # a completion processed after it belongs to that turn.
+                    matched = compaction_turn_id is not None and turn_id == compaction_turn_id
+                    ordered = compaction_turn_id is None and compacted
+                    if not (matched or ordered):
+                        continue
+                    if turn.get("status") == "completed":
+                        turn_completed = True
+                    elif turn.get("status") or turn.get("error"):
+                        turn_failed = True
+                        compact_error = ((turn.get("error") or {}).get("message") or "compaction turn failed")
+                elif method == "error":
+                    compact_error = ((params.get("error") or {}).get("message") or compact_error or "compaction failed")
+            if turn_failed or (compacted and turn_completed):
+                break
+            if process.poll() is not None:
+                break
+            time.sleep(0.2)
+        if turn_failed or not (compacted and turn_completed):
+            delete_temp("compaction did not complete successfully (%s)" % (compact_error or "timed out"))
+            sys.exit(7)
+        if source_goal and source_goal.get("objective"):
+            # The original goal record stays authoritative: compaction
+            # must preserve objective, status, and token budget exactly,
+            # and the fork reconciliation below maps from the original,
+            # never from whatever the temporary thread reports.
+            response = rpc("thread/goal/get", {"threadId": temp_id}, timeout=120)
+            temp_goal = ((response or {}).get("result") or {}).get("goal") if response and "result" in response else None
+            drift = []
+            if not temp_goal:
+                drift.append("goal missing on the temporary fork")
+            else:
+                if temp_goal.get("objective") != source_goal.get("objective"):
+                    drift.append("objective changed")
+                if temp_goal.get("status") != source_goal.get("status"):
+                    drift.append("status %r, not %r" % (temp_goal.get("status"), source_goal.get("status")))
+                if temp_goal.get("tokenBudget") != source_goal.get("tokenBudget"):
+                    drift.append("token budget changed")
+            if drift:
+                delete_temp("compaction did not preserve the source goal (%s)" % "; ".join(drift))
+                sys.exit(7)
+        note("compacted temporary fork %s -> %s" % (session, temp_id))
+        effective_source_id = temp_id
+
     config = {}
     if target_effort:
         config["model_reasoning_effort"] = target_effort
     if catalog:
         config["model_catalog_json"] = catalog
     fork_params = {
-        "threadId": session,
+        "threadId": effective_source_id,
         "modelProvider": target_provider,
         "model": target_model,
         "cwd": source_cwd,
@@ -1272,15 +1426,19 @@ try:
     if not new_id:
         note("the fork response carried no thread id; no resume was started")
         sys.exit(4)
-    if new_id == session:
-        # A server that returns the source id must never reach cleanup:
-        # deleting it would delete the original thread. Abort untouched.
+    if new_id in (session, effective_source_id):
+        # A server that returns a source-chain id must never reach
+        # cleanup: deleting it would delete a thread this fork was
+        # built from. Abort untouched.
         note("the fork response returned the source thread id %s; refusing to resume or delete it, the source thread is preserved" % new_id)
         sys.exit(5)
 
     problems = []
     if result.get("modelProvider") != target_provider:
         problems.append("the fork reports provider %r, not %r" % (result.get("modelProvider"), target_provider))
+    forked_from = thread.get("forked_from_id") or thread.get("forkedFromId") or result.get("forked_from_id")
+    if forked_from and forked_from != effective_source_id:
+        problems.append("the fork reports parent %r, not %r" % (forked_from, effective_source_id))
     reported_cwd = result.get("cwd") or thread.get("cwd") or ""
     if reported_cwd and os.path.realpath(reported_cwd) != os.path.realpath(source_cwd):
         problems.append("the fork reports cwd %r, not %r" % (reported_cwd, source_cwd))

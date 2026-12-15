@@ -500,10 +500,14 @@ neutral refusal, and a same-provider thread with an explicit override
 forks instead of delegating. Cross-provider forks can carry stored-item references the target backend
 never persisted, and a compaction model inherited from the source thread;
 the first turn then fails with an item-not-found error or a compact-task
-model error. The supported sequence is to compact the source thread under
-its own provider first (the full rollout history stays on disk; the model
-context becomes the compact summary), then fork and resume under the
-target profile. Herdr automatic restore stays on
+model error. For a Magpie-to-plain conversion the command handles this
+itself: it forks a temporary Magpie thread, compacts that fork under
+Magpie, and forks the compacted thread onward, so the source rollout is
+never rewritten and the full history chain stays on disk. Other
+cross-provider pairs keep the manual sequence: compact the source thread
+under its own provider first (the full rollout history stays on disk; the
+model context becomes the compact summary), then fork and resume under
+the target profile. Herdr automatic restore stays on
 the neutral route; the fork form is an explicit operator action, after
 which the pane record points at the fork.
 

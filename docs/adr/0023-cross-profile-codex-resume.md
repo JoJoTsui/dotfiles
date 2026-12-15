@@ -126,10 +126,14 @@ home with ephemeral ports; the live gateway was never part of the run.
   lineage may name a source-provider model the target backend rejects.
   Observed live in both directions of the subscription-to-Magpie
   continuation: the first turn fails with item-not-found reconnects and
-  a compact-task model error. Compacting the source thread under its
-  own provider before forking is the supported sequence; the rollout
-  files retain the full history either way, while the active context
-  becomes the compact summary.
+  a compact-task model error. For a Magpie-to-plain conversion the
+  command compacts a temporary Magpie fork first and forks the compacted
+  thread onward, so the source rollout stays byte-identical and the
+  subscription fork's parent is the temporary fork, whose parent is the
+  source. Other cross-provider pairs keep the manual sequence of
+  compacting the source thread under its own provider before forking.
+  Either way the rollout files retain the full history, while the
+  active context becomes the compact summary.
 - The fork retains conversation context, not prompt cache: the first
   turn on the new provider re-reads the whole history. Every conversion
   therefore adds one near-duplicate thread to the picker; the command
