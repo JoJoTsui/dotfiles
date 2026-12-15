@@ -26,12 +26,19 @@ success, yellow for warnings and red for errors. In Nushell, the completion,
 history and help menus share the TUI and explore selection colors. Set local
 overrides in `~/.config/dotfiles/nu.local.nu`. Both Yazi appearance modes
 select Mocha by default. The settings merge keeps existing flavor choices.
+Herdr and the configured coding agents use the same accent, text, success,
+warning and error roles. Qoder's merge removes its two exact legacy Mocha UI
+values while preserving customized values.
 
 To check the rendered colors and the installed tools in temporary homes, run
 `PYTHONPATH=tests python3 -m unittest -v test_catppuccin test_agent_herdr.AgentHerdrTests.test_herdr_config_is_valid`.
 
 ## Limits
 
+- Command Code 1.96.2 supports only `dark`, `light` and `auto`, with no custom
+  Catppuccin palette. The deployment selects `dark` in
+  `~/.commandcode/config.json`, migrates `auto` to `dark`, and preserves an
+  explicit `light` selection.
 - VS Code Remote needs the
   [Catppuccin extension](https://github.com/catppuccin/vscode) on the local
   client. Check GUI extension installation by launching the application.

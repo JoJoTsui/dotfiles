@@ -20,6 +20,8 @@ LSD = os.environ.get("DOTFILES_TEST_LSD") or shutil.which("lsd")
 SK = os.environ.get("DOTFILES_TEST_SK") or shutil.which("sk")
 FZF = shutil.which("fzf")
 ZELLIJ = shutil.which("zellij")
+QODER = os.environ.get("DOTFILES_TEST_QODER") or shutil.which("qoder")
+COMMANDCODE = os.environ.get("DOTFILES_TEST_COMMANDCODE") or shutil.which("commandcode")
 
 MOCHA = {
     "rosewater": "#f5e0dc", "flamingo": "#f2cdcd", "pink": "#f5c2e7",
@@ -147,6 +149,19 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertIn("'colorScheme' 'Catppuccin Mocha'", windows)
         self.assertIn("Microsoft.WindowsTerminal_8wekyb3d8bbwe", windows)
 
+    def test_herdr_custom_theme_uses_mocha_roles(self):
+        theme = load_toml("dot_config/herdr/config.toml")["theme"]
+        self.assertEqual(theme["name"], "catppuccin")
+        self.assertFalse(theme["auto_switch"])
+        self.assertEqual(theme["custom"], {
+            "panel_bg": MOCHA["base"],
+            "sidebar_bg": MOCHA["crust"],
+            "active_row_bg": MOCHA["surface2"],
+            "selection_bg": MOCHA["overlay0"],
+            "text": MOCHA["rosewater"],
+            "accent": MOCHA["mauve"],
+        })
+
     def test_agent_themes_have_explicit_selections_and_files(self):
         codex = load_toml("deployment/client-settings/codex.toml")
         self.assertEqual(codex["tui"]["theme"], "catppuccin-mocha")
@@ -193,6 +208,8 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertEqual(load_json("deployment/client-settings/dsh-tui-theme.json")["theme"],
                          "catppuccin-mocha")
         self.assertEqual(load_json("dot_dsh-tui/themes/catppuccin-mocha.json")["base"], "dark")
+        self.assertEqual(load_json("deployment/client-settings/commandcode-settings.json"),
+                         {"theme": "dark"})
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "requires Bash on Unix")
     def test_macos_lazygit_target_uses_its_native_config_directory(self):
@@ -398,6 +415,7 @@ class CatppuccinDeploymentTests(unittest.TestCase):
             ".claude/themes/catppuccin-mocha.json", ".kimi-code/themes/catppuccin-mocha.json",
             ".pi/agent/themes/catppuccin-mocha.json", ".minimax/tui/themes/catppuccin-mocha.json",
             ".dsh-tui/themes/catppuccin-mocha.json",
+            ".qoder/settings.json", ".commandcode/config.json",
         ):
             self.assertTrue((self.home / relative).is_file(), relative)
         self.assertIn("theme: custom", (self.home / ".config/lsd/config.yaml").read_text())
@@ -417,6 +435,29 @@ class CatppuccinDeploymentTests(unittest.TestCase):
                          "catppuccin-mocha")
         self.assertEqual(json.loads((self.home / ".claude/settings.json").read_text())["theme"],
                          "custom:catppuccin-mocha")
+        qoder = json.loads((self.home / ".qoder/settings.json").read_text())
+        self.assertEqual(qoder["ui"]["theme"], "Catppuccin Mocha")
+        self.assertNotIn("active", qoder["ui"]["customThemes"]["Catppuccin Mocha"]["ui"])
+        self.assertNotIn("focus", qoder["ui"]["customThemes"]["Catppuccin Mocha"]["ui"])
+        self.assertEqual(json.loads((self.home / ".commandcode/config.json").read_text()),
+                         {"theme": "dark"})
+
+    def test_installed_qoder_and_commandcode_accept_deployed_theme_settings(self):
+        if not QODER and not COMMANDCODE:
+            self.skipTest("qoder and commandcode are not installed")
+        self.deploy()
+        if QODER:
+            result = subprocess.run(
+                [QODER, "--config-dir", str(self.home / ".qoder"), "--version"],
+                env=self.env, capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotRegex(result.stderr, r"(?i)invalid[- ]setting")
+        if COMMANDCODE:
+            result = subprocess.run(
+                [COMMANDCODE, "config", "get", "theme", "--scope", "user"],
+                env=self.env, capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "dark")
 
     def test_optional_editor_and_developer_themes_stay_inside_their_bundles(self):
         self.deploy(bundles="none")
@@ -427,6 +468,52 @@ class CatppuccinDeploymentTests(unittest.TestCase):
             ".config/gitui/theme.ron",
         ):
             self.assertFalse((self.home / relative).exists(), relative)
+
+    def test_commandcode_migrates_only_the_auto_theme_to_dark(self):
+        settings = self.home / ".commandcode/config.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"theme":"auto","deviceSetting":true}\n', encoding="utf-8")
+        self.deploy()
+        merged = json.loads(settings.read_text())
+        self.assertEqual(merged["theme"], "dark")
+        self.assertTrue(merged["deviceSetting"])
+
+        settings.write_text('{"theme":"light","deviceSetting":true}\n', encoding="utf-8")
+        self.deploy()
+        merged = json.loads(settings.read_text())
+        self.assertEqual(merged["theme"], "light")
+        self.assertTrue(merged["deviceSetting"])
+
+    def test_qoder_retires_only_exact_legacy_mocha_ui_values(self):
+        settings = self.home / ".qoder/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({
+            "deviceSetting": True,
+            "ui": {
+                "theme": "Catppuccin Mocha",
+                "customThemes": {
+                    "Catppuccin Mocha": {
+                        "ui": {"active": MOCHA["blue"], "focus": MOCHA["mauve"]},
+                    },
+                },
+            },
+        }), encoding="utf-8")
+        self.deploy()
+        merged = json.loads(settings.read_text())
+        theme = merged["ui"]["customThemes"]["Catppuccin Mocha"]
+        self.assertNotIn("active", theme["ui"])
+        self.assertNotIn("focus", theme["ui"])
+        self.assertTrue(merged["deviceSetting"])
+
+        theme["ui"]["active"] = "#010203"
+        theme["ui"]["focus"] = "#040506"
+        settings.write_text(json.dumps(merged), encoding="utf-8")
+        self.deploy()
+        customized = json.loads(settings.read_text())
+        custom_ui = customized["ui"]["customThemes"]["Catppuccin Mocha"]["ui"]
+        self.assertEqual(custom_ui["active"], "#010203")
+        self.assertEqual(custom_ui["focus"], "#040506")
+        self.assertTrue(customized["deviceSetting"])
 
     def test_existing_device_theme_preferences_survive_the_default_merge(self):
         device = {
@@ -446,6 +533,7 @@ class CatppuccinDeploymentTests(unittest.TestCase):
                 '  expandFocusedSidePanel: true\n'),
             ".config/lsd/config.yaml": 'color:\n  theme: device-theme\nicons:\n  when: never\n',
             ".qoder/settings.json": '{"ui":{"theme":"device-theme"},"mcpServers":{"device":{"command":"device-mcp"}}}\n',
+            ".commandcode/config.json": '{"theme":"light","deviceSetting":true}\n',
         }
         for relative, content in device.items():
             path = self.home / relative
@@ -488,6 +576,9 @@ class CatppuccinDeploymentTests(unittest.TestCase):
         self.assertEqual(qoder["ui"]["theme"], "device-theme")
         self.assertIn("device", qoder["mcpServers"])
         self.assertIn("codegraph", qoder["mcpServers"])
+        commandcode = json.loads((self.home / ".commandcode/config.json").read_text())
+        self.assertEqual(commandcode["theme"], "light")
+        self.assertTrue(commandcode["deviceSetting"])
 
 
 if __name__ == "__main__":

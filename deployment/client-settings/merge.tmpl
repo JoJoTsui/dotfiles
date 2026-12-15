@@ -136,6 +136,29 @@
 {{- end -}}
 {{- if ne $output "baseline" -}}
 {{- template "client-defaults" (list $host $desired $previous) -}}
+{{- /* Qoder 1.1.97 rejects these two retired keys. Remove only the exact
+      legacy managed colors; customized values remain device-owned. */ -}}
+{{- if and (eq $policy "codegraph-mcp") (eq (base $source) "qoder-settings.json") -}}
+{{- $ui := get $host "ui" -}}
+{{- if kindIs "map" $ui -}}
+{{- $customThemes := get $ui "customThemes" -}}
+{{- if kindIs "map" $customThemes -}}
+{{- $mocha := get $customThemes "Catppuccin Mocha" -}}
+{{- if kindIs "map" $mocha -}}
+{{- $themeUI := get $mocha "ui" -}}
+{{- if kindIs "map" $themeUI -}}
+{{- if eq (get $themeUI "active") "#89b4fa" -}}{{- $_ := unset $themeUI "active" -}}{{- end -}}
+{{- if eq (get $themeUI "focus") "#cba6f7" -}}{{- $_ := unset $themeUI "focus" -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* Command Code supports dark, light and auto. Keep the palette fixed by
+      migrating only auto; an explicit light selection remains device-owned. */ -}}
+{{- if and (eq $policy "commandcode-settings") (eq (get $host "theme") "auto") -}}
+{{- $_ := set $host "theme" "dark" -}}
+{{- end -}}
 {{- $policies := include "deployment/client-settings/policies.json" | fromJson -}}
 {{- /* Retire the legacy Claude RTK adapter only. Codex rejects its updatedInput
       without permissionDecision:allow; shared instructions use explicit RTK.

@@ -10,6 +10,7 @@ json|mcp-codegraph.json|.pi/agent/mcp.json|codegraph-mcp
 json|mcp-codegraph.json|.minimax/mcp.json|codegraph-mcp
 json|minimax-hooks.json.tmpl|.minimax/hooks.json|minimax-hooks
 json|qoder-settings.json|.qoder/settings.json|codegraph-mcp
+json|commandcode-settings.json|.commandcode/config.json|commandcode-settings
 jsonc|opencode.jsonc.tmpl|.config/opencode/opencode.jsonc|opencode
 json|opencode-cli.json|.config/opencode/cli.json|opencode-cli
 json|pi-settings.json.tmpl|.pi/agent/settings.json|pi-settings

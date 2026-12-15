@@ -30,6 +30,7 @@
 .pi/agent/settings.json	json	required
 .pi/agent/models-store.json	json	optional
 .qoder/settings.json	json	optional
+.commandcode/config.json	json	optional
 .minimax/mcp.json	json	optional
 .claude/CLAUDE.local.md	text	optional
 .codex/AGENTS.override.md	text	optional

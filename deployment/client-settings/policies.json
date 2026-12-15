@@ -22,6 +22,7 @@
       "codegraph"
     ]
   ],
+  "commandcode-settings": [],
   "claude-settings": [
     [
       "env",
