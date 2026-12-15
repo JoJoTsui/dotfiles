@@ -30,9 +30,11 @@ jobs:
           export TMPDIR="$HOME/tmp" PIXI_HOME="$HOME/.pixi" XDG_CACHE_HOME="$HOME/.cache"
           mkdir -p "$TMPDIR" "$HOME/.local/bin"
           fail() { echo "$*" >&2; exit 1; }
-          DEPLOY_PLATFORM=linux DEPLOY_ARCH=x86_64
+          export DEPLOY_SOURCE="$PWD" DEPLOY_PLATFORM=linux DEPLOY_ARCH=x86_64
           source deployment/common.sh
+          source deployment/installer.sh
           source deployment/managers.sh
+          source deployment/releases.sh
           install_chezmoi
           install_pixi
           nu_pin=$(awk -F'|' '$1 == "nushell" { print $2 }' deployment/common-tools.tsv)

@@ -11,7 +11,9 @@ export TMPDIR="$controller_root/tmp"
 mkdir -p "$TMPDIR"
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 source "$DEPLOY_SOURCE/deployment/common.sh"
+source "$DEPLOY_SOURCE/deployment/installer.sh"
 source "$DEPLOY_SOURCE/deployment/managers.sh"
+source "$DEPLOY_SOURCE/deployment/releases.sh"
 install_pixi
 python_spec=$(common_python_spec)
 exec "$DEPLOY_PIXI" exec --spec "$python_spec" -- python \
