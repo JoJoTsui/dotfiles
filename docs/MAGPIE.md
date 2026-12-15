@@ -618,6 +618,14 @@ including `group/openai-stack`, explicitly. These choices limit the default
 provider set. Provider policies determine actual charges and reasoning
 effort. The catalog does not enforce a spending cap.
 
+Both DeepSeek routes use versionless provider ids
+(`opencode-go/deepseek-v4.1-flash` and `minimax-cn/DeepSeek-Flash`).
+Neither provider currently exposes a distinct 1017 id: both ids displayed
+version 1017 before the provider-side upgrades and display 1214 now, so
+the workhorse group already contains only the 1214-serving ids and there
+is no separate 1017 entry to keep selectable. If a provider later exposes
+a working 1017 id, restore it as a picker-only entry outside the groups.
+
 Subscription Astra and Sol draw on the same weekly ChatGPT account, so
 Astra-then-Sol in `group/conductor` is a model preference, not a quota
 fallback, and the two fail together when that account is exhausted. API
