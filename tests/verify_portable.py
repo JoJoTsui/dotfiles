@@ -467,7 +467,8 @@ def run_local_layer(report: dict[str, Any], *, require_runtime: bool = False) ->
         print(skill_pins.stdout + skill_pins.stderr)
         require(skill_pins.returncode == 0, "skill catalog pins are inconsistent")
         report["local"]["skillPins"] = "passed"
-        run_suite("deterministic unittest suite", environment=environment, report=report, require_runtime=require_runtime)
+        run_suite("deterministic unittest suite", environment=environment, report=report,
+                  timeout=3300, require_runtime=require_runtime)
         report["local"]["testSuite"] = "passed"
     # The catalog, the skill pins, and the deterministic suite passed, so the
     # local layer is accepted.

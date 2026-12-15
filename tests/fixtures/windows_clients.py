@@ -69,7 +69,18 @@ console.log(JSON.stringify({shellPath:settings.getShellPath(),result}));
     # dialog would. Trust is device state, not a deployment setting.
     trust = case.home / '.claude.json'
     settings = json.loads(trust.read_text()) if trust.is_file() else {}
-    settings.setdefault('projects', {})[str(project.resolve())] = {'hasTrustDialogAccepted': True}
+    projects = settings.setdefault('projects', {})
+    # Windows clients may canonicalize the working directory with a different
+    # separator, drive-letter case, or long-path prefix, so record every
+    # equivalent spelling the project directory can take.
+    resolved = project.resolve()
+    for candidate in (resolved, project):
+        text = str(candidate)
+        for key in (text, text.replace('\\', '/'), text.lower(), text.lower().replace('\\', '/'),
+                    '\\\\?\\' + text, '\\\\?\\' + text.lower()):
+            entry = projects.get(key, {})
+            entry['hasTrustDialogAccepted'] = True
+            projects[key] = entry
     trust.write_text(json.dumps(settings))
     command = json.loads((case.home / '.kimi-code/mcp.json').read_text())['mcpServers']['codegraph']
     codex = subprocess.run([overrides['DOTFILES_TEST_CODEX'], 'mcp', 'get', 'codegraph', '--json'],
@@ -82,7 +93,8 @@ console.log(JSON.stringify({shellPath:settings.getShellPath(),result}));
     claude = subprocess.run([overrides['DOTFILES_TEST_CLAUDE'], 'mcp', 'get', 'codegraph'],
                             cwd=project, env=environment, capture_output=True, text=True, timeout=45)
     case.assertEqual(claude.returncode, 0, claude.stderr)
-    case.assertIn('Connected', claude.stdout)
+    case.assertIn('Connected', claude.stdout,
+                  f"trusted project keys: {sorted(projects)}; project: {project}; resolved: {resolved}")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for client in ('kimi', 'opencode'):
         with socket.socket() as listener:
