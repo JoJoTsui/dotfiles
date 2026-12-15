@@ -492,7 +492,18 @@ Model mapping is explicit. To Magpie, the fork takes the profile's
 model and effort. To plain, the source thread's last model loses its
 provider prefix (`openai/gpt-6.3-astra` becomes `gpt-6.3-astra` on the
 plain provider) and keeps its last effort; a Magpie routing group has
-no plain equivalent and is refused. Herdr automatic restore stays on
+no plain equivalent and is refused. With `--to`, `--model` and
+`--effort` override the derived target values in either direction (for
+example `--to plain --model gpt-6.3-astra --effort medium` continues a
+Magpie fork on the subscription model); without `--to` they keep the
+neutral refusal, and a same-provider thread with an explicit override
+forks instead of delegating. Cross-provider forks can carry stored-item references the target backend
+never persisted, and a compaction model inherited from the source thread;
+the first turn then fails with an item-not-found error or a compact-task
+model error. The supported sequence is to compact the source thread under
+its own provider first (the full rollout history stays on disk; the model
+context becomes the compact summary), then fork and resume under the
+target profile. Herdr automatic restore stays on
 the neutral route; the fork form is an explicit operator action, after
 which the pane record points at the fork.
 

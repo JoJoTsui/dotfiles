@@ -1394,11 +1394,11 @@ def run_cross_scenarios(codex_bin, command):
                         return hashlib.sha256(Path(thread["path"]).read_bytes()).hexdigest()
                 return None
 
-            def cross_turn(device, source_id, target_name, target_provider):
+            def cross_turn(device, source_id, target_name, target_provider, extra_args=()):
                 before = len(target_provider.received())
                 argv_before = len(device.recorded_argv())
                 client = AppServerClient(
-                    [str(command), "--to", target_name, source_id],
+                    [str(command), "--to", target_name, *extra_args, source_id],
                     device.env(),
                     device.work,
                     timeout=180,
@@ -1467,6 +1467,33 @@ def run_cross_scenarios(codex_bin, command):
             base_before = (device.codex_home / "config.toml").read_bytes()
             direction(device, "alpha", "alpha-to-magpie")
             direction(device, "magpie", "magpie-to-plain")
+
+            created_explicit = create(device, "magpie")
+            explicit_entry = {
+                "name": "magpie-to-plain-explicit-model",
+                "source": created_explicit["id"],
+                "creation_exit": created_explicit["exit"],
+                "extra_root": created_explicit.get("extra_root"),
+            }
+            if created_explicit["id"]:
+                goal_call(device, "set", created_explicit["id"])
+                hash_before_explicit = rollout_hash(device, created_explicit["id"])
+                explicit_entry.update(
+                    cross_turn(
+                        device,
+                        created_explicit["id"],
+                        "plain",
+                        alpha,
+                        extra_args=["--model", "gpt-6.3-astra", "--effort", "medium"],
+                    )
+                )
+                if explicit_entry.get("fork_id"):
+                    response = goal_call(device, "get", explicit_entry["fork_id"])
+                    explicit_entry["goal_after"] = ((response or {}).get("result") or {}).get("goal")
+                explicit_entry["source_hash_unchanged"] = bool(hash_before_explicit) and hash_before_explicit == rollout_hash(
+                    device, created_explicit["id"]
+                )
+            report["scenarios"].append(explicit_entry)
             base_after = (device.codex_home / "config.toml").read_bytes()
             report["base_config_unchanged"] = base_before == base_after
             report["other_provider_preserved"] = "[model_providers.other]" in base_after.decode()

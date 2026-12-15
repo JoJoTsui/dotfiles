@@ -96,7 +96,13 @@ cross-profile form of the managed resume command:
 - To plain, the model mapping strips the first provider prefix segment
   (`openai/gpt-6.3-astra` becomes `gpt-6.3-astra`) and refuses routing
   group ids, which only the gateway serves. To Magpie, the profile's
-  model and effort win.
+  model and effort win. Explicit `--model` and `--effort` with `--to`
+  override the derived target values in either direction and are
+  resolved before the source model is read for mapping, so a group or
+  gateway source model never blocks a concrete named target. Without
+  `--to` they keep the neutral refusal, and a same-provider thread with
+  an explicit override forks instead of delegating, because the saved
+  settings are the thing being changed.
 
 ## Verification boundary
 
@@ -114,6 +120,16 @@ home with ephemeral ports; the live gateway was never part of the run.
 
 ## Known limitations
 
+- A forked thread's stored response-item references may not resolve on
+  another provider (items created with `store=false` on the source
+  gateway are unknown to the target backend), and its compaction model
+  lineage may name a source-provider model the target backend rejects.
+  Observed live in both directions of the subscription-to-Magpie
+  continuation: the first turn fails with item-not-found reconnects and
+  a compact-task model error. Compacting the source thread under its
+  own provider before forking is the supported sequence; the rollout
+  files retain the full history either way, while the active context
+  becomes the compact summary.
 - The fork retains conversation context, not prompt cache: the first
   turn on the new provider re-reads the whole history. Every conversion
   therefore adds one near-duplicate thread to the picker; the command

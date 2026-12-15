@@ -976,6 +976,119 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         self.assertFalse(any(value.startswith("model_catalog_json=") for value in self.overrides()))
         self.assertIn("not carried", result.stderr)
 
+    def test_cross_model_and_effort_without_to_are_refused(self):
+        for args in (
+            ("--model", "gpt-6.3-astra", "0199abcd-0000-4000-8000-0000000000e1"),
+            ("--effort", "medium", "0199abcd-0000-4000-8000-0000000000e1"),
+        ):
+            with self.subTest(args=args):
+                result = self.run_command(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.record.exists(), "the refused run reached codex")
+                self.assertIn("saved", result.stderr)
+
+    def test_cross_to_plain_explicit_model_bypasses_a_group_source(self):
+        source = "0199abcd-0000-4000-8000-0000000000e2"
+        fork = "0199abcd-0000-4000-8000-0000000000e3"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="group/workhorse", effort="ultra")
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        result = self.run_command("--to", "plain", "--model", "gpt-6.3-astra", "--effort", "medium", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fork_params = self.rpc_params("thread/fork")[-1]
+        self.assertEqual(fork_params["modelProvider"], "openai")
+        self.assertEqual(fork_params["model"], "gpt-6.3-astra")
+        self.assertEqual(fork_params["config"]["model_reasoning_effort"], "medium")
+        values = self.overrides()
+        self.assertIn('model_provider="openai"', values)
+        self.assertIn('model="gpt-6.3-astra"', values)
+        self.assertIn('model_reasoning_effort="medium"', values)
+
+    def test_cross_to_plain_explicit_prefixed_model_is_stripped(self):
+        source = "0199abcd-0000-4000-8000-0000000000e4"
+        fork = "0199abcd-0000-4000-8000-0000000000e5"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="minimax-cn/MiniMax-M4", effort="max")
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        result = self.run_command("--to", "plain", "--model", "openai/gpt-6.3-astra", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.rpc_params("thread/fork")[-1]["model"], "gpt-6.3-astra")
+
+    def test_cross_to_plain_minimax_source_maps_without_explicit_model(self):
+        source = "0199abcd-0000-4000-8000-0000000000e6"
+        fork = "0199abcd-0000-4000-8000-0000000000e7"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="minimax-cn/MiniMax-M4", effort="max")
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        result = self.run_command("--to", "plain", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fork_params = self.rpc_params("thread/fork")[-1]
+        self.assertEqual(fork_params["model"], "MiniMax-M4")
+        self.assertEqual(fork_params["config"]["model_reasoning_effort"], "max")
+
+    def test_cross_to_magpie_explicit_model_overrides_the_profile(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000e8"
+        fork = "0199abcd-0000-4000-8000-0000000000e9"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low")
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        result = self.run_command("--to", "magpie", "--model", "openai/gpt-6.3-astra", "--effort", "low", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fork_params = self.rpc_params("thread/fork")[-1]
+        self.assertEqual(fork_params["modelProvider"], "magpie")
+        self.assertEqual(fork_params["model"], "openai/gpt-6.3-astra")
+        self.assertEqual(fork_params["config"]["model_reasoning_effort"], "low")
+
+    def test_cross_same_provider_with_explicit_model_still_forks(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000ea"
+        fork = "0199abcd-0000-4000-8000-0000000000eb"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "magpie", str(work), model="magpie/conductor", effort="high")
+        self.write_rpc_config({"fork_id": fork, "goals": {}})
+        result = self.run_command("--to", "magpie", "--model", "group/chatgpt", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fork_params = self.rpc_params("thread/fork")[-1]
+        self.assertEqual(fork_params["modelProvider"], "magpie")
+        self.assertEqual(fork_params["model"], "group/chatgpt")
+
+    def test_cross_a_completed_goal_is_restored_when_the_fork_carries_none(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000ec"
+        fork = "0199abcd-0000-4000-8000-0000000000ed"
+        work = self.root / "work"
+        work.mkdir()
+        goal = {"objective": "synthetic completed goal", "status": "complete", "threadId": source}
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low", goal=goal)
+        self.write_rpc_config({"fork_id": fork, "goals": {source: goal}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        set_params = self.rpc_params("thread/goal/set")[-1]
+        self.assertEqual(set_params["threadId"], fork)
+        self.assertEqual(set_params["objective"], "synthetic completed goal")
+        self.assertEqual(set_params["status"], "complete")
+        self.assertEqual(set_params["origin"], "user")
+
+    def test_cross_a_fork_returning_the_source_id_never_deletes_it(self):
+        self.write_profile()
+        source = "0199abcd-0000-4000-8000-0000000000ee"
+        work = self.root / "work"
+        work.mkdir()
+        self.write_rollout(source, "openai", str(work), model="gpt-6.1-astra", effort="low")
+        self.write_rpc_config({"fork_id": source, "goals": {}})
+        result = self.run_command("--to", "magpie", source)
+        self.assertEqual(result.returncode, 5, result.stderr)
+        methods = [item.get("method") for item in self.rpc_recorded()["messages"]]
+        self.assertNotIn("thread/delete", methods)
+        self.assertFalse(self.record.exists(), "the source thread was resumed as a fork")
+        self.assertIn("source thread is preserved", result.stderr)
+
     def install_command_copy(self, live_root):
         destination = live_root / ".local" / "bin"
         destination.mkdir(parents=True, exist_ok=True)
@@ -1282,6 +1395,27 @@ class CodexCrossResumeRuntimeTests(unittest.TestCase):
         self.assertIsNotNone(goal, "the fork carries no goal")
         self.assertEqual(goal["objective"], codex_resume_runtime.CROSS_GOAL)
         self.assertEqual(goal["status"], "active")
+
+    def test_explicit_plain_model_receives_the_named_target(self):
+        entry = self.scenario("magpie-to-plain-explicit-model")
+        self.assertIsNotNone(entry["fork_id"])
+        self.assertEqual(entry["resume"]["modelProvider"], "alpha")
+        self.assertEqual(entry["resume"]["model"], "gpt-6.3-astra")
+        self.assertEqual(entry["resume"]["reasoningEffort"], "medium")
+        request = entry["thread_request"]
+        self.assertIsNotNone(request, "the explicit-model fork turn reached no endpoint")
+        self.assertEqual(request["label"], "alpha")
+        self.assertEqual(request["model"], "gpt-6.3-astra")
+        self.assertEqual(request["effort"], "medium")
+        self.assertIn(
+            os.path.realpath(entry["extra_root"]),
+            {os.path.realpath(root) for root in entry["resume"]["runtimeWorkspaceRoots"]},
+        )
+        goal = entry["goal_after"]
+        self.assertIsNotNone(goal, "the explicit fork carries no goal")
+        self.assertEqual(goal["objective"], codex_resume_runtime.CROSS_GOAL)
+        self.assertEqual(goal["status"], "active")
+        self.assertTrue(entry["source_hash_unchanged"])
 
     def test_source_rollouts_are_byte_identical(self):
         for name in ("alpha-to-magpie", "magpie-to-plain"):

@@ -43,6 +43,9 @@ options:
                  the base configuration's provider. The original thread
                  is left untouched and a new thread continues its
                  history under the target profile.
+  --model MODEL  with --to only: the fork target model instead of the
+                 derived profile or mapped value
+  --effort LEVEL with --to only: the fork target reasoning effort
 
 Without --cd the thread resumes in the directory it recorded. Codex asks
 which directory a resumed thread should use when that directory differs from
@@ -68,6 +71,9 @@ A
 thread already on the target provider resumes as itself, exactly like a
 resume without --to. --to needs an explicit session id and refuses --last.
 The fork stays in the source thread's worktree and runtime workspace roots.
+With --to, --model and --effort name the fork target directly; a thread
+already on the target provider still forks when either is given, because
+the saved settings are the thing being changed.
 --to has no version floor of its own beyond the 0.169.0 floor below: the
 fork path needs a server with thread/fork and thread/goal support, and
 without them the fork fails before any resume.
@@ -123,6 +129,8 @@ positional=0
 last=0
 cd_named=0
 fork_to=''
+fork_model=''
+fork_effort=''
 fork_mode=0
 passthrough=()
 user_overrides=()
@@ -141,8 +149,29 @@ while [ "$#" -gt 0 ]; do
             last=1
             shift
             ;;
-        -m|--model|--model=*)
-            refuse "$1" "$(preserved); an explicit model would replace the thread's saved model."
+        -m|--model)
+            [ "$#" -ge 2 ] || refuse "$1" "$(preserved); an explicit model needs a value."
+            [ -z "$fork_model" ] || refuse "--model" "the cross-profile target model is named twice."
+            fork_model=$2
+            shift 2
+            ;;
+        --model=*)
+            [ -z "$fork_model" ] || refuse "--model" "the cross-profile target model is named twice."
+            fork_model=${1#--model=}
+            [ -n "$fork_model" ] || refuse "$1" "$(preserved); an explicit model needs a value."
+            shift
+            ;;
+        --effort)
+            [ "$#" -ge 2 ] || refuse "$1" "$(preserved); an explicit effort needs a value."
+            [ -z "$fork_effort" ] || refuse "--effort" "the cross-profile target effort is named twice."
+            fork_effort=$2
+            shift 2
+            ;;
+        --effort=*)
+            [ -z "$fork_effort" ] || refuse "--effort" "the cross-profile target effort is named twice."
+            fork_effort=${1#--effort=}
+            [ -n "$fork_effort" ] || refuse "$1" "$(preserved); an explicit effort needs a value."
+            shift
             ;;
         --model-provider|--model-provider=*)
             refuse "$1" "$(preserved); an explicit provider would reroute the thread away from its saved provider."
@@ -252,6 +281,19 @@ if [ -n "$fork_to" ]; then
         refuse "--to $fork_to $session" "a cross-profile fork needs a session id (UUID); the first positional here is not one."
     fi
 fi
+
+# An explicit target model or effort selects the fork target, so it is
+# only meaningful together with --to. Without --to these options keep
+# the refusal every other selection gets.
+if [ -z "$fork_to" ] && { [ -n "$fork_model" ] || [ -n "$fork_effort" ]; }; then
+    refuse "--model/--effort" "$(preserved); an explicit model or effort would replace the saved model or reasoning effort of the thread being resumed. With --to it selects the fork target instead."
+fi
+case "$fork_model" in
+    *[[:space:]]*) refuse "--model $fork_model" "a cross-profile target model contains no whitespace." ;;
+esac
+case "$fork_effort" in
+    *[[:space:]]*) refuse "--effort $fork_effort" "a cross-profile target effort contains no whitespace." ;;
+esac
 
 # Codex trims the key of a configuration override before it applies it
 # (parse_overrides: `k.trim()`), so a spaced key would slip past a plain
@@ -706,7 +748,7 @@ PY
 fork_mode=0
 fork_cwd=''
 if [ -n "$fork_to" ]; then
-    resolved=$(CODEX_HOME="$codex_home_read" "$python" - "$session" "$fork_to" <<'PY'
+    resolved=$(CODEX_HOME="$codex_home_read" "$python" - "$session" "$fork_to" "$fork_model" "$fork_effort" <<'PY'
 import glob
 import json
 import os
@@ -716,6 +758,8 @@ import sys
 import tomllib
 
 session, fork_to = sys.argv[1], sys.argv[2]
+explicit_model = sys.argv[3] if len(sys.argv) > 3 else ""
+explicit_effort = sys.argv[4] if len(sys.argv) > 4 else ""
 
 
 def note(message):
@@ -906,10 +950,10 @@ if fork_to == "magpie":
     if profile is None:
         fail("no readable Magpie profile at %s; run the Magpie apply first" % profile_path)
     target_provider = "magpie"
-    target_model = profile.get("model")
+    target_model = explicit_model or profile.get("model")
     if not isinstance(target_model, str) or not target_model:
         fail("the Magpie profile at %s names no model; a cross-profile fork to magpie needs one" % profile_path)
-    target_effort = profile.get("model_reasoning_effort") or ""
+    target_effort = explicit_effort or profile.get("model_reasoning_effort") or ""
     if not isinstance(target_effort, str):
         target_effort = ""
     catalog_field = profile.get("model_catalog_json") or ""
@@ -929,14 +973,27 @@ else:
         named = base.get("model_provider")
         if isinstance(named, str) and named:
             target_provider = named
-    if not last_model:
-        fail("the source thread records no model; its plain-provider model cannot be derived")
-    if last_model.startswith("group/"):
-        fail("the source model %s is a Magpie routing group with no plain-provider equivalent; reselect a concrete model on the Magpie route first" % last_model)
-    target_model = last_model.split("/", 1)[1] if "/" in last_model else last_model
-    if not target_model:
-        fail("the source model %s has no plain-provider model after its prefix" % last_model)
-    target_effort = last_effort
+    # An explicit model is resolved before the source model is read for
+    # mapping: a group or gateway-prefixed source model must not block a
+    # concrete subscription target the operator named directly.
+    if explicit_model:
+        if explicit_model.startswith("group/"):
+            fail("the target model %s is a Magpie routing group with no plain-provider equivalent; name a concrete plain-provider model" % explicit_model)
+        target_model = explicit_model
+        prefix = target_provider + "/"
+        if target_model.startswith(prefix):
+            target_model = target_model[len(prefix):]
+        if not target_model:
+            fail("the target model %s has no plain-provider model after its prefix" % explicit_model)
+    else:
+        if not last_model:
+            fail("the source thread records no model; its plain-provider model cannot be derived")
+        if last_model.startswith("group/"):
+            fail("the source model %s is a Magpie routing group with no plain-provider equivalent; reselect a concrete model on the Magpie route first" % last_model)
+        target_model = last_model.split("/", 1)[1] if "/" in last_model else last_model
+        if not target_model:
+            fail("the source model %s has no plain-provider model after its prefix" % last_model)
+    target_effort = explicit_effort or last_effort
 
 
 def field(key, value):
@@ -998,7 +1055,7 @@ PY
         exit 3
     fi
 
-    if [ "$src_provider" = "$target_provider" ]; then
+    if [ "$src_provider" = "$target_provider" ] && [ -z "$fork_model" ] && [ -z "$fork_effort" ]; then
         printf 'dotfiles-codex-resume: the thread already runs on %s; resuming it as saved\n' "$target_provider" >&2
         fork_to=''
     else
@@ -1215,10 +1272,13 @@ try:
     if not new_id:
         note("the fork response carried no thread id; no resume was started")
         sys.exit(4)
+    if new_id == session:
+        # A server that returns the source id must never reach cleanup:
+        # deleting it would delete the original thread. Abort untouched.
+        note("the fork response returned the source thread id %s; refusing to resume or delete it, the source thread is preserved" % new_id)
+        sys.exit(5)
 
     problems = []
-    if new_id == session:
-        problems.append("the fork kept the source thread id")
     if result.get("modelProvider") != target_provider:
         problems.append("the fork reports provider %r, not %r" % (result.get("modelProvider"), target_provider))
     reported_cwd = result.get("cwd") or thread.get("cwd") or ""
@@ -1240,7 +1300,7 @@ try:
             note("refusing to resume an unverified fork (%s); the fork %s was left in place, delete it with: codex delete %s" % ("; ".join(problems), new_id, new_id))
         sys.exit(5)
 
-    if source_goal and source_goal.get("objective") and (source_goal.get("status") or "") != "complete":
+    if source_goal and source_goal.get("objective"):
         wanted = mapped(source_goal.get("status"))
         fork_goal = None
         response = rpc("thread/goal/get", {"threadId": new_id}, timeout=120)
