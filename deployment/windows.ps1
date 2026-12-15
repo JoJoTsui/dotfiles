@@ -1058,7 +1058,9 @@ function Get-WindowsTerminalSettingsPaths {
 function Add-WindowsTerminalNamedEntry($Entries, [string]$Name, $Value) {
     $result = @()
     foreach ($entry in @($Entries)) {
-        if ($null -ne $entry -and [string]$entry.name -ne $Name) { $result += $entry }
+        if ($null -eq $entry) { continue }
+        $nameProperty = $entry.PSObject.Properties['name']
+        if ($null -eq $nameProperty -or [string]$nameProperty.Value -ne $Name) { $result += $entry }
     }
     $result += $Value
     return ,$result
@@ -1115,8 +1117,14 @@ function Merge-WindowsTerminalSettings {
             param($settings)
             $scheme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mocha.json')) | ConvertFrom-Json
             $theme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mochaTheme.json')) | ConvertFrom-Json
-            Set-WindowsTerminalProperty $settings 'schemes' (Add-WindowsTerminalNamedEntry $settings.schemes 'Catppuccin Mocha' $scheme)
-            Set-WindowsTerminalProperty $settings 'themes' (Add-WindowsTerminalNamedEntry $settings.themes 'Catppuccin Mocha' $theme)
+            # StrictMode rejects a missing property, and a fresh settings file
+            # has no schemes or themes yet, so read them through PSObject.
+            $schemesProperty = $settings.PSObject.Properties['schemes']
+            $schemes = if ($null -ne $schemesProperty) { $schemesProperty.Value } else { @() }
+            $themesProperty = $settings.PSObject.Properties['themes']
+            $themes = if ($null -ne $themesProperty) { $themesProperty.Value } else { @() }
+            Set-WindowsTerminalProperty $settings 'schemes' (Add-WindowsTerminalNamedEntry $schemes 'Catppuccin Mocha' $scheme)
+            Set-WindowsTerminalProperty $settings 'themes' (Add-WindowsTerminalNamedEntry $themes 'Catppuccin Mocha' $theme)
             Set-WindowsTerminalProperty $settings 'theme' 'Catppuccin Mocha'
             $profilesProperty = $settings.PSObject.Properties['profiles']
             if ($null -eq $profilesProperty) {
