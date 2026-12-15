@@ -123,6 +123,7 @@ positional=0
 last=0
 cd_named=0
 fork_to=''
+fork_mode=0
 passthrough=()
 user_overrides=()
 
@@ -566,6 +567,82 @@ done <<< "$layer"
 for assignment in ${environment[@]+"${environment[@]}"}; do
     export "$assignment"
 done
+
+# A thread that saved the Magpie provider resumes with the Magpie model
+# catalog carried as one absolute-path override, scoped to this explicit
+# single-thread resume. The catalog replaces the process-wide model
+# list, which is why the neutral layer otherwise never carries it: here
+# the resumed thread is positively identified as a Magpie thread, so its
+# picker and model metadata come from the catalog its own provider
+# serves while its saved model and effort stay untouched. The picker,
+# --last, threads of other providers, and a missing or aliased catalog
+# keep the definitions-only layer exactly as before.
+if [ "$fork_mode" -eq 0 ] && [ "$last" -eq 0 ] && [[ "$session" =~ $session_id_pattern ]]; then
+    catalog_carry=$("$python" - "$session" "$codex_home_read" <<'PY'
+import glob
+import os
+import sqlite3
+import sys
+
+
+def linked(path):
+    if os.path.islink(path):
+        return "is a symlink"
+    if os.path.exists(path) and not os.path.isfile(path):
+        return "is not a regular file"
+    try:
+        links = os.stat(path).st_nlink
+    except OSError:
+        return None
+    if links > 1:
+        return "has another name"
+    return None
+
+
+def literal(value):
+    text = str(value)
+    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    text = text.replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+    return '"' + text + '"'
+
+
+session, codex_home = sys.argv[1], sys.argv[2]
+provider = ""
+for candidate in sorted(glob.glob(os.path.join(codex_home, "state_*.sqlite")), key=os.path.getmtime, reverse=True):
+    if os.path.islink(candidate) or not os.path.isfile(candidate):
+        continue
+    try:
+        connection = sqlite3.connect("file:%s?mode=ro" % candidate, uri=True)
+        try:
+            row = connection.execute(
+                "select model_provider from threads where id = ?", (session,)
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        continue
+    if row and isinstance(row[0], str):
+        provider = row[0]
+        break
+
+if provider != "magpie":
+    sys.exit(0)
+
+catalog = os.path.join(codex_home, "magpie-models.json")
+reason = linked(catalog) if os.path.lexists(catalog) else "is missing"
+if reason:
+    print("N\tthe model catalog at %s %s; not carried, the picker keeps the base catalog" % (catalog, reason))
+else:
+    print("O\tmodel_catalog_json=" + literal(catalog))
+PY
+    )
+    while IFS=$'\t' read -r kind first; do
+        case "$kind" in
+            O) generated+=("$first") ;;
+            N) printf 'dotfiles-codex-resume: %s\n' "$first" >&2 ;;
+        esac
+    done <<< "$catalog_carry"
+fi
 
 # Codex asks which working directory a resumed thread should use when the
 # thread's own directory differs from the current one, and its picker waits

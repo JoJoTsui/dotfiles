@@ -717,6 +717,139 @@ def drive_picker(argv, env, cwd, prompt_text="picker turn"):
     }
 
 
+def drive_model_picker(argv, env, cwd, first_prompt, second_prompt):
+    """Drive an explicit resume and its model picker in a pseudo terminal.
+
+    The thread opens on its saved settings, takes one ordinary turn, then
+    opens the model picker, which must list the carried catalog, selects
+    the highlighted catalog model and effort, and takes a second turn. The
+    caller asserts on the requests the fake providers received, so the
+    selection is proven by the turn it produced, not by screen text alone.
+    """
+    import fcntl
+    import pty
+    import select
+    import signal
+    import struct
+    import termios
+
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+    process = subprocess.Popen(
+        argv,
+        env=env,
+        cwd=str(cwd),
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        close_fds=True,
+        start_new_session=True,
+    )
+    os.close(slave)
+    screen = ""
+    steps = []
+    failure = ""
+    picker_saw_group = False
+
+    def write(data):
+        try:
+            os.write(master, data)
+        except OSError as error:
+            if error.errno not in (errno.EIO, errno.EPIPE):
+                raise
+
+    def read_until(predicate, deadline):
+        nonlocal screen
+        while time.time() < deadline:
+            readable, _, _ = select.select([master], [], [], 0.2)
+            if master in readable:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    return False
+                if not data:
+                    return False
+                screen += data.decode("utf-8", "replace")
+                if any(marker in plain(screen) for marker in UPDATE_PROMPT_MARKERS):
+                    raise RuntimeError(
+                        "the update prompt was on the screen; the run was stopped "
+                        "before any key could accept it"
+                    )
+            if predicate(plain(screen)):
+                return True
+        return False
+
+    def wait_until(predicate, limit, label):
+        if read_until(predicate, time.time() + limit):
+            steps.append(label)
+            return True
+        steps.append("%s: timed out" % label)
+        return False
+
+    def wait_for(markers, limit, label):
+        return wait_until(
+            lambda text: any(marker in text for marker in markers), limit, label
+        )
+
+    try:
+        if not wait_for(THREAD_MARKERS, 90.0, "the thread view rendered"):
+            failure = "the thread view did not render"
+        else:
+            write(first_prompt.encode())
+            time.sleep(1.5)
+            steps.append("wrote the first prompt in a write of its own")
+            write(b"\r")
+            steps.append("submitted the first prompt in a write of its own")
+            read_until(lambda text: False, time.time() + 10.0)
+            write(b"/model")
+            time.sleep(1.5)
+            write(b"\r")
+            steps.append("opened the model picker")
+            if wait_until(lambda text: "group/chatgpt" in text, 60.0, "the picker listed the catalog model"):
+                picker_saw_group = True
+            else:
+                picker_saw_group = "group/chatgpt" in plain(screen)
+                failure = "the model picker did not list the catalog model"
+            if not failure:
+                mark = len(plain(screen))
+                write(b"\r")
+                steps.append("selected the highlighted model")
+                time.sleep(2.0)
+                write(b"\r")
+                steps.append("accepted the highlighted effort")
+                if not wait_until(
+                    lambda text: len(text) > mark and any(marker in text[mark:] for marker in THREAD_MARKERS),
+                    60.0,
+                    "the thread view returned",
+                ):
+                    failure = "the thread view did not return after selection"
+                else:
+                    write(second_prompt.encode())
+                    time.sleep(1.5)
+                    steps.append("wrote the second prompt in a write of its own")
+                    write(b"\r")
+                    steps.append("submitted the second prompt in a write of its own")
+                    read_until(lambda text: False, time.time() + 10.0)
+                    write(b"\x03")
+    except RuntimeError as error:
+        failure = str(error)
+    finally:
+        if process.poll() is None:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except OSError:
+                pass
+        process.wait()
+        os.close(master)
+    return {
+        "status": "failed" if failure else "ran",
+        "error": failure,
+        "steps": steps,
+        "picker_saw_group": picker_saw_group,
+        "screen": plain(screen)[-2000:],
+    }
+
+
 def pty_blocker():
     """Whether the host hands out pseudo terminals, and why not when it does not."""
     detail = ""
@@ -1168,6 +1301,7 @@ def run_cross_scenarios(codex_bin, command):
         "codex_version": codex_version(codex_bin),
         "codex_binary": codex_bin,
         "command": str(command),
+        "pty": pty_blocker(),
         "scenarios": [],
     }
     alpha = FakeProvider("alpha")
@@ -1347,6 +1481,38 @@ def run_cross_scenarios(codex_bin, command):
                     response = goal_call(group_device, "get", group_entry["fork_id"])
                     group_entry["goal_after"] = ((response or {}).get("result") or {}).get("goal")
             report["scenarios"].append(group_entry)
+
+            picker_entry = {"name": "magpie-picker-catalog"}
+            created_picker = create(group_device, "magpie")
+            picker_entry["source"] = created_picker["id"]
+            picker_entry["creation_exit"] = created_picker["exit"]
+            if not report["pty"]["available"]:
+                picker_entry.update(status="blocked", error=report["pty"]["error"])
+            elif created_picker["id"]:
+                before_picker = len(magpie.received())
+                driven = drive_model_picker(
+                    [str(command), created_picker["id"]],
+                    group_device.env(use_shim=False),
+                    group_device.work,
+                    "picker baseline turn",
+                    "catalog picker turn",
+                )
+                received_picker = magpie.received()[before_picker:]
+
+                def last_with(marker):
+                    calls = [request for request in received_picker if marker in (request.get("user_text") or "")]
+                    return calls[-1] if calls else None
+
+                picker_entry.update(
+                    status=driven["status"],
+                    error=driven["error"],
+                    steps=driven["steps"],
+                    picker_saw_group=driven["picker_saw_group"],
+                    baseline_request=last_with("picker baseline turn"),
+                    selected_request=last_with("catalog picker turn"),
+                    screen_tail=driven["screen"][-1000:],
+                )
+            report["scenarios"].append(picker_entry)
     finally:
         for provider in (alpha, magpie, other):
             provider.close()

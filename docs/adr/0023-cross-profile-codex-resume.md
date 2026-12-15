@@ -61,9 +61,10 @@ cross-profile form of the managed resume command:
   unverified fork and reports its id.
 - The fork config carries the Magpie profile's `model_catalog_json` by
   absolute path. This is a scoped exception to ADR 0015: the catalog is
-  carried only into the one forked thread's config, never onto the
-  neutral resume path, where carrying it would replace the model
-  metadata of every other thread in the process.
+  carried only into the one forked thread's config. The neutral path
+  carries it only for an explicit resume of a thread that saved the
+  Magpie provider, under the ADR 0015 exception, and never for the
+  picker, `--last`, or a thread of another provider.
 - Goal status mapping on restore is `usageLimited` to `active` only.
   Paused, blocked, budget-limited (with its token budget), and complete
   goals keep their recorded state. A fallback `thread/goal/set` always

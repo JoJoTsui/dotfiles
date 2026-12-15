@@ -152,5 +152,16 @@ resume` is not a substitute: it always sends resolved settings.
   `model_catalog_json` resolves a model by its exact slug alone and replaces
   the active catalog for the whole process, so carrying it would take the
   model metadata away from the other threads resumed in the same run.
+- Exception for a thread that saved the Magpie provider: an explicit
+  resume of such a thread (never the picker and never `--last`) also
+  carries `model_catalog_json` by absolute path when the catalog file
+  exists unaliased in the resolved Codex home. The catalog replaces the
+  process-wide model list for that one-thread process, so its picker
+  lists the Magpie models and group metadata resolves from the catalog;
+  the saved model and effort are still untouched because a catalog
+  carries no selection. In-process thread switches after such a resume
+  inherit the catalog, which is acceptable because the process was
+  opened for that Magpie thread. A missing or aliased catalog keeps the
+  definitions-only behavior above.
 - The command is thin: no new package, no service, and no file outside the
   dotfiles source and the user's own Codex and Magpie state.

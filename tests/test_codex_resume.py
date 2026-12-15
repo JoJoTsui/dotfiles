@@ -908,6 +908,74 @@ if os.environ["KNOWN_THREAD"] in sys.argv:
         self.assertEqual(argv[argv.index("--cd") + 1], str(other))
         self.assertEqual(self.rpc_params("thread/fork")[-1]["cwd"], str(work))
 
+    def write_saved_provider(self, session_id, provider):
+        database = self.codex_home / "state_5.sqlite"
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute(
+                "create table threads (id text primary key, cwd text not null, model_provider text)"
+            )
+            connection.execute(
+                "insert into threads (id, cwd, model_provider) values (?, ?, ?)",
+                (session_id, str(self.home), provider),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+    def test_a_magpie_thread_resume_carries_the_model_catalog(self):
+        self.write_profile()
+        session = "0199abcd-0000-4000-8000-0000000000d1"
+        self.write_saved_provider(session, "magpie")
+        (self.codex_home / "magpie-models.json").write_text("{}")
+        result = self.run_command(session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = self.overrides()
+        self.assertIn('model_catalog_json="%s/magpie-models.json"' % self.codex_home, values)
+        selected = [
+            value for value in values
+            if value.split("=", 1)[0] in {"model", "model_provider", "model_reasoning_effort"}
+        ]
+        self.assertEqual(selected, [], "the catalog carry selected a model, provider, or effort")
+
+    def test_an_openai_thread_resume_never_carries_the_magpie_catalog(self):
+        self.write_profile()
+        session = "0199abcd-0000-4000-8000-0000000000d2"
+        self.write_saved_provider(session, "openai")
+        (self.codex_home / "magpie-models.json").write_text("{}")
+        result = self.run_command(session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(value.startswith("model_catalog_json=") for value in self.overrides()))
+
+    def test_the_picker_never_carries_the_magpie_catalog(self):
+        self.write_profile()
+        self.write_saved_provider("0199abcd-0000-4000-8000-0000000000d3", "magpie")
+        (self.codex_home / "magpie-models.json").write_text("{}")
+        result = self.run_command()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(value.startswith("model_catalog_json=") for value in self.overrides()))
+
+    def test_a_missing_model_catalog_is_not_carried(self):
+        self.write_profile()
+        session = "0199abcd-0000-4000-8000-0000000000d4"
+        self.write_saved_provider(session, "magpie")
+        result = self.run_command(session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(value.startswith("model_catalog_json=") for value in self.overrides()))
+        self.assertIn("not carried", result.stderr)
+
+    def test_an_aliased_model_catalog_is_not_carried(self):
+        self.write_profile()
+        session = "0199abcd-0000-4000-8000-0000000000d5"
+        self.write_saved_provider(session, "magpie")
+        outside = self.root / "outside-catalog.json"
+        outside.write_text("{}")
+        (self.codex_home / "magpie-models.json").symlink_to(outside)
+        result = self.run_command(session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(value.startswith("model_catalog_json=") for value in self.overrides()))
+        self.assertIn("not carried", result.stderr)
+
     def install_command_copy(self, live_root):
         destination = live_root / ".local" / "bin"
         destination.mkdir(parents=True, exist_ok=True)
@@ -1236,6 +1304,22 @@ class CodexCrossResumeRuntimeTests(unittest.TestCase):
     def test_the_base_config_and_its_other_providers_are_preserved(self):
         self.assertTrue(self.report["base_config_unchanged"])
         self.assertTrue(self.report["other_provider_preserved"])
+
+    def test_a_magpie_thread_picker_lists_the_carried_catalog(self):
+        entry = self.scenario("magpie-picker-catalog")
+        if entry.get("status") == "blocked":
+            self.skipTest("the host does not hand out pseudo terminals: %s" % entry.get("error"))
+        self.assertEqual(entry["status"], "ran", entry.get("error"))
+        self.assertTrue(entry["picker_saw_group"])
+        baseline = entry["baseline_request"]
+        self.assertIsNotNone(baseline, "the preserved-settings turn reached no endpoint")
+        self.assertEqual(baseline["label"], "magpie")
+        self.assertEqual(baseline["model"], "group/chatgpt")
+        self.assertEqual(baseline["effort"], "high")
+        selected = entry["selected_request"]
+        self.assertIsNotNone(selected, "the picker-selected turn reached no endpoint")
+        self.assertEqual(selected["label"], "magpie")
+        self.assertEqual(selected["model"], "group/chatgpt")
 
 
 class PickerListTests(unittest.TestCase):

@@ -412,10 +412,14 @@ model, and its saved reasoning effort are used as they were saved. The
 catalog is not carried: `model_catalog_json` resolves a model by its exact
 slug alone and replaces the active catalog for the whole process, so carrying
 it would take the model metadata away from the other threads resumed in the
-same run.
+same run. An explicit resume of a thread that saved the Magpie provider is
+the exception: the command carries the catalog by absolute path for that
+one process, so its picker lists the Magpie models while its saved model
+and effort stay untouched (see the ADR 0015 exception).
 
-The profile adapter has synthetic tests, and the approved Magpie 0.1.4404
-macOS ARM64 download matches the release-catalog digest. That payload was
+The profile adapter has synthetic tests, and the approved Magpie payload
+pinned at the time of that run (0.1.4404) macOS ARM64 download matched the
+release-catalog digest then in force. That payload was
 executed in an isolated synthetic home, with fabricated configuration and a
 fake gateway address, never against the device home, the live gateway, or a
 real credential. The run checked the payload digest before executing any of
