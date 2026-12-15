@@ -4,5 +4,8 @@
   "dependencies": {
     "command-code": "1.96.2"
   },
-  "trustedDependencies": []
+  "trustedDependencies": [],
+  "overrides": {
+    "@opentelemetry/api": "1.9.1"
+  }
 }

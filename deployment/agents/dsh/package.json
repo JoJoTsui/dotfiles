@@ -4,5 +4,8 @@
   "dependencies": {
     "@deepseek-ai/dsh": "0.3.0-rc.2"
   },
-  "trustedDependencies": []
+  "trustedDependencies": [],
+  "overrides": {
+    "@opentelemetry/api": "1.9.1"
+  }
 }

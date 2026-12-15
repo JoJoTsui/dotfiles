@@ -47,6 +47,10 @@ codegraph|bun|@colbymchenry/codegraph|-|1.6.7|exact|codegraph|all|1|always|-|24.
 fast-anything|bun|@el4cteo/fast-anything|-|1.8.1|exact|fast-anything|all|1|always|-|18.0.0|-|deployment/agents/fast-anything/bun.lock|-
 pnpm|bun|pnpm|-|12.21.0|exact|pnpm|all|1|always|-|18.0.0|pnpm|deployment/agents/pnpm/bun.lock|-
 qoder|native|qodercli|-|1.1.82|exact|qoder,qodercli|all|1|selectable|qodercli|-|-|https://qoder-ide.oss-accelerate.aliyuncs.com/qodercli/channels|{version}
+# dsh and commandcode pin @opentelemetry/api to 1.9.1 by manifest
+# override: their OpenTelemetry stacks peer-require <1.10.0, so an
+# unconstrained resolve hoists 1.10.0 and Bun warns on every install.
+# Remove the overrides when both stacks peer-allow the resolved API.
 dsh|bun|@deepseek-ai/dsh|-|0.3.0-rc.2|exact|dsh|all|1|selectable|-|24.9.0|-|deployment/agents/dsh/bun.lock|-
 dsh-tui|bun|@deepseek-harness-tui/dsh-tui|-|0.21.2|exact|dsh-tui,dst|all|1|selectable|-|22.19.0|-|deployment/agents/dsh-tui/bun.lock|-
 commandcode|bun|command-code|-|1.96.2|exact|commandcode,command-code,cmdc|all|1|selectable|-|22.0.0|-|deployment/agents/commandcode/bun.lock|-
