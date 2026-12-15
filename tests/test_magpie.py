@@ -3116,23 +3116,23 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(self.commands(), [])
     def test_the_release_catalog_owns_the_pinned_linux_digests(self):
         rows = (CATALOG / "releases.tsv").read_text(encoding="utf-8").splitlines()
-        self.assertIn("magpie|0.1.4404|linux-amd64|https://github.com/yetone/magpie/releases/download/"
-                      "v0.1.4404/magpie-cli-linux-amd64|"
-                      "8d22941cff747677d09dce8131e74d76f06f0acfc1af249f942cbbbec058dfba", rows)
-        self.assertIn("magpie|0.1.4404|linux-arm64|https://github.com/yetone/magpie/releases/download/"
-                      "v0.1.4404/magpie-cli-linux-arm64|"
-                      "0ff5d9a9baedde4b8038a8ab8b08cfe3ad859afc721186da17b45386f94f763c", rows)
+        self.assertIn("magpie|0.1.6492|linux-amd64|https://github.com/yetone/magpie/releases/download/"
+                      "v0.1.6492/magpie-cli-linux-amd64|"
+                      "d18a233728ced506838d6b35cbea49793f6c4e0dd3f76db04ff0e0e95ec1380d", rows)
+        self.assertIn("magpie|0.1.6492|linux-arm64|https://github.com/yetone/magpie/releases/download/"
+                      "v0.1.6492/magpie-cli-linux-arm64|"
+                      "6dedbc78f09151413070e67a946537c5153f5c4d2d9d80918aae9c6a64dd0dc9", rows)
         # The catalog also pins the macOS CLI assets used when the app is absent.
-        self.assertIn("magpie|0.1.4404|macos-amd64|https://github.com/yetone/magpie/releases/download/"
-                      "v0.1.4404/magpie-cli-darwin-amd64|"
-                      "d939a17e93956a50bc433d1a5356a3da0d7fc960c1988c7fa2890416ba11bfaa", rows)
-        self.assertIn("magpie|0.1.4404|macos-arm64|https://github.com/yetone/magpie/releases/download/"
-                      "v0.1.4404/magpie-cli-darwin-arm64|"
-                      "2d43868faee771f4c92d8e9d9fd13a79e83bdc3752fe34271304b6da8dd5e132", rows)
+        self.assertIn("magpie|0.1.6492|macos-amd64|https://github.com/yetone/magpie/releases/download/"
+                      "v0.1.6492/magpie-cli-darwin-amd64|"
+                      "d6e9a5cc41dbf4db45261cb7d417253edcc3e89fe684b812d261716a2e66c3a4", rows)
+        self.assertIn("magpie|0.1.6492|macos-arm64|https://github.com/yetone/magpie/releases/download/"
+                      "v0.1.6492/magpie-cli-darwin-arm64|"
+                      "7d9c037dae61bb7384efc296c24055464797759c889eeec4558698915b3763b5", rows)
         # The catalog carries the Windows targets too, so the version and the
         # digests of the release live in one place for the later adapter.
-        self.assertTrue(any(row.startswith("magpie|0.1.4404|windows-amd64|") for row in rows))
-        self.assertTrue(any(row.startswith("magpie|0.1.4404|windows-arm64|") for row in rows))
+        self.assertTrue(any(row.startswith("magpie|0.1.6492|windows-amd64|") for row in rows))
+        self.assertTrue(any(row.startswith("magpie|0.1.6492|windows-arm64|") for row in rows))
     def test_the_release_catalog_validates(self):
         script = self.root / "release.sh"
         script.write_text(
