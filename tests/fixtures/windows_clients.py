@@ -64,6 +64,13 @@ console.log(JSON.stringify({shellPath:settings.getShellPath(),result}));
     verify_codegraph_indexing(case, overrides['DOTFILES_TEST_CODEGRAPH'], environment, source)
     project = case.root / 'native-client-unindexed'
     project.mkdir()
+    # Claude Code does not start a user-scoped MCP server in a folder it has
+    # not trusted, so the fixture trusts the project the way the device's own
+    # dialog would. Trust is device state, not a deployment setting.
+    trust = case.home / '.claude.json'
+    settings = json.loads(trust.read_text()) if trust.is_file() else {}
+    settings.setdefault('projects', {})[str(project.resolve())] = {'hasTrustDialogAccepted': True}
+    trust.write_text(json.dumps(settings))
     command = json.loads((case.home / '.kimi-code/mcp.json').read_text())['mcpServers']['codegraph']
     codex = subprocess.run([overrides['DOTFILES_TEST_CODEX'], 'mcp', 'get', 'codegraph', '--json'],
                            cwd=project, env=environment, capture_output=True, text=True, timeout=45)
