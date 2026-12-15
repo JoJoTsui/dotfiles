@@ -153,11 +153,15 @@ def main():
 
         check("Windows executable and path roundtrip", interoperability)
         report["phase"] = "deployment"
-        command = ["/bin/bash", SOURCE / "bootstrap.sh", "--home", home, "--role", arguments.role]
+        # Account gateway wiring belongs to the operator's device. Synthetic
+        # installs must not probe or borrow the real account's gateway.
+        command = ["/bin/bash", SOURCE / "bootstrap.sh", "--home", home,
+                   "--role", arguments.role, "--no-magpie"]
         planned = run([*command, "--plan"])
         plan = json.loads(planned.stdout)
         require(plan["profile"] == f"wsl-{arguments.role}" and plan["arch"] == arguments.arch,
                 "Bootstrap did not detect the actual WSL profile and Linux architecture")
+        require(plan.get("magpie") is False, "synthetic installation excludes account gateway wiring")
         require(not plan["settings"]["systemChanges"] and not plan["settings"]["loginShellChanges"],
                 "Ordinary WSL bootstrap must remain user-scoped")
         extra_registry = home / ".pixi/manifests/pixi-global.toml"
