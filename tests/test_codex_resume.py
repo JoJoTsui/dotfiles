@@ -1407,7 +1407,14 @@ class CodexResumeRuntimeTests(unittest.TestCase):
         self.fail("the scenario %s did not run" % name)
 
     def test_the_version_under_test_is_the_pinned_one(self):
-        self.assertIn("0.169.0", self.report["codex_version"])
+        expected = None
+        catalog = SOURCE / "deployment/agents/providers.tsv"
+        for line in catalog.read_text(encoding="utf-8").splitlines():
+            fields = line.split("|")
+            if len(fields) > 4 and fields[0] == "codex" and fields[1] == "bun":
+                expected = fields[4]
+        self.assertIsNotNone(expected, "the catalog pins no bun codex")
+        self.assertIn(expected, self.report["codex_version"])
 
     def test_the_live_gateway_is_never_part_of_the_experiment(self):
         for name, port in self.report["ports"].items():

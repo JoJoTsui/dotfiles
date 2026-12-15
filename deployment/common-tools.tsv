@@ -3,8 +3,8 @@
 # whose host is the pvc endpoint itself.
 uv|uv==0.13.6|uv=uv,uvx=uvx|all|yes
 bun|bun==1.4.2|bun=bun,bunx=bunx|unix|yes
-nodejs|nodejs==26.12.1|node=node|all|yes
-codex|codex==0.174.0|codex=codex|all|yes
+nodejs|nodejs==26.13.1|node=node|all|yes
+codex|codex==0.177.4|codex=codex|all|yes
 nushell|nushell==0.117.0|nu=nu|all|yes
 bash|bash==5.3|bash=bash|linux,wsl|yes
 zsh|zsh==5.9.2|zsh=zsh|unix|yes

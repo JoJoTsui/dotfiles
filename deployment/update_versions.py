@@ -204,6 +204,10 @@ def verify_manager_digests(root: Path) -> None:
         "rustup": _read_constant(root / "deployment/common.sh", "RUSTUP_VERSION"),
     }
     for manager, version in versions.items():
+        # Pixi carries no inline digest to verify (see the source table
+        # comment): it is resolved and verified at install time instead.
+        if manager not in MANAGER_DIGEST_SOURCES:
+            continue
         rows = pinned.get(manager, {})
         if set(rows) != set(MANAGER_DIGEST_SOURCES[manager]["targets"]):
             raise VersionError(f"{manager} digest rows do not cover every supported target")
@@ -1102,10 +1106,11 @@ def verify_agent_engines(root: Path) -> None:
 
 def run_schema_tests(root: Path) -> None:
     environment = {key: value for key, value in os.environ.items()
-                   if not key.startswith(("DOTFILES_", "XDG_", "BUN_", "PIXI_", "NPM_", "ATUIN_",
-                                          "CARGO_", "RUSTUP_", "UV_", "PIP_", "KIMI_", "PI_",
-                                          "OPENCODE_", "CODEX_", "CLAUDE_", "MINIMAX_", "MAVIS_",
-                                          "QODER_"))
+                   if (key == "DOTFILES_TEST_CHEZMOI"
+                       or not key.startswith(("DOTFILES_", "XDG_", "BUN_", "PIXI_", "NPM_", "ATUIN_",
+                                              "CARGO_", "RUSTUP_", "UV_", "PIP_", "KIMI_", "PI_",
+                                              "OPENCODE_", "CODEX_", "CLAUDE_", "MINIMAX_", "MAVIS_",
+                                              "QODER_")))
                    and key not in ("GLM_API_TOKEN", "KIMI_API_KEY", "GLM_BASE_URL", "HTTP_PROXY_URL",
                                    "ANTHROPIC_AUTH_TOKEN", "CONTEXT7_TOKEN", "NODE_OPTIONS", "ENV", "BASH_ENV")}
     with tempfile.TemporaryDirectory(prefix="dotfiles-version-schema-") as temporary:
