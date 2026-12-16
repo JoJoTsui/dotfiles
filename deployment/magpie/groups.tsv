@@ -1,6 +1,6 @@
 # Routing group catalog. One row per group the deployment ensures.
 #
-# id|members|routing|stays|listed|purpose
+# id|members|routing|stays|listed|purpose|context
 #
 # id        the group name an agent selects as "group/<id>". A row names a
 #           group the deployment owns: the apply creates it and keeps its
@@ -20,9 +20,11 @@
 # listed    yes when the group appears in an agent's picker, no when it stays
 #           reachable only as another group's member.
 # purpose   what the group is for.
-chatgpt|chatgpt.sol:medium,chatgpt.terra:high|drain|auto|yes|weekly ChatGPT quota
-openai-stack|group/chatgpt,openai.sol:medium,openai.terra:high,conductor.kimi:max|drain|auto|yes|manual OpenAI stack with Terra
-conductor|chatgpt.astra,openai.astra,conductor.codex-sol:medium,conductor.minimax,conductor.kimi:max|drain|auto|yes|planning and diagnosis on subscription Astra then API Astra, Sol, M4 and K3.1 Pro
-workhorse|conductor.deepseek:high,workhorse.minimax-deepseek:high|drain|auto|yes|daily execution on DeepSeek V4.1 Flash via OpenCode Go then MiniMax
-auto-gpt-6-astra|chatgpt.astra,openai.astra|drain|auto|yes|GPT-6 Astra: codex, openai
-advisor|chatgpt.astra,openai.astra,conductor.minimax,conductor.kimi:max|drain|auto|yes|review on subscription Astra then API Astra, MiniMax M4 and K3.1 Pro
+# context  smallest tells agents the smallest effective member window, so a
+#          mixed group never advertises a request its capped members cannot serve.
+chatgpt|chatgpt.sol:medium,chatgpt.terra:high|drain|auto|yes|weekly ChatGPT quota|smallest
+openai-stack|group/chatgpt,openai.sol:medium,openai.terra:high,conductor.kimi:max|drain|auto|yes|manual OpenAI stack with Terra|smallest
+conductor|chatgpt.astra:medium,openai.astra:medium,conductor.codex-sol:medium,conductor.minimax:max,conductor.kimi:max|drain|auto|yes|planning and diagnosis on subscription Astra then API Astra, Sol, M4 and K3.1 Pro|smallest
+workhorse|conductor.deepseek:max,workhorse.minimax-deepseek:max|drain|auto|yes|daily execution on DeepSeek V4.1 Flash via OpenCode Go then MiniMax|smallest
+auto-gpt-6-astra|chatgpt.astra:medium,openai.astra:medium|drain|auto|yes|GPT-6 Astra: codex, openai|smallest
+advisor|chatgpt.astra:medium,openai.astra:medium,conductor.minimax:max,conductor.kimi:max|drain|auto|yes|review on subscription Astra then API Astra, MiniMax M4 and K3.1 Pro|smallest

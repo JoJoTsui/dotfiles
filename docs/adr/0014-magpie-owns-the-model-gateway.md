@@ -2,8 +2,9 @@
 
 The deployment adopts Magpie as the single model gateway at
 `127.0.0.1:3425` and splits ownership three ways: the repo owns the *intent*
-(model-provider catalog, model ids, group membership, which agent uses which
-group, and Claude Code's hand-written settings), Magpie owns *credentials and
+(model-provider catalog, model ids, explicit model contexts, group membership,
+fixed member and agent default efforts, which agent uses which group, and
+Claude Code's hand-written settings), Magpie owns *credentials and
 generated state* (provider keys, accounts, usage, Pi's `models.json`, DSH's
 Magpie route, and Codex's separate Magpie profile/catalog), and Codex's base
 configuration and authentication remain device-owned. We rejected
@@ -32,7 +33,14 @@ thinking levels) that would drift from Magpie's catalog.
   key-based providers in Magpie's masked TUI; apply never passes keys in argv.
   Existing providers are adopted without rewriting credentials.
 - `dotfiles-magpie status` is the only supported way to see drift; opening the
-  app is not part of verification.
+  app is not part of verification. It checks the explicit context of every
+  directly picked model, the smallest-window policy of every managed group,
+  and the default effort of every supported agent.
+- Explicit contexts are model-owned settings written before groups. A group
+  advertises its smallest effective member window, including nested groups,
+  and Codex's generated catalog uses that bound for compaction. The previous
+  contexts, group policies and supported agent effort fields are retained in
+  the private backup's `optimization.tsv`, without provider credentials.
 - Codex's base `config.toml` and `auth.json` remain protected by before/after
   content guards and private backups. The selected separate-profile exception
   permits only `magpie codex scope profile` followed by a profile model

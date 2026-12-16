@@ -922,6 +922,38 @@ magpie_catalog_models() {
     return 0
 }
 
+# The explicit context catalog: provider/model, positive token count.
+magpie_catalog_specs() {
+    local file=$1 line id context provider model
+    MAGPIE_SPEC_MODEL=(); MAGPIE_SPEC_CONTEXT=()
+    MAGPIE_SPEC_IDS=''
+    MAGPIE_SPEC_CONTEXT_ROWS=''
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        magpie_row_fields "$line" 2 spec || return 1
+        id=${MAGPIE_ROW_FIELDS[0]}; context=${MAGPIE_ROW_FIELDS[1]}
+        case "$id" in
+            */*) provider=${id%%/*}; model=${id#*/} ;;
+            *) magpie_fail "invalid model id: $id"; return 1 ;;
+        esac
+        magpie_name_ok "$provider" || { magpie_fail "invalid model id: $id"; return 1; }
+        magpie_name_ok "$model" || { magpie_fail "invalid model id: $id"; return 1; }
+        case "$context" in
+            ''|*[!0-9]*) magpie_fail "invalid model context for $id"; return 1 ;;
+        esac
+        [ "$context" -gt 0 ] || { magpie_fail "invalid model context for $id"; return 1; }
+        if magpie_list_contains "$MAGPIE_SPEC_IDS" "$id"; then
+            magpie_fail "duplicate model spec: $id"
+            return 1
+        fi
+        MAGPIE_SPEC_MODEL+=("$id"); MAGPIE_SPEC_CONTEXT+=("$context")
+        MAGPIE_SPEC_IDS="$MAGPIE_SPEC_IDS|$id|"
+        MAGPIE_SPEC_CONTEXT_ROWS="$MAGPIE_SPEC_CONTEXT_ROWS|$id=$context|"
+    done < "$file"
+    return 0
+}
+
 # Whether a group reaches a model role, directly or through a nested group.
 # A group that only nests groups which nest nothing has no model role, and a
 # cycle of group references reaches none either.
@@ -942,23 +974,24 @@ magpie_group_reaches_role() {
     return 1
 }
 
-# The routing group catalog: id, members, routing, stays, listed, purpose.
+# The routing group catalog: id, members, routing, stays, listed, purpose, context.
 magpie_catalog_groups() {
-    local file=$1 line id members routing stays listed purpose member
+    local file=$1 line id members routing stays listed purpose context member
     local -a member_list
-    MAGPIE_GROUP_ID=(); MAGPIE_GROUP_MEMBER=(); MAGPIE_GROUP_ROUTING=(); MAGPIE_GROUP_STAYS=(); MAGPIE_GROUP_LISTED=()
+    MAGPIE_GROUP_ID=(); MAGPIE_GROUP_MEMBER=(); MAGPIE_GROUP_ROUTING=(); MAGPIE_GROUP_STAYS=(); MAGPIE_GROUP_LISTED=(); MAGPIE_GROUP_CONTEXT=()
     MAGPIE_GROUP_IDS=''
     MAGPIE_GROUP_MEMBERS=''
     MAGPIE_GROUP_ROUTING_ROWS=''
     MAGPIE_GROUP_STAYS_ROWS=''
     MAGPIE_GROUP_LISTED_ROWS=''
+    MAGPIE_GROUP_CONTEXT_ROWS=''
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
-        magpie_row_fields "$line" 6 group || return 1
+        magpie_row_fields "$line" 7 group || return 1
         id=${MAGPIE_ROW_FIELDS[0]}; members=${MAGPIE_ROW_FIELDS[1]}
         routing=${MAGPIE_ROW_FIELDS[2]}; stays=${MAGPIE_ROW_FIELDS[3]}
-        listed=${MAGPIE_ROW_FIELDS[4]}; purpose=${MAGPIE_ROW_FIELDS[5]}
+        listed=${MAGPIE_ROW_FIELDS[4]}; purpose=${MAGPIE_ROW_FIELDS[5]}; context=${MAGPIE_ROW_FIELDS[6]}
         magpie_name_ok "$id" || { magpie_fail "invalid group id: $id"; return 1; }
         if magpie_list_contains "$MAGPIE_GROUP_IDS" "$id"; then
             magpie_fail "duplicate group id: $id"
@@ -983,13 +1016,18 @@ magpie_catalog_groups() {
             *) magpie_fail "invalid group listed flag: $listed"; return 1 ;;
         esac
         [ -n "$purpose" ] || { magpie_fail "group has no purpose: $id"; return 1; }
+        case "$context" in
+            smallest) ;;
+            *) magpie_fail "unknown group context policy: $context"; return 1 ;;
+        esac
         MAGPIE_GROUP_ID+=("$id"); MAGPIE_GROUP_MEMBER+=("$members")
-        MAGPIE_GROUP_ROUTING+=("$routing"); MAGPIE_GROUP_STAYS+=("$stays"); MAGPIE_GROUP_LISTED+=("$listed")
+        MAGPIE_GROUP_ROUTING+=("$routing"); MAGPIE_GROUP_STAYS+=("$stays"); MAGPIE_GROUP_LISTED+=("$listed"); MAGPIE_GROUP_CONTEXT+=("$context")
         MAGPIE_GROUP_IDS="$MAGPIE_GROUP_IDS|$id|"
         MAGPIE_GROUP_MEMBERS="$MAGPIE_GROUP_MEMBERS|$id=$members|"
         MAGPIE_GROUP_ROUTING_ROWS="$MAGPIE_GROUP_ROUTING_ROWS|$id=$routing|"
         MAGPIE_GROUP_STAYS_ROWS="$MAGPIE_GROUP_STAYS_ROWS|$id=$stays|"
         MAGPIE_GROUP_LISTED_ROWS="$MAGPIE_GROUP_LISTED_ROWS|$id=$listed|"
+        MAGPIE_GROUP_CONTEXT_ROWS="$MAGPIE_GROUP_CONTEXT_ROWS|$id=$context|"
     done < "$file"
     return 0
 }
@@ -1142,17 +1180,17 @@ magpie_catalog_picked() {
     return 0
 }
 
-# The agent wiring catalog: agent, group, owner, enabled.
+# The agent wiring catalog: agent, group, owner, enabled, default effort.
 magpie_catalog_wiring() {
-    local file=$1 line agent group owner enabled
+    local file=$1 line agent group owner enabled effort
     MAGPIE_WIRING_AGENT=(); MAGPIE_WIRING_GROUP=(); MAGPIE_WIRING_OWNER=(); MAGPIE_WIRING_ENABLED=()
-    MAGPIE_WIRING_ROWS=''
+    MAGPIE_WIRING_EFFORT=(); MAGPIE_WIRING_ROWS=''
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
-        magpie_row_fields "$line" 4 wiring || return 1
+        magpie_row_fields "$line" 5 wiring || return 1
         agent=${MAGPIE_ROW_FIELDS[0]}; group=${MAGPIE_ROW_FIELDS[1]}
-        owner=${MAGPIE_ROW_FIELDS[2]}; enabled=${MAGPIE_ROW_FIELDS[3]}
+        owner=${MAGPIE_ROW_FIELDS[2]}; enabled=${MAGPIE_ROW_FIELDS[3]}; effort=${MAGPIE_ROW_FIELDS[4]}
         magpie_name_ok "$agent" || { magpie_fail "invalid wiring agent: $agent"; return 1; }
         case "$group" in
             -|group/*) ;;
@@ -1166,8 +1204,18 @@ magpie_catalog_wiring() {
             yes|no) ;;
             *) magpie_fail "invalid wiring enabled flag: $enabled"; return 1 ;;
         esac
+        case "$effort" in
+            none|minimal|low|medium|high|xhigh|max) ;;
+            -)
+                case "$agent" in
+                    dsh-tui|minimax-code) ;;
+                    *) magpie_fail "wiring agent $agent needs a default effort"; return 1 ;;
+                esac ;;
+            *) magpie_fail "unknown wiring effort: $effort"; return 1 ;;
+        esac
         MAGPIE_WIRING_AGENT+=("$agent"); MAGPIE_WIRING_GROUP+=("$group")
         MAGPIE_WIRING_OWNER+=("$owner"); MAGPIE_WIRING_ENABLED+=("$enabled")
+        MAGPIE_WIRING_EFFORT+=("$effort")
         MAGPIE_WIRING_ROWS="$MAGPIE_WIRING_ROWS|$agent=$group=$owner=$enabled|"
     done < "$file"
     return 0
@@ -1351,21 +1399,21 @@ magpie_supervision_check_adapters() {
 magpie_catalog_validate() {
     local dir=${1:-}
     [ -n "$dir" ] || dir=$(magpie_catalog_dir)
-    local providers="$dir/providers.tsv" models="$dir/models.tsv"
+    local providers="$dir/providers.tsv" models="$dir/models.tsv" specs="$dir/specs.tsv"
     local groups="$dir/groups.tsv" wiring="$dir/wiring.tsv" visible="$dir/visible.tsv"
     local plugins="$dir/plugins.tsv" picked="$dir/picked.tsv"
     local families="$dir/families.tsv" supervision="$dir/supervision.tsv"
     local file line member role candidates candidate id provider agent names name family
     local member_list_text entry executor mechanism enabled wired group owner
-    local pair_index pick_index gateway_agent supervisor line_number
+    local pair_index pick_index gateway_agent supervisor line_number picked_ids=''
     local -a candidate_list member_list name_list entry_list
-    for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
+    for file in "$providers" "$models" "$specs" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
         [ -f "$file" ] || { magpie_fail "catalog is missing: ${file##*/}"; return 1; }
         [ ! -L "$file" ] || { magpie_fail "catalog is a symlink: ${file##*/}"; return 1; }
     done
     # No catalog value carries a credential. The scan runs before the shape
     # checks, so a pasted key is reported as a credential.
-    for file in "$providers" "$models" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
+    for file in "$providers" "$models" "$specs" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
         line_number=0
         while IFS= read -r line || [ -n "$line" ]; do
             line_number=$((line_number + 1))
@@ -1388,6 +1436,7 @@ magpie_catalog_validate() {
     magpie_catalog_supervision "$supervision" || return 1
     magpie_catalog_visible "$visible" || return 1
     magpie_catalog_picked "$picked" || return 1
+    magpie_catalog_specs "$specs" || return 1
     magpie_catalog_plugins "$plugins" || return 1
     # Every model candidate names a declared Magpie provider.
     while IFS= read -r line || [ -n "$line" ]; do
@@ -1523,6 +1572,10 @@ magpie_catalog_validate() {
         IFS=, read -r -a entry_list <<< "$entries"
         for entry in "${entry_list[@]}"; do
             case "$entry" in
+                group/*|auto/*) ;;
+                *) picked_ids="$picked_ids|$entry|" ;;
+            esac
+            case "$entry" in
                 group/*)
                     id=${entry#group/}
                     if ! magpie_list_contains "$MAGPIE_GROUP_IDS" "$id"; then
@@ -1555,6 +1608,27 @@ magpie_catalog_validate() {
                         return 1
                     fi ;;
             esac
+        done
+    done < "$picked"
+    for id in "${MAGPIE_SPEC_MODEL[@]}"; do
+        if ! magpie_list_contains "$picked_ids" "$id"; then
+            magpie_fail "model spec is not a directly picked model: $id"
+            return 1
+        fi
+    done
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        agent=${line%%|*}; entries=${line#*|}
+        IFS=, read -r -a entry_list <<< "$entries"
+        for entry in "${entry_list[@]}"; do
+            case "$entry" in
+                group/*|auto/*) continue ;;
+            esac
+            if ! magpie_list_contains "$MAGPIE_SPEC_IDS" "$entry"; then
+                magpie_fail "picked model has no context spec: $entry"
+                return 1
+            fi
         done
     done < "$picked"
     # The picker check above already requires each selected group to be visible.
@@ -2278,6 +2352,102 @@ magpie_group_field() {
     printf '%s\n' "$1" | awk -v field="$2" '
         $1 == field { print $2; exit }
     '
+}
+
+# One stored group context policy, read without emitting any provider data.
+magpie_group_context_current() {
+    local id=$1 file python
+    file="${XDG_CONFIG_HOME:-$HOME/.config}/magpie/providers.json"
+    python=$(magpie_python) || return 1
+    "$python" - "$file" "$id" <<'PYTHON'
+import json
+import sys
+
+path, wanted = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+except FileNotFoundError:
+    data = {}
+groups = data.get("groups", []) if isinstance(data, dict) else None
+if not isinstance(groups, list):
+    raise SystemExit(1)
+for group in groups:
+    if not isinstance(group, dict) or group.get("id") != wanted:
+        continue
+    context = group.get("context", 0)
+    if context is None or context == 0:
+        print("largest")
+    elif context == -1:
+        print("smallest")
+    elif isinstance(context, int) and not isinstance(context, bool) and context > 0:
+        print(context)
+    else:
+        raise SystemExit(1)
+    break
+else:
+    print("largest")
+PYTHON
+}
+
+# One model's effective context and whether its own explicit spec owns it.
+magpie_model_context_current() {
+    local id=$1 output value own
+    output=$(magpie_run model spec "$id" 2>/dev/null) || return 1
+    value=$(printf '%s\n' "$output" | awk '$1 == "context" { print $2; exit }')
+    own=$(printf '%s\n' "$output" | awk '$1 == "context" && /yours · --context auto/ { print "yes"; exit }')
+    case "$value" in
+        *k|*K) value=${value%?}; value=$((value * 1000)) ;;
+        *m|*M) value=${value%?}; value=$((value * 1000000)) ;;
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    printf '%s|%s\n' "$value" "${own:-no}"
+}
+
+# The agent-wide effort for direct picks. Managed group members pin their own
+# effort; Claude Code and Pi keep this field in the repo-owned settings merge.
+magpie_agent_effort_current() {
+    local agent=$1 output file python
+    case "$agent" in
+        codex|opencode|dsh)
+            output=$(magpie_run "$agent" effort 2>/dev/null) || return 1
+            printf '%s\n' "$output" | awk '
+                NF == 0 { next }
+                $NF ~ /^(default|none|minimal|low|medium|high|xhigh|max)$/ {
+                    print $NF; found = 1; exit
+                }
+                END { if (!found) exit 1 }
+            ' ;;
+        claude|pi)
+            if [ "$agent" = claude ]; then
+                file="$HOME/.claude/settings.json"
+            else
+                file="$HOME/.pi/agent/settings.json"
+            fi
+            python=$(magpie_python) || return 1
+            "$python" - "$file" "$agent" <<'PYTHON'
+import json
+import sys
+
+path, agent = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+except FileNotFoundError:
+    data = {}
+except (OSError, ValueError):
+    raise SystemExit(1)
+if agent == "claude":
+    value = data.get("env", {}).get("CLAUDE_CODE_EFFORT_LEVEL", "default")
+else:
+    value = data.get("defaultThinkingLevel", "default")
+if value not in {"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}:
+    raise SystemExit(1)
+print(value)
+PYTHON
+            ;;
+        *) return 1 ;;
+    esac
 }
 
 # The candidates of one model role whose provider the gateway knows.
@@ -4046,6 +4216,7 @@ magpie_apply() {
     local fatal='' missing='' manual='' manual_fatal='' guard='unchanged' backup='' codex_before codex_after codex_auth_before codex_auth_after forced profile_failed
     local id recorded names name version plugin_state state status client_migration=no policies='' report=''
     local MAGPIE_DSH_COMPACT_GROUP='' MAGPIE_DSH_COMPACT_BEFORE=''
+    local MAGPIE_SPEC_BEFORE='' MAGPIE_GROUP_CONTEXT_BEFORE='' MAGPIE_EFFORT_BEFORE='' optimization_rows=''
     # The advisor routes the state records when a step is not gated.
     local MAGPIE_MINIMAX_ADVISOR='' MAGPIE_CLAUDE_ADVISOR='' planned='' written=''
     # The scope the separate Codex profile is selected under, set by the
@@ -4334,6 +4505,27 @@ $role (source: $source; variable: $variable)"
         MAGPIE_ROLE_STATUS="$MAGPIE_ROLE_STATUS|$role=resolved|"
     done
 
+    DEPLOY_STEP=magpie-apply.specs
+    for (( index=0; index<${#MAGPIE_SPEC_MODEL[@]}; index++ )); do
+        id=${MAGPIE_SPEC_MODEL[index]}; desired=${MAGPIE_SPEC_CONTEXT[index]}
+        if ! magpie_list_contains "$live" "$id"; then
+            printf 'dotfiles: magpie: the model %s is not served; its context spec is skipped\n' "$id"
+            continue
+        fi
+        report=$(magpie_model_context_current "$id") ||
+            { magpie_fail "cannot read the context of model $id"; return 1; }
+        current=${report%|*}; own=${report#*|}
+        MAGPIE_SPEC_BEFORE="$MAGPIE_SPEC_BEFORE
+$id|$current|$own"
+        if [ "$current" != "$desired" ] || [ "$own" != yes ]; then
+            change="$change
+model-spec:$id"
+            printf 'dotfiles: magpie: the model %s will use an explicit context of %s tokens\n' "$id" "$desired"
+        else
+            printf 'dotfiles: magpie: the model %s has an explicit context of %s tokens\n' "$id" "$desired"
+        fi
+    done
+
     # The ChatGPT allowance, measured before a group that drains the account
     # is wired. A spent account is not a failure: the group drains to its next
     # member. The operator must know which member will serve.
@@ -4363,19 +4555,28 @@ $role (source: $source; variable: $variable)"
         MAGPIE_GROUP_MODELS="$MAGPIE_GROUP_MODELS|$group=$desired|"
         routing=$(magpie_list_value "$MAGPIE_GROUP_ROUTING_ROWS" "$group")
         stays=$(magpie_list_value "$MAGPIE_GROUP_STAYS_ROWS" "$group")
+        context=${MAGPIE_GROUP_CONTEXT[index]}
         if magpie_group_present "$group"; then
             output=$(magpie_run group "$group" 2>/dev/null || true)
             current=$(magpie_group_models "$output")
             current_routing=$(magpie_group_field "$output" routing)
             current_stays=$(magpie_group_field "$output" stays)
+            current_context=$(magpie_group_context_current "$group") ||
+                { magpie_fail "cannot read the context policy of group $group"; return 1; }
+            MAGPIE_GROUP_CONTEXT_BEFORE="$MAGPIE_GROUP_CONTEXT_BEFORE
+$group|$current_context"
             if [ "$current" != "$desired" ] || [ "$current_routing" != "$routing" ] ||
-               [ "$current_stays" != "$stays" ]; then
+               [ "$current_stays" != "$stays" ] || [ "$current_context" != "$context" ]; then
                 change="$change
 group-set:$group"
                 printf 'dotfiles: magpie: the group %s will be set to %s\n' "$group" "$desired"
                 if [ "$current_routing" != "$routing" ] || [ "$current_stays" != "$stays" ]; then
                     printf 'dotfiles: magpie: the group %s routing is %s and stays is %s; the catalog says %s and %s\n' \
                         "$group" "${current_routing:-unset}" "${current_stays:-unset}" "$routing" "$stays"
+                fi
+                if [ "$current_context" != "$context" ]; then
+                    printf 'dotfiles: magpie: the group %s context is %s; the catalog says %s\n' \
+                        "$group" "$current_context" "$context"
                 fi
             else
                 printf 'dotfiles: magpie: the group %s holds %s\n' "$group" "$desired"
@@ -4423,6 +4624,33 @@ visible:$agent"
         change="$change
 picked:$agent"
         printf 'dotfiles: magpie: the agent %s will pick %s\n' "$agent" "$desired"
+    done
+
+    DEPLOY_STEP=magpie-apply.efforts
+    for (( index=0; index<${#MAGPIE_WIRING_AGENT[@]}; index++ )); do
+        agent=${MAGPIE_WIRING_AGENT[index]}; desired=${MAGPIE_WIRING_EFFORT[index]}
+        [ "$desired" != - ] || continue
+        [ "${MAGPIE_WIRING_ENABLED[index]}" = yes ] || continue
+        if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
+        if magpie_minimax_code_skipped "$agent"; then continue; fi
+        if magpie_opencode_skipped "$agent"; then continue; fi
+        if magpie_codex_profile_skipped "$agent"; then continue; fi
+        case "$agent" in
+            claude|pi)
+                # Without the merger the apply has no supported writer for
+                # these settings; status still reports their current value.
+                command -v client_settings_magpie_pending >/dev/null 2>&1 || continue ;;
+        esac
+        current=$(magpie_agent_effort_current "$agent") ||
+            { magpie_fail "cannot read the thinking effort of agent $agent"; return 1; }
+        MAGPIE_EFFORT_BEFORE="$MAGPIE_EFFORT_BEFORE
+$agent|$current"
+        if [ "$current" != "$desired" ]; then
+            change="$change
+effort:$agent"
+            printf 'dotfiles: magpie: the agent %s thinking effort will be %s; it is %s\n' \
+                "$agent" "$desired" "$current"
+        fi
     done
 
     DEPLOY_STEP=magpie-apply.wiring
@@ -4621,6 +4849,42 @@ client-settings"
             fi
         done
 
+        DEPLOY_STEP=magpie-apply.optimization-backup
+        if [ -n "$backup" ] &&
+           [ -n "$MAGPIE_SPEC_BEFORE$MAGPIE_GROUP_CONTEXT_BEFORE$MAGPIE_EFFORT_BEFORE" ]; then
+            # Model own=no means restore with model spec <id> --context auto.
+            # Group largest maps to group set <id> context=largest. Agent
+            # default maps to <agent> effort default; Claude and Pi restore
+            # from their settings backups instead.
+            optimization_rows=''
+            while IFS='|' read -r id current own; do
+                if [ -n "$id" ]; then optimization_rows="${optimization_rows}model|$id|$current|$own"$'\n'; fi
+            done <<< "$MAGPIE_SPEC_BEFORE"
+            while IFS='|' read -r id current; do
+                if [ -n "$id" ]; then optimization_rows="${optimization_rows}group|$id|$current"$'\n'; fi
+            done <<< "$MAGPIE_GROUP_CONTEXT_BEFORE"
+            while IFS='|' read -r id current; do
+                if [ -n "$id" ]; then optimization_rows="${optimization_rows}effort|$id|$current"$'\n'; fi
+            done <<< "$MAGPIE_EFFORT_BEFORE"
+            (umask 077; : >> "$backup/optimization.tsv") ||
+                { magpie_fail 'cannot create the private Magpie optimization record'; return 1; }
+            printf '%s\n' '# model|id|tokens|own; group|id|context; effort|agent|value' \
+                "${optimization_rows%$'\n'}" >> "$backup/optimization.tsv" ||
+                { magpie_fail 'cannot record the previous Magpie model and agent settings'; return 1; }
+            chmod 600 "$backup/optimization.tsv" ||
+                { magpie_fail 'cannot protect the previous Magpie model and agent settings'; return 1; }
+        fi
+
+        DEPLOY_STEP=magpie-apply.specs
+        for (( index=0; index<${#MAGPIE_SPEC_MODEL[@]}; index++ )); do
+            id=${MAGPIE_SPEC_MODEL[index]}; desired=${MAGPIE_SPEC_CONTEXT[index]}
+            if printf '%s\n' "$change" | grep -qx "model-spec:$id"; then
+                magpie_run model spec "$id" --context "$desired" >/dev/null ||
+                    { magpie_fail "cannot set the context of model $id"; return 1; }
+                printf 'dotfiles: magpie: the model %s context was set to %s tokens\n' "$id" "$desired"
+            fi
+        done
+
         DEPLOY_STEP=magpie-apply.groups
         for (( index=0; index<${#MAGPIE_GROUP_ID[@]}; index++ )); do
             group=${MAGPIE_GROUP_ID[index]}
@@ -4629,12 +4893,13 @@ client-settings"
             routing=$(magpie_list_value "$MAGPIE_GROUP_ROUTING_ROWS" "$group")
             stays=$(magpie_list_value "$MAGPIE_GROUP_STAYS_ROWS" "$group")
             listed=$(magpie_list_value "$MAGPIE_GROUP_LISTED_ROWS" "$group")
+            context=${MAGPIE_GROUP_CONTEXT[index]}
             if printf '%s\n' "$change" | grep -qx "group-add:$group"; then
-                magpie_run group add "$group" "models=$desired" "routing=$routing" "stays=$stays" "listed=$listed" >/dev/null ||
+                magpie_run group add "$group" "models=$desired" "routing=$routing" "stays=$stays" "listed=$listed" "context=$context" >/dev/null ||
                     { magpie_fail "cannot create the Magpie group $group"; return 1; }
                 printf 'dotfiles: magpie: the group %s was created\n' "$group"
             elif printf '%s\n' "$change" | grep -qx "group-set:$group"; then
-                magpie_run group set "$group" "models=$desired" "routing=$routing" "stays=$stays" "listed=$listed" >/dev/null ||
+                magpie_run group set "$group" "models=$desired" "routing=$routing" "stays=$stays" "listed=$listed" "context=$context" >/dev/null ||
                     { magpie_fail "cannot update the Magpie group $group"; return 1; }
                 printf 'dotfiles: magpie: the group %s was updated\n' "$group"
             fi
@@ -4741,6 +5006,26 @@ client-settings"
             fi
             printf 'dotfiles: magpie: the agent %s is wired to %s\n' "$agent" "$group"
         done <<< "$change"
+
+        DEPLOY_STEP=magpie-apply.efforts
+        for (( index=0; index<${#MAGPIE_WIRING_AGENT[@]}; index++ )); do
+            agent=${MAGPIE_WIRING_AGENT[index]}; desired=${MAGPIE_WIRING_EFFORT[index]}
+            case "$agent" in
+                codex|opencode|dsh) ;;
+                *) continue ;;
+            esac
+            if ! printf '%s\n' "$change" | grep -qx "effort:$agent" &&
+               ! printf '%s\n' "$change" | grep -qx "wiring:$agent:.*"; then
+                continue
+            fi
+            current=$(magpie_agent_effort_current "$agent") ||
+                { magpie_fail "cannot recheck the thinking effort of agent $agent after wiring"; return 1; }
+            if [ "$current" != "$desired" ]; then
+                magpie_run "$agent" effort "$desired" >/dev/null ||
+                    { magpie_fail "cannot set the thinking effort of agent $agent"; return 1; }
+                printf 'dotfiles: magpie: the agent %s thinking effort was set to %s\n' "$agent" "$desired"
+            fi
+        done
 
         DEPLOY_STEP=magpie-apply.minimax-advisor
         # The advisor runs after the wiring loop, because the entry it
@@ -5013,7 +5298,8 @@ magpie_group_current() {
     expected=$(magpie_group_models_for "$group") || return 1
     [ -n "$expected" ] && [ "$expected" = "$(magpie_group_models "$output")" ] &&
         [ "$(magpie_group_field "$output" routing)" = "$(magpie_list_value "$MAGPIE_GROUP_ROUTING_ROWS" "$group")" ] &&
-        [ "$(magpie_group_field "$output" stays)" = "$(magpie_list_value "$MAGPIE_GROUP_STAYS_ROWS" "$group")" ]
+        [ "$(magpie_group_field "$output" stays)" = "$(magpie_list_value "$MAGPIE_GROUP_STAYS_ROWS" "$group")" ] &&
+        [ "$(magpie_group_context_current "$group")" = "$(magpie_list_value "$MAGPIE_GROUP_CONTEXT_ROWS" "$group")" ]
 }
 
 magpie_ask() {
@@ -5245,10 +5531,9 @@ magpie_client_settings_file() {
 
 # The required client wiring of one agent, read from the live settings file.
 # The client-settings templates are the writer and this is the same contract:
-# Claude's gateway endpoint, its work tiers on the wired group, and its cheap
-# aliases and classifier on the pinned Terra route, the gateway's Terra family;
-# Pi's default provider,
-# model, and thinking level. Three fields are deliberately never read: the
+# Claude's gateway endpoint, its work tiers, aliases, classifier and direct-pick
+# effort; Pi's default provider, model, and thinking level. Three fields are
+# deliberately never read: the
 # credential ANTHROPIC_AUTH_TOKEN, Claude's own model alias, which the client
 # may rewrite after a run, and CLAUDE_CODE_SUBAGENT_MODEL, which the device
 # owns and may override without becoming deployment drift.
@@ -5269,13 +5554,15 @@ magpie_client_wiring_state() {
                 "[\"env\",\"ANTHROPIC_DEFAULT_OPUS_MODEL\"]|$group" \
                 "[\"env\",\"ANTHROPIC_DEFAULT_SONNET_MODEL\"]|$group" \
                 "[\"env\",\"ANTHROPIC_SMALL_FAST_MODEL\"]|$MAGPIE_CLAUDE_AUX_MODEL" \
-                "[\"env\",\"CLAUDE_CODE_AUTO_MODE_MODEL\"]|$MAGPIE_CLAUDE_AUX_MODEL")
+                "[\"env\",\"CLAUDE_CODE_AUTO_MODE_MODEL\"]|$MAGPIE_CLAUDE_AUX_MODEL" \
+                '["env","CLAUDE_CODE_EFFORT_LEVEL"]|max')
             ;;
         pi)
             spec=$(printf '%s\n' \
                 '["defaultProvider"]|magpie' \
                 "[\"defaultModel\"]|$group" \
-                "[\"modelThinkingLevels\",\"magpie/$group\"]|high")
+                '["defaultThinkingLevel"]|max' \
+                "[\"modelThinkingLevels\",\"magpie/$group\"]|max")
             ;;
         *) return 1 ;;
     esac
@@ -5355,7 +5642,7 @@ magpie_dsh_compact_state() {
 # required piece is a failing status.
 magpie_status() {
     local index role preset source required group agent proxy output models
-    local known guard='' missing='' state credential version name plugin_state current desired count
+    local known guard='' missing='' state credential version name plugin_state current desired count own
     local enabled report keys recovery dsh_compact_state dsh_excluded=no codex_excluded=no
     local minimax_excluded=no minimax_advisor_state claude_excluded=no
     local opencode_excluded=no
@@ -5452,11 +5739,37 @@ magpie_status() {
                 missing="$missing plugin $name" ;;
         esac
     done
+    for (( index=0; index<${#MAGPIE_SPEC_MODEL[@]}; index++ )); do
+        id=${MAGPIE_SPEC_MODEL[index]}; desired=${MAGPIE_SPEC_CONTEXT[index]}
+        if ! magpie_list_contains "$published_ids" "$id"; then
+            printf 'spec|%s|not served\n' "$id"
+            continue
+        fi
+        if ! report=$(magpie_model_context_current "$id"); then
+            printf 'spec|%s|unreadable\n' "$id"
+            missing="$missing spec $id"
+            continue
+        fi
+        current=${report%|*}; own=${report#*|}
+        printf 'spec|%s|%s\n' "$id" "$current"
+        if [ "$current" != "$desired" ] || [ "$own" != yes ]; then
+            missing="$missing spec $id"
+        fi
+    done
     for (( index=0; index<${#MAGPIE_GROUP_ID[@]}; index++ )); do
         group=${MAGPIE_GROUP_ID[index]}
         if output=$(magpie_run group "$group" 2>/dev/null); then
             models=$(magpie_group_models "$output")
             printf 'group|%s|%s\n' "$group" "$models"
+            if current_context=$(magpie_group_context_current "$group"); then
+                printf 'group-context|%s|%s\n' "$group" "$current_context"
+                if [ "$current_context" != "$(magpie_list_value "$MAGPIE_GROUP_CONTEXT_ROWS" "$group")" ]; then
+                    missing="$missing context of group $group"
+                fi
+            else
+                printf 'group-context|%s|unreadable\n' "$group"
+                missing="$missing context of group $group"
+            fi
             case "$group" in
                 workhorse|conductor|advisor)
                     if ! magpie_group_current "$group" "$output" "$published_ids"; then
@@ -5521,6 +5834,23 @@ magpie_status() {
         if [ "$agent" = opencode ] && [ "$opencode_excluded" = yes ]; then
             printf 'wiring|opencode|excluded\n'
             continue
+        fi
+        desired=${MAGPIE_WIRING_EFFORT[index]}
+        if [ "$desired" = - ]; then
+            case "$agent" in
+                dsh-tui) printf 'effort|%s|inherited\n' "$agent" ;;
+                minimax-code) printf 'effort|%s|client-default\n' "$agent" ;;
+            esac
+        elif [ "$enabled" = yes ]; then
+            if current=$(magpie_agent_effort_current "$agent"); then
+                printf 'effort|%s|%s\n' "$agent" "$current"
+                if [ "$current" != "$desired" ]; then
+                    missing="$missing effort of agent $agent"
+                fi
+            else
+                printf 'effort|%s|unreadable\n' "$agent"
+                missing="$missing effort of agent $agent"
+            fi
         fi
         # Claude's and Pi's settings are the deployment's own wiring, so the
         # status reads the live files instead of echoing the catalog intent.

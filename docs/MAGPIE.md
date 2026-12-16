@@ -607,16 +607,16 @@ from the configuration, which holds the official provider's key.
 
 | Route | Members in drain order | Intended work |
 | --- | --- | --- |
-| `group/workhorse` | [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go), DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`) | Daily implementation, tests and helper tasks. Both members request high effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
-| `group/advisor` | ChatGPT subscription GPT-6.3 Astra, OpenAI API GPT-6.3 Astra, MiniMax M4 when served, Kimi K3.1 Pro | Native advice, OpenCode review and independent verification |
-| `group/conductor` | ChatGPT subscription GPT-6.3 Astra, OpenAI API GPT-6.3 Astra, subscription Sol, MiniMax M4 when served, Kimi K3.1 Pro | Planning, repeated failures and Codex checkpoints |
+| `group/workhorse` | [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go), DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`) | Daily implementation, tests and helper tasks. Both members request max effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
+| `group/advisor` | ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, MiniMax M4 at max when served, Kimi K3.1 Pro at max | Native advice, OpenCode review and independent verification |
+| `group/conductor` | ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, subscription Sol at medium, MiniMax M4 at max when served, Kimi K3.1 Pro at max | Planning, repeated failures and Codex checkpoints |
 
 The three groups omit Zed. Conductor and advisor use OpenAI API Astra only
 as the fallback behind subscription Astra, so they still serve Astra when
 the ChatGPT quota is exhausted. A user can still select other routes,
 including `group/openai-stack`, explicitly. These choices limit the default
-provider set. Provider policies determine actual charges and reasoning
-effort. The catalog does not enforce a spending cap.
+provider set. Provider policies determine actual charges. The catalog does
+not enforce a spending cap.
 
 Both DeepSeek routes use versionless provider ids
 (`opencode-go/deepseek-v4.1-flash` and `minimax-cn/DeepSeek-Flash`).
@@ -815,6 +815,64 @@ is preserved even on the deployment's usual ports (7890-7894): when the
 deployment reuses one, `DEPLOY_PROXY_URL` names it but no PID is recorded, so
 the apply writes it into the gateway like any other device proxy.
 
+## Context windows and thinking effort
+
+[The model-spec catalog](../deployment/magpie/specs.tsv) gives every directly
+picked provider model an explicit context. Apply writes these before groups,
+so group windows are calculated from the new member limits:
+
+| Context | Models |
+| --- | --- |
+| 272,000 | GPT-6.3 Astra through ChatGPT and the OpenAI API |
+| 500,000 | GPT-6.2 Sol, GPT-6.1 Sol and GPT-6.1 Terra through ChatGPT and the OpenAI API |
+| 1,000,000 | DeepSeek V4.1 Flash through OpenCode Go, DeepSeek Flash, MiniMax M3.1 Flash and MiniMax M4 through MiniMax |
+| 400,000 | Zed GPT-6 Luna |
+| 1,048,576 | Kimi K3.1 Pro and Kimi for Coding |
+
+The OpenAI API Astra price rises from $8/$40 to $16/$60 per million
+input/output tokens above 272K. The explicit cap keeps that model in its
+lower-price context band. API Sol and Terra use the same 500K context as
+their ChatGPT-managed counterparts, reducing their previous 922K windows to
+align capacity across providers. DeepSeek, MiniMax M3.1 Flash and M4 use
+1,000,000 tokens. Magpie treats an explicitly set window as a full-window
+choice: for a 1M model, Codex's catalog omits the lower
+`auto_compact_token_limit` that would otherwise force compaction at 272K.
+A separate provider or model compaction threshold still takes precedence.
+
+Every managed group declares `context=smallest`. Its advertised and compaction
+window is the smallest effective member window, including nested groups, so a
+mixed route cannot promise capacity that a capped member cannot serve.
+Conductor, advisor and auto-Astra therefore have a 272K window; ChatGPT,
+OpenAI-stack and workhorse have 500K, 500K and 1M respectively.
+
+A group member's `:effort` overrides the agent-wide effort for that member.
+Astra is medium, Sol medium, Terra high, and DeepSeek, M4 and Kimi max in
+their managed groups. `group/openai-stack` uses ChatGPT first, then the API
+Sol and Terra at those same efforts, then Kimi at max. Workhorse uses max for
+both DeepSeek members. A member with no suffix follows the agent default.
+
+The fifth field of [wiring.tsv](../deployment/magpie/wiring.tsv) sets the
+agent default for direct model picks. Claude Code, Codex, OpenCode, Pi and
+DSH use `max`; Magpie writes Codex, OpenCode and DSH through their `effort`
+fields, while the client-settings merge writes Claude's
+`CLAUDE_CODE_EFFORT_LEVEL` and Pi's `defaultThinkingLevel`. The workhorse
+entry in Pi's `modelThinkingLevels` also pins that route to max. DSH TUI inherits
+DSH. Group member overrides take precedence over this default.
+
+Magpie has no per-model default-effort setting for an arbitrary provider.
+Consequently, direct Astra picks follow the agent default, rather than the
+medium default of the managed Astra groups; select `group/conductor`,
+`group/advisor` or `group/auto-gpt-6-astra` for a guaranteed medium Astra
+request. MiniMax Code exposes only its `model` field to Magpie, not `effort`,
+so managed M4 and other group routes guarantee max while direct picks retain
+the client default.
+
+`status` prints `spec|<model>|<tokens>`, `group-context|<group>|<policy>`
+and `effort|<agent>|<level>`. A missing model-owned context, a changed group
+window policy, or an effort mismatch fails the check. A standalone apply
+updates Magpie-owned fields; the full deployment additionally merges Claude
+and Pi's repo-owned settings.
+
 ## Group semantics
 
 The [group catalog](../deployment/magpie/groups.tsv) gives the candidate order,
@@ -836,7 +894,7 @@ serves:
 - `auto/gpt-6.1-sol`: codex → openai → zed, all medium
 - `auto/gpt-6.1-terra`: codex → openai, both high (the Zed Student plan refuses Terra)
 - `auto/gpt-6-luna`: codex → openai → zed → opencode go, agent effort
-- `group/auto-gpt-6-astra`: Codex 6.3 Astra → OpenAI 6.3 Astra, agent effort; each
+- `group/auto-gpt-6-astra`: Codex 6.3 Astra → OpenAI 6.3 Astra, both medium; each
   provider falls back to its older GPT-6 Astra when it is available
 
 `deployment/magpie/families.tsv` declares the three gateway routes: the name
@@ -856,7 +914,8 @@ remaining groups are available to the catalog's five agents; only the default
 differs. The picked list puts the preferred provider-prefixed models beside
 the groups, so a failed route can be replaced by an exact provider/model on
 the spot. A group member's `:effort` fixes the reasoning for that route; a
-directly picked model uses the agent's own thinking level.
+directly picked model uses the agent default described in
+[context windows and thinking effort](#context-windows-and-thinking-effort).
 
 The template sets `model: opus` and maps every tier — Fable, Opus, Sonnet,
 Haiku, the legacy small-model alias, and the auto-mode classifier — to
@@ -934,6 +993,20 @@ retained:
 - every `~/.dsh/profiles/*/cordis.patch.yml`
 - `minimax/config.yaml`, MiniMax Code's configuration
 - `dsh-compact-model.txt`, the previous compaction model (0600)
+- `optimization.tsv`, the previous served-model contexts, existing-group
+  window policies and agent efforts changed by the model optimization (0600)
+
+`optimization.tsv` contains model IDs and settings, never provider credentials
+or a copy of Magpie's `providers.json`. Its model row is
+`model|<provider/model>|<tokens>|<yes|no>`: restore `own=yes` with `magpie
+model spec <provider/model> --context <tokens>`, and `own=no` with `--context
+auto` to return to the inherited vendor window. A group row is
+`group|<id>|<policy>`; restore it with `magpie group set <id>
+context=<policy>`. An effort row is `effort|<agent>|<level>`; restore Codex,
+OpenCode or DSH with `magpie <agent> effort <level>`, using `default` when the
+field was previously unset. Restore Claude and Pi from their settings backups
+instead. The record covers only the optimization fields, not a general group
+or provider rollback.
 
 To roll back a compaction choice, read `dsh-compact-model.txt` first. The
 record may be blank, which means the previous field was unset: the pinned

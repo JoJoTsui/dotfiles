@@ -4,13 +4,14 @@
 {{- if and (has .platform (list "macos" "linux" "wsl")) (eq (env "DOTFILES_SETTINGS_MAGPIE") "true") }}
   "defaultProvider": "magpie",
   "defaultModel": "group/workhorse",
+  "defaultThinkingLevel": "max",
 {{- end }}
   "skills": {{ list (joinPath .chezmoi.homeDir ".agents" "skills") | toPrettyJson }},
   "enableInstallTelemetry": false,
   "tuiMode": "fullscreen",
 {{- if and (has .platform (list "macos" "linux" "wsl")) (eq (env "DOTFILES_SETTINGS_MAGPIE") "true") }}
   "modelThinkingLevels": {
-    "magpie/group/workhorse": "high"
+    "magpie/group/workhorse": "max"
   },
 {{- end }}
   "terminal": {

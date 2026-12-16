@@ -110,6 +110,22 @@ codex member. Drain does not return to an earlier member until the stay rule
 allows it, so after a subscription reset the routes can keep spending API
 credit until the gateway returns to the subscription member.
 
+Amendment (2026-12-16, unified model settings). Both workhorse members now
+pin `max` effort and a 1M context. Conductor and advisor pin both Astra
+providers to `medium` at 272K, Sol to `medium`, and M4 and Kimi to `max`.
+`group/openai-stack` gives its API Sol and Terra members the ChatGPT-equivalent
+500K contexts and `medium`/`high` efforts. Managed groups advertise their
+smallest effective member window. Explicit contexts let 1M entries use their
+whole window instead of Codex's default 272K compaction cap. Agent defaults
+are `max` where the client supports
+an effort field. Direct Astra picks follow that agent default because Magpie
+cannot set an arbitrary provider model's default effort; the managed Astra
+groups guarantee `medium`. MiniMax Code exposes no effort field, so its
+managed M4 routes pin `max` while direct picks retain the client default.
+The [model policy](../MAGPIE.md#context-windows-and-thinking-effort) records
+all values and the `optimization.tsv` backup records the previous contexts,
+window policies and supported effort fields.
+
 A [one-shot consultation](../MAGPIE.md#one-shot-consultation) lets Kimi,
 Pi, DSH and other clients submit a bounded question without taking over the
 session. It requires an explicit send and has no tools or automatic retry.

@@ -1,6 +1,6 @@
 # Agent wiring catalog. One row per agent the deployment points at a group.
 #
-# agent|group|owner|enabled
+# agent|group|owner|enabled|effort
 #
 # agent    the agent's short name, as the agent provider catalog names it.
 # group    the routing group the agent selects, or - when the agent follows
@@ -9,12 +9,16 @@
 #          magpie when Magpie generates it, inherited when the agent follows
 #          another agent.
 # enabled  yes when the wiring applies, no when it is parked.
+# effort   the default thinking effort for direct model picks. Claude Code and
+#          Pi are written by the client-settings deployment; Magpie writes the
+#          others. A dash leaves MiniMax Code's client default alone; dsh-tui
+#          inherits DSH. Group-member :effort values take precedence.
 #
 # Codex uses Magpie's separate profile; Claude Code's settings stay repo-owned.
-claude|group/workhorse|repo|yes
-codex|group/workhorse|magpie|yes
-opencode|group/workhorse|magpie|yes
-pi|group/workhorse|magpie|yes
-dsh|group/workhorse|magpie|yes
-dsh-tui|-|inherited|yes
-minimax-code|group/workhorse|magpie|yes
+claude|group/workhorse|repo|yes|max
+codex|group/workhorse|magpie|yes|max
+opencode|group/workhorse|magpie|yes|max
+pi|group/workhorse|magpie|yes|max
+dsh|group/workhorse|magpie|yes|max
+dsh-tui|-|inherited|yes|-
+minimax-code|group/workhorse|magpie|yes|-

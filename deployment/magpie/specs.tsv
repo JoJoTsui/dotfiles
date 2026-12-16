@@ -1,0 +1,26 @@
+# Explicit model context windows. One row per directly picked provider model.
+# An explicit window also lets Codex and Claude Code use the whole window
+# instead of Magpie's default 272K working window on longer-context models.
+#
+# model|context
+#
+# model    the provider/model id listed in picked.tsv.
+# context  the request window in tokens, as a positive integer.
+#
+# OpenAI API GPT models mirror their ChatGPT subscription counterparts.
+# Astra stays in the lower-price tier, which ends at 272K input tokens.
+codex/gpt-6.2-sol|500000
+codex/gpt-6.3-astra|272000
+codex/gpt-6.1-sol|500000
+codex/gpt-6.1-terra|500000
+openai/gpt-6.2-sol|500000
+openai/gpt-6.3-astra|272000
+openai/gpt-6.1-sol|500000
+openai/gpt-6.1-terra|500000
+zed/gpt-6-luna|400000
+kimi-code-cn/k3.1-pro|1048576
+kimi-code-cn/kimi-for-coding|1048576
+opencode-go/deepseek-v4.1-flash|1000000
+minimax-cn/DeepSeek-Flash|1000000
+minimax-cn/MiniMax-M3.1-Flash|1000000
+minimax-cn/MiniMax-M4|1000000
