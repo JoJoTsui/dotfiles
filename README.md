@@ -200,9 +200,12 @@ Preview checks with `dotfiles-dev-check --plan python src` or
 for supported languages and tool ownership.
 
 Agents consult [BIOXAI.md](deployment/agent-payload/BIOXAI.md) for libraries,
-model validation and figures. Keep project dependencies in their lockfiles.
-For standalone work, [research environments](docs/RESEARCH_SKILLS.md#environments)
-let you add `intervals`, `figures`, `transformers` (CPU) or `atac` independently.
+model validation and figures. Model architecture, training, data representation,
+and scientific evaluation load the scoped
+[BIOXAI_MODELS.md](deployment/agent-payload/BIOXAI_MODELS.md) guide on demand.
+Keep project dependencies in their lockfiles. For standalone work,
+[research environments](docs/RESEARCH_SKILLS.md#environments) let you add
+`intervals`, `figures`, `transformers` (CPU) or `atac` independently.
 
 Use the [collaboration guide](deployment/agent-payload/COLLABORATION.md) to
 ask an idle Herdr agent for a review or exchange local notes across clients

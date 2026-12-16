@@ -330,6 +330,11 @@ class AgentPayloadTests(unittest.TestCase):
             copy = self.home / ".agents" / guide
             self.assertFalse(copy.is_symlink())
             self.assertEqual(copy.read_bytes(), (SOURCE / "deployment/agent-payload" / guide).read_bytes())
+        model_copy = self.home / ".agents/BIOXAI_MODELS.md"
+        self.assertFalse(model_copy.is_symlink())
+        self.assertEqual(model_copy.read_bytes(),
+                         (SOURCE / "deployment/agent-payload/BIOXAI_MODELS.md").read_bytes())
+        self.assertIn("~/.agents/BIOXAI_MODELS.md", (self.home / ".agents/BIOXAI.md").read_text())
         for relative in (".agents/AGENTS.md", ".codex/AGENTS.md", ".claude/CLAUDE.md",
                          ".pi/agent/AGENTS.md", ".config/opencode/AGENTS.md",
                          ".minimax/AGENTS.md", ".qoder/AGENTS.md"):
@@ -349,6 +354,90 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertNotIn("/t9k/", (self.home / ".agents/RTK.md").read_text())
         self.assertFalse((self.home / ".codegraph").exists())
         self.assertFalse((self.home / ".codex/auth.json").exists())
+
+    def test_bioxai_guide_routes_high_volume_data_before_rewrites(self):
+        guide = (SOURCE / "deployment/agent-payload/BIOXAI.md").read_text()
+        self.assertIn("### High-volume data", guide)
+        section = guide.split("### High-volume data", 1)[1].split("\n## ", 1)[0]
+        for rule in (
+            "Coordinate-sort and index BAM/CRAM",
+            "bounded batches",
+            "CSR for cell/row access or CSC for",
+            "IDs, layers, dtypes and metadata",
+            "Align HDF5 batches with chunks",
+            "BGZF with the appropriate index",
+            "CPU and memory budget",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, section)
+        self.assertIn("expensive pure\nfunctions selected by its scan", guide)
+        self.assertIn("rust-htslib", guide)
+        self.assertIn("noodles", guide)
+        self.assertIn("needletail", guide)
+
+    def test_bioxai_guide_routes_formats_and_tool_installation(self):
+        guide = (SOURCE / "deployment/agent-payload/BIOXAI.md").read_text()
+        text = " ".join(guide.split())
+        for rule in (
+            "For BAM/CRAM tasks, load the `pysam` skill",
+            "Load `anndata` only for annotated matrices",
+            "Load `zarr-python` only for Zarr or other chunked arrays",
+            "pysam for quick demos and as the Python reference route",
+            "Production high-performance implementations",
+            "rust-htslib with [PyO3]",
+            "[maturin]",
+            "semantic parity, output completeness, peak RSS and end-to-end evidence",
+            "TGV 0.5.0",
+            "`tgv --version`",
+            "early-development software",
+            "not a batch-processing replacement",
+            "Project locks come first",
+            "Pixi global",
+            "newest compatible release",
+            "Cargo with `--locked` and an exact version",
+            "Cargo.lock",
+            "device-owned binaries",
+            "~/.agents/BIOXAI_MODELS.md",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+
+    def test_bioxai_model_guide_covers_training_loading_and_evaluation(self):
+        guide = (SOURCE / "deployment/agent-payload/BIOXAI_MODELS.md").read_text()
+        text = " ".join(guide.split())
+        self.assertLess(len(guide.splitlines()), 120)
+        for rule in (
+            "newest compatible dependency",
+            "project environments",
+            'layers["counts"]',
+            "SCVI.setup_anndata",
+            "adata.raw.X",
+            "out-of-vocabulary rates",
+            "disjoint splits",
+            "bounded batch",
+            "Transformers Trainer",
+            "PEFT",
+            "Lightning",
+            "one-device correctness",
+            "annbatch.Loader",
+            "DataCollatorWithPadding",
+            "DataCollatorWithFlattening",
+            "pack_padded_sequence",
+            "TranscriptFormer",
+            "STACK",
+            "Evo 2",
+            "compatibility-review candidates",
+            "managed skill only after",
+            "scib-metrics",
+            "unintegrated baseline",
+            "held-out ELBO",
+            "SHAP only after predictive validation",
+            "split IDs",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+        targets = (SOURCE / "deployment/agent-payload/targets.tsv").read_text().splitlines()
+        self.assertIn("file|BIOXAI_MODELS.md|.agents/BIOXAI_MODELS.md", targets)
 
     def test_shared_instructions_name_the_preferred_workflows(self):
         block = (SOURCE / "deployment/agent-payload/AGENTS.md").read_text()

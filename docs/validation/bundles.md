@@ -5,6 +5,30 @@ curl environment for the bio helper, and gives each of the resulting 78 tool
 environments an explicit command exposure. Bundle selection is independent of
 host role. Common defaults select none.
 
+## Forward-looking pin policy
+
+Follow project locks first. Prefer Pixi global with `conda-forge` and
+`bioconda` for bioinformatics CLIs. Select the newest compatible release for
+the target and verify the exact installed executable. If Pixi lacks the desired
+release, use a verified upstream binary or a language-native installer with an
+exact locked version in an authorized prefix. Keep Python libraries in project
+environments and Rust library dependencies in `Cargo.lock`.
+
+The current catalog adds fastp 1.4.0 and minimap2 2.31, advances gdc-client to
+2.7.0 and curl to 8.24.0, and records the reviewed holds and upstream fallbacks.
+See [CLI pins and installation](../HIGH_PERFORMANCE_BIOINFORMATICS.md#cli-pins-and-installation)
+for the release-note decisions. On 2026-12-16, Pixi 0.83.0 resolved the 17 bio
+package environments on both linux-64 and linux-aarch64 (34 total) in an
+isolated Linux ARM64 container using `--tls-root-certs system`. This was
+resolution only; no Linux executables were installed or run. The counts and
+execution evidence below describe earlier catalog states and do not install the
+updated inventory.
+
+Firefox is disabled in the current catalog. Selecting `--bundles desktop`
+installs Zed without Firefox, and source application always ignores the legacy
+Firefox launcher. Existing device installations are preserved. Firefox results
+below are historical evidence, not current installation instructions.
+
 ## Checks performed
 
 The public-boundary tests exercise explicit selection overriding environment

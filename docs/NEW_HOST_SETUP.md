@@ -79,7 +79,9 @@ bash bootstrap.sh --bundles bio,developer,developer-portable
 
 Unsupported bundle/platform combinations fail before deployment state is
 created. The bundle inventory lists the supported targets and the host
-capabilities that must be configured separately.
+capabilities that must be configured separately. Firefox is not part of the
+desktop bundle and its legacy launcher is ignored, so selecting `desktop` does
+not install Firefox. Existing device installations remain untouched.
 
 Use `--apply-only` to apply and validate files without installing tools or
 agents. Normal bootstrap installs pinned common tools and selected agents.

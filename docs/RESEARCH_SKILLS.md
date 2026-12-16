@@ -28,14 +28,22 @@ and needs Nextflow, Java, and a container runtime outside the skill layer.
 attachments. Reference validation, citation formatting, and the citation gate
 stay with the academic research skills.
 
-`bioxai` names the group in this guide. Use individual skill names for
-catalog selection: `transformers` for Hub models and fine-tuning, `hugging-science` for
-scientific dataset/model discovery, `zarr-python` for chunked training tensors,
+`bioxai` names the group in this guide. For model architecture, training, data
+representations, and scientific evaluation, follow the scoped
+[model-development guide](../deployment/agent-payload/BIOXAI_MODELS.md).
+Use individual skill names for catalog selection: `transformers` for Hub models
+and fine-tuning, `hugging-science` for scientific dataset/model discovery,
+`zarr-python` for chunked training tensors,
 `polars-bio` for coordinate-aware genomic frames, `scientific-visualization` for
 publication figures, `optimize-for-gpu` for moving numerical work onto the GPU,
 and `lamindb` for dataset and model lineage. Installing instructions does not
 install Python packages. Prefer the project's lockfile when it has one.
 For standalone work, choose a matching [environment](#environments).
+These environments contain Python libraries. For bioinformatics CLIs, follow
+project locks first, then Pixi global with the newest compatible release. Use
+a verified upstream binary or an exact locked language-native installation in
+an authorized prefix when Pixi lags. See the [CLI installation policy](HIGH_PERFORMANCE_BIOINFORMATICS.md#cli-pins-and-installation).
+Keep Rust library dependencies in the project's `Cargo.lock`.
 
 Not selected, on purpose: `deepchem` (chemistry/ADMET), `tiledbvcf` (variant
 storage), `pathogen-variant-surveillance` (viral epidemiology), `geniml`

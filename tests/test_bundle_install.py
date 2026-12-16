@@ -77,7 +77,7 @@ class BundleInstallTests(unittest.TestCase):
                            CARGO_HOME=str(home / ".cargo"), RUSTUP_HOME=str(home / ".rustup"), MOZ_HEADLESS="1")
             diagnostics = {"bio": (("samtools", "--version"), ("seqkit", "version"), ("fetchChromSizes", "--help")),
                            "gpu": (("nvtop", "--version"),),
-                           "desktop": (("firefox", "--version"), ("zed", "--version")),
+                           "desktop": (("zed", "--version"),),
                            "developer-portable": (("sd", "--version"), ("just", "--version"), ("xh", "--version"),
                                                   ("lsd", "--version"), ("sk", "--version"), ("btm", "--version")),
                            "developer": (("shellcheck", "--version"), ("herdr", "--version"), ("zellij", "--version"),

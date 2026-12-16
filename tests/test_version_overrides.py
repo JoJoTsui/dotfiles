@@ -96,16 +96,15 @@ class OverridePlanTests(unittest.TestCase):
         self.assertEqual(floors["git"], installer_floor_pin("git"))
 
     def test_multi_dependency_overrides_handle_crlf_and_unterminated_last_record(self):
-        self.overrides("tool|pip|1.2.3\r\ntool|gtk3|1.2.4")
-        result = self.deploy("--plan", "--bundles", "desktop")
+        self.overrides(f"tool|pip|1.2.3\r\ntool|ruff|{RUFF_OVERRIDE}")
+        result = self.deploy("--plan")
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
-        python = next(p for p in plan["packages"] if "pip" in p["dependencies"])
-        firefox = next(p for p in plan["bundlePackages"] if p["environment"] == "firefox")
-        self.assertEqual(python["dependencies"]["pip"], "==1.2.3")
-        self.assertEqual(firefox["dependencies"]["gtk3"], "==1.2.4")
+        packages = {p["environment"]: p for p in plan["packages"]}
+        self.assertEqual(packages["python"]["dependencies"]["pip"], "==1.2.3")
+        self.assertEqual(packages["ruff"]["dependencies"], {"ruff": "==" + RUFF_OVERRIDE})
         self.assertEqual(plan["overrides"][0]["default"], common_pin("pip"))
-        self.assertTrue(plan["overrides"][1]["default"])
+        self.assertEqual(plan["overrides"][1]["default"], RUFF_DEFAULT)
 
     def test_invalid_overrides_are_rejected_before_state_creation(self):
         cases = (

@@ -15,10 +15,13 @@ setup on first use.
 
 ## Shared guides
 
-The copier owns `~/.agents/BIOXAI.md` and `~/.agents/COLLABORATION.md` alongside
-`CLIENTS.md` and `RTK.md`. The managed instruction block points to the guides
-so each client can load them on demand. Clients without a managed instruction
-block, including dsh-tui, can read these files directly.
+The copier owns `~/.agents/BIOXAI.md`, `~/.agents/BIOXAI_MODELS.md`, and
+`~/.agents/COLLABORATION.md` alongside `CLIENTS.md` and `RTK.md`. The managed
+instruction block points to the guides so each client can load them on demand.
+`BIOXAI.md` routes architecture, training, data-representation, and evaluation
+work to the model guide without loading that detail for file-format tasks.
+Clients without a managed instruction block, including dsh-tui, can read these
+files directly.
 
 On a regular host, keep the existing profile, bundles, skill selection and
 overrides when using the authorized bootstrap `--apply-only` path. It also

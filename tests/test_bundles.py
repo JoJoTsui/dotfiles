@@ -81,10 +81,12 @@ class BundleTests(unittest.TestCase):
                              "--bundles", "bio,gpu,desktop,developer,developer-portable", environment=environment)
         self.assertEqual(result.returncode, 0, result.stderr)
         desired = (self.home / ".config/dotfiles/pixi-bundles.toml").read_text()
-        for tool in ("aardvark", "bcftools", "bedtools", "gdc-client", "htslib", "kmc", "mosdepth", "picard",
-                     "salmon", "sambamba", "samtools", "seqkit", "tgv", "vg", "nvtop", "zed", "firefox",
+        for tool in ("aardvark", "bcftools", "bedtools", "fastp", "gdc-client", "htslib", "kmc", "minimap2",
+                     "mosdepth", "picard", "salmon", "sambamba", "samtools", "seqkit", "tgv", "vg", "nvtop", "zed",
                      "shellcheck", "shfmt", "fnm", "sd", "lsd", "skim", "duckdb", "zellij", "herdr"):
             self.assertIn(f'[envs."{tool}"]', desired)
+        self.assertNotIn('[envs."firefox"]', desired)
+        self.assertFalse((self.home / ".local/bin/firefox").exists())
         self.assertIn('"duckdb-python" = "python"', desired)
         self.assertIn('"samtools" = "==1.25"', desired)
         for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl",
@@ -126,9 +128,21 @@ class BundleTests(unittest.TestCase):
     def test_bundle_plan_declares_exact_tools_channels_and_host_prerequisites(self):
         plan = self.plan("--platform", "linux", "--arch", "aarch64", "--bundles", "bio,gpu")
         packages = {item["environment"]: item for item in plan["bundlePackages"]}
-        self.assertEqual(len(packages), 16)
+        self.assertEqual(len(packages), 18)
         self.assertEqual(packages["samtools"]["dependencies"], {"samtools": "==1.25"})
         self.assertEqual(packages["samtools"]["channels"], ["conda-forge", "bioconda"])
+        for environment, package, version in (
+            ("aardvark", "aardvark", "==1.0.0"),
+            ("fastp", "fastp", "==1.4.0"),
+            ("gdc-client", "gdc-client", "==2.7.0"),
+            ("minimap2", "minimap2", "==2.31"),
+            ("mosdepth", "mosdepth", "==0.3.14"),
+            ("salmon", "salmon", "==2.8.0"),
+            ("tgv", "tgv", "==0.3.0"),
+            ("bio-curl", "curl", "==8.24.0"),
+        ):
+            with self.subTest(environment=environment):
+                self.assertEqual(packages[environment]["dependencies"], {package: version})
         self.assertEqual(packages["nvtop"]["exposed"], {"nvtop": "nvtop"})
         self.assertIn("driver", plan["bundlePrerequisites"]["gpu"])
         self.assertIn("Reference", plan["bundlePrerequisites"]["bio"])
@@ -171,15 +185,19 @@ class BundleTests(unittest.TestCase):
                     self.assertFalse((self.home / relative).exists(), relative)
                 self.assertNotIn('[envs."samtools"]', (self.home / ".config/dotfiles/pixi-bundles.toml").read_text())
 
-    def test_linux_desktop_owns_firefox_runtime_libraries_without_foreign_linux_dependencies(self):
-        linux = self.plan("--platform", "linux", "--arch", "x86_64", "--bundles", "desktop")
-        firefox = next(package for package in linux["bundlePackages"] if package["environment"] == "firefox")
-        self.assertEqual(firefox["dependencies"]["xorg-libx11"], "==1.8.14")
-        self.assertEqual(firefox["dependencies"]["gtk3"], "==3.24.52")
-        for platform in ("macos", "windows"):
-            plan = self.plan("--platform", platform, "--arch", "x86_64", "--bundles", "desktop")
-            firefox = next(package for package in plan["bundlePackages"] if package["environment"] == "firefox")
-            self.assertEqual(firefox["dependencies"], {"firefox": "==159.0"})
+    def test_desktop_does_not_deploy_firefox(self):
+        for platform, architecture in (
+            ("linux", "x86_64"),
+            ("wsl", "x86_64"),
+            ("macos", "x86_64"),
+            ("macos", "aarch64"),
+            ("windows", "x86_64"),
+        ):
+            with self.subTest(platform=platform, architecture=architecture):
+                plan = self.plan("--platform", platform, "--arch", architecture, "--bundles", "desktop")
+                self.assertIn("zed", plan["tools"])
+                self.assertNotIn("firefox", plan["tools"])
+                self.assertEqual({package["environment"] for package in plan["bundlePackages"]}, {"zed"})
 
 
 if __name__ == "__main__":

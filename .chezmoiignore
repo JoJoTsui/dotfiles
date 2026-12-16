@@ -70,9 +70,8 @@ clash
 {{- if not (has "bio" .bundles) }}
 .local/bin/fetchChromSizes
 {{- end }}
-{{- if not (and (has "desktop" .bundles) (has .platform (list "linux" "wsl"))) }}
+# Firefox installation is disabled; keep its legacy launcher out of every home.
 .local/bin/firefox
-{{- end }}
 # The host bring-up helper is Linux/WSL-specific: it uses procps and util-linux
 # and targets the legacy daemon stack. Do not install it on macOS or Windows.
 {{- if not (has .platform (list "linux" "wsl")) }}

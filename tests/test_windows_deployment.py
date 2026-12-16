@@ -2168,7 +2168,7 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
             self.assertEqual(len(item['sha256']), 64)
         self.assertEqual(plan['bundles'], ['desktop'])
         self.assertIn('zed', plan['tools'])
-        self.assertIn('firefox', plan['tools'])
+        self.assertNotIn('firefox', plan['tools'])
         self.assertFalse(self.home.exists())
 
     def test_rclone_is_a_default_common_tool(self):

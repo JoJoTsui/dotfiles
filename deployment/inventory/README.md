@@ -50,10 +50,9 @@ backup does not downgrade packages or remove device data. Keep it private and
 stop concurrent Pixi operations while restoring it.
 
 Herdr/Zellij settings deploy only with `developer`; the bio helper deploys only
-with `bio`. Linux/WSL desktop supplies Firefox's pinned GTK/X11/audio/D-Bus
-libraries and a process-scoped runtime launcher; it does not depend on a system
-package install or change library search paths in other processes. macOS and
-Windows use their package's native payload without those Linux dependencies.
+with `bio`. Desktop supplies Zed without Firefox. Firefox package rows are
+disabled and its legacy launcher is always ignored. Deselection or omission
+never deletes an existing device Firefox installation.
 Source application creates a separate desired
 `~/.config/dotfiles/pixi-bundles.toml`. The installer merges common and selected
 bundle entries atomically into the device registry before one Pixi sync. It

@@ -1,20 +1,26 @@
 # bundle|environment|exact package specifications|exposed name=executable|channels|platforms
+# Keep aardvark 1.0.0 until consumers accept the breaking TSV metadata headers in 1.3.0: https://github.com/PacificBiosciences/aardvark/releases/tag/v1.3.0
 bio|aardvark|aardvark==1.0.0|aardvark=aardvark|conda-forge,bioconda|all
 bio|bcftools|bcftools==1.25|bcftools=bcftools|conda-forge,bioconda|all
 bio|bedtools|bedtools==2.31.1|bedtools=bedtools|conda-forge,bioconda|all
-bio|gdc-client|gdc-client==2.3|gdc-client=gdc-client|conda-forge,bioconda|all
+bio|fastp|fastp==1.4.0|fastp=fastp|conda-forge,bioconda|all
+bio|gdc-client|gdc-client==2.7.0|gdc-client=gdc-client|conda-forge,bioconda|all
 bio|htslib|htslib==1.25|bgzip=bgzip,htsfile=htsfile,tabix=tabix|conda-forge,bioconda|all
 bio|kmc|kmc==3.2.4|kmc=kmc,kmc_dump=kmc_dump,kmc_tools=kmc_tools|conda-forge,bioconda|all
+bio|minimap2|minimap2==2.31|minimap2=minimap2|conda-forge,bioconda|all
+# Bioconda mosdepth is 0.3.14. For upstream 0.3.15, follow deployment/agent-payload/BIOXAI.md#tool-installation. Release notes: https://github.com/brentp/mosdepth/releases/tag/v0.3.15
 bio|mosdepth|mosdepth==0.3.14|mosdepth=mosdepth|conda-forge,bioconda|all
 bio|picard|picard==3.5.0|picard=picard|conda-forge,bioconda|all
+# Keep salmon 2.8.0 pending an index and output migration. Salmon 2.9.0 requires an index rebuild, and later releases change defaults and outputs: https://github.com/COMBINE-lab/salmon/releases/tag/v2.9.0
 bio|salmon|salmon==2.8.0|salmon=salmon|conda-forge,bioconda|all
 bio|sambamba|sambamba==1.0.1|sambamba=sambamba|conda-forge,bioconda|all
 bio|samtools|samtools==1.25|samtools=samtools|conda-forge,bioconda|all
 bio|seqkit|seqkit==2.14.0|seqkit=seqkit|conda-forge,bioconda|all
+# Bioconda and pixi search provide TGV 0.3.0. Upstream 0.5.0 has checksummed Linux x86_64 musl and macOS ARM assets but no Linux ARM asset: https://github.com/zeqianli/tgv/releases/tag/v0.5.0
+# For TGV 0.5.0, follow deployment/agent-payload/BIOXAI.md#tool-installation. Cargo with --locked and --version 0.5.0 is the cross-target route.
 bio|tgv|tgv==0.3.0|tgv=tgv|conda-forge,bioconda|all
 bio|vg|vg==1.76.1|vg=vg|conda-forge,bioconda|all
-desktop|firefox|firefox==159.0,gtk3==3.24.52,xorg-libx11==1.8.14,alsa-lib==1.2.16.1,dbus==1.16.2|firefox=firefox|conda-forge|linux,wsl
-desktop|firefox|firefox==159.0|firefox=firefox|conda-forge|macos,windows
+# Firefox is intentionally not a managed bundle tool; preserve device installations.
 desktop|zed|zed==1.29.3|zed=zed|conda-forge|all
 developer|aria2|aria2==1.37.0|aria2c=aria2c|conda-forge|all
 developer|awscli|awscli==1.46.1|aws=aws|conda-forge|all
@@ -79,4 +85,4 @@ developer-portable|xh|xh==0.26.2|xh=xh|conda-forge|all
 developer|yazi|yazi==26.9.1|ya=ya,yazi=yazi|conda-forge|all
 developer|zellij|zellij==0.46.0|zellij=zellij|conda-forge|all
 gpu|nvtop|nvtop==3.4.0|nvtop=nvtop|conda-forge|all
-bio|bio-curl|curl==8.22.0|curl=curl|conda-forge|all
+bio|bio-curl|curl==8.24.0|curl=curl|conda-forge|all
