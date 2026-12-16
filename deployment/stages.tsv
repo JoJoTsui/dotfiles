@@ -43,7 +43,7 @@ apply-source.skills-prune|33|unix|source|local|the skill prune only reads and wr
 apply-source.client-settings|34|unix|source|local|the settings merge is local
 apply-source.macos-discovery|35|unix|source|local|the configuration check is local
 install-installer-tools|40|unix|full|proxy|Homebrew packages are fetched from the Homebrew CDN
-install-common|50|all|full|direct|the regional conda mirror is the fast path
+install-common|50|all|full|direct|the regional conda mirror and native common releases use their direct fast paths
 install-agents|60|all|agents|proxy|agent packages are fetched from the npm registry
 install-proxy|65|unix|full,proxy|proxy|the proxy release itself is fetched from GitHub
 install-magpie-cli|66|windows|gateway|direct|the native adapter installs the release without a deployment proxy

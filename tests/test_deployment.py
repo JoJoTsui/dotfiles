@@ -204,6 +204,16 @@ printf '%s\\n' "${0##*/}" "$@"
         self.assertFalse(self.home.exists())
         self.assertEqual(list(self.original_home.iterdir()), [])
 
+    def test_mihomo_is_a_common_unix_tool_without_proxy_configuration(self):
+        for platform in ("linux", "wsl", "macos"):
+            with self.subTest(platform=platform):
+                plan = self.plan("--platform", platform)
+                self.assertIn("mihomo", plan["tools"])
+                self.assertFalse(plan["proxy"])
+                self.assertNotIn("install-proxy", plan["steps"])
+        windows = self.plan("--platform", "windows", "--arch", "x86_64")
+        self.assertNotIn("mihomo", windows["tools"])
+
     def test_ordered_bootstrap_plan_preserves_legacy_proxy_actions(self):
         plan = self.plan("--platform", "linux", "--proxy")
         self.assertEqual(plan["actions"][-3:], ["magpie-apply", "prepare-shell", "install-proxy"])

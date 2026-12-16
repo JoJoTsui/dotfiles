@@ -9,6 +9,9 @@ DEPLOY_TOOLS=(pixi chezmoi rustup)
 if [ "$DEPLOY_PLATFORM" = windows ]; then
     # Required bootstrap exceptions; installed by the native adapter.
     DEPLOY_TOOLS+=(bun bunx atuin hx jq)
+else
+    # The verified native binary is common; proxy configuration remains opt-in.
+    DEPLOY_TOOLS+=(mihomo)
 fi
 
 common_target_matches() {

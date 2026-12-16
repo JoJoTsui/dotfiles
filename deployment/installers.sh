@@ -64,7 +64,17 @@ install_common() {
     installer_expose_common
     DEPLOY_STEP=install-common.rustup
     install_rustup
+    if [ "$DEPLOY_PLATFORM" != windows ]; then
+        DEPLOY_STEP=install-common.mihomo
+        # The common binary never creates a subscription, profile, route, or
+        # service. The optional Linux/WSL proxy stage reuses this release.
+        install_proxy_binary ordinary || fail "mihomo: ${PROXY_INSTALL_ERROR:-no verified release}"
+        installer_common_launcher mihomo "$(proxy_root)/bin/mihomo"
+    fi
     DEPLOY_STEP=install-common.verify-exposure
+    if [ "$DEPLOY_PLATFORM" != windows ]; then
+        [ -x "$DOTFILES_COMMON_BIN/mihomo" ] || fail 'required common command missing: mihomo'
+    fi
     local environment specifications mappings targets t9k bundle mapping saved_ifs
     while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle; do
         case "$environment" in ''|\#*) continue ;; esac

@@ -111,6 +111,9 @@ class ProxyReleaseHarness:
                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".scratch"))
         # The public adapter keeps its stage handlers; only the stages that
         # are not under test are replaced, as the dispatcher fixture does.
+        # Keep an unmodified adapter for the common-stage tests below.
+        shutil.copy2(self.source / "deployment/installers.sh",
+                     self.source / "deployment/installers-common.sh")
         with (self.source / "deployment/installers.sh").open("a") as adapter:
             adapter.write("""
 install_managers() { :; }
@@ -234,6 +237,28 @@ release_download() {
         return subprocess.run(["/bin/bash", str(script)], env=self.env,
                               capture_output=True, text=True, timeout=120)
 
+    def run_common(self, body):
+        # Exercise the real common-stage handler while replacing unrelated
+        # package operations. The empty Pixi catalog isolates the native
+        # common binary, and all release traffic stays in the local fixture.
+        (self.source / "deployment/common-tools.tsv").write_text(
+            "# Native common-tool fixture; no Pixi environments.\n")
+        (self.source / "deployment/installer-tools.tsv").write_text(
+            "# Native common-tool fixture; no installer environments.\n")
+        return self.run_proxy(
+            "CLI_BUNDLES_SET=false CLI_AGENTS_SET=false\n"
+            f"source '{self.source}/deployment/installers-common.sh'\n"
+            "DEPLOY_PIXI=/usr/bin/true\n"
+            "export XDG_CONFIG_HOME=\"$HOME/.config\" XDG_STATE_HOME=\"$HOME/.local/state\"\n"
+            "export PIXI_HOME=\"$HOME/.pixi\" DOTFILES_COMMON_BIN=\"$HOME/.local/bin\"\n"
+            "prepare_pixi_concurrency() { :; }\n"
+            "common_python_spec() { printf 'python==3.13.0'; }\n"
+            "deploy_version_overrides() { :; }\n"
+            "installer_expose_common() { :; }\n"
+            "install_rustup() { :; }\n"
+            "verify_bundle_exposure() { :; }\n"
+            "mkdir -p \"$HOME/.local/bin\"\n" + body)
+
     def remove_fixture(self):
         empty = self.root / "empty"
         empty.mkdir(exist_ok=True)
@@ -274,6 +299,42 @@ release_download() {
         catalog.write_text(catalog.read_text().replace(
             "mihomo-linux-amd64-compatible-v{version}.gz",
             "mihomo-linux-amd64-v1-v{version}.gz", 1))
+
+
+class CommonBinaryTests(ProxyReleaseHarness, unittest.TestCase):
+    def test_common_install_exposes_the_binary_without_configuring_a_proxy(self):
+        asset, _, _ = self.fixture.release("9.9.9")
+        result = self.run_common("install_common\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mihomo: accepted 9.9.9 (github-listing)", result.stdout)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        launcher = self.home / ".local/bin/mihomo"
+        self.assertTrue(launcher.is_file())
+        self.assertFalse(launcher.is_symlink())
+        self.assertTrue(launcher.stat().st_mode & 0o111)
+        launched = subprocess.run([str(launcher), "-v"], capture_output=True, text=True)
+        self.assertEqual(launched.returncode, 0, launched.stderr)
+        self.assertIn("v9.9.9", launched.stdout)
+        self.assertEqual(self.record()["artifact"], asset)
+        root = self.home / ".local/share/mihomo"
+        self.assertFalse((root / "subscription-url").exists())
+        self.assertFalse((root / "profiles/config.yaml").exists())
+        self.assertFalse((root / "run").exists())
+
+    def test_common_and_proxy_stages_reuse_the_accepted_release(self):
+        self.fixture.release("9.9.9")
+        self.assertEqual(self.run_common("install_common\n").returncode, 0)
+        self.fixture.release("9.9.10")
+        self.fixture.log.unlink()
+        result = self.run_common(
+            "install_common\n"
+            "refresh_proxy_profile() { touch \"$HOME/profile-refreshed\"; }\n"
+            "install_proxy\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("reusing the accepted installation 9.9.9"), 2)
+        self.assertEqual(self.installed_version(), "9.9.9")
+        self.assertEqual(self.fixture.requests(), [])
+        self.assertTrue((self.home / "profile-refreshed").exists())
 
 
 class ColdAndWarmTests(ProxyReleaseHarness, unittest.TestCase):

@@ -7,7 +7,8 @@ similar hosts. Nothing routes through it unless a command opts in.
 
 | Path | Owner |
 | --- | --- |
-| `~/.local/share/mihomo/bin/mihomo` | bootstrap, verified release policy and device record |
+| `~/.local/share/mihomo/bin/mihomo` | bootstrap, common Unix binary from the verified release policy and device record |
+| `~/.local/bin/mihomo` | bootstrap, common Unix launcher |
 | `~/.local/share/mihomo/subscription-url` | chezmoi, mode 0600, from `MIHOMO_SUBSCRIPTION_URL` |
 | `~/.local/share/mihomo/profiles/config.yaml` | `refresh-profile.sh` |
 | `~/.local/share/dotfiles/proxy/scripts/` | chezmoi, executable |
@@ -23,15 +24,21 @@ export MIHOMO_SUBSCRIPTION_URL='https://...'
 bash bootstrap.sh --proxy
 ```
 
-`--proxy` installs the verified Mihomo release for the target and refreshes its
-profile. The binary and its installation receipt are recorded before profile
-refresh. See the [release catalog](../deployment/releases.tsv) and
+A full Unix deployment installs the verified Mihomo release for the target and
+exposes it as `~/.local/bin/mihomo`. This common binary installation creates no
+subscription, profile, route, service, or running process. An ordinary apply
+reuses the accepted release; it does not advance it.
+
+On Linux and WSL, `--proxy` reuses that common binary and refreshes its profile.
+The binary and its installation receipt are recorded before profile refresh.
+See the [release catalog](../deployment/releases.tsv) and
 [release tests](../tests/test_proxy_releases.py) for the supported assets and
 verification. Use `--proxy` or `DOTFILES_PROXY=true` with a full deployment.
 
 The managed service belongs to Linux and WSL: its payload, systemd unit, and
-supervisor assume that environment. macOS applies none of that payload and
-`--proxy` fails there with that reason. The temporary deployment instance can
+supervisor assume that environment. macOS installs the common native binary and
+launcher but applies none of that service payload, and `--proxy` fails there
+with that reason. The temporary deployment instance can
 use a native build on macOS when the source scripts and a `python3` are
 available; otherwise it downloads directly. The Codex launcher still asks
 `with-proxy --if-available`, which uses whatever proxy the device runs (Clash

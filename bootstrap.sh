@@ -177,7 +177,7 @@ Usage: bash bootstrap.sh [options]
   --apply-only              Apply files with chezmoi; skip tool/agent installers
   --agents-only             Apply files and install agents with an existing toolchain
   --agent-update            Repair selected agents and their dependencies
-  --proxy                   Install Mihomo from the pinned release and refresh the profile
+  --proxy                   Configure the Linux/WSL Mihomo profile; its binary is a common Unix tool
   --no-magpie               Do not wire the Magpie model gateway
   --release-update LIST     Advance only these managed releases (all, or a
                             comma-separated component list) to the resolved
