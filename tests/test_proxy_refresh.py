@@ -192,6 +192,7 @@ class ProxyRefreshTests(unittest.TestCase):
             "DOTFILES_TEST_FETCH_MARKER": str(self.marker),
             "DOTFILES_TEST_VALIDATOR_MARKER": str(self.validator_marker),
             "DOTFILES_TEST_SUBSCRIPTION_URL": "https://fixture.invalid/subscription",
+            "DEPLOY_PROXY_CATALOG_SOURCE": str(self.root / "no-source-subscriptions.tsv"),
         }
         return subprocess.run(["/bin/bash", str(script)], env=environment,
                               capture_output=True, text=True, timeout=60)

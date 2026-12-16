@@ -25,6 +25,11 @@ credentials.*
 !.env.example
 magpie.env
 magpie.env.*
+
+# Device-only proxy subscriptions and local session material never enter Git.
+/dot_local/share/dotfiles/proxy/secrets/
+/.session-resume/
+
 .netrc
 .npmrc
 dot_netrc

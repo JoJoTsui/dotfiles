@@ -20,6 +20,7 @@ Usage::
     ./scripts/restrict-proxy-groups.py                # default region=us
     ./scripts/restrict-proxy-groups.py us             # explicit region
     ./scripts/restrict-proxy-groups.py us /path/to/config.yaml
+    MIHOMO_PREFER_REGION=jp ./scripts/restrict-proxy-groups.py jp /path/to/config.yaml
 """
 
 from __future__ import annotations
@@ -29,11 +30,17 @@ import re
 import sys
 from pathlib import Path
 
-# Same pattern as configure-mihomo.py: a name is "us" if it carries a US flag,
-# mentions 美国, or starts with US / United States / America.
+# Same patterns as configure-mihomo.py. Subscription prefixes are ignored when
+# matching so [Gaom] US-1 and [Gaom] JP-1 retain their origin and their region.
+SOURCE_PREFIX_RE = re.compile(r"^\[[^\]]+\]\s*")
 REGION_PATTERNS: dict[str, re.Pattern[str]] = {
     "us": re.compile(r"🇺🇸|美国|^US|United States|America", re.IGNORECASE),
+    "jp": re.compile(r"🇯🇵|日本|^JP|^JPN|Japan|Tokyo|Osaka", re.IGNORECASE),
 }
+
+
+def region_matches(pattern: re.Pattern[str], name: str) -> bool:
+    return pattern.search(SOURCE_PREFIX_RE.sub("", name, count=1)) is not None
 
 # Names that are structural (always kept verbatim in any proxies list).
 STRUCTURAL: frozenset[str] = frozenset({"DIRECT", "REJECT"})
@@ -56,7 +63,7 @@ GROUP_LINE_RE = re.compile(
     r"^(?P<head>\s*-\s*\{\s*name:\s*)"
     r"(?P<qname>['\"]?[^\"',}]+['\"]?)"
     r"(?P<mid>,\s*type:\s*[A-Za-z-]+,\s*proxies:\s*\[)"
-    r"(?P<body>[^\]]*)"
+    r"(?P<body>(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|[^\]\"'])*)"
     r"(?P<tail>\][^}]*\})",
     re.MULTILINE,
 )
@@ -68,7 +75,7 @@ GROUP_LINE_RE = re.compile(
 # type, not a stray token elsewhere in the file.
 PROXY_LINE_RE = re.compile(
     r"^\s*-\s*\{\s*name:\s*(?P<qname>['\"]?[^\"',}]+['\"]?),"
-    r"(?=[^{}]*\btype:\s*(?:vless|vmess|trojan|hysteria2|ss|socks5?|http|wireguard|tuic|anytls)\b)",
+    r"(?=[^{}]*\btype:\s*(?:vless|vmess|trojan|hysteria2|ss|socks5?|http|wireguard|tuic|anytls|mieru)\b)",
     re.MULTILINE,
 )
 
@@ -202,7 +209,7 @@ def main() -> int:
     all_node_names: set[str] = {
         parse_name(m.group("qname")) for m in PROXY_LINE_RE.finditer(text)
     }
-    region_nodes: set[str] = {n for n in all_node_names if pattern.search(n)}
+    region_nodes: set[str] = {n for n in all_node_names if region_matches(pattern, n)}
     if not region_nodes:
         print(f"no {region} nodes in profile", file=sys.stderr)
         return 1
@@ -220,7 +227,7 @@ def main() -> int:
                 kept.append(it)
                 continue
             if it in all_node_names:
-                if pattern.search(it):
+                if region_matches(pattern, it):
                     kept.append(it)
                 # else: leaf node outside the region — drop it.
             else:
@@ -235,10 +242,10 @@ def main() -> int:
 
     new_text = GROUP_LINE_RE.sub(replace_group, text)
 
-    # Also strip non-US entries from the top-level `proxies:` list, so Mihomo's
-    # implicit GLOBAL selector has only US options to choose from. This
-    # hardens "no matter the mode" — even a manual PUT against /proxies/GLOBAL
-    # can only select a US node.
+    # Also strip other-region entries from top-level `proxies:`, so Mihomo's
+    # implicit GLOBAL selector has only selected-region options. This hardens
+    # "no matter the mode" — even a manual PUT against /proxies/GLOBAL can
+    # only select a node from the requested region.
     new_text = strip_non_region_proxies(new_text, region_nodes)
 
     if new_text == text:

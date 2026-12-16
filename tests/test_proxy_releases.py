@@ -171,6 +171,7 @@ release_download() {
             DOTFILES_FIXTURE_LOG=str(self.fixture.log),
             DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library"),
             DOTFILES_CHEZMOI_BIN="/bin/true",
+            DEPLOY_PROXY_CATALOG_SOURCE=str(self.root / "no-source-subscriptions.tsv"),
             TMPDIR=str(self.root / "tmp"),
         )
         (self.root / "caller").mkdir()

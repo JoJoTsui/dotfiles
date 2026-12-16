@@ -137,7 +137,9 @@ class ProxyTests(unittest.TestCase):
             + body,
             encoding="utf-8")
         environment = dict(os.environ, XDG_CACHE_HOME=str(self.home / ".cache"),
-                           TMPDIR=str(self.root), **(env or {}))
+                           TMPDIR=str(self.root),
+                           DEPLOY_PROXY_CATALOG_SOURCE=str(self.root / "no-source-subscriptions.tsv"),
+                           **(env or {}))
         return subprocess.run(["/bin/bash", str(script)], env=environment,
                               capture_output=True, text=True, timeout=120)
 

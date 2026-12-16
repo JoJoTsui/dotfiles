@@ -37,6 +37,21 @@ class ProxyPolicyTests(unittest.TestCase):
             self.assertIn("US-1", profile.read_text())
             self.assertNotIn("HK-1", profile.read_text())
 
+    def test_mieru_nodes_participate_in_region_filtering(self):
+        with tempfile.TemporaryDirectory(prefix="dotfiles-proxy-policy-", dir="/tmp") as temporary:
+            profile = Path(temporary) / "profile.yaml"
+            profile.write_text(
+                "proxies:\n  - {name: '[Gaom] JP-1', type: mieru, server: jp.invalid, port: 1234}\n"
+                "  - {name: '[Gaom] US-1', type: mieru, server: us.invalid, port: 1234}\n"
+                "proxy-groups:\n  - {name: GLOBAL, type: select, proxies: ['[Gaom] JP-1', '[Gaom] US-1']}\n"
+                "rules:\n  - MATCH,GLOBAL\n")
+            result = subprocess.run([sys.executable, str(SCRIPT), "jp", str(profile)],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = profile.read_text()
+            self.assertIn("JP-1", text)
+            self.assertNotIn("US-1", text)
+
     @unittest.skipUnless(shutil.which("ruby"), "YAML regression requires installed Ruby/Psych")
     def test_routing_policy_preserves_yaml_variants_and_neighboring_data(self):
         variants = (

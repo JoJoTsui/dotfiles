@@ -25,6 +25,20 @@ cd "$SCRIPT_DIR/.."
 
 CONTROLLER=${MIHOMO_CONTROLLER:-http://127.0.0.1:9090}
 
+# Use the same region switch as refresh and controller selection. Environment
+# overrides win; startup.env is read as data and supplies only the default.
+REGION=${MIHOMO_PREFER_REGION:-}
+if [[ -z "$REGION" && -r ./config/startup.env ]]; then
+    while IFS='=' read -r key value; do
+        [[ "$key" == MIHOMO_PREFER_REGION ]] && REGION=$value
+    done < ./config/startup.env
+fi
+REGION=${REGION:-us}
+case "$REGION" in
+    us|jp) ;;
+    *) echo "[supervisor] unsupported MIHOMO_PREFER_REGION: $REGION (use us or jp)" >&2; exit 1 ;;
+esac
+
 # How often to check that the selected node still answers. A node can die
 # without Mihomo restarting; without this the proxy would fail every request
 # until the next restart.
@@ -60,9 +74,13 @@ while [[ -z "$SHUTDOWN" ]]; do
 
     # Narrow the profile to the configured region before every supervised
     # start, in case refresh-profile.sh was not used (e.g. profile restored
-    # from a backup, or hand-edited between restarts). Idempotent.
+    # from a backup, or hand-edited between restarts). Idempotent. Never start
+    # a profile that could not be narrowed to the requested US-only/JP-only set.
     if [[ -x ./scripts/restrict-proxy-groups.py ]]; then
-        ./scripts/restrict-proxy-groups.py || true
+        ./scripts/restrict-proxy-groups.py "$REGION" || {
+            echo "[supervisor] cannot restrict the profile to $REGION; not starting Mihomo" >&2
+            exit 1
+        }
     fi
 
     # Apply the routing policy (local and China destinations DIRECT,

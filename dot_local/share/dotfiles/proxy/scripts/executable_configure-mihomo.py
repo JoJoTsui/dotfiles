@@ -33,9 +33,31 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ENV_FILE = REPO_ROOT / "config" / "startup.env"
 
+SOURCE_PREFIX_RE = re.compile(r"^\[[^\]]+\]\s*")
 REGION_PATTERNS = {
     "us": re.compile(r"🇺🇸|美国|^US|United States|America", re.IGNORECASE),
+    "jp": re.compile(r"🇯🇵|日本|^JP|^JPN|Japan|Tokyo|Osaka", re.IGNORECASE),
 }
+DEFAULT_SUBSCRIPTION_ORDER = ("良心云", "Gaom", "Fubq", "Dengx")
+
+
+def region_matches(pattern: re.Pattern[str], name: str) -> bool:
+    """Match the node name without its subscription-origin prefix."""
+    return pattern.search(SOURCE_PREFIX_RE.sub("", name, count=1)) is not None
+
+
+def subscription_batches(candidates: list[str], order: list[str]) -> list[tuple[str, list[str]]]:
+    """Group candidates by source, preserving primary/fallback priority."""
+    batches = [(label, []) for label in order]
+    for name in candidates:
+        source = order[0]
+        for label in order[1:]:
+            if name.startswith(f"[{label}] "):
+                source = label
+                break
+        batches[order.index(source)][1].append(name)
+    return [(label, names) for label, names in batches if names]
+
 
 STRUCTURAL_NODES = {"DIRECT", "REJECT", "GLOBAL"}
 
@@ -295,6 +317,14 @@ def main() -> int:
     # choice beats latency: a device may need one egress for its traffic.
     preferred = [name.strip() for name in
                  os.environ.get("MIHOMO_PREFER_NODES", "").split(",") if name.strip()]
+    subscription_order = [name.strip() for name in
+                          os.environ.get("MIHOMO_SUBSCRIPTION_ORDER", "").split(",")
+                          if name.strip()]
+    if not subscription_order:
+        subscription_order = list(DEFAULT_SUBSCRIPTION_ORDER)
+    if len(set(subscription_order)) != len(subscription_order):
+        print("MIHOMO_SUBSCRIPTION_ORDER contains duplicate subscriptions", file=sys.stderr)
+        return 1
 
     if mode not in ("rule", "global", "direct"):
         print(f"invalid MIHOMO_MODE: {mode}", file=sys.stderr)
@@ -355,23 +385,29 @@ def main() -> int:
         print("no preferred node served traffic; falling back to the region choice")
         restore_node(base, selector, current)
 
-    candidates = [n for n in nodes if pattern and pattern.search(n) and n not in named]
+    candidates = [n for n in nodes if pattern and region_matches(pattern, n) and n not in named]
     if region and not candidates:
         print(f"no {region} nodes in {selector}")
 
     if candidates:
-        print(f"testing {len(candidates)} {region} nodes in {selector} through the proxy...")
-        working = measure_nodes(base, selector, candidates, proxy_url, required_countries)
-        if working:
-            elapsed, name = min(working)
-            print(f"selecting {name} ({elapsed} ms) into {selector}")
-            pin_node(base, selector, name)
-            return 0
+        batches = subscription_batches(candidates, subscription_order)
+        for index, (source, batch) in enumerate(batches):
+            print(f"testing {len(batch)} {region} nodes from {source} in {selector} "
+                  "through the proxy...")
+            working = measure_nodes(base, selector, batch, proxy_url, required_countries)
+            if working:
+                elapsed, name = min(working)
+                print(f"selecting {name} ({elapsed} ms) from {source} into {selector}")
+                pin_node(base, selector, name)
+                return 0
+            if index + 1 < len(batches):
+                print(f"no {region} node from {source} served traffic; trying the next subscription")
         print(f"no {region} node served traffic; falling back to other regions")
         restore_node(base, selector, current)
 
     # Preference, not a restriction: only now consider nodes outside the region.
-    others = [n for n in nodes if not (pattern and pattern.search(n)) and n not in named]
+    # A refreshed/supervised profile normally contains only the selected region.
+    others = [n for n in nodes if not (pattern and region_matches(pattern, n)) and n not in named]
     if not others:
         print(f"no other node in {selector}; leaving selector unchanged")
         return 1 if check_only else 0

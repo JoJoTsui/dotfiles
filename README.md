@@ -97,6 +97,12 @@ never enter git):
 | `kimiApiKey` | `KIMI_API_KEY` | `REPLACE_ME` |
 | `mihomoSubscriptionUrl` | `MIHOMO_SUBSCRIPTION_URL` | `REPLACE_ME` |
 
+For headless Mihomo, the preferred multi-subscription setup is the ignored,
+device-only `dot_local/share/dotfiles/proxy/secrets/subscriptions.tsv` catalog;
+the template value above is only its legacy single-URL fallback. See
+[headless proxy](docs/PROXY.md) for primary/fallback ordering and the US/Japan
+switch. Real subscription URLs never belong in the source index.
+
 ## Layout (chezmoi source state)
 
 Edit the `dot_*` source for managed home files. Chezmoi renders `.tmpl` sources

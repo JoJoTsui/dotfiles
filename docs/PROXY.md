@@ -9,7 +9,8 @@ similar hosts. Nothing routes through it unless a command opts in.
 | --- | --- |
 | `~/.local/share/mihomo/bin/mihomo` | bootstrap, common Unix binary from the verified release policy and device record |
 | `~/.local/bin/mihomo` | bootstrap, common Unix launcher |
-| `~/.local/share/mihomo/subscription-url` | chezmoi, mode 0600, from `MIHOMO_SUBSCRIPTION_URL` |
+| `~/.local/share/mihomo/subscriptions.tsv` | deployment/refresh, mode 0600, ordered primary/fallback catalog |
+| `~/.local/share/mihomo/subscription-url` | legacy single-URL fallback, mode 0600, from `MIHOMO_SUBSCRIPTION_URL` |
 | `~/.local/share/mihomo/profiles/config.yaml` | `refresh-profile.sh` |
 | `~/.local/share/dotfiles/proxy/scripts/` | chezmoi, executable |
 | `~/.config/systemd/user/mihomo.service` | chezmoi, opt-in start |
@@ -17,12 +18,39 @@ similar hosts. Nothing routes through it unless a command opts in.
 
 ## Install
 
-Set the subscription URL as template data, never in git:
+Create the ordered catalog as device data, never in Git. In this checkout its
+source location is `dot_local/share/dotfiles/proxy/secrets/subscriptions.tsv`;
+`.gitignore` and `.chezmoiignore` keep it out of the index and rendered home.
+Each non-comment line is a label, one literal tab, then its subscription URL:
+
+```text
+良心云	<primary subscription URL>
+Gaom	<fallback subscription URL>
+Fubq	<fallback subscription URL>
+Dengx	<fallback subscription URL>
+```
+
+Keep that order and mode `0600`. Deployment copies it to
+`~/.local/share/mihomo/subscriptions.tsv`; `refresh-profile.sh` can also
+materialize that copy. On another host, create the runtime file directly with
+the same format and permissions. `DEPLOY_PROXY_CATALOG_SOURCE` can select a
+different regular source file during an isolated deployment.
+
+```bash
+chmod 600 dot_local/share/dotfiles/proxy/secrets/subscriptions.tsv
+bash bootstrap.sh --proxy
+```
+
+The legacy interface remains available when no catalog exists:
 
 ```bash
 export MIHOMO_SUBSCRIPTION_URL='https://...'
 bash bootstrap.sh --proxy
 ```
+
+An explicit `SUBSCRIPTION_URL_FILE` or `SUBSCRIPTION_CATALOG_FILE` selects that
+format for a direct refresh. Otherwise the runtime catalog wins, followed by
+the ignored source catalog, then the legacy runtime URL.
 
 A full Unix deployment installs the verified Mihomo release for the target and
 exposes it as `~/.local/bin/mihomo`. This common binary installation creates no
@@ -105,8 +133,9 @@ hashed. The subscription is staged in an exclusive `mktemp` file born 0600,
 so a predictable `.part` cannot collide with a device file and the URL is
 private before its first byte is written.
 
-The refresh, its two transforms, the node selector, and the profile validator
-are each proven to be regular executables of this home before they run; a
+The refresh, its region/routing transforms, the catalog merge when selected,
+the node selector, and the profile validator are each proven to be regular
+executables of this home before they run; a
 named script replaced by an alias is refused while unrelated files in the
 directory are left alone. The script directory is resolved once per process,
 and cleanup removes only the private stage that process created, after
@@ -116,36 +145,42 @@ verified binary and then downloads directly.
 
 ## Refresh
 
-The refresh fetches the subscription, converts it, validates it, and publishes
-it. The replacement is staged beside the profile it replaces, so publication is
-a rename on one filesystem, and the active profile is published only after
-every step succeeds:
+The refresh fetches every configured subscription, merges and converts the
+result, validates it, and only then publishes it. The replacement is staged
+beside the profile it replaces, so publication is a rename on one filesystem:
 
 1. The destination must be a regular file. A directory would take the staged
    copy instead of being replaced, so the refresh stops before it fetches
    anything.
-2. The fetch writes the subscription to a staged file.
-3. The staged profile must carry `mixed-port`, `proxies`, `proxy-groups`, and
-   `rules`; without them it is not a usable Mihomo configuration.
-4. The US restriction and the routing policy are applied to the staged copy,
-   not to the profile in use. Both transforms are required: a profile
-   published without them carries the provider's own regions and rules, so a
-   transform that is missing or is not executable stops the refresh.
+2. Catalog rows are fetched in order into one private staging directory. Each
+   downloaded profile must carry `mixed-port`, `proxies`, `proxy-groups`, and
+   `rules`. A legacy single-URL refresh needs no merge step.
+3. 良心云 supplies the base profile and unprefixed primary nodes. Gaom, Fubq,
+   and Dengx contribute leaf nodes with `[Gaom]`, `[Fubq]`, and `[Dengx]`
+   prefixes. The prefixes make collisions visible and preserve subscription
+   priority for runtime selection. Mihomo's implicit `GLOBAL` sees every
+   merged leaf; an explicit `GLOBAL` group is extended too.
+4. The selected US-only/JP-only restriction and routing policy are applied to
+   the staged copy. Every required transform must be a regular executable. If
+   the selected region has no nodes, conversion fails rather than silently
+   publishing another region.
 5. The converted profile is checked again and validated with the managed
    Mihomo binary (`mihomo -t -f`), so a configuration Mihomo cannot load
    never replaces the working one.
 6. The validated profile is renamed over the active one.
 
-A failed fetch, conversion, or validation leaves the active profile exactly as
-it was, so the last working profile keeps serving and a later refresh can
-publish a valid replacement without provisioning again. The staged file is
-removed on every exit, so a failed refresh leaves nothing behind.
+A failed fetch, merge, conversion, or validation leaves the active profile
+exactly as it was. In particular, one unavailable fallback subscription does
+not silently publish a reduced catalog: the last working profile remains in
+use and a later refresh can publish a complete replacement. Fallback here is
+node-level runtime failover, not a partially downloaded profile. The staging
+directory and its credentials are removed on every exit.
 
 The deployment passes the same managed binary to both refresh call sites: the
 service refresh and the temporary deployment instance keep separate install
 roots, but both validate with the release the deployment installed.
 
-The refresh keeps its diagnostics secret-safe. The subscription URL is redacted
+The refresh keeps its diagnostics secret-safe. Every catalog URL is redacted
 from a fetch error, and the validator's own message is not relayed, because a
 parse error quotes the value it rejected and a profile carries proxy
 credentials.
@@ -163,33 +198,67 @@ Python and Pixi. Creating the temporary profile needs `python3` and the
 converter scripts. If a verified binary or a profile is unavailable, deployment
 downloads directly. See the [bootstrap proxy tests](../tests/test_proxy_bootstrap_helpers.py).
 
-### US nodes
+### US-only and Japan-only nodes
 
-The deployment instance routes through US leaves, the same policy the
-long-standing service uses. Its groups are narrowed to the US nodes and the
-routing policy is applied, so local and China destinations stay direct and
-everything else leaves through a US node. The instance configures itself
-through a controller port of its own and pins the `GLOBAL` group to the
-lowest-latency US leaf, the way the service's supervisor does.
+`MIHOMO_PREFER_REGION` is the one switch used by refresh, supervised startup,
+controller selection, and the temporary deployment instance. The tracked
+default is `us`; an environment value overrides `config/startup.env`.
 
-US is a preference, not a restriction: when no US leaf serves traffic, the
-helper measures the remaining nodes and pins the lowest-latency working one,
-printing that it fell back. Groups are never candidates, since pinning a
-selector to another group would measure that group's choice rather than a node.
+For a persistent switch, edit
+`~/.local/share/dotfiles/proxy/config/startup.env` and set either value:
+
+```bash
+MIHOMO_PREFER_REGION=us
+# or
+MIHOMO_PREFER_REGION=jp
+```
+
+Then refresh and restart the existing user service:
+
+```bash
+~/.local/share/dotfiles/proxy/scripts/refresh-profile.sh
+systemctl --user restart mihomo.service
+```
+
+When running the supervisor directly instead, export the same override for
+both refresh and supervisor processes. Do not set it only for refresh: the
+restarted supervisor must use the same region. A restart without a refresh
+cannot recover nodes that the previous region filter removed.
+
+US matching covers 🇺🇸, 美国, US, United States, and
+America; Japan matching covers 🇯🇵, 日本, JP, JPN, Japan, Tokyo, and Osaka.
+Subscription prefixes are ignored for region matching. Local and China
+destinations stay direct; everything else uses `GLOBAL` in the selected region.
+
+Within that region, the controller first measures every unprefixed 良心云 leaf
+and selects the lowest-latency one that actually serves traffic. Only when no
+primary node works does it try Gaom, then Fubq, then Dengx, choosing the fastest
+working node within the first subscription that has one. A faster fallback
+therefore never displaces a healthy primary. `MIHOMO_SUBSCRIPTION_ORDER`
+records this order and can be changed with a custom catalog. Groups are never
+candidates, because pinning a selector to another group would measure that
+group's choice rather than a leaf node.
+
+The periodic health check keeps a currently working route stable. On a full
+selection after failure, primary-first order is applied again. If an
+unfiltered, hand-edited profile contains other regions, they are considered
+only after the requested region fails; refreshed and supervised profiles are
+restricted to the requested region.
 
 A node's name states a region; it does not state where the traffic leaves.
 `MIHOMO_EXIT_COUNTRY` makes that a requirement: the helper asks an outside
 service, through the proxy, which country the exit is in, and rejects a node
 whose exit answers another country. The country is checked after the route
 answers, so an outage at that service leaves the exit unverified instead of
-calling a working route dead. `MIHOMO_PREFER_NODES` names the nodes to try
-first, in order, and a named node wins over latency: a device may need one
-egress for its traffic. The route probe is retried once, because the
-supervisor acts on it every few minutes and one dropped request must not
-replace a working route with an unmeasured one.
+calling a working route dead. `MIHOMO_PREFER_NODES` names nodes to try first,
+in order, and this explicit choice wins over subscription order and latency.
+The route probe is retried once, because the supervisor acts on it every few
+minutes and one dropped request must not replace a working route with an
+unmeasured one.
 
-The instance builds **its own** profile. The long-standing service keeps its
-own profile untouched, and the deployment never overwrites it.
+The temporary instance builds **its own** profile with the same region switch.
+The long-standing service keeps its own profile untouched during that temporary
+build, and the deployment never takes over its controller.
 
 The service and the temporary instance share one binary and one accepted
 receipt under the selected home. The instance never takes over the service's
@@ -259,7 +328,7 @@ launcher applies them in a POSIX environment.
 
 The routing policy follows the source project: local and China destinations go
 direct, advertising domains are rejected, and everything
-else uses the pinned US leaf. Loopback traffic never reaches the proxy.
+else uses the pinned leaf from the selected US-only/JP-only region. Loopback traffic never reaches the proxy.
 
 ### A client that keeps its own service
 

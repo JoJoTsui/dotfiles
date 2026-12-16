@@ -28,6 +28,7 @@ class ProxyIsolationTests(unittest.TestCase):
         self.env = {"HOME": str(self.original), "PATH": "/usr/bin:/bin",
                     "DOTFILES_CHEZMOI_BIN": str(guard),
                     "MIHOMO_SUBSCRIPTION_URL": "https://synthetic.invalid/private-subscription",
+                    "DEPLOY_PROXY_CATALOG_SOURCE": str(self.root / "no-source-subscriptions.tsv"),
                     "DEPLOY_PROXY_PORTS": "1"}
 
     def deploy(self, *arguments):
@@ -68,11 +69,14 @@ class ProxyIsolationTests(unittest.TestCase):
 
     def test_public_boundary_rejects_proxy_file_and_partial_escapes_before_any_write(self):
         for relative in (
-                ".local/share/mihomo/subscription-url", ".local/share/mihomo/bin/mihomo",
+                ".local/share/mihomo/subscription-url", ".local/share/mihomo/subscriptions.tsv",
+                ".local/share/mihomo/bin/mihomo",
                 ".local/share/mihomo/bin/mihomo.part", ".local/share/mihomo/profiles/config.yaml",
                 ".local/share/mihomo/profiles/deployment-config.yaml",
                 ".local/share/mihomo/deployment/profiles/config.yaml",
-                ".local/share/mihomo/deployment/subscription-url", ".local/share/mihomo/run/deployment.log",
+                ".local/share/mihomo/deployment/subscription-url",
+                ".local/share/mihomo/deployment/subscriptions.tsv",
+                ".local/share/mihomo/run/deployment.log",
                 ".local/share/mihomo/cache.db",
                 ".cache/dotfiles/mihomo/mihomo-1.19.29-linux-arm64.gz",
                 ".cache/dotfiles/mihomo/mihomo-1.19.29-linux-arm64.gz.part",

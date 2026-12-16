@@ -31,8 +31,13 @@ native Windows currently supports x86-64 only. WSL runs the Unix bootstrap
 inside the distribution and provides Nushell, Bash, and Zsh.
 
 Headless hosts that need the loopback proxy can add `--proxy` to a full
-deployment. Set `MIHOMO_SUBSCRIPTION_URL` first. See [headless proxy](PROXY.md)
-for release verification and profile refresh.
+deployment. Put the device-only ordered catalog at
+`dot_local/share/dotfiles/proxy/secrets/subscriptions.tsv` (mode `0600`), with
+`良心云`, `Gaom`, `Fubq`, and `Dengx` in that order as `label<TAB>URL` rows. The
+catalog is ignored by Git and excluded from source application. The legacy
+`MIHOMO_SUBSCRIPTION_URL` remains a single-source fallback. See
+[headless proxy](PROXY.md) for catalog setup, US/Japan selection, release
+verification, and profile refresh.
 
 For native Windows, run PowerShell 5.1 or newer from the checkout:
 

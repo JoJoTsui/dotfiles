@@ -47,16 +47,16 @@ class ProxyControllerTests(unittest.TestCase):
         wait.assert_called_once_with("http://127.0.0.1:9090")
         request.assert_called_once_with("PATCH", "http://127.0.0.1:9090", "/configs", {"mode": "rule", "ipv6": True})
 
-    def run_selection(self, healthy, preferred="", required_countries="", delays=None):
+    def run_selection(self, healthy, preferred="", required_countries="", delays=None,
+                      nodes=None, region="us"):
         """Run main() against a fake controller; return the pin order and result."""
         delays = delays or {}
+        nodes = nodes or ["US1", "US2", "JP1"]
         proxies = {
             # The held node is not a candidate, so the last pin can only be it
             # when a round put the selector back.
-            "GLOBAL": {"type": "Selector", "now": "HELD1", "all": ["US1", "US2", "JP1", "♻️自动选择"]},
-            "US1": {"type": "SS"},
-            "US2": {"type": "VMess"},
-            "JP1": {"type": "Trojan"},
+            "GLOBAL": {"type": "Selector", "now": "HELD1", "all": [*nodes, "♻️自动选择"]},
+            **{name: {"type": "SS"} for name in nodes},
             "♻️自动选择": {"type": "URLTest"},
         }
         pinned = []
@@ -78,7 +78,7 @@ class ProxyControllerTests(unittest.TestCase):
             # The exit belongs to the node that is pinned while it is measured.
             return "CN" if pinned and pinned[-1] == "JP1" else "US"
 
-        environment = {"STARTUP_ENV": "/nonexistent", "MIHOMO_PREFER_REGION": "us",
+        environment = {"STARTUP_ENV": "/nonexistent", "MIHOMO_PREFER_REGION": region,
                        "MIHOMO_PREFER_SELECTOR": "GLOBAL", "PROXY_HTTP": "http://127.0.0.1:7892",
                        "MIHOMO_PREFER_NODES": preferred, "MIHOMO_EXIT_COUNTRY": required_countries}
         with mock.patch.dict(os.environ, environment, clear=True), \
@@ -99,6 +99,39 @@ class ProxyControllerTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(set(pinned), {"US1", "US2"})
         self.assertNotIn("JP1", pinned)
+
+    def test_primary_subscription_wins_over_a_faster_fallback(self):
+        nodes = ["US primary", "[Gaom] US fallback"]
+        result, pinned, output = self.run_selection(
+            healthy=set(nodes), nodes=nodes, delays={"US primary": 0.05})
+        self.assertEqual(result, 0)
+        self.assertEqual(pinned[-1], "US primary")
+        self.assertNotIn("[Gaom] US fallback", pinned)
+        self.assertIn("from 良心云", output)
+
+    def test_fallback_subscriptions_are_tried_in_catalog_order(self):
+        nodes = ["US primary", "[Gaom] US fallback", "[Fubq] US last"]
+        result, pinned, output = self.run_selection(
+            healthy={"[Gaom] US fallback", "[Fubq] US last"}, nodes=nodes)
+        self.assertEqual(result, 0)
+        self.assertEqual(pinned[-1], "[Gaom] US fallback")
+        self.assertNotIn("[Fubq] US last", pinned)
+        self.assertIn("trying the next subscription", output)
+
+    def test_the_next_subscription_serves_when_earlier_fallbacks_fail(self):
+        nodes = ["US primary", "[Gaom] US fallback", "[Fubq] US last"]
+        result, pinned, _ = self.run_selection(healthy={"[Fubq] US last"}, nodes=nodes)
+        self.assertEqual(result, 0)
+        self.assertEqual(pinned[-1], "[Fubq] US last")
+
+    def test_japan_selection_uses_the_same_primary_first_policy(self):
+        nodes = ["JP primary", "[Gaom] JP fallback", "US other"]
+        result, pinned, _ = self.run_selection(
+            healthy=set(nodes), nodes=nodes, region="jp", delays={"JP primary": 0.05})
+        self.assertEqual(result, 0)
+        self.assertEqual(pinned[-1], "JP primary")
+        self.assertNotIn("[Gaom] JP fallback", pinned)
+        self.assertNotIn("US other", pinned)
 
     def test_only_other_regions_are_used_when_no_us_node_serves(self):
         result, pinned, output = self.run_selection(healthy={"JP1"})

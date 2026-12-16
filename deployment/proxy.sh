@@ -629,42 +629,67 @@ install_proxy_binary() {
 }
 
 refresh_proxy_profile() {
-    local root secret script script_dir profile validator name
+    local root catalog legacy source script script_dir profile validator name use_catalog=false
     root=$(proxy_root)
-    secret="$root/subscription-url"
+    catalog="$root/subscriptions.tsv"
+    legacy="$root/subscription-url"
     script="$(proxy_script_root)/scripts/refresh-profile.sh"
     script_dir=${script%/*}
     profile="$root/profiles/config.yaml"
     validator="$root/bin/mihomo"
-    # The refresh stages beside the active profile and renames it into place.
-    # Both the secret and the profile are managed paths of this home, so they
-    # are checked here as well as by the ordinary preflight: this handler can
-    # also run from a scoped release update that skips that preflight.
-    proxy_assert_managed_path "$secret"
-    proxy_require_regular_file "$secret"
-    [ -r "$secret" ] || fail "proxy subscription URL is missing: $secret (set MIHOMO_SUBSCRIPTION_URL at init)"
-    case "$(head -c 32 "$secret" 2>/dev/null)" in
-        REPLACE_ME*) fail "proxy subscription URL is still REPLACE_ME: $secret" ;;
-    esac
+    # Prefer a runtime catalog. A source catalog is read only as source data;
+    # the refresh materializes its private runtime copy before downloading.
+    if [ ! -e "$catalog" ] && [ ! -L "$catalog" ] && source=$(deploy_proxy_catalog_source); then
+        catalog=$source
+        use_catalog=true
+    elif [ -e "$catalog" ] || [ -L "$catalog" ]; then
+        use_catalog=true
+    fi
+    if $use_catalog; then
+        if [ "$catalog" = "$root/subscriptions.tsv" ]; then
+            proxy_assert_managed_path "$catalog"
+        fi
+        proxy_require_regular_file "$catalog"
+        [ -r "$catalog" ] || fail "proxy subscription catalog is missing: $catalog"
+        case "$(head -c 32 "$catalog" 2>/dev/null)" in
+            REPLACE_ME*) fail "proxy subscription catalog is still REPLACE_ME: $catalog" ;;
+        esac
+    else
+        proxy_assert_managed_path "$legacy"
+        proxy_require_regular_file "$legacy"
+        [ -r "$legacy" ] || fail "proxy subscription URL is missing: $legacy (set MIHOMO_SUBSCRIPTION_URL at init)"
+        case "$(head -c 32 "$legacy" 2>/dev/null)" in
+            REPLACE_ME*) fail "proxy subscription URL is still REPLACE_ME: $legacy" ;;
+        esac
+    fi
     proxy_assert_managed_path "$profile"
     proxy_require_regular_file "$profile"
-    # The refresh and the transforms it runs are executed, so each is proven
-    # to be a regular executable of this home before the refresh starts.
+    # The merge transform is required whenever a catalog is selected. Legacy
+    # single-URL refresh keeps its original two-transform contract.
     for name in refresh-profile.sh restrict-proxy-groups.py apply-us-routing-policy.py; do
         proxy_assert_managed_path "$script_dir/$name"
         [ -f "$script_dir/$name" ] && [ ! -L "$script_dir/$name" ] &&
             [ -x "$script_dir/$name" ] ||
             fail "the managed proxy script is not a regular executable: $script_dir/$name"
     done
-    # The managed Mihomo binary validates the staged profile before the
-    # refresh publishes it. The same binary serves the deployment instance,
-    # whose profile is built in a separate install root.
+    if $use_catalog; then
+        proxy_assert_managed_path "$script_dir/merge-subscriptions.py"
+        [ -f "$script_dir/merge-subscriptions.py" ] && [ ! -L "$script_dir/merge-subscriptions.py" ] &&
+            [ -x "$script_dir/merge-subscriptions.py" ] ||
+            fail "the managed proxy script is not a regular executable: $script_dir/merge-subscriptions.py"
+    fi
     proxy_assert_managed_path "$validator"
     [ -f "$validator" ] && [ ! -L "$validator" ] && [ -x "$validator" ] ||
         fail "the managed Mihomo validator is not a regular executable: $validator"
-    INSTALL_ROOT="$root" PROFILE_PATH="$profile" \
-        SUBSCRIPTION_URL_FILE="$secret" \
-        MIHOMO_VALIDATOR="$validator" "$script"
+    if $use_catalog; then
+        INSTALL_ROOT="$root" PROFILE_PATH="$profile" \
+            SUBSCRIPTION_CATALOG_FILE="$catalog" \
+            MIHOMO_VALIDATOR="$validator" "$script"
+    else
+        INSTALL_ROOT="$root" PROFILE_PATH="$profile" \
+            SUBSCRIPTION_URL_FILE="$legacy" \
+            MIHOMO_VALIDATOR="$validator" "$script"
+    fi
 }
 
 # The deployment proxy is a process, not a service. It serves the downloads
@@ -748,50 +773,102 @@ deploy_proxy_report() {
     printf 'dotfiles: %s\n' "$*"
 }
 
-# The subscription is template data, never a file in git. It is materialised
-# with the mode the source application gives it. The destination is checked
-# immediately before the write, because a scoped update can reach this router
-# without the ordinary proxy preflight.
+# The optional ordered catalog is device data, never rendered source state.
+# Tests and portable checkouts can point this at another regular file; a
+# nonexistent explicit path disables source-catalog discovery.
+deploy_proxy_catalog_source() {
+    local source=${DEPLOY_PROXY_CATALOG_SOURCE:-}
+    if [ -z "$source" ]; then
+        source="$DEPLOY_SOURCE/dot_local/share/dotfiles/proxy/secrets/subscriptions.tsv"
+    fi
+    [ -f "$source" ] && [ ! -L "$source" ] && [ -s "$source" ] || return 1
+    case "$(head -c 32 "$source" 2>/dev/null)" in
+        REPLACE_ME*) return 1 ;;
+    esac
+    printf '%s' "$source"
+}
+
+# Copy a secret through an exclusive mode-0600 file beside its destination.
+# No predictable .part path is overwritten and no URL is printed.
+deploy_proxy_copy_secret() {
+    local source=$1 secret=$2 staged
+    proxy_assert_managed_path "$secret"
+    proxy_require_regular_file "$secret"
+    staged=$(mktemp "${secret%/*}/.${secret##*/}.XXXXXX") ||
+        fail "cannot stage the proxy subscription secret: $secret"
+    proxy_assert_managed_path "$staged"
+    [ -f "$staged" ] && [ ! -L "$staged" ] || {
+        fail "the staged proxy subscription secret is not a regular file: $staged"
+    }
+    chmod 600 "$staged" || {
+        rm -f "$staged"
+        fail "cannot protect the proxy subscription secret: $secret"
+    }
+    cp "$source" "$staged" || {
+        rm -f "$staged"
+        fail "cannot copy the proxy subscription secret: $secret"
+    }
+    chmod 600 "$staged"
+    mv "$staged" "$secret" || {
+        rm -f "$staged"
+        fail "cannot publish the proxy subscription secret: $secret"
+    }
+}
+
+# Prefer the ordered catalog, retain the legacy single URL as a compatibility
+# fallback, and materialize either only inside the selected home.
 deploy_proxy_subscription() {
-    local root secret staged
+    local root catalog legacy source staged
     root=$(proxy_root)
-    secret="$root/subscription-url"
-    if [ -e "$secret" ] || [ -L "$secret" ]; then
-        proxy_assert_managed_path "$secret"
-        proxy_require_regular_file "$secret"
+    catalog="$root/subscriptions.tsv"
+    legacy="$root/subscription-url"
+    if [ -e "$catalog" ] || [ -L "$catalog" ]; then
+        proxy_assert_managed_path "$catalog"
+        proxy_require_regular_file "$catalog"
+    elif source=$(deploy_proxy_catalog_source); then
+        proxy_assert_managed_path "$root/proxy-root"
+        mkdir -p "$root" || fail "cannot create the managed proxy root: $root"
+        [ -d "$root" ] && [ ! -L "$root" ] || fail "the managed proxy root is not a directory: $root"
+        deploy_proxy_copy_secret "$source" "$catalog"
+    fi
+    if [ -s "$catalog" ]; then
+        printf '%s' "$catalog"
+        return 0
+    fi
+
+    if [ -e "$legacy" ] || [ -L "$legacy" ]; then
+        proxy_assert_managed_path "$legacy"
+        proxy_require_regular_file "$legacy"
     elif [ -n "${MIHOMO_SUBSCRIPTION_URL:-}" ]; then
         proxy_assert_managed_path "$root/proxy-root"
         mkdir -p "$root" || fail "cannot create the managed proxy root: $root"
-        proxy_assert_managed_path "$secret"
         [ -d "$root" ] && [ ! -L "$root" ] || fail "the managed proxy root is not a directory: $root"
-        # An exclusive, hidden staging file is born mode 0600. It never
-        # overwrites a device file with a predictable `.part` name and the
-        # subscription is private before its first byte is written.
+        proxy_assert_managed_path "$legacy"
         staged=$(mktemp "$root/.subscription-url.XXXXXX") ||
-            fail "cannot stage the proxy subscription URL: $secret"
+            fail "cannot stage the proxy subscription URL: $legacy"
         proxy_assert_managed_path "$staged"
         [ -f "$staged" ] && [ ! -L "$staged" ] || {
             fail "the staged proxy subscription URL is not a regular file: $staged"
         }
         chmod 600 "$staged" || {
             rm -f "$staged"
-            fail "cannot protect the proxy subscription URL: $secret"
+            fail "cannot protect the proxy subscription URL: $legacy"
         }
         printf '%s\n' "$MIHOMO_SUBSCRIPTION_URL" > "$staged" || {
             rm -f "$staged"
-            fail "cannot write the proxy subscription URL: $secret"
+            fail "cannot write the proxy subscription URL: $legacy"
         }
         chmod 600 "$staged"
-        mv "$staged" "$secret" || {
+        mv "$staged" "$legacy" || {
             rm -f "$staged"
-            fail "cannot publish the proxy subscription URL: $secret"
+            fail "cannot publish the proxy subscription URL: $legacy"
         }
     fi
-    [ -s "$secret" ] || return 1
-    case "$(head -c 32 "$secret" 2>/dev/null)" in
+    [ -s "$legacy" ] || return 1
+    case "$(head -c 32 "$legacy" 2>/dev/null)" in
         REPLACE_ME*) return 1 ;;
     esac
-    printf '%s' "$secret"
+    printf '%s' "$legacy"
 }
 
 # The scripts that own the profile: the managed copy when the source is
@@ -856,19 +933,30 @@ deploy_proxy_scripts() {
 }
 
 # The profile the deployment instance runs with. It is its own profile: the
-# long-standing service keeps its own. The groups are narrowed to US leaves
-# and the routing policy is applied, so the instance leaves the country the
-# service chooses, and it listens on the ports this run owns.
+# long-standing service keeps its own. Groups are narrowed to the selected
+# US-only/JP-only region and the routing policy is applied; the instance uses
+# the ports this run owns.
 deploy_proxy_profile() {
-    local root scripts source target generated subscription name
+    local root scripts source target generated subscription name use_catalog=false
     root=$(proxy_root)
     target="$root/profiles/deployment-config.yaml"
     generated="$root/deployment/profiles/config.yaml"
-    subscription="$root/subscription-url"
-    # Every path this handler reads or writes is checked before the first
-    # write. The refresh converter writes the generated profile; this handler
-    # writes the deployment profile beside it.
-    proxy_assert_managed_path "$subscription"
+    subscription="$root/subscriptions.tsv"
+    if [ ! -e "$subscription" ] && [ ! -L "$subscription" ] && source=$(deploy_proxy_catalog_source); then
+        subscription=$source
+        use_catalog=true
+    elif [ -e "$subscription" ] || [ -L "$subscription" ]; then
+        use_catalog=true
+    else
+        subscription="$root/subscription-url"
+    fi
+    # Every managed path this handler reads or writes is checked before the
+    # first write. A source catalog is checked as a regular source file; the
+    # refresh creates its private runtime copy inside the selected home.
+    if [ "$subscription" = "$root/subscriptions.tsv" ] ||
+       [ "$subscription" = "$root/subscription-url" ]; then
+        proxy_assert_managed_path "$subscription"
+    fi
     proxy_require_regular_file "$subscription"
     [ -s "$subscription" ] || return 1
     # The caller may already have resolved the scripts; the memoized choice
@@ -884,6 +972,12 @@ deploy_proxy_profile() {
         [ -f "$scripts/$name" ] && [ ! -L "$scripts/$name" ] && [ -x "$scripts/$name" ] ||
             return 1
     done
+    if $use_catalog; then
+        name=merge-subscriptions.py
+        proxy_assert_managed_path "$scripts/$name"
+        [ -f "$scripts/$name" ] && [ ! -L "$scripts/$name" ] && [ -x "$scripts/$name" ] ||
+            return 1
+    fi
     proxy_assert_managed_path "$generated"
     proxy_require_regular_file "$generated"
     proxy_assert_managed_path "$target"
@@ -893,10 +987,17 @@ deploy_proxy_profile() {
     mkdir -p "$root/profiles" "$root/deployment/profiles"
     proxy_assert_managed_path "$generated"
     proxy_assert_managed_path "$target"
-    INSTALL_ROOT="$root/deployment" PROFILE_PATH="$generated" \
-        SUBSCRIPTION_URL_FILE="$subscription" \
-        MIHOMO_VALIDATOR="$root/bin/mihomo" \
-        "$scripts/refresh-profile.sh" >/dev/null 2>&1 || return 1
+    if $use_catalog; then
+        INSTALL_ROOT="$root/deployment" PROFILE_PATH="$generated" \
+            SUBSCRIPTION_CATALOG_FILE="$subscription" \
+            MIHOMO_VALIDATOR="$root/bin/mihomo" \
+            "$scripts/refresh-profile.sh" >/dev/null 2>&1 || return 1
+    else
+        INSTALL_ROOT="$root/deployment" PROFILE_PATH="$generated" \
+            SUBSCRIPTION_URL_FILE="$subscription" \
+            MIHOMO_VALIDATOR="$root/bin/mihomo" \
+            "$scripts/refresh-profile.sh" >/dev/null 2>&1 || return 1
+    fi
     source="$generated"
     [ -f "$source" ] && [ ! -L "$source" ] && [ -s "$source" ] || return 1
     {
@@ -912,24 +1013,27 @@ deploy_proxy_profile() {
     printf '%s' "$target"
 }
 
-# Pin the GLOBAL group to a US leaf, the way the long-standing supervisor
-# does, so the deployment proxy leaves the country the service chooses.
-deploy_proxy_select_us_node() {
+# Pin GLOBAL through the same region and primary/fallback policy as the
+# long-standing supervisor. configure-mihomo.py loads startup.env only when
+# the caller has not supplied an environment override.
+deploy_proxy_select_region_node() {
     local scripts=$1
-    # The one-time selection proves this file, and the execution point checks
-    # it again: a named script replaced by an alias is never run, while every
-    # unrelated file in the directory is left alone.
     [ -f "$scripts/configure-mihomo.py" ] && [ ! -L "$scripts/configure-mihomo.py" ] &&
         [ -x "$scripts/configure-mihomo.py" ] || return 1
     MIHOMO_CONTROLLER="http://127.0.0.1:$DEPLOY_PROXY_CONTROLLER_PORT" \
     PROXY_HTTP="http://127.0.0.1:$DEPLOY_PROXY_PORT" \
-    MIHOMO_MODE=rule MIHOMO_PREFER_REGION=us MIHOMO_PREFER_SELECTOR=GLOBAL \
+    MIHOMO_MODE=rule MIHOMO_PREFER_SELECTOR=GLOBAL \
         python3 "$scripts/configure-mihomo.py" >/dev/null 2>&1
+}
+
+# Compatibility for callers of the former US-specific helper.
+deploy_proxy_select_us_node() {
+    deploy_proxy_select_region_node "$@"
 }
 
 # Start the deployment instance, or reuse the one that is already running.
 deploy_proxy_ensure() {
-    local root binary profile port attempt secret
+    local root binary profile port attempt secret region
     [ -n "$DEPLOY_PROXY_URL" ] && return 0
     root=$(proxy_root)
     # A detected user client keeps its own routing and profile. Only reuse a
@@ -1016,12 +1120,13 @@ deploy_proxy_ensure() {
         if ! deploy_proxy_port_free "$DEPLOY_PROXY_PORT"; then
             DEPLOY_PROXY_URL="http://127.0.0.1:$DEPLOY_PROXY_PORT"
             deploy_proxy_report "the deployment proxy is running on 127.0.0.1:$DEPLOY_PROXY_PORT"
-            # The instance routes through US leaves, the same policy the
+            # The instance uses the selected region, the same policy the
             # long-standing service uses.
-            if deploy_proxy_select_us_node "$scripts"; then
-                deploy_proxy_report 'the deployment proxy is pinned to a US node'
+            region=${MIHOMO_PREFER_REGION:-us}
+            if deploy_proxy_select_region_node "$scripts"; then
+                deploy_proxy_report "the deployment proxy is pinned to a $region node"
             else
-                deploy_proxy_report 'the deployment proxy could not pin a US node'
+                deploy_proxy_report "the deployment proxy could not pin a $region node"
             fi
             return 0
         fi

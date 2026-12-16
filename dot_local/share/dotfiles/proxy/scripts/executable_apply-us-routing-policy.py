@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Apply the routing policy to a Mihomo Profile.
 
-The Profile keeps the provider's nodes and groups (already narrowed to US
-leaves by ``restrict-proxy-groups.py``), but its rule set is replaced by one
+The Profile keeps the provider's nodes and groups (already narrowed to the
+selected US-only/JP-only leaves by ``restrict-proxy-groups.py``), but its rule set is replaced by one
 policy:
 
   - local addresses (loopback, private, link-local) go DIRECT
   - China destinations go DIRECT
   - advertising domains are rejected
   - everything else goes to Mihomo's ``GLOBAL`` selector, which startup pins
-    to the lowest-latency US leaf
+    to a usable leaf in the selected US-only/JP-only region
 
 Domain rules come from the Loyalsoldier clash-rules sets, the same sources a
 Clash Verge merge template uses: the set names, behaviours and ordering match
@@ -81,7 +81,7 @@ IP_RULES = (
     "GEOIP,CN,DIRECT",
 )
 
-# Everything else leaves through the US leaf selected into GLOBAL.
+# Everything else leaves through the selected regional leaf in GLOBAL.
 MATCH_RULE = "MATCH,GLOBAL"
 
 

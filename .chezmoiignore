@@ -101,6 +101,8 @@ clash
 .local/share/dotfiles/proxy
 .local/share/mihomo
 {{- end }}
+# Real subscription URLs are device-owned, never rendered from the source tree.
+.local/share/dotfiles/proxy/secrets
 **/*keys.json
 **/auth.json
 **/credentials*

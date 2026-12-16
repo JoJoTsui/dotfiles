@@ -19,7 +19,8 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         self.tools = self.home / "tools"
         self.tools.mkdir()
         self.env = {"HOME": str(self.home), "PATH": str(self.tools) + ":/usr/bin:/bin",
-                    "XDG_CACHE_HOME": str(self.home / ".cache"), "TMPDIR": str(self.home)}
+                    "XDG_CACHE_HOME": str(self.home / ".cache"), "TMPDIR": str(self.home),
+                    "DEPLOY_PROXY_CATALOG_SOURCE": str(self.home / "no-source-subscriptions.tsv")}
 
     def run_proxy(self, body):
         script = ("set -euo pipefail\n"
@@ -101,7 +102,7 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
             'install_proxy_binary() { :; }\n'
             'deploy_proxy_scripts() { DEPLOY_PROXY_SCRIPTS=fixture; }\n'
             'deploy_proxy_profile() { touch "$HOME/profile-built"; printf fixture.yaml; }\n'
-            'deploy_proxy_select_us_node() { touch "$HOME/us-node-selected"; }\n'
+            'deploy_proxy_select_region_node() { touch "$HOME/us-node-selected"; }\n'
             'sleep() { touch "$HOME/listening"; }\n'
             'deploy_proxy_ensure\n'
             'printf "selected=%s\\n" "$DEPLOY_PROXY_URL"\n'
@@ -151,7 +152,7 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
 
     def test_node_selection_probes_the_owned_http_port(self):
         python = self.tools / "python3"
-        python.write_text('#!/bin/sh\nprintf "%s\\n%s\\n" "$PROXY_HTTP" "$MIHOMO_CONTROLLER" > "$HOME/selection-env"\n')
+        python.write_text('#!/bin/sh\nprintf "%s\\n%s\\n%s\\n" "$PROXY_HTTP" "$MIHOMO_CONTROLLER" "$MIHOMO_PREFER_REGION" > "$HOME/selection-env"\n')
         python.chmod(0o755)
         scripts = self.home / "fixture"
         scripts.mkdir()
@@ -159,12 +160,13 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         configure.write_text("#!/bin/sh\nexit 0\n")
         configure.chmod(0o755)
         self.env["PROXY_HTTP"] = "http://127.0.0.1:19999"
+        self.env["MIHOMO_PREFER_REGION"] = "jp"
         result = self.run_proxy(
             'DEPLOY_PROXY_PORT=7891\nDEPLOY_PROXY_CONTROLLER_PORT=9092\n'
-            'deploy_proxy_select_us_node "$HOME/fixture"\n')
+            'deploy_proxy_select_region_node "$HOME/fixture"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / "selection-env").read_text().splitlines(),
-                         ["http://127.0.0.1:7891", "http://127.0.0.1:9092"])
+                         ["http://127.0.0.1:7891", "http://127.0.0.1:9092", "jp"])
 
     def test_node_selection_refuses_a_symlinked_configure_script(self):
         scripts = self.home / "fixture"
@@ -175,7 +177,7 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         (scripts / "configure-mihomo.py").symlink_to(fake)
         result = self.run_proxy(
             'DEPLOY_PROXY_PORT=7891\nDEPLOY_PROXY_CONTROLLER_PORT=9092\n'
-            'if deploy_proxy_select_us_node "$HOME/fixture"; then echo selected; else echo refused; fi\n'
+            'if deploy_proxy_select_region_node "$HOME/fixture"; then echo selected; else echo refused; fi\n'
             'printf "done\\n"\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("refused", result.stdout)
@@ -228,10 +230,11 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         # Python at all, which is the first Unix manager stage's condition.
         tools = self.home / "no-python-bin"
         tools.mkdir()
-        for entry in Path("/usr/bin").iterdir():
-            if entry.name.startswith("python"):
-                continue
-            (tools / entry.name).symlink_to(entry)
+        for directory in (Path("/usr/bin"), Path("/bin")):
+            for entry in directory.iterdir():
+                if entry.name.startswith("python") or os.path.lexists(tools / entry.name):
+                    continue
+                (tools / entry.name).symlink_to(entry)
         self.env["PATH"] = str(tools)
         result = self.run_proxy(
             self.release_body() +
@@ -282,7 +285,7 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
             'DEPLOY_PROXY_PORTS="7890 7891"\nDEPLOY_PROXY_CONTROLLER_PORTS="9091"\n'
             'deploy_proxy_client_running() { kill -0 "$external"; }\n'
             "deploy_proxy_scripts() { DEPLOY_PROXY_SCRIPTS=\"$HOME/fixture/scripts\"; }\n"
-            "deploy_proxy_select_us_node() { touch \"$HOME/us-node-selected\"; }\n"
+            "deploy_proxy_select_region_node() { touch \"$HOME/us-node-selected\"; }\n"
             'deploy_proxy_port_free() { [ ! -e "$HOME/listening" ]; }\n'
             'sleep() { touch "$HOME/listening"; }\n'
             "deploy_proxy_ensure\n"
