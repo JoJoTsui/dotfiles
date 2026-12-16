@@ -8,37 +8,44 @@ role and consult [bundle requirements](../bundles.tsv) before selecting a bundle
 The [installer order](../../docs/adr/0008-installer-order.md) describes when
 macOS can adopt Homebrew packages.
 
-The Linux-specific developer inventory has a narrower target intersection.
-Select `--bundles developer,developer-portable` for the maintained Linux
-developer inventory, or `--bundles developer-portable` on another supported
-platform. This split does not uninstall previously deployed tools. Both roles
-have the same bundle selection rules. No
-bundle is selected by default. Use `--bundles bio,gpu` or `DOTFILES_BUNDLES`;
-explicit CLI selection overrides the environment, and `none` selects none.
+The Linux-specific developer inventory adds specialist tools to the common
+catalog. Select `--bundles developer,developer-portable` for the maintained
+Linux developer inventory and its optional settings, or `developer-portable`
+on another supported platform as a compatibility/configuration selector. All
+former portable packages are common defaults; the portable selector adds no
+package rows. This split does not uninstall previously deployed tools. Both
+roles have the same bundle selection rules. No bundle is selected by default.
+Use `--bundles bio,gpu` or `DOTFILES_BUNDLES`; explicit CLI selection overrides
+the environment, and `none` selects none.
+
+The default `bio` bundle has 12 environments. `bio-extra` separately selects
+GDC Client, KMC, Salmon and Sambamba, plus the common-catalog curl environment.
+Those five tools are not installed by default; select `--bundles bio,bio-extra`
+to use the managed helper transport and secondary bioinformatics tools.
 
 Each tool retains an independent environment. This permits tgv's older HTSlib
-constraint to coexist with the current samtools environment and keeps KMC's Python constraint
-independent of common Python. DuckDB's historical package provides its Python
-API, exposed as `duckdb-python`; it does not promise a nonexistent DuckDB CLI.
-Managed Node replaces automatic fnm initialization. Eza and fzf are the common
-directory lister and fuzzy finder; lsd and skim are portable alternatives in
-`developer-portable`. Existing device installations remain intact when those
-tools are omitted.
+constraint to coexist with the current samtools environment and keeps optional
+KMC's Python constraint independent of common Python. DuckDB's historical
+package provides its Python API, exposed as `duckdb-python`; it does not promise
+a nonexistent DuckDB CLI. Managed Node is common, and no version manager is
+initialized automatically. Eza and fzf are the default directory lister and
+fuzzy finder; lsd and skim are common alternatives on their declared targets.
+Existing device installations remain intact when those tools are omitted.
 
 ## Explicit coreutils and migration
 
-The optional uutils environment exposes only its `coreutils` multicall command:
+The common uutils environment exposes only its `coreutils` multicall command:
 use `coreutils ls`, `coreutils cp`, or another explicit subcommand. System
 utilities retain their ordinary names, and Nu's structured built-ins retain
 their normal behavior. The uutils library `libstdbuf.so` stays a package
 resource.
 
-For an existing developer installation, reapply with `--bundles developer`
-(or include it alongside other selected bundles) once. The registry merge
-retires only known former identity mappings such as `cp=cp` inside the
-`uutils-coreutils` environment. It preserves custom aliases, modified mappings,
-other environments, dependencies, and channels. Unselected environments are
-preserved; ordinary `--bundles none` does not perform this migration.
+For an existing installation, an ordinary reapply includes the common uutils
+environment. The registry merge retires only known former identity mappings
+such as `cp=cp` inside that environment. It preserves custom aliases, modified
+mappings, other environments, dependencies, and channels. Unselected optional
+environments are preserved. `--bundles none` deselects optional bundles but not
+common tools, so it does not prevent this common-coreutils migration.
 
 Before the first alias migration, the merger saves the exact previous registry
 as `~/.pixi/manifests/pixi-global.toml.before-coreutils-namespacing.bak` with

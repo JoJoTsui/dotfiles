@@ -18,57 +18,78 @@ MERGE = SOURCE / 'deployment/merge_pixi.py'
 
 @unittest.skipUnless(os.name == 'posix', 'Unix plans; native Windows has a separate boundary suite')
 class CliCatalogTests(unittest.TestCase):
-    def test_developer_uses_the_common_finder_and_lister_and_explicit_coreutils(self):
+    def plan(self, platform, bundles):
         with tempfile.TemporaryDirectory(prefix='dotfiles-cli-plan-') as temporary:
             home = Path(temporary) / 'not-created'
             result = subprocess.run([
                 '/bin/bash', str(SOURCE / 'bootstrap.sh'), '--home', str(home), '--plan',
-                '--platform', 'linux', '--arch', 'x86_64', '--bundles', 'developer',
+                '--platform', platform, '--arch', 'x86_64', '--bundles', bundles,
             ], check=False, env={'HOME': temporary, 'PATH': '/usr/bin:/bin'},
                 capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(home.exists())
-            plan = json.loads(result.stdout)
-            self.assertTrue({'eza', 'fzf', 'coreutils'} <= set(plan['tools']))
-            for command in ('lsd', 'sk', 'sk-tmux', 'cp', 'rm', 'stat', 'ls'):
-                self.assertNotIn(command, plan['tools'])
-            packages = {package['environment']: package for package in plan['bundlePackages']}
-            self.assertNotIn('lsd', packages)
-            self.assertNotIn('skim', packages)
-            self.assertEqual(packages['uutils-coreutils']['exposed'], {'coreutils': 'coreutils'})
+            return json.loads(result.stdout)
 
-    def test_windows_portable_bundle_keeps_lsd_but_skips_unix_only_skim(self):
-        with tempfile.TemporaryDirectory(prefix='dotfiles-cli-plan-') as temporary:
-            home = Path(temporary) / 'not-created'
-            result = subprocess.run([
-                '/bin/bash', str(SOURCE / 'bootstrap.sh'), '--home', str(home), '--plan',
-                '--platform', 'windows', '--arch', 'x86_64', '--bundles', 'developer-portable',
-            ], check=False, env={'HOME': temporary, 'PATH': '/usr/bin:/bin'},
-                capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            plan = json.loads(result.stdout)
-            self.assertIn('lsd', plan['tools'])
-            self.assertNotIn('sk', plan['tools'])
-            self.assertNotIn('sk-tmux', plan['tools'])
-            self.assertNotIn('skim', {package['environment'] for package in plan['bundlePackages']})
+    def test_developer_uses_common_alternatives_and_explicit_coreutils(self):
+        plan = self.plan('linux', 'developer')
+        self.assertTrue({'eza', 'fzf', 'coreutils', 'lsd', 'sk', 'sk-tmux'} <= set(plan['tools']))
+        for command in ('cp', 'rm', 'stat', 'ls'):
+            self.assertNotIn(command, plan['tools'])
+        packages = {package['environment']: package for package in plan['packages']}
+        self.assertEqual(packages['uutils-coreutils']['exposed'], {'coreutils': 'coreutils'})
+        bundle_packages = {package['environment'] for package in plan['bundlePackages']}
+        self.assertTrue({'uutils-coreutils', 'lsd', 'skim'}.isdisjoint(bundle_packages))
 
+    def test_common_and_developer_package_ownership_is_disjoint(self):
+        def environments(path, bundle=None):
+            result = set()
+            for line in path.read_text(encoding='utf-8').splitlines():
+                if not line or line.startswith('#'):
+                    continue
+                fields = line.split('|')
+                if bundle is None or fields[0] == bundle:
+                    result.add(fields[0] if bundle is None else fields[1])
+            return result
 
-    def test_developer_portable_adds_lsd_and_skim(self):
-        with tempfile.TemporaryDirectory(prefix='dotfiles-cli-plan-') as temporary:
-            home = Path(temporary) / 'not-created'
-            result = subprocess.run([
-                '/bin/bash', str(SOURCE / 'bootstrap.sh'), '--home', str(home), '--plan',
-                '--platform', 'linux', '--arch', 'x86_64', '--bundles', 'developer-portable',
-            ], check=False, env={'HOME': temporary, 'PATH': '/usr/bin:/bin'},
-                capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            plan = json.loads(result.stdout)
-            self.assertTrue({'lsd', 'sk', 'sk-tmux'} <= set(plan['tools']))
-            packages = {package['environment']: package for package in plan['bundlePackages']}
-            self.assertEqual(packages['lsd']['dependencies'], {'lsd-rust': '==1.1.5'})
-            self.assertEqual(packages['lsd']['exposed'], {'lsd': 'lsd'})
-            self.assertEqual(packages['skim']['dependencies'], {'skim': '==5.9.0'})
-            self.assertEqual(packages['skim']['exposed'], {'sk': 'sk', 'sk-tmux': 'sk-tmux'})
+        def package_names(path, bundle=None):
+            result = set()
+            for line in path.read_text(encoding='utf-8').splitlines():
+                if not line or line.startswith('#'):
+                    continue
+                fields = line.split('|')
+                if bundle is not None and fields[0] != bundle:
+                    continue
+                specifications = fields[1] if bundle is None else fields[2]
+                result.update(specification.rsplit('==', 1)[0]
+                              for specification in specifications.split(','))
+            return result
+
+        common = environments(SOURCE / 'deployment/common-tools.tsv')
+        developer = environments(SOURCE / 'deployment/bundle-tools.tsv', 'developer')
+        self.assertEqual(common & developer, set())
+        self.assertEqual(package_names(SOURCE / 'deployment/common-tools.tsv') &
+                         package_names(SOURCE / 'deployment/bundle-tools.tsv', 'developer'), set())
+        portable = {'bottom', 'go-yq', 'graphify', 'hyperfine', 'just',
+                    'lsd', 'lazygit', 'sd', 'skim', 'xh'}
+        self.assertLessEqual(portable, common)
+        self.assertNotIn('fnm', common | developer)
+
+    def test_windows_portable_selector_keeps_common_lsd_but_skips_unix_only_skim(self):
+        plan = self.plan('windows', 'developer-portable')
+        self.assertIn('lsd', plan['tools'])
+        self.assertNotIn('sk', plan['tools'])
+        self.assertNotIn('sk-tmux', plan['tools'])
+        self.assertEqual(plan['bundlePackages'], [])
+
+    def test_developer_portable_adds_no_packages_to_common_defaults(self):
+        plan = self.plan('linux', 'developer-portable')
+        self.assertTrue({'lsd', 'sk', 'sk-tmux'} <= set(plan['tools']))
+        self.assertEqual(plan['bundlePackages'], [])
+        packages = {package['environment']: package for package in plan['packages']}
+        self.assertEqual(packages['lsd']['dependencies'], {'lsd-rust': '==1.1.5'})
+        self.assertEqual(packages['lsd']['exposed'], {'lsd': 'lsd'})
+        self.assertEqual(packages['skim']['dependencies'], {'skim': '==5.9.0'})
+        self.assertEqual(packages['skim']['exposed'], {'sk': 'sk', 'sk-tmux': 'sk-tmux'})
 
 
 @unittest.skipUnless(tomllib, 'registry assertions require Python 3.11 or newer')

@@ -7,14 +7,17 @@ version = 1
 {{- if eq .arch "aarch64" }}{{ $subdir = "osx-arm64" }}{{ else }}{{ $subdir = "osx-64" }}{{ end }}
 {{- else if eq .platform "windows" }}{{ $subdir = "win-64" }}{{ end }}
 {{- $platform := .platform }}
+{{- $selected := .bundles }}
 {{- range splitList "\n" (include "deployment/common-tools.tsv") }}
 {{- if and (ne . "") (not (hasPrefix "#" .)) }}
 {{- $fields := splitList "|" . }}
 {{- $targets := index $fields 3 }}
 {{- $t9k := "" }}
 {{- if gt (len $fields) 4 }}{{ $t9k = index $fields 4 }}{{ end }}
+{{- $bundle := "" }}
+{{- if gt (len $fields) 5 }}{{ $bundle = index $fields 5 }}{{ end }}
 {{- $include := or (eq $targets "all") (and (eq $targets "unix") (ne $platform "windows")) (has $platform (splitList "," $targets)) }}
-{{- if and $include (not (and (get $ "t9kJobs") (eq $t9k "no"))) }}
+{{- if and $include (or (eq $bundle "") (has $bundle $selected)) (not (and (get $ "t9kJobs") (eq $t9k "no"))) }}
 
 [envs.{{ index $fields 0 | quote }}]
 channels = ["conda-forge"]

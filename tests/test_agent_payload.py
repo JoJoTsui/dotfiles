@@ -299,15 +299,17 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertEqual(deselected.returncode, 0, deselected.stderr)
         self.assertTrue(all(not (self.home / path / "graphify").exists() for path in roots))
 
-    def test_graphify_cli_is_independently_available_from_the_portable_bundle(self):
+    def test_graphify_cli_is_a_common_default_and_portable_adds_no_packages(self):
         default = self.deploy("--agents", "none", "--plan")
         self.assertEqual(default.returncode, 0, default.stderr)
-        self.assertNotIn("graphify", json.loads(default.stdout)["tools"])
+        default_plan = json.loads(default.stdout)
+        self.assertIn("graphify", default_plan["tools"])
+        self.assertTrue(any(package["environment"] == "graphify" for package in default_plan["packages"]))
         portable = self.deploy("--agents", "none", "--bundles", "developer-portable", "--plan")
         self.assertEqual(portable.returncode, 0, portable.stderr)
         plan = json.loads(portable.stdout)
         self.assertIn("graphify", plan["tools"])
-        self.assertTrue(any(package["environment"] == "graphify" for package in plan["bundlePackages"]))
+        self.assertEqual(plan["bundlePackages"], [])
         self.assertFalse(self.home.exists())
 
     def test_default_payload_is_usable_even_when_agent_installation_is_disabled(self):

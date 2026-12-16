@@ -417,6 +417,7 @@ function Get-MagpieSelection {
 function Get-Packages {
     foreach ($row in (Read-Catalog 'deployment/common-tools.tsv')) {
         if ($row.columns[3] -ne 'all') { continue }
+        if ($row.columns.Count -gt 5 -and $row.columns[5] -and $row.columns[5] -notin $selectedBundles) { continue }
         $dependencies = [ordered]@{}; $exposed = [ordered]@{}
         foreach ($specification in $row.columns[1].Split(',')) { $parts = $specification.Split(@('=='), [StringSplitOptions]::None); $dependencies[$parts[0]] = '==' + $parts[1] }
         foreach ($mapping in $row.columns[2].Split(',')) { $parts = $mapping.Split('='); $exposed[$parts[0]] = $parts[1] }

@@ -19,9 +19,12 @@ algorithms, and needletail for FASTA/FASTQ and k-mers. Reserve zarr-python for
 Zarr or other chunked arrays, and fast-anything for profiled pure functions.
 The [research-skill guide](RESEARCH_SKILLS.md) also explains why
 some general-purpose packages are deliberately outside the managed subset.
-The [bio tool bundle](../deployment/bundle-tools.tsv) includes
-samtools, bcftools, HTSlib/bgzip, fastp, seqkit, minimap2, mosdepth, sambamba,
-KMC, Salmon, BEDTools, Picard, TGV and vg. That bundle targets Linux and WSL,
+The default [bio tool bundle](../deployment/bundle-tools.tsv) includes
+Aardvark, samtools, bcftools, HTSlib/bgzip, fastp, seqkit, minimap2, mosdepth,
+BEDTools, Picard, TGV and vg. The separate `bio-extra` bundle supplies GDC
+Client, KMC, Salmon and Sambamba, plus managed curl from the common catalog.
+Neither bundle is selected by default; choose `--bundles bio,bio-extra` when
+those secondary tools and transport are required. Both target Linux and WSL,
 while the K-Dense Python environments are separate opt-in profiles.
 [Platform selection](../deployment/bundles.tsv),
 [environment guide](RESEARCH_SKILLS.md#environments).
@@ -60,12 +63,16 @@ The [curl 8.24.0 changes](https://curl.se/changes.html#8_24_0) remove NTLM and
 the OpenSSL common-name fallback. The bio helper uses HTTPS without those
 features, so its pin advances from 8.22.0.
 
-Keep aardvark 1.0.0 because [aardvark 1.3.0](https://github.com/PacificBiosciences/aardvark/releases/tag/v1.3.0)
-adds metadata headers to every TSV output and marks the change breaking. Keep
-Salmon 2.8.0 pending an explicit migration. [Salmon 2.9.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.9.0)
+The catalog now accepts [aardvark 1.3.0](https://github.com/PacificBiosciences/aardvark/releases/tag/v1.3.0).
+Its metadata headers on every TSV output are a breaking format change: migrate
+downstream parsers instead of assuming the 1.0.0 output layout. Optional Salmon
+advances to 2.13.0 and likewise requires an explicit migration.
+[Salmon 2.9.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.9.0)
 requires an index rebuild. [Salmon 2.12.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.12.0)
 removes `--online` and changes default pairing, while [Salmon 2.13.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.13.0)
-changes bootstrap replicates and several option-specific outputs.
+changes bootstrap replicates and several option-specific outputs. Review index,
+command-line and output compatibility before selecting `bio-extra` for an
+existing analysis.
 
 Bioconda and `pixi search` provide TGV 0.3.0, so that Pixi pin remains. The
 [TGV 0.5.0 release](https://github.com/zeqianli/tgv/releases/tag/v0.5.0) has a
@@ -74,10 +81,12 @@ asset. Use the Cargo fallback above across targets. Bioconda mosdepth remains
 0.3.14. Follow the installation policy above when [mosdepth 0.3.15](https://github.com/brentp/mosdepth/releases/tag/v0.3.15)
 is required.
 
-On 2026-12-16, Pixi 0.83.0 resolved all 34 generated bio package environments
-on linux-64 and linux-aarch64 in an isolated Linux ARM64 container using
-`--tls-root-certs system`. No Linux executables were installed or run, so this
-resolution does not change the earlier installation evidence.
+The 34-environment resolution performed with Pixi 0.83.0 covered the previous
+17-environment bio catalog on linux-64 and linux-aarch64. It is historical
+evidence, not validation of the current bio/bio-extra split or updated pins.
+No Linux executables were installed or run by that check. The revised catalogs
+subsequently passed the maintained all-package Pixi resolution across every
+declared target profile; that solver result is not executable evidence.
 
 ## Priority decisions
 

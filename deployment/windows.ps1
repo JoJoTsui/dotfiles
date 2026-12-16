@@ -18,7 +18,7 @@ function Get-SelectedClientSettings {
     foreach ($row in (Read-Catalog 'deployment/client-settings/targets.tsv')) {
         $bundle = if ($row.columns.Count -gt 4) { [string]$row.columns[4] } else { '' }
         if ($bundle) {
-            if ($bundle -notin @('bio', 'gpu', 'desktop', 'developer', 'developer-portable')) {
+            if ($bundle -notin @('bio', 'bio-extra', 'gpu', 'desktop', 'developer', 'developer-portable')) {
                 Stop-Deployment "unknown client settings bundle: $bundle"
             }
             if ($bundle -notin $selectedBundles) { continue }

@@ -78,16 +78,21 @@ class BundleTests(unittest.TestCase):
             self.skipTest("actual bundle application requires chezmoi")
         environment = dict(self.environment, DOTFILES_CHEZMOI_BIN=chezmoi)
         result = self.deploy("--apply-only", "--platform", "linux", "--arch", "x86_64",
-                             "--bundles", "bio,gpu,desktop,developer,developer-portable", environment=environment)
+                             "--bundles", "bio,bio-extra,gpu,desktop,developer,developer-portable", environment=environment)
         self.assertEqual(result.returncode, 0, result.stderr)
         desired = (self.home / ".config/dotfiles/pixi-bundles.toml").read_text()
         for tool in ("aardvark", "bcftools", "bedtools", "fastp", "gdc-client", "htslib", "kmc", "minimap2",
                      "mosdepth", "picard", "salmon", "sambamba", "samtools", "seqkit", "tgv", "vg", "nvtop", "zed",
-                     "shellcheck", "shfmt", "fnm", "sd", "lsd", "skim", "duckdb", "zellij", "herdr"):
+                     "awscli", "dust"):
             self.assertIn(f'[envs."{tool}"]', desired)
-        self.assertNotIn('[envs."firefox"]', desired)
+        common = (self.home / ".config/dotfiles/pixi-global.toml").read_text()
+        for tool in ("shellcheck", "shfmt", "sd", "lsd", "skim", "duckdb", "zellij", "herdr", "curl"):
+            self.assertIn(f'[envs."{tool}"]', common)
+        for manifest in (desired, common):
+            self.assertNotIn('[envs."firefox"]', manifest)
+            self.assertNotIn('[envs."fnm"]', manifest)
         self.assertFalse((self.home / ".local/bin/firefox").exists())
-        self.assertIn('"duckdb-python" = "python"', desired)
+        self.assertIn('"duckdb-python" = "python"', common)
         self.assertIn('"samtools" = "==1.25"', desired)
         for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl",
                          ".config/lsd/config.yaml", ".config/lsd/colors.yaml", ".local/bin/fetchChromSizes"):
@@ -96,7 +101,7 @@ class BundleTests(unittest.TestCase):
             self.assertFalse(payload.is_symlink(), relative)
         self.assertTrue((self.home / ".local/bin/fetchChromSizes").stat().st_mode & 0o100)
         profile = json.loads((self.home / ".config/dotfiles/profile.json").read_text())
-        self.assertEqual(profile["bundles"], ["bio", "gpu", "desktop", "developer", "developer-portable"])
+        self.assertEqual(profile["bundles"], ["bio", "bio-extra", "gpu", "desktop", "developer", "developer-portable"])
 
     def test_selected_tools_merge_with_device_inventory_and_deselection_keeps_it(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
@@ -128,24 +133,39 @@ class BundleTests(unittest.TestCase):
     def test_bundle_plan_declares_exact_tools_channels_and_host_prerequisites(self):
         plan = self.plan("--platform", "linux", "--arch", "aarch64", "--bundles", "bio,gpu")
         packages = {item["environment"]: item for item in plan["bundlePackages"]}
-        self.assertEqual(len(packages), 18)
+        self.assertEqual(len(packages), 13)
         self.assertEqual(packages["samtools"]["dependencies"], {"samtools": "==1.25"})
         self.assertEqual(packages["samtools"]["channels"], ["conda-forge", "bioconda"])
         for environment, package, version in (
-            ("aardvark", "aardvark", "==1.0.0"),
+            ("aardvark", "aardvark", "==1.3.0"),
             ("fastp", "fastp", "==1.4.0"),
-            ("gdc-client", "gdc-client", "==2.7.0"),
             ("minimap2", "minimap2", "==2.31"),
             ("mosdepth", "mosdepth", "==0.3.14"),
-            ("salmon", "salmon", "==2.8.0"),
             ("tgv", "tgv", "==0.3.0"),
-            ("bio-curl", "curl", "==8.24.0"),
         ):
             with self.subTest(environment=environment):
                 self.assertEqual(packages[environment]["dependencies"], {package: version})
+        for environment in ("gdc-client", "kmc", "salmon", "sambamba"):
+            self.assertNotIn(environment, packages)
+        self.assertNotIn("curl", {item["environment"] for item in plan["packages"]})
         self.assertEqual(packages["nvtop"]["exposed"], {"nvtop": "nvtop"})
         self.assertIn("driver", plan["bundlePrerequisites"]["gpu"])
         self.assertIn("Reference", plan["bundlePrerequisites"]["bio"])
+
+    def test_bio_extra_adds_only_optional_bio_tools_and_common_curl(self):
+        plan = self.plan("--platform", "linux", "--arch", "x86_64", "--bundles", "bio,bio-extra")
+        packages = {item["environment"]: item for item in plan["bundlePackages"]}
+        self.assertEqual(set(packages), {
+            "aardvark", "bcftools", "bedtools", "fastp", "htslib", "minimap2",
+            "mosdepth", "picard", "samtools", "seqkit", "tgv", "vg",
+            "gdc-client", "kmc", "salmon", "sambamba",
+        })
+        self.assertEqual(packages["salmon"]["dependencies"], {"salmon": "==2.13.0"})
+        self.assertEqual(packages["gdc-client"]["dependencies"], {"gdc-client": "==2.7.0"})
+        common = {item["environment"]: item for item in plan["packages"]}
+        self.assertEqual(common["curl"]["dependencies"], {"curl": "==8.24.0"})
+        self.assertIn("curl", plan["tools"])
+        self.assertNotIn("fnm", plan["tools"])
 
     def test_bio_helper_has_a_harmless_help_boundary_and_declares_its_transport(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
@@ -160,19 +180,32 @@ class BundleTests(unittest.TestCase):
         self.assertIn("Usage:", result.stdout)
         self.assertNotIn("forbidden external command", result.stdout + result.stderr)
         plan = self.plan("--platform", "linux", "--arch", "x86_64", "--bundles", "bio")
-        self.assertIn("curl", plan["tools"])
+        self.assertNotIn("curl", plan["tools"])
         self.assertIn("fetchChromSizes", plan["tools"])
+        with_transport = self.plan("--platform", "linux", "--arch", "x86_64", "--bundles", "bio,bio-extra")
+        self.assertIn("curl", with_transport["tools"])
 
     def test_common_defaults_leave_every_optional_bundle_unselected_for_both_roles(self):
+        optional_tools = {"samtools", "nvtop", "zed", "firefox", "gdc-client", "kmc",
+                          "kmc_dump", "kmc_tools", "salmon", "sambamba", "curl", "fnm"}
+        former_portable = {"btm", "yq", "graphify", "hyperfine", "just", "lsd", "lazygit", "sd", "xh"}
+        moved_linux_tools = {"coreutils", "parallel", "watchexec", "difft", "git-cliff",
+                             "git-filter-repo", "gitui", "shellcheck", "shfmt", "tokei", "herdr",
+                             "batdiff", "duckdb-python", "gawk", "glow", "jless", "rga", "aria2c",
+                             "rsync", "yazi", "wget", "dua", "grex", "zellij"}
         for platform in ("linux", "wsl", "macos", "windows"):
             for role in ("workstation", "remote-compute"):
                 for architecture in (("x86_64",) if platform == "windows" else ("x86_64", "aarch64")):
-                    plan = self.plan("--platform", platform, "--arch", architecture, "--role", role)
-                    self.assertEqual(plan["bundles"], [])
-                    self.assertEqual(plan["bundlePackages"], [])
-                    self.assertEqual("herdr" in plan["tools"], platform != "windows")
-                    for tool in ("samtools", "nvtop", "zed", "firefox", "zellij", "lsd", "sk", "sk-tmux"):
-                        self.assertNotIn(tool, plan["tools"])
+                    with self.subTest(platform=platform, architecture=architecture, role=role):
+                        plan = self.plan("--platform", platform, "--arch", architecture, "--role", role)
+                        self.assertEqual(plan["bundles"], [])
+                        self.assertEqual(plan["bundlePackages"], [])
+                        self.assertTrue(optional_tools.isdisjoint(plan["tools"]))
+                        self.assertLessEqual(former_portable, set(plan["tools"]))
+                        self.assertEqual("herdr" in plan["tools"], platform != "windows")
+                        self.assertEqual({"sk", "sk-tmux"}.issubset(plan["tools"]), platform != "windows")
+                        if platform in ("linux", "wsl"):
+                            self.assertLessEqual(moved_linux_tools, set(plan["tools"]))
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if chezmoi:
             for role in ("workstation", "remote-compute"):
@@ -183,7 +216,11 @@ class BundleTests(unittest.TestCase):
                 for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl",
                          ".config/lsd/config.yaml", ".config/lsd/colors.yaml", ".local/bin/fetchChromSizes"):
                     self.assertFalse((self.home / relative).exists(), relative)
-                self.assertNotIn('[envs."samtools"]', (self.home / ".config/dotfiles/pixi-bundles.toml").read_text())
+                bundles = (self.home / ".config/dotfiles/pixi-bundles.toml").read_text()
+                common = (self.home / ".config/dotfiles/pixi-global.toml").read_text()
+                self.assertNotIn('[envs."samtools"]', bundles)
+                self.assertNotIn('[envs."curl"]', common)
+                self.assertIn('[envs."zellij"]', common)
 
     def test_desktop_does_not_deploy_firefox(self):
         for platform, architecture in (

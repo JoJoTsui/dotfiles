@@ -38,6 +38,7 @@ class BundleResolutionTests(unittest.TestCase):
                            PIXI_CACHE_DIR=str(home / ".cache/pixi"))
         catalog = {}
         declarations = {"bio": (("linux", "x86_64", "linux-64"), ("linux", "aarch64", "linux-aarch64")),
+                        "bio-extra": (("linux", "x86_64", "linux-64"), ("linux", "aarch64", "linux-aarch64")),
                         "gpu": (("linux", "x86_64", "linux-64"), ("linux", "aarch64", "linux-aarch64")),
                         "desktop": (("linux", "x86_64", "linux-64"), ("macos", "x86_64", "osx-64"),
                                     ("macos", "aarch64", "osx-arm64"), ("windows", "x86_64", "win-64")),

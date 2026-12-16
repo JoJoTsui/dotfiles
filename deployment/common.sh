@@ -30,9 +30,21 @@ common_t9k_excluded() {
     esac
 }
 
-while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets common_t9k; do
+# A common row may own an optional package without making it a default. Bundle
+# selection is parsed after this file, so inspect the same canonical CLI/env
+# inputs here; bundles.sh validates the selection before any plan or write.
+common_optional_selected() {
+    local bundle=${1:-} selection
+    [ -n "$bundle" ] || return 0
+    selection=${DOTFILES_BUNDLES:-none}
+    if [ "${CLI_BUNDLES_SET:-false}" = true ]; then selection=$CLI_BUNDLES; fi
+    case ",$selection," in *",$bundle,"*) return 0 ;; *) return 1 ;; esac
+}
+
+while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets common_t9k common_bundle; do
     case "$common_env" in ''|\#*) continue ;; esac
     common_t9k_excluded "$common_t9k" && continue
+    common_optional_selected "$common_bundle" || continue
     if common_target_matches "$common_targets"; then
         saved_ifs=$IFS; IFS=,
         for common_mapping in $common_exposed; do
@@ -42,7 +54,7 @@ while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets c
         IFS=$saved_ifs
     fi
 done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
-unset common_env common_specs common_exposed common_targets common_t9k common_mapping common_command saved_ifs
+unset common_env common_specs common_exposed common_targets common_t9k common_bundle common_mapping common_command saved_ifs
 
 common_python_spec() {
     local environment specifications mappings targets t9k specification saved_ifs
@@ -79,11 +91,12 @@ common_package_pin() {
 }
 
 print_common_packages() {
-    local environment specifications mappings targets t9k separator='' item inner_separator saved_ifs version override
+    local environment specifications mappings targets t9k bundle separator='' item inner_separator saved_ifs version override
     printf '['
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle; do
         case "$environment" in ''|\#*) continue ;; esac
         common_t9k_excluded "$t9k" && continue
+        common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue
         printf '%s{"environment":' "$separator"; json_string "$environment"
         printf ',"dependencies":{'

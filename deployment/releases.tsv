@@ -55,10 +55,10 @@ rustup|rustup-stable|macos-x86_64|x86_64-apple-darwin|stable|latest|https://stat
 rustup|rustup-stable|macos-aarch64|aarch64-apple-darwin|stable|latest|https://static.rust-lang.org/rustup/release-stable.toml|https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init|sha256-file;https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.sha256|rustup {version}
 rustup|rustup-stable|windows-x86_64|x86_64-pc-windows-msvc|stable|latest|https://static.rust-lang.org/rustup/release-stable.toml|https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.exe|sha256-file;https://static.rust-lang.org/rustup/archive/{version}/{token}/rustup-init.exe.sha256|rustup {version}
 bun|github-tag|windows-x86_64|x64-baseline|stable|latest|https://github.com/oven-sh/bun/releases/latest|https://github.com/oven-sh/bun/releases/download/bun-v{version}/bun-windows-{token}.zip|sha256-catalog;https://github.com/oven-sh/bun/releases/download/bun-v{version}/SHASUMS256.txt;bun-windows-{token}.zip|{version}
-atuin|pixi|linux-x86_64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
-atuin|pixi|linux-aarch64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
-atuin|pixi|macos-x86_64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
-atuin|pixi|macos-aarch64|-|stable|floor:18.24.1|-|-|pixi;atuin|atuin {version}
+atuin|pixi|linux-x86_64|-|stable|floor:18.24.6|-|-|pixi;atuin|atuin {version}
+atuin|pixi|linux-aarch64|-|stable|floor:18.24.6|-|-|pixi;atuin|atuin {version}
+atuin|pixi|macos-x86_64|-|stable|floor:18.24.6|-|-|pixi;atuin|atuin {version}
+atuin|pixi|macos-aarch64|-|stable|floor:18.24.6|-|-|pixi;atuin|atuin {version}
 atuin|github-tag|windows-x86_64|x86_64-pc-windows-msvc|stable|latest|https://github.com/atuinsh/atuin/releases/latest|https://github.com/atuinsh/atuin/releases/download/v{version}/atuin-{token}.zip|sha256-sidecar;{asset}.sha256|atuin {version}
 jq|github-tag|windows-x86_64|windows-amd64.exe|stable|latest|https://github.com/jqlang/jq/releases/latest|https://github.com/jqlang/jq/releases/download/jq-{version}/jq-{token}|sha256-catalog;https://github.com/jqlang/jq/releases/download/jq-{version}/sha256sum.txt;jq-{token}|jq-{version}
 helix|github-listing|windows-x86_64|-|stable|latest|https://github.com/helix-editor/helix/releases/latest|https://github.com/helix-editor/helix/releases/download/{version}/helix-{version}-x86_64-windows.zip|github-listing|helix {version}

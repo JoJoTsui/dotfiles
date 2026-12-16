@@ -60,7 +60,7 @@ validate_client_settings() {
         client_settings_policy_selected "$policy" "$policies" || continue
         case "$bundle" in
             '') ;;
-            bio|gpu|desktop|developer|developer-portable) client_settings_bundle_selected "$bundle" || continue ;;
+            bio|bio-extra|gpu|desktop|developer|developer-portable) client_settings_bundle_selected "$bundle" || continue ;;
             *) fail "unknown client settings bundle: $bundle" ;;
         esac
         for value in "$source" "$target" "$policy"; do

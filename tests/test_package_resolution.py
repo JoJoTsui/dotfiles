@@ -104,13 +104,16 @@ class PackageResolutionTests(unittest.TestCase):
 
         for row in read_rows(SOURCE / "deployment/common-tools.tsv"):
             name, specifications, _exposed, targets = row[:4]
+            # Resolve optional common-catalog packages too, independently of the
+            # default plan selection (curl is gated behind bio-extra).
+            ownership = row[5] if len(row) > 5 and row[5] else "default"
             for pair in PROFILES:
                 _subdir, platform_name, _pixi_platform = TARGETS[pair]
                 if targets == "unix" and platform_name == "windows":
                     continue
-                if targets not in ("all", "unix"):
-                    self.fail(f"unsupported common target selector {targets!r} in {name}")
-                add_feature(f"common/{name}/{pair[0]}-{pair[1]}", labels[pair],
+                if targets not in ("all", "unix") and platform_name not in targets.split(","):
+                    continue
+                add_feature(f"common/{ownership}/{name}/{pair[0]}-{pair[1]}", labels[pair],
                             ["conda-forge"], dependencies(specifications))
 
         declarations = {}

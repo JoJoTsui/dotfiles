@@ -8,9 +8,12 @@ other rclone remotes, credentials, and T9K forwarding.
 ## Installation
 
 `deployment/common-tools.tsv` pins `rclone==1.76.0` for the Pixi fallback on all
-platforms. `deployment/installer-tools.tsv` adopts Homebrew rclone on macOS when
-it meets the same version floor. A device without a compatible installer command
-uses the pinned Pixi environment, including native Windows.
+platforms. This is the latest Conda release with artifacts for every declared
+target: the newer 1.76.1 registry record currently publishes only macOS
+artifacts. `deployment/installer-tools.tsv` adopts Homebrew rclone on macOS when
+it meets the 1.76.0 floor, including a newer compatible device installation. A
+device without a compatible installer command uses the pinned Pixi environment,
+including native Windows.
 
 The `t9kJobs` column of `deployment/common-tools.tsv` marks rclone `no`: the t9k
 profile never plans or installs it, because the `pvc:` endpoint is the T9K server

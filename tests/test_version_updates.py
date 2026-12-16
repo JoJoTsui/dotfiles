@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -64,8 +65,9 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertEqual(counts["agents"], len(agent_pins()))
         self.assertEqual(counts["nativeAgents"], len(native_agent_pins()))
         self.assertEqual(counts["agents"], len(list((SOURCE / "deployment/agents").glob("*/bun.lock"))))
-        self.assertGreater(counts["commonPins"], 20)
-        self.assertGreater(counts["bundlePins"], 50)
+        self.assertEqual(counts["commonEnvironments"], 67)
+        self.assertEqual(counts["commonPins"], 68)
+        self.assertEqual(counts["bundlePins"], 45)
         self.assertEqual(counts["windowsAssets"], 8)
         self.assertEqual(common_versions(SOURCE)["codex"], agent_rows(SOURCE)["codex"]["version"])
 
@@ -140,7 +142,8 @@ class VersionUpdateTests(unittest.TestCase):
         package = agent_rows(self.root)[name]["package"]
         fake_bun = Path(self.temporary.name) / "bun"
         fake_bun.write_text(
-            "#!" + sys.executable + "\n"
+            "#!/bin/sh\n"
+            "exec " + shlex.quote(sys.executable) + " - \"$@\" <<'PY'\n"
             "import json, pathlib, re, sys\n"
             "if sys.argv[1] == '--version': print(" + repr(current) + "); raise SystemExit(0)\n"
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
@@ -150,6 +153,7 @@ class VersionUpdateTests(unittest.TestCase):
             "package, version = next(iter(manifest['dependencies'].items()))\n"
             "lock = {'lockfileVersion': 1, 'workspaces': {'': {'dependencies': manifest['dependencies']}}, 'packages': {package: [f'{package}@{version}', '', {}]}}\n"
             "path.write_text(json.dumps(lock) + '\\n')\n"
+            "PY\n"
         , encoding="utf-8")
         fake_bun.chmod(0o755)
         with patch("deployment.update_versions.npm_metadata", return_value={
@@ -175,7 +179,8 @@ class VersionUpdateTests(unittest.TestCase):
         current = common_versions(self.root)["bun"]
         fake_bun = Path(self.temporary.name) / "bun"
         fake_bun.write_text(
-            "#!" + sys.executable + "\n"
+            "#!/bin/sh\n"
+            "exec " + shlex.quote(sys.executable) + " - \"$@\" <<'PY'\n"
             "import json, pathlib, re, sys\n"
             "if sys.argv[1] == '--version': print(" + repr(current) + "); raise SystemExit(0)\n"
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
@@ -185,6 +190,7 @@ class VersionUpdateTests(unittest.TestCase):
             "package, version = next(iter(manifest['dependencies'].items()))\n"
             "lock = {'lockfileVersion': 1, 'workspaces': {'': {'dependencies': manifest['dependencies']}}, 'packages': {package: [f'{package}@{version}', '', {}]}}\n"
             "path.write_text(json.dumps(lock) + '\\n')\n"
+            "PY\n"
         , encoding="utf-8")
         fake_bun.chmod(0o755)
         with patch("deployment.update_versions.npm_metadata", return_value={

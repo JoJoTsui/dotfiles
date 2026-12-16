@@ -55,9 +55,9 @@ The default selection is `auto`. Use `DOTFILES_SKILLS=<tag>` to add a group or
   [agent installation](AGENT_INSTALLATION.md) for the CLI update and Linux
   source-build fallback.
 
-CodeGraph remains the primary code-query tool when an index exists. The
-`developer-portable` bundle provides the Graphify CLI and
-`DOTFILES_SKILLS=graphify` selects its separate skill. Choose one existing
+CodeGraph remains the primary code-query tool when an index exists. The common
+catalog provides the Graphify CLI and `DOTFILES_SKILLS=graphify` selects its
+separate skill. Choose one existing
 graph per question and initialize any new index explicitly. Register
 `graphify-mcp <absolute graph path>` for a project only when the installed
 package exposes the MCP server. See [CodeGraph verification](verification/codegraph.md).

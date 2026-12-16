@@ -155,8 +155,8 @@ configuration and helper without provisioning completion resources.
 
 fzf supplies file/directory picking in Bash, Zsh, and Nu. Its Nu adapter leaves
 Ctrl-R to Atuin, preserving the configured shared-history search. eza and fzf
-remain the common lister/finder; Skim (`sk`) and lsd are portable alternatives
-in the `developer-portable` bundle. All four receive the managed Mocha colors.
+remain the default lister/finder; Skim (`sk`) and lsd are common alternatives
+on their declared targets. All four receive the managed Mocha colors.
 
 Nu vendor autoload is interactive: ordinary `-c` execution omits it. macOS and
 native Windows receive regular discovery copies of the same prepared loaders.

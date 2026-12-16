@@ -361,7 +361,7 @@ a newer release owns that version in its own `~/.config/dotfiles/versions.tsv`.
 The qoder pin is 1.1.82 for that reason: the 1.1.94 manifest no longer carries the baseline
 archive.
 
-The common toolchain supplies Bun 1.4.2 and Node 26.12.1. Bootstrap checks both
+The common toolchain supplies Bun 1.4.2 and Node 26.15.0. Bootstrap checks both
 exact versions and catalog minimum Node versions, then executes each selected
 CLI's `--version`. A failing install or diagnostic returns its nonzero status
 and package step. Pin changes require compatible manifests, locks, engines,

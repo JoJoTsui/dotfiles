@@ -70,11 +70,15 @@ dotfiles-agents update all
 dotfiles-agents status
 ```
 
-The optional `bio`, `gpu`, `desktop`, `developer`, and `developer-portable` bundles are off by
-default. Select only bundles declared for the chosen platform and architecture:
+The optional `bio`, `bio-extra`, `gpu`, `desktop`, `developer`, and
+`developer-portable` bundles are off by default. `bio-extra` supplies Salmon,
+Sambamba, KMC, GDC Client and managed curl; `bio` alone does not install them.
+Former portable CLI packages are common defaults, while `developer-portable`
+adds no package rows. Select only bundles declared for the chosen platform and
+architecture:
 
 ```sh
-bash bootstrap.sh --bundles bio,developer,developer-portable
+bash bootstrap.sh --bundles bio,bio-extra,developer,developer-portable
 ```
 
 Unsupported bundle/platform combinations fail before deployment state is

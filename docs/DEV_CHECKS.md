@@ -35,8 +35,8 @@ governs Cargo's own network use. Run the project's tests separately.
 
 ## Add only missing tools
 
-Ruff, ty and Node belong to the [common catalog](../deployment/common-tools.tsv).
-ShellCheck and shfmt belong to the [developer bundle](../deployment/bundle-tools.tsv).
+Ruff, ty, Node, ShellCheck and shfmt belong to the
+[common catalog](../deployment/common-tools.tsv) on their declared targets.
 Keep device overrides and project pins. The Python launcher uses the standard
 library. On native Windows, invoke the extensionless launcher through Python
 when the launcher has been copied to the home.

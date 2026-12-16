@@ -163,17 +163,20 @@ existing installs. Direct versions are pinned. Solver-selected builds and
 transitive dependencies can drift. Use the
 [version update workflow](docs/verification/updates.md) to change pins.
 
-Select whole optional bundles explicitly:
+Common defaults include the former portable CLI packages on their declared
+platforms. `developer-portable` remains a compatibility/configuration selector
+and adds no package rows. Select whole optional bundles explicitly:
 
 ```bash
 bash bootstrap.sh --profile linux-remote-compute --bundles bio,gpu --plan
-bash bootstrap.sh --profile linux-workstation --bundles developer,developer-portable
+bash bootstrap.sh --profile linux-workstation --bundles bio,bio-extra,developer,developer-portable
 bash bootstrap.sh --profile macos-workstation --bundles developer-portable
 ```
 
-`--bundles none` is the default. Check the
-[bundle inventory](deployment/inventory/README.md) for supported targets and
-prerequisites. The common Rustup setup leaves compiler installation to the
+`bio-extra` adds Salmon, Sambamba, KMC, GDC Client and the common-catalog curl
+transport; none of those is a default installation. `--bundles none` is the
+default. Check the [bundle inventory](deployment/inventory/README.md) for
+supported targets and prerequisites. The common Rustup setup leaves compiler installation to the
 user. Use the [native Windows guide](docs/WINDOWS_DEPLOYMENT.md) for that
 adapter's setup.
 

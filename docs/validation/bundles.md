@@ -1,9 +1,16 @@
 # Optional bundle verification
 
-Ticket 08 keeps the 77 optional former Pixi environments owned, adds a pinned
-curl environment for the bio helper, and gives each of the resulting 78 tool
-environments an explicit command exposure. Bundle selection is independent of
-host role. Common defaults select none.
+The current optional catalog has 45 direct package pins in 45 environments:
+12 in `bio`, four in `bio-extra`, 27 in `developer`, one in `desktop`, and one
+in `gpu`. `developer-portable` is a compatibility/configuration selector with
+no package rows; all former portable packages are common defaults on their
+declared targets. Common and developer environment ownership is disjoint, and
+fnm is absent from every active package group.
+
+The common catalog has 67 environments and 68 direct package pins. Its curl
+entry is gated behind `bio-extra`, alongside optional Salmon, Sambamba, KMC and
+GDC Client. Bundle selection is independent of host role, and common defaults
+select no optional bundle.
 
 ## Forward-looking pin policy
 
@@ -14,15 +21,22 @@ release, use a verified upstream binary or a language-native installer with an
 exact locked version in an authorized prefix. Keep Python libraries in project
 environments and Rust library dependencies in `Cargo.lock`.
 
-The current catalog adds fastp 1.4.0 and minimap2 2.31, advances gdc-client to
-2.7.0 and curl to 8.24.0, and records the reviewed holds and upstream fallbacks.
-See [CLI pins and installation](../HIGH_PERFORMANCE_BIOINFORMATICS.md#cli-pins-and-installation)
-for the release-note decisions. On 2026-12-16, Pixi 0.83.0 resolved the 17 bio
-package environments on both linux-64 and linux-aarch64 (34 total) in an
-isolated Linux ARM64 container using `--tls-root-certs system`. This was
-resolution only; no Linux executables were installed or run. The counts and
-execution evidence below describe earlier catalog states and do not install the
-updated inventory.
+The current catalog includes fastp 1.4.0, minimap2 2.31, Aardvark 1.3.0,
+optional GDC Client 2.7.0, optional Salmon 2.13.0, and curl 8.24.0 behind
+`bio-extra`. See [CLI pins and installation](../HIGH_PERFORMANCE_BIOINFORMATICS.md#cli-pins-and-installation)
+for the release-note decisions. The earlier 34-environment bio resolution was
+for the previous 17-environment catalog and does not validate the revised
+split or pins. It was resolution only; no Linux executables were installed or
+run. Counts and execution evidence below describe their dated catalog states,
+not proof that the updated inventory was installed.
+
+On 2026-12-16, the maintained `test_package_resolution.py` check used Pixi
+0.83.0 to produce a real candidate lock for every generated common and optional
+bundle environment on every declared target profile, including optional
+common-catalog curl. This was dependency resolution in an isolated temporary
+workspace, not installation or native/foreign executable evidence. Rclone stays
+at 1.76.0 because the 1.76.1 registry release currently has macOS artifacts
+only, while 1.76.0 covers every declared target.
 
 Firefox is disabled in the current catalog. Selecting `--bundles desktop`
 installs Zed without Firefox, and source application always ignores the legacy
@@ -36,8 +50,9 @@ input, early unsupported/invalid rejection without state creation, actual
 copy-mode application of the complete selected inventory and gated payloads,
 exact package/channel/prerequisite plans, device-registry preservation, and
 non-uninstalling deselection. Plans for all 14 accepted profile combinations
-have no default specialist tools. `fetchChromSizes --help` is harmless; its
-normal transport is the bio bundle's pinned curl over HTTPS.
+have no optional bundle packages or default curl. `fetchChromSizes --help` is
+harmless; its managed transport is the `bio-extra` common-catalog curl over
+HTTPS.
 
 On 2026-10-13, Pixi 0.81.0 produced a real workspace lock for 100 independent
 tool/subdir environments covering all 78 logical tools. These comprise
@@ -116,9 +131,10 @@ DOTFILES_TEST_BUNDLE_RESOLUTION_ROOT=/tmp/dotfiles-bundle-resolution \
 python3 -m unittest discover -s tests -p test_bundle_resolution.py -v
 ```
 
-The network/native test installs all four requested bundles in its own home,
-checks every selected Pixi exposure during bootstrap, runs representative
-harmless diagnostics, and reapplies with `none` to prove preservation:
+The network/native test installs the full selected set in its own home, checks
+common and selected Pixi exposures during bootstrap, runs representative
+harmless diagnostics for common, bio, bio-extra, GPU, desktop and developer
+commands, and reapplies with `none` to prove preservation:
 
 ```bash
 DOTFILES_TEST_BUNDLE_INSTALL=1 \
@@ -160,7 +176,6 @@ Primary pin and constraint inputs were the published package records, including
 The retained extras also use primary records for
 [ShellCheck](https://api.anaconda.org/package/conda-forge/shellcheck),
 [shfmt](https://api.anaconda.org/package/conda-forge/go-shfmt),
-[fnm](https://api.anaconda.org/package/conda-forge/fnm),
 [sd](https://api.anaconda.org/package/conda-forge/sd), and
 [curl](https://api.anaconda.org/package/conda-forge/curl).
 [NVTOP's upstream requirements](https://github.com/Syllo/nvtop) distinguish

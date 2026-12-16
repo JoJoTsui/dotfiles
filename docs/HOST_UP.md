@@ -84,8 +84,8 @@ DeepMind skill group. Its pinned resources must be fetched once before reboot;
 see [the legacy integration adapter](LEGACY_APPLY.md#global-agent-integrations).
 An already-running service is reused. MCP servers are launched by their agent
 clients on demand; no project is indexed during preparation. Graphify is the
-`graphifyy` package in the developer-portable Pixi bundle; its exact pin has
-one owner in `deployment/bundle-tools.tsv`.
+common `graphifyy` package; its exact pin has one owner in
+`deployment/common-tools.tsv`.
 
 By default the laptop starts Herdr. For local startup instead, use
 `link-home.sh --restore`. Neither path restarts a running Herdr server.

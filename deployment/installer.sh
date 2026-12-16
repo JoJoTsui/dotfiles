@@ -303,10 +303,11 @@ installer_resolve_common() {
 # Only files carrying the common-installer header are removed; agent
 # launchers and device files are never touched.
 installer_retire_common_launchers() {
-    local environment specifications mappings targets t9k mapping saved_ifs candidate command exposed=' '
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
+    local environment specifications mappings targets t9k bundle mapping saved_ifs candidate command exposed=' '
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle; do
         case "$environment" in ''|\#*) continue ;; esac
         common_t9k_excluded "$t9k" && continue
+        common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue
         saved_ifs=$IFS; IFS=,
         for mapping in $mappings; do
@@ -328,16 +329,17 @@ installer_retire_common_launchers() {
 # Existing Pixi registry entries remain available for rollback and device aliases.
 installer_expose_common() {
     [ "$DEPLOY_PLATFORM" = macos ] || return 0
-    local environment specifications mappings targets t9k mapping saved_ifs ready temporary
+    local environment specifications mappings targets t9k bundle mapping saved_ifs ready temporary
     local installed='|' state="$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv"
     if [ -f "$state" ]; then
         while IFS='|' read -r environment _ || [ -n "$environment" ]; do
             installed="$installed$environment|"
         done < "$state"
     fi
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle; do
         case "$environment" in ''|\#*) continue ;; esac
         common_t9k_excluded "$t9k" && continue
+        common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue
         case "$installed" in *"|$environment|"*) continue ;; esac
         saved_ifs=$IFS; IFS=,

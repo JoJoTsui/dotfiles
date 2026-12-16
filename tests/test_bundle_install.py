@@ -52,7 +52,7 @@ class BundleInstallTests(unittest.TestCase):
         if not registry.exists():
             registry.parent.mkdir(parents=True)
             registry.write_text('version = 1\n[envs.device-extra]\nchannels = ["conda-forge"]\ndependencies = { zoxide = "==0.10.0" }\nexposed = { device-zoxide = "zoxide" }\n')
-        selection = os.environ.get("DOTFILES_TEST_BUNDLE_SELECTION", "bio,gpu,desktop,developer,developer-portable")
+        selection = os.environ.get("DOTFILES_TEST_BUNDLE_SELECTION", "bio,bio-extra,gpu,desktop,developer,developer-portable")
         # The gateway slice has its own tests; this one measures the bundle
         # installation, so the gateway step stays out of the run.
         command = ["/bin/bash", str(SOURCE / "bootstrap.sh"), "--home", str(home), "--platform", "linux",
@@ -75,14 +75,16 @@ class BundleInstallTests(unittest.TestCase):
                            XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local/share"),
                            XDG_CACHE_HOME=str(home / ".cache"), PIXI_HOME=str(home / ".pixi"),
                            CARGO_HOME=str(home / ".cargo"), RUSTUP_HOME=str(home / ".rustup"), MOZ_HEADLESS="1")
-            diagnostics = {"bio": (("samtools", "--version"), ("seqkit", "version"), ("fetchChromSizes", "--help")),
+            diagnostics = {"common": (("sd", "--version"), ("just", "--version"), ("xh", "--version"),
+                                      ("lsd", "--version"), ("sk", "--version"), ("btm", "--version"),
+                                      ("shellcheck", "--version"), ("herdr", "--version"), ("zellij", "--version"),
+                                      ("duckdb-python", "-c", "import duckdb; assert duckdb.sql('select 42').fetchone() == (42,)")),
+                           "bio": (("samtools", "--version"), ("seqkit", "version"), ("fetchChromSizes", "--help")),
+                           "bio-extra": (("salmon", "--version"), ("curl", "--version")),
                            "gpu": (("nvtop", "--version"),),
                            "desktop": (("zed", "--version"),),
-                           "developer-portable": (("sd", "--version"), ("just", "--version"), ("xh", "--version"),
-                                                  ("lsd", "--version"), ("sk", "--version"), ("btm", "--version")),
-                           "developer": (("shellcheck", "--version"), ("herdr", "--version"), ("zellij", "--version"),
-                                         ("duckdb-python", "-c", "import duckdb; assert duckdb.sql('select 42').fetchone() == (42,)"))}
-            for bundle in selected:
+                           "developer": (("aws", "--version"), ("dust", "--version"))}
+            for bundle in ("common", *selected):
                 for tool, *arguments in diagnostics[bundle]:
                     with self.subTest(attempt=attempt, command=tool):
                         location = subprocess.run(["/bin/sh", "-c", f"command -v {tool}"], env=managed, capture_output=True, text=True)
@@ -94,7 +96,9 @@ class BundleInstallTests(unittest.TestCase):
             self.assertEqual(registered.returncode, 0, registered.stderr)
             contents = json.loads(registered.stdout)
             self.assertEqual(contents["envs"]["device-extra"]["exposed"], {"device-zoxide": "zoxide"})
-            for bundle, sample in (("bio", "samtools"), ("gpu", "nvtop"), ("desktop", "zed"), ("developer", "herdr")):
+            self.assertIn("herdr", contents["envs"])
+            for bundle, sample in (("bio", "samtools"), ("bio-extra", "salmon"),
+                                   ("gpu", "nvtop"), ("desktop", "zed"), ("developer", "awscli")):
                 if bundle in selected:
                     self.assertIn(sample, contents["envs"])
 
