@@ -6,7 +6,8 @@ tabular data. **Facts** have adjacent primary-source citations.
 **Recommendations** are choices to validate on the stated workload. A
 **maintainer benchmark** is evidence about that project's test setup, not an
 expected local speedup. No packages were installed or local benchmarks run for
-this review.
+this review. Focused library additions reviewed on 2026-12-17 are in
+[BIOXAI_LIBRARY_SCAN.md](BIOXAI_LIBRARY_SCAN.md).
 
 ## Starting point in this repository
 

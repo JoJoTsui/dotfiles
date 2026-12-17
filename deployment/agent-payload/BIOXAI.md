@@ -93,6 +93,31 @@ fit preprocessing only on training data. Let SDPA select a compatible
 kernel. Use a separate FlashAttention build only after checking the GPU,
 driver, PyTorch and dtype against the project's requirements.
 
+### Additional library routes
+
+Use these focused additions when their scope matches; the existing routes above
+remain the defaults. The repository's `docs/BIOXAI_LIBRARY_SCAN.md` records the
+evidence and unresolved checks.
+
+- Variant parsing: use `cyvcf2` for Python VCF/BCF loops and region queries.
+  Copy NumPy fields before the variant object goes out of scope and compare
+  INFO/FORMAT/tag semantics with pysam or bcftools.
+- Short-read alignment: use `minibwa` for short and accurate long reads, Hi-C
+  and directional bisulfite mapping where its supported modes fit. It does not
+  do spliced or noisy long-read alignment, does not handle alternate haplotypes,
+  and is not output-identical to bwa-mem; check the index, presets, license and
+  record/tag parity on a real slice.
+- Single cells: use `moscot` for optimal-transport mapping, alignment and
+  trajectory inference. Pin its JAX/OTT-JAX stack and check cost matrices,
+  sparsification mode and donor splits against a baseline.
+- Transformer training: use `Unsloth` for memory-efficient fine-tuning of
+  supported models. Verify model support, GPU/precision requirements and
+  loss/eval parity against Transformers with PEFT. This guide targets model
+  design and training, not inference serving.
+
+Keep project locks and pins; validate these candidates with semantic parity,
+peak RSS and end-to-end timing before adopting them.
+
 ## Tool installation
 
 Project locks come first. For a bioinformatics CLI without a project lock,

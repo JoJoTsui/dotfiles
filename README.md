@@ -214,7 +214,10 @@ and scientific evaluation load the scoped
 [BIOXAI_MODELS.md](deployment/agent-payload/BIOXAI_MODELS.md) guide on demand.
 Keep project dependencies in their lockfiles. For standalone work,
 [research environments](docs/RESEARCH_SKILLS.md#environments) let you add
-`intervals`, `figures`, `transformers` (CPU) or `atac` independently.
+`intervals`, `figures`, `transformers` (CPU) or `atac` independently. The
+[library scan](docs/BIOXAI_LIBRARY_SCAN.md) records focused additions for
+genomics, single-cell and transformer training, and the checks before adopting
+them.
 
 Use the [collaboration guide](deployment/agent-payload/COLLABORATION.md) to
 ask an idle Herdr agent for a review or exchange local notes across clients

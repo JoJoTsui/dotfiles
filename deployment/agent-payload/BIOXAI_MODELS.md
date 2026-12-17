@@ -36,9 +36,10 @@ clipping and scaling. [Input contract](https://github.com/czi-ai/transcriptforme
 | Model situation | Start here | Required checks |
 | --- | --- | --- |
 | Probabilistic RNA, CITE-seq, ATAC, or multimodal omics | The matching scvi-tools model and registered modality/count contract. | Validate inputs, external group splits, feature order, validation history, and posterior outputs. Treat custom datamodule APIs as version-specific. |
-| Compatible Hub Transformer | Transformers Trainer with the matching tokenizer and collator; add PEFT after inspecting target modules. | Compare adapter, task-head, and full fine-tuning where feasible on identical splits. Do not assume PEFT supports every architecture. |
+| Compatible Hub Transformer | Transformers Trainer with the matching tokenizer and collator; add PEFT after inspecting target modules; use `Unsloth` for memory-efficient fine-tuning of supported models. | Compare adapter, task-head, full fine-tuning and `Unsloth` where feasible on identical splits. Do not assume PEFT or `Unsloth` supports every architecture. |
 | Custom PyTorch architecture or loop | Lightning `LightningModule` and `LightningDataModule`, with checkpoint and early-stopping callbacks. | Prove one-device correctness first. Test DDP, FSDP, or DeepSpeed separately and measure end-to-end scaling. [Strategies](https://lightning.ai/docs/pytorch/stable/common/trainer.html#strategy) |
 | Domain-specific architecture | The author's native inference or training interface. | Preserve native tokenization, preprocessing, checkpoints, and evaluation. Do not force it into Trainer, PEFT, or SDPA without compatibility evidence. |
+| Single-cell optimal transport or mapping | `moscot` with its OTT-JAX stack. | Pin the JAX/OTT stack together. Verify cost matrices, sparsification, device placement and donor-disjoint splits against a simple baseline. |
 
 For custom attention, compare PyTorch SDPA masks, shapes, values, and gradients
 against an eager reference on a tiny fixture. Disable dropout for evaluation and

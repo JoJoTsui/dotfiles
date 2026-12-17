@@ -441,6 +441,44 @@ class AgentPayloadTests(unittest.TestCase):
         targets = (SOURCE / "deployment/agent-payload/targets.tsv").read_text().splitlines()
         self.assertIn("file|BIOXAI_MODELS.md|.agents/BIOXAI_MODELS.md", targets)
 
+    def test_bioxai_guides_route_focused_high_performance_additions(self):
+        guide = (SOURCE / "deployment/agent-payload/BIOXAI.md").read_text()
+        self.assertIn("### Additional library routes", guide)
+        section = guide.split("### Additional library routes", 1)[1].split("\n## ", 1)[0]
+        text = " ".join(section.split())
+        for route in ("cyvcf2", "minibwa", "moscot", "Unsloth"):
+            with self.subTest(route=route):
+                self.assertIn(route, section)
+        self.assertIn("semantic parity", section)
+        self.assertIn("peak RSS", section)
+        self.assertIn("not inference serving", text)
+        self.assertIn("docs/BIOXAI_LIBRARY_SCAN.md", section)
+        for excluded in ("vLLM", "SGLang", "FlashInfer", "TensorRT-LLM",
+                         "llama.cpp", "ONNX Runtime", "OpenVINO"):
+            with self.subTest(excluded=excluded):
+                self.assertNotIn(excluded, section)
+        model = " ".join((SOURCE / "deployment/agent-payload/BIOXAI_MODELS.md").read_text().split())
+        for rule in ("Unsloth", "moscot"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, model)
+        for excluded in ("vLLM", "SGLang", "FlashInfer"):
+            with self.subTest(excluded=excluded):
+                self.assertNotIn(excluded, model)
+        scan = (SOURCE / "docs/BIOXAI_LIBRARY_SCAN.md").read_text()
+        self.assertIn("Evidence reviewed through **2026-12-17**", scan)
+        for heading in ("## Genomics", "## Single-cell",
+                        "## Transformers and deep learning: design and training",
+                        "## Maintenance evidence at the cutoff",
+                        "## Unresolved questions"):
+            with self.subTest(heading=heading):
+                self.assertIn(heading, scan)
+        for name in ("cyvcf2", "minibwa", "moscot", "Unsloth"):
+            with self.subTest(name=name):
+                self.assertIn(name, scan)
+        self.assertNotIn("vLLM", scan)
+        self.assertNotIn("SGLang", scan)
+        self.assertIn("docs/BIOXAI_LIBRARY_SCAN.md", (SOURCE / "README.md").read_text())
+
     def test_shared_instructions_name_the_preferred_workflows(self):
         block = (SOURCE / "deployment/agent-payload/AGENTS.md").read_text()
         self.assertIn("## Preferred workflows", block)

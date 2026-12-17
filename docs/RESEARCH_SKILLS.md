@@ -44,6 +44,8 @@ project locks first, then Pixi global with the newest compatible release. Use
 a verified upstream binary or an exact locked language-native installation in
 an authorized prefix when Pixi lags. See the [CLI installation policy](HIGH_PERFORMANCE_BIOINFORMATICS.md#cli-pins-and-installation).
 Keep Rust library dependencies in the project's `Cargo.lock`.
+Focused library additions beyond the skill catalog are reviewed in
+[BIOXAI_LIBRARY_SCAN.md](BIOXAI_LIBRARY_SCAN.md).
 
 Not selected, on purpose: `deepchem` (chemistry/ADMET), `tiledbvcf` (variant
 storage), `pathogen-variant-surveillance` (viral epidemiology), `geniml`

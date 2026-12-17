@@ -9,7 +9,8 @@ genomics and single-cell development. It compares the current
 Recommendations below are routing choices to validate on the intended data.
 Documented capabilities and release activity do not establish local throughput or
 scientific quality. No packages were installed and no runtime benchmarks were run
-for this review.
+for this review. Focused library additions reviewed on 2026-12-17 are in
+[BIOXAI_LIBRARY_SCAN.md](BIOXAI_LIBRARY_SCAN.md).
 
 ## Prioritized changes to BIOXAI.md
 
