@@ -779,6 +779,12 @@ deploy_proxy_report() {
 deploy_proxy_catalog_source() {
     local source=${DEPLOY_PROXY_CATALOG_SOURCE:-}
     if [ -z "$source" ]; then
+        # The checkout catalog is device data for the real account home. A
+        # simulated home, rehearsal projection, or test fixture must not read
+        # the host's subscription secrets implicitly; it can still name its own
+        # catalog through DEPLOY_PROXY_CATALOG_SOURCE or the runtime file.
+        command -v installer_real_account_home >/dev/null 2>&1 || return 1
+        installer_real_account_home || return 1
         source="$DEPLOY_SOURCE/dot_local/share/dotfiles/proxy/secrets/subscriptions.tsv"
     fi
     [ -f "$source" ] && [ ! -L "$source" ] && [ -s "$source" ] || return 1
@@ -880,7 +886,6 @@ deploy_proxy_scripts() {
     # the instance and the profile builder then share one private stage, so
     # teardown cannot orphan the first one.
     if [ "$DEPLOY_PROXY_SCRIPTS_RESOLVED" = true ]; then
-        printf '%s' "$DEPLOY_PROXY_SCRIPTS"
         return 0
     fi
     if [ -x "$managed/refresh-profile.sh" ]; then
@@ -895,7 +900,6 @@ deploy_proxy_scripts() {
         done
         DEPLOY_PROXY_SCRIPTS=$managed
         DEPLOY_PROXY_SCRIPTS_RESOLVED=true
-        printf '%s' "$DEPLOY_PROXY_SCRIPTS"
         return 0
     fi
     [ -f "$repo/scripts/executable_refresh-profile.sh" ] || return 1
@@ -929,7 +933,38 @@ deploy_proxy_scripts() {
     done
     DEPLOY_PROXY_SCRIPTS="$stage/scripts"
     DEPLOY_PROXY_SCRIPTS_RESOLVED=true
-    printf '%s' "$DEPLOY_PROXY_SCRIPTS"
+}
+
+# The temporary deployment instance only routes deployment traffic through the
+# selected region node. Strip rulesets, GeoIP/GeoSite rules, and the geodata DNS
+# fallback so a fresh home starts without downloading provider/geodata files;
+# MATCH,GLOBAL keeps every request on that node.
+proxy_trim_deployment_profile() {
+    local profile=$1
+    python3 - "$profile" <<'PY' || return 1
+import re
+import sys
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as handle:
+    text = handle.read()
+for section in ("rule-providers", "rules", "dns"):
+    text = re.sub(rf"(?m)^{section}:\n(?:(?:[ \t][^\n]*|)\n)*", "", text)
+text = text.rstrip("\n") + "\n"
+text += (
+    "dns:\n"
+    "  enable: true\n"
+    "  ipv6: false\n"
+    "  enhanced-mode: fake-ip\n"
+    "  nameserver: [223.5.5.5, 119.29.29.29]\n"
+    "  default-nameserver: [223.5.5.5, 119.29.29.29]\n"
+    "  proxy-server-nameserver: [223.5.5.5, 119.29.29.29]\n"
+    "rules:\n"
+    "  - MATCH,GLOBAL\n"
+)
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write(text)
+PY
 }
 
 # The profile the deployment instance runs with. It is its own profile: the
@@ -1009,6 +1044,7 @@ deploy_proxy_profile() {
             -e "s/^socks-port:.*/socks-port: 0/" \
             "$source"
     } > "$target" || return 1
+    proxy_trim_deployment_profile "$target" || return 1
     chmod 600 "$target" 2>/dev/null || true
     printf '%s' "$target"
 }
@@ -1022,7 +1058,7 @@ deploy_proxy_select_region_node() {
         [ -x "$scripts/configure-mihomo.py" ] || return 1
     MIHOMO_CONTROLLER="http://127.0.0.1:$DEPLOY_PROXY_CONTROLLER_PORT" \
     PROXY_HTTP="http://127.0.0.1:$DEPLOY_PROXY_PORT" \
-    MIHOMO_MODE=rule MIHOMO_PREFER_SELECTOR=GLOBAL \
+    MIHOMO_MODE=rule MIHOMO_PREFER_SELECTOR=GLOBAL MIHOMO_DEPLOYMENT_FAST=1 \
         python3 "$scripts/configure-mihomo.py" >/dev/null 2>&1
 }
 

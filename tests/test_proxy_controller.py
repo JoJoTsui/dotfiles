@@ -48,7 +48,7 @@ class ProxyControllerTests(unittest.TestCase):
         request.assert_called_once_with("PATCH", "http://127.0.0.1:9090", "/configs", {"mode": "rule", "ipv6": True})
 
     def run_selection(self, healthy, preferred="", required_countries="", delays=None,
-                      nodes=None, region="us"):
+                      nodes=None, region="us", fast=False):
         """Run main() against a fake controller; return the pin order and result."""
         delays = delays or {}
         nodes = nodes or ["US1", "US2", "JP1"]
@@ -81,6 +81,8 @@ class ProxyControllerTests(unittest.TestCase):
         environment = {"STARTUP_ENV": "/nonexistent", "MIHOMO_PREFER_REGION": region,
                        "MIHOMO_PREFER_SELECTOR": "GLOBAL", "PROXY_HTTP": "http://127.0.0.1:7892",
                        "MIHOMO_PREFER_NODES": preferred, "MIHOMO_EXIT_COUNTRY": required_countries}
+        if fast:
+            environment["MIHOMO_DEPLOYMENT_FAST"] = "1"
         with mock.patch.dict(os.environ, environment, clear=True), \
                 mock.patch.object(self.controller, "wait_for_controller"), \
                 mock.patch.object(self.controller, "http", side_effect=fake_http), \
@@ -93,6 +95,12 @@ class ProxyControllerTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as output:
             result = self.controller.main()
         return result, pinned, output.getvalue()
+
+    def test_deployment_fast_path_keeps_the_default_node_without_probing(self):
+        result, pinned, output = self.run_selection(healthy=set(), fast=True)
+        self.assertEqual(result, 0)
+        self.assertEqual(pinned, [])
+        self.assertIn("deployment proxy keeps the default GLOBAL node", output)
 
     def test_us_preference_wins_while_a_us_node_is_healthy(self):
         result, pinned, _ = self.run_selection(healthy={"US1", "US2", "JP1"})

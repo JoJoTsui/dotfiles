@@ -308,6 +308,7 @@ def main() -> int:
     ipv6 = os.environ.get("MIHOMO_IPV6", "true").strip().lower() not in ("0", "false", "no")
     proxy_url = os.environ.get("PROXY_HTTP", "http://127.0.0.1:7890")
     region = os.environ.get("MIHOMO_PREFER_REGION", "").strip()
+    fast = os.environ.get("MIHOMO_DEPLOYMENT_FAST", "").strip().lower() in ("1", "true", "yes")
     selector = os.environ.get("MIHOMO_PREFER_SELECTOR", "GLOBAL").strip()
     # The exit country is a requirement when it is set: a node whose traffic
     # leaves somewhere else is not the route this device asked for, whatever
@@ -358,6 +359,12 @@ def main() -> int:
              if n not in STRUCTURAL_NODES
              and proxies.get(n, {}).get("type") not in GROUP_TYPES]
     current = proxies[selector].get("now")
+    if fast:
+        # The temporary deployment proxy only needs a working default route to
+        # fetch artifacts; measuring every candidate through an external exit
+        # service can stall the deployment for minutes on a slow or blocked probe.
+        print(f"deployment proxy keeps the default {selector} node")
+        return 0
     install_restore_handler(base, selector, current)
 
     if check_only:

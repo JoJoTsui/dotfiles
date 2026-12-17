@@ -74,9 +74,12 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         result = self.run_proxy(
             'deploy_proxy_subscription >/dev/null\n'
             'DEPLOY_PROXY_PORT=7895\nDEPLOY_PROXY_CONTROLLER_PORT=9091\n'
-            'deploy_proxy_profile\nstop_deployment_proxy\n')
+            'profile=$(deploy_proxy_profile)\n'
+            'printf "%s\\n" "$profile"\n'
+            'stop_deployment_proxy\n')
         self.assertEqual(result.returncode, 0, result.stderr)
         generated = root / "profiles/deployment-config.yaml"
+        self.assertEqual(result.stdout.strip(), str(generated))
         text = generated.read_text()
         self.assertIn("external-controller: 127.0.0.1:9091", text)
         self.assertIn("mixed-port: 7895", text)
@@ -86,6 +89,43 @@ class ProxyBootstrapHelperTests(unittest.TestCase):
         self.assertNotIn("HK-1", group)
         self.assertFalse((root / "profiles/config.yaml").exists())
         self.assertEqual((root / "subscription-url").read_bytes(), b"https://fixture.invalid/profile\n")
+
+    def test_temporary_deployment_profile_avoids_geodata_and_ruleset_downloads(self):
+        profile = self.home / "profile.yaml"
+        profile.write_text(
+            "mixed-port: 7895\n"
+            "dns:\n  enable: true\n  fallback-filter: { geoip: true, geosite: [gfw] }\n"
+            "proxies:\n  - { name: US-1, type: socks5, server: us.invalid, port: 1234 }\n"
+            "proxy-groups:\n  - { name: GLOBAL, type: select, proxies: [US-1] }\n"
+            "rule-providers:\n"
+            "  old: { type: http, url: \"https://example.invalid/rules.yaml\", path: ./ruleset/old.yaml }\n"
+            "rules:\n  - RULE-SET,old,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,GLOBAL\n")
+        result = self.run_proxy(
+            f"proxy_trim_deployment_profile {shlex.quote(str(profile))}\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = profile.read_text()
+        self.assertNotIn("rule-providers:", text)
+        self.assertNotIn("GEOIP", text)
+        self.assertNotIn("fallback-filter", text)
+        self.assertIn("enhanced-mode: fake-ip", text)
+        self.assertIn("proxy-server-nameserver: [223.5.5.5, 119.29.29.29]", text)
+        self.assertIn("rules:\n  - MATCH,GLOBAL", text)
+        self.assertIn("US-1", text)
+
+    def test_checkout_catalog_is_implicit_only_for_the_real_account_home(self):
+        source = self.home / "source"
+        catalog = source / "dot_local/share/dotfiles/proxy/secrets/subscriptions.tsv"
+        catalog.parent.mkdir(parents=True)
+        catalog.write_text("fixture\thttps://fixture.invalid/subscription\n")
+        result = self.run_proxy(
+            "unset DEPLOY_PROXY_CATALOG_SOURCE\n"
+            f"DEPLOY_SOURCE={shlex.quote(str(source))}\n"
+            "installer_real_account_home() { return 1; }\n"
+            "if deploy_proxy_catalog_source; then echo unexpected; else echo isolated; fi\n"
+            "installer_real_account_home() { return 0; }\n"
+            "deploy_proxy_catalog_source; printf '\\n'\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["isolated", str(catalog)])
 
     def test_detected_user_client_is_not_reused_by_deployment(self):
         root = self.home / ".local/share/mihomo"

@@ -34,7 +34,10 @@ Keep that order and mode `0600`. Deployment copies it to
 `~/.local/share/mihomo/subscriptions.tsv`; `refresh-profile.sh` can also
 materialize that copy. On another host, create the runtime file directly with
 the same format and permissions. `DEPLOY_PROXY_CATALOG_SOURCE` can select a
-different regular source file during an isolated deployment.
+different regular source file during an isolated deployment. Without that
+override, the checkout source catalog is read only when the target home is
+the native account home; simulated homes, rehearsal projections, and tests
+ignore it and use a runtime catalog or the legacy fallback instead.
 
 ```bash
 chmod 600 dot_local/share/dotfiles/proxy/secrets/subscriptions.tsv
@@ -68,7 +71,12 @@ supervisor assume that environment. macOS installs the common native binary and
 launcher but applies none of that service payload, and `--proxy` fails there
 with that reason. The temporary deployment instance can
 use a native build on macOS when the source scripts and a `python3` are
-available; otherwise it downloads directly. The Codex launcher still asks
+available; otherwise it downloads directly. Its temporary profile keeps the
+subscription's proxies and groups but strips remote rule providers, GeoIP
+rules, and subscription DNS so a fresh home starts without downloading
+geodata, routing deployment traffic through `GLOBAL` instead. The profile's
+default `GLOBAL` node is used without probing every subscription node. The
+Codex launcher still asks
 `with-proxy --if-available`, which uses whatever proxy the device runs (Clash
 Verge on macOS) and otherwise starts direct.
 
