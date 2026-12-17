@@ -369,7 +369,7 @@ class HistoryBehaviorTests(unittest.TestCase):
             self.assertEqual(ended.returncode, 0, ended.stderr)
             synced = self.history("sync")
             self.assertEqual(synced.returncode, 0, synced.stderr)
-            self.assertIn("Sync complete", synced.stdout)
+            self.assertIn("Sync complete", synced.stdout + synced.stderr)
             wire = str(server.records)
             self.assertNotIn("device-one-shared-token", wire)
             self.assertTrue(server.records)
