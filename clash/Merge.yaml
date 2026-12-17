@@ -37,6 +37,19 @@ dns:
       - "https://dns.google/dns-query#PROXY"
       - "https://cloudflare-dns.com/dns-query#PROXY"
 
+  # firpe.cn: domestic resolvers return the mainland Aliyun CDN edge
+  # (114.66.48.47 via firpe.cdn.scdn.im -> g.aliyun-cluster.scdn.im), which
+  # stalls direct dials at the 5 s timeout (HTTP 502 / SSL_ERROR_SYSCALL).
+  # Overseas resolvers return 154.9.234.86, which serves over a DIRECT dial;
+  # the domain already matches the direct ruleset, so only the DNS answer
+  # needs overriding, not the routing rule.
+    "firpe.cn":
+      - "https://dns.google/dns-query#PROXY"
+      - "https://cloudflare-dns.com/dns-query#PROXY"
+    "+.firpe.cn":
+      - "https://dns.google/dns-query#PROXY"
+      - "https://cloudflare-dns.com/dns-query#PROXY"
+
   # 别的域名也要走境外 DNS，照这个格式往下加：
   # "example.com":
   #   - "https://dns.google/dns-query#PROXY"
