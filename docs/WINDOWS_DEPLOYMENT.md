@@ -124,7 +124,10 @@ known-good tree stays the rollback source until the new publication is
 verified. A failed publication restores that tree instead of the candidate.
 
 The [agent provider catalog](../deployment/agents/providers.tsv) selects the
-Bun projects and CodeGraph. Qoder uses its pinned native Windows release manifest with the
+Bun projects and CodeGraph. Its `enabled` switch controls which selectable
+agents the default `all` selection installs; the shipped `kimi`, `qoder`, and
+`commandcode` switches are `no`, and an explicit `-Agents` name still selects a
+switched-off agent. Qoder uses its pinned native Windows release manifest with the
 same SHA-256 verification. The verified executable is copied directly to
 `.qoder/bin/qodercli/qodercli-<version>.exe`; both managed Qoder commands invoke
 that pin. Existing vendor dispatchers, older versions and device state survive.

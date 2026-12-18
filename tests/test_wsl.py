@@ -40,10 +40,10 @@ def platform_serves(platforms, platform):
 def catalog_agents(platform, source=SOURCE):
     """The catalog agents of a platform in dispatch order.
 
-    Every entry names the agent, its selection mode, and whether one of its
-    records can serve the platform. The deployment rejects a catalog whose
-    agent cannot serve the deployment platform, so a served agent is the one
-    the plan can install.
+    Every entry names the agent, its selection mode, whether its catalog switch
+    is enabled, and whether one of its records can serve the platform. The
+    deployment rejects a catalog whose agent cannot serve the deployment
+    platform, so a served agent is the one the plan can install.
     """
     order = []
     index = {}
@@ -51,25 +51,29 @@ def catalog_agents(platform, source=SOURCE):
         name = record[0]
         if name not in index:
             order.append(name)
-            index[name] = {"mode": record[9], "serves": False}
+            index[name] = {"mode": record[9], "enabled": record[15], "serves": False}
         if platform_serves(record[7], platform):
             index[name]["serves"] = True
-    return [(name, index[name]["mode"], index[name]["serves"]) for name in order]
+    return [(name, index[name]["mode"], index[name]["enabled"], index[name]["serves"])
+            for name in order]
 
 
 def catalog_default_agents(platform, source=SOURCE):
     """The ordered default agent selection of a platform.
 
     The catalog order is the installation and the plan order. An agent the
-    deployment always installs is not part of the selectable default.
+    deployment always installs is not part of the selectable default, and a
+    switched-off agent is skipped by the default all selection.
     """
-    return [name for name, mode, serves in catalog_agents(platform, source)
-            if mode == "selectable" and serves]
+    return [name for name, mode, enabled, serves in catalog_agents(platform, source)
+            if mode == "selectable" and enabled == "yes" and serves]
 
 
 def catalog_dispatched_agents(platform, source=SOURCE):
     """The ordered agent packages a platform dispatches, always-installed ones included."""
-    return [name for name, mode, serves in catalog_agents(platform, source) if serves]
+    return [name for name, mode, enabled, serves in catalog_agents(platform, source)
+            if serves and (mode == "always" and enabled == "yes" or
+                           mode == "selectable" and enabled == "yes")]
 
 
 class WSLDeploymentTests(unittest.TestCase):

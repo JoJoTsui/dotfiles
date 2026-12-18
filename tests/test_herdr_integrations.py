@@ -139,7 +139,8 @@ class HerdrDeploymentTests(unittest.TestCase, HerdrFixture):
         cls.fixture = HerdrFixture()
         cls.fixture.build(Path(cls.temporary.name))
         # pi and opencode are current, claude and qodercli are missing, and
-        # codex and kimi are outdated.
+        # codex and kimi are outdated. kimi and qodercli are switched off in
+        # the catalog, so their state rows must stay untouched and unqueried.
         cls.fixture.write_state([
             ("pi", "current"),
             ("opencode", "current"),
@@ -159,11 +160,12 @@ class HerdrDeploymentTests(unittest.TestCase, HerdrFixture):
         invocations = self.fixture.invocations()
         self.assertIn("integration install claude", invocations)
         self.assertIn("integration install codex", invocations)
-        self.assertIn("integration install kimi", invocations)
-        self.assertIn("integration install qodercli", invocations)
         # A current integration is never installed again.
         self.assertNotIn("integration install pi", invocations)
         self.assertNotIn("integration install opencode", invocations)
+        # Switched-off agents are not selected by the default all selection.
+        self.assertNotIn("integration install kimi", invocations)
+        self.assertNotIn("integration install qodercli", invocations)
 
     def test_an_agent_without_a_herdr_kind_is_never_passed_to_herdr(self):
         invocations = self.fixture.invocations()
@@ -173,14 +175,15 @@ class HerdrDeploymentTests(unittest.TestCase, HerdrFixture):
 
     def test_the_deployment_writes_only_the_integrations_of_the_selected_agents(self):
         installed = sorted(path.name for path in self.fixture.marker.iterdir())
-        self.assertEqual(installed, ["claude", "codex", "kimi", "qodercli"])
+        self.assertEqual(installed, ["claude", "codex"])
 
     def test_the_herdr_state_records_the_managed_agents_and_their_kinds(self):
         rows = self.fixture.state_rows("herdr.tsv")
         self.assertIn("codex|codex|current", rows)
-        self.assertIn("qoder|qodercli|current", rows)
         self.assertIn("pi|pi|current", rows)
         self.assertNotIn("minimax", " ".join(rows))
+        self.assertNotIn("qoder", " ".join(rows))
+        self.assertNotIn("kimi", " ".join(rows))
 
     def test_a_codex_reinstall_registers_the_managed_resume_hook_last(self):
         hooks = json.loads((self.fixture.home / ".codex/hooks.json").read_text(encoding="utf-8"))
@@ -830,6 +833,9 @@ class HerdrStatusColumnTests(unittest.TestCase):
         self.assertEqual(rows["pi"], "current")
         # An agent Herdr does not integrate has no kind at all.
         self.assertEqual(rows["minimax"], "unsupported")
+        # Switched-off agents are outside the default all status selection.
+        self.assertNotIn("kimi", rows)
+        self.assertNotIn("qoder", rows)
 
     def test_the_column_reports_unavailable_without_herdr(self):
         result = self.status(herdr=False)

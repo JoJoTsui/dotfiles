@@ -26,12 +26,14 @@ from deployment.update_versions import (
     agent_version_overrides,
     check,
     common_versions,
+    homebrew_upgrade,
     main,
     manager_digest_rows,
     native_agent_rows,
     node_satisfies,
     propose_agents,
     refresh,
+    selected_agents,
 )
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -278,6 +280,68 @@ class VersionUpdateTests(unittest.TestCase):
         with patch("deployment.update_versions.npm_latest", side_effect=failed):
             with self.assertRaisesRegex(VersionError, "unavailable: @earendil-works/pi-coding-agent"):
                 propose_agents(self.root, "opencode,pi")
+
+    def test_selected_agents_all_respects_the_agent_switches(self):
+        self.assertEqual(selected_agents(self.root, "all"), [
+            "pi", "opencode", "claude", "codex", "minimax",
+            "codegraph", "fast-anything", "pnpm", "dsh", "dsh-tui",
+        ])
+        # An explicit name still selects a switched-off agent for a deliberate run.
+        self.assertEqual(selected_agents(self.root, "kimi,qoder"), ["kimi", "qoder"])
+
+    def test_propose_agents_all_skips_switched_off_agents(self):
+        rows = agent_rows(self.root)
+        seen = set()
+
+        def latest(package):
+            seen.add(package)
+            return next(item["version"] for item in rows.values()
+                        if item["package"] == package)
+
+        with patch("deployment.update_versions.npm_latest", side_effect=latest), \
+                patch("deployment.update_versions.native_latest", return_value="99.0.0") as native:
+            proposal = propose_agents(self.root, "all")
+        self.assertEqual(proposal, {"agents": {}})
+        self.assertEqual(seen, {rows[name]["package"] for name in (
+            "pi", "opencode", "claude", "codex", "minimax",
+            "codegraph", "fast-anything", "pnpm", "dsh", "dsh-tui")})
+        self.assertNotIn(rows["kimi"]["package"], seen)
+        self.assertNotIn(rows["commandcode"]["package"], seen)
+        native.assert_not_called()
+
+    def test_homebrew_upgrade_all_skips_switched_off_agents(self):
+        installed = {
+            "pi-coding-agent": "1.0.0",
+            "opencode-v2": "2.0.0",
+            "claude-code": "3.0.0",
+            "codex": "4.0.0",
+            "kimi-code": "5.0.0",
+        }
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            if command[1] == "list":
+                package = command[-1]
+                return subprocess.CompletedProcess(command, 0,
+                                                   stdout=f"{package} {installed[package]}\n", stderr="")
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        with patch("deployment.update_versions.subprocess.run", side_effect=fake_run):
+            report = homebrew_upgrade(self.root, "all", "brew")
+        self.assertEqual(report, {
+            "upgraded": [],
+            "current": [
+                "pi (pi-coding-agent) 1.0.0",
+                "opencode (opencode-v2) 2.0.0",
+                "claude (claude-code) 3.0.0",
+                "codex (codex) 4.0.0",
+            ],
+            "notInstalled": [],
+        })
+        self.assertEqual({command[-1] for command in calls if command[1] == "list"},
+                         {"pi-coding-agent", "opencode-v2", "claude-code", "codex"})
+        self.assertNotIn("kimi-code", {command[-1] for command in calls})
 
     def test_propose_agents_reports_only_changed_pins(self):
         def latest(package):

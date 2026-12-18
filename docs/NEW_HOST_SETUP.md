@@ -58,8 +58,11 @@ role they intend to use.
 
 ## Choose optional tools and agents
 
-The public plan shows the default agent and tool selection. Selecting agents
-controls new installation and preserves clients already on the device:
+The public plan shows the default agent and tool selection. The
+`deployment/agents/providers.tsv` `enabled` switches control which agents belong
+to `all` (currently `kimi`, `qoder`, and `commandcode` are off); explicit names
+still select a switched-off agent for that run. Selecting agents controls new
+installation and preserves clients already on the device:
 
 ```sh
 bash bootstrap.sh --agents all
@@ -168,9 +171,10 @@ installed tool prefixes excluded from the environment.
 
 The gate first validates the public plan for the selected agents, including its
 Magpie gateway step and `magpie-apply` action, and records that plan in
-`plan.json`. The default selection includes DSH and DSH TUI; `--agents` also
-accepts the narrower eight-agent selection shown below for compatibility and
-focused verification. CodeGraph remains independently selected in both cases.
+`plan.json`. The default selection includes the enabled agents, including DSH
+and DSH TUI; `--agents` also accepts the alternate eight-agent selection shown
+below for compatibility and focused verification. CodeGraph remains independently
+selected in both cases.
 The bootstrap it actually executes then uses `--no-magpie`, so the synthetic
 home never probes, starts, or uses a gateway and never touches real provider
 accounts, credentials, or model traffic. A default-port `magpie status` from

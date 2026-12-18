@@ -229,12 +229,14 @@ and [incremental T9K rollout](docs/LEGACY_APPLY.md#bioxai-commands-and-guides).
 Run `bash bootstrap.sh --plan` (or `./bootstrap.ps1 -Plan` on Windows) to
 inspect the client installation for this host. The
 [provider catalog](deployment/agents/providers.tsv) declares commands, versions,
-and provider order. Use `--agents none` or `--agents codex,qoder` to control
-installation. Omitted clients keep their settings and local state. See
-[agent installation](docs/AGENT_INSTALLATION.md) for selection, updates, and
-launchers, and [client settings](docs/AGENT_SETTINGS.md) for configuration and
-credential ownership. [Claude on T9K](docs/CLAUDE_SETUP_T9K.md) covers watcher
-errors and legacy state recovery.
+provider order, and each agent's `enabled` switch. The shipped switches turn
+`kimi`, `qoder`, and `commandcode` off while leaving the rest on; flip one
+field to `yes` to restore it. Use `--agents none` or an explicit list such as
+`--agents codex,pi` to control a run. Omitted clients keep their settings and
+local state. See [agent installation](docs/AGENT_INSTALLATION.md) for selection,
+updates, and launchers, and [client settings](docs/AGENT_SETTINGS.md) for
+configuration and credential ownership. [Claude on T9K](docs/CLAUDE_SETUP_T9K.md)
+covers watcher errors and legacy state recovery.
 
 Herdr integrations are installed or repaired for the selected managed agents
 after the agent step, and Herdr's own skill is generated into the shared tree.

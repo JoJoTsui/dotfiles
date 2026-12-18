@@ -27,7 +27,7 @@ SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 
 # The per-agent provider catalog. One record per agent and provider; both
 # bootstrap adapters read the same file.
-AGENT_CATALOG_FIELDS = 15
+AGENT_CATALOG_FIELDS = 16
 AGENT_PROVIDERS = ("bun", "native", "homebrew")
 
 # A bootstrap manager's version and its per-target release digests are one
@@ -243,13 +243,13 @@ def provider_rows(root: Path) -> list[dict[str, str]]:
             raise VersionError(
                 f"agent provider catalog record must have {AGENT_CATALOG_FIELDS} fields: {'|'.join(row)}")
         (agent, provider, package, package_kind, version, policy, commands, platforms, order,
-         selection, herdr, minimum_node, trusted, lock, diagnostic) = row
+         selection, herdr, minimum_node, trusted, lock, diagnostic, enabled) = row
         result.append({"agent": agent, "provider": provider, "package": package,
                        "packageKind": package_kind,
                        "version": version, "policy": policy, "commands": commands,
                        "platforms": platforms, "order": order, "selection": selection,
                        "herdr": herdr, "minimumNode": minimum_node, "trusted": trusted,
-                       "lock": lock, "diagnostic": diagnostic})
+                       "lock": lock, "diagnostic": diagnostic, "enabled": enabled})
     return result
 
 
@@ -279,6 +279,8 @@ def check_agent_catalog(root: Path) -> dict[str, int]:
             raise VersionError(f"unknown agent version policy '{row['policy']}' in {label}")
         if row["selection"] not in ("selectable", "always"):
             raise VersionError(f"unknown agent selection '{row['selection']}' in {label}")
+        if row["enabled"] not in ("yes", "no"):
+            raise VersionError(f"unknown agent enabled switch '{row['enabled']}' in {label}")
         if not row["commands"] or any(
                 not re.fullmatch(r"[A-Za-z0-9._-]+", item) for item in row["commands"].split(",")):
             raise VersionError(f"invalid agent commands in {label}")
@@ -307,6 +309,8 @@ def check_agent_catalog(root: Path) -> dict[str, int]:
             raise VersionError(f"agent provider catalog records disagree on the Herdr kind of {name}")
         if len({item["selection"] for item in records}) != 1:
             raise VersionError(f"agent provider catalog records disagree on the selection of {name}")
+        if len({item["enabled"] for item in records}) != 1:
+            raise VersionError(f"agent provider catalog records disagree on the enabled switch of {name}")
         for item in records:
             if item["policy"] == "exact" and item["version"] != owned[0]["version"]:
                 raise VersionError(f"agent provider catalog records disagree on the version of {name}")
@@ -994,15 +998,16 @@ def agent_version_overrides(path: Path | None = None) -> dict[str, str]:
 
 
 def selected_agents(root: Path, selection: str) -> list[str]:
-    agents = agent_rows(root)
-    native = native_agent_rows(root)
     aliases = {"kimi-code": "kimi", "claude-code": "claude", "minimax-code": "minimax"}
     ordered: list[str] = []
+    enabled: set[str] = set()
     for row in provider_rows(root):
         if row["agent"] not in ordered:
             ordered.append(row["agent"])
+        if row["enabled"] == "yes":
+            enabled.add(row["agent"])
     if selection == "all":
-        return ordered
+        return [name for name in ordered if name in enabled]
     if selection == "none":
         return []
     if not selection or selection.startswith(",") or selection.endswith(",") or ",," in selection:

@@ -20,9 +20,9 @@ Commands:
   update  [selection]  Resolve current pins, refresh locks, then reinstall
   status  [selection]  Show catalog intent, last apply, and live command
 
-selection: all (default), none, or a comma-separated list such as
-           qoder,minimax,kimi. Aliases kimi-code, claude-code, and
-           minimax-code are accepted.
+selection: all (default, enabled catalog agents), none, or a
+           comma-separated list such as pi,opencode,codex. Aliases
+           kimi-code, claude-code, and minimax-code are accepted.
 
 Set DOTFILES_SOURCE when the source checkout is not at the recorded path.
 '@
@@ -92,7 +92,8 @@ function Get-AgentCatalog {
         $platforms = $fields[7].Split(',')
         if ('all' -notin $platforms -and 'windows' -notin $platforms) { continue }
         [pscustomobject]@{ name = $fields[0]; provider = $fields[1]; package = $fields[2]
-                          version = $fields[4]; policy = $fields[5]; commands = $fields[6] }
+                          version = $fields[4]; policy = $fields[5]; commands = $fields[6]
+                          enabled = $fields[15] }
     }
 }
 
@@ -126,7 +127,7 @@ function Get-DeviceOverride {
 function Select-Agents {
     param($Rows)
     $aliases = @{ 'kimi-code' = 'kimi'; 'claude-code' = 'claude'; 'minimax-code' = 'minimax' }
-    if ($Selection -eq 'all') { return @($Rows) }
+    if ($Selection -eq 'all') { return @($Rows | Where-Object { $_.enabled -eq 'yes' }) }
     if ($Selection -eq 'none') { return @() }
     if (-not $Selection -or $Selection -match '(^,|,$|,,)') {
         [Console]::Error.WriteLine('dotfiles-agents: invalid agent selection')

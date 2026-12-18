@@ -5,6 +5,7 @@ source "$DEPLOY_SOURCE/deployment/overrides.sh"
 DEPLOY_AGENTS=()
 DEPLOY_AGENT_NAMES=()
 DEPLOY_ALWAYS_AGENTS=()
+DEPLOY_AGENT_DISABLED_AGENTS=()
 DEPLOY_AGENT_ROWS=()
 DEPLOY_AGENT_ORDER=()
 DEPLOY_HERDR_KINDS=()
@@ -14,7 +15,7 @@ AGENT_ROW=()
 # native Windows adapter reads the same records.
 AGENT_CATALOG_PATH="deployment/agents/providers.tsv"
 AGENT_HERDR_KINDS_PATH="deployment/agents/herdr-kinds.tsv"
-AGENT_CATALOG_FIELDS=15
+AGENT_CATALOG_FIELDS=16
 
 # Catalog records are read once so every later lookup sees the same rows.
 agent_catalog_load() {
@@ -223,6 +224,16 @@ agent_known() {
     return 1
 }
 
+# Whether one agent's catalog switch is on. The disabled list is built while
+# the catalog is validated from the switch every record of the agent shares.
+agent_enabled() {
+    local name=$1 item
+    for item in ${DEPLOY_AGENT_DISABLED_AGENTS[@]+"${DEPLOY_AGENT_DISABLED_AGENTS[@]}"}; do
+        [ "$item" != "$name" ] || return 1
+    done
+    return 0
+}
+
 # Whether the provider catalog declares this agent at all, whatever the
 # selection of this run is.
 agent_catalog_has() {
@@ -256,8 +267,8 @@ agent_platform_matches() {
 # or file, and the message names the offending record.
 validate_agent_catalog() {
     local row name provider package package_kind version policy commands platforms order selection
-    local herdr minimum trusted lock diagnostic platform kind kinds='' seen=''
-    local agent herdr_mode selection_mode orders count owned
+    local herdr minimum trusted lock diagnostic enabled platform kind kinds='' seen=''
+    local agent herdr_mode selection_mode enabled_mode orders count owned
     for kind in ${DEPLOY_HERDR_KINDS[@]+"${DEPLOY_HERDR_KINDS[@]}"}; do
         kinds="$kinds|$kind|"
     done
@@ -270,6 +281,7 @@ validate_agent_catalog() {
         commands=${AGENT_ROW[6]}; platforms=${AGENT_ROW[7]}; order=${AGENT_ROW[8]}
         selection=${AGENT_ROW[9]}; herdr=${AGENT_ROW[10]}; minimum=${AGENT_ROW[11]}
         trusted=${AGENT_ROW[12]}; lock=${AGENT_ROW[13]}; diagnostic=${AGENT_ROW[14]}
+        enabled=${AGENT_ROW[15]}
         case "$name" in
             ''|*[!A-Za-z0-9._-]*) fail "invalid agent provider catalog record (agent name): $row" ;;
         esac
@@ -298,6 +310,10 @@ validate_agent_catalog() {
         case "$selection" in
             selectable|always) ;;
             *) fail "invalid agent provider catalog record (unknown selection '$selection'): $row" ;;
+        esac
+        case "$enabled" in
+            yes|no) ;;
+            *) fail "invalid agent provider catalog record (unknown enabled switch '$enabled'): $row" ;;
         esac
         case "$commands" in
             ''|,*|*,|*[!A-Za-z0-9,._-]*)
@@ -361,13 +377,15 @@ validate_agent_catalog() {
     # deployment-owned record.
     DEPLOY_AGENT_NAMES=()
     DEPLOY_ALWAYS_AGENTS=()
+    DEPLOY_AGENT_DISABLED_AGENTS=()
     for name in "${DEPLOY_AGENT_ORDER[@]}"; do
-        herdr_mode=''; selection_mode=''; orders=''; count=0; owned=0
+        herdr_mode=''; selection_mode=''; enabled_mode=''; orders=''; count=0; owned=0
         for row in "${DEPLOY_AGENT_ROWS[@]}"; do
             [ "${row%%|*}" = "$name" ] || continue
             agent_row_split "$row"
             if [ -z "$herdr_mode" ]; then
                 herdr_mode=${AGENT_ROW[10]}; selection_mode=${AGENT_ROW[9]}
+                enabled_mode=${AGENT_ROW[15]}
             fi
             case "${AGENT_ROW[1]}" in
                 bun|native) owned=$((owned + 1)) ;;
@@ -376,6 +394,8 @@ validate_agent_catalog() {
                 fail "agent provider catalog records disagree on the Herdr kind of $name: $row"
             [ "${AGENT_ROW[9]}" = "$selection_mode" ] ||
                 fail "agent provider catalog records disagree on the selection of $name: $row"
+            [ "${AGENT_ROW[15]}" = "$enabled_mode" ] ||
+                fail "agent provider catalog records disagree on the enabled switch of $name: $row"
             agent_platform_matches "${AGENT_ROW[7]}" || continue
             count=$((count + 1))
             case "$orders" in
@@ -387,8 +407,14 @@ validate_agent_catalog() {
         [ "$owned" -eq 1 ] || fail "agent $name must declare exactly one deployment-owned provider"
         case "$selection_mode" in
             selectable) DEPLOY_AGENT_NAMES+=("$name") ;;
-            always) DEPLOY_ALWAYS_AGENTS+=("$name") ;;
+            always)
+                if [ "$enabled_mode" = yes ]; then
+                    DEPLOY_ALWAYS_AGENTS+=("$name")
+                fi ;;
         esac
+        if [ "$enabled_mode" = no ]; then
+            DEPLOY_AGENT_DISABLED_AGENTS+=("$name")
+        fi
     done
 }
 
@@ -400,7 +426,13 @@ resolve_agent_selection() {
         DEPLOY_AGENT_NAMES=("${DEPLOY_AGENT_ORDER[@]}")
     fi
     case "$selection" in
-        all) normalized=(${DEPLOY_AGENT_NAMES[@]+"${DEPLOY_AGENT_NAMES[@]}"}) ;;
+        all)
+            # The catalog switch controls the default all selection. A
+            # switched-off agent can still be named explicitly in the list.
+            normalized=()
+            for name in ${DEPLOY_AGENT_NAMES[@]+"${DEPLOY_AGENT_NAMES[@]}"}; do
+                if agent_enabled "$name"; then normalized+=("$name"); fi
+            done ;;
         none) ;;
         ''|,*|*,|*,,*) fail 'invalid agent selection: use all, none, or a comma-separated named list' ;;
         *)

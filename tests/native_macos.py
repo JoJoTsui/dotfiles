@@ -495,8 +495,11 @@ def check_portable_suites(home, role, report):
                DOTFILES_TEST_CHEZMOI=str(home / ".local/bin/chezmoi"), DOTFILES_TEST_TOOL_HOME=str(home),
                DOTFILES_TEST_NODE=str(home / ".local/bin/node"),
                DOTFILES_TEST_PI_MODULE=str(home / ".bun/managed/pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js"))
-    for name in ("claude", "codex", "kimi", "opencode", "codegraph"):
+    for name in ("claude", "codex", "opencode", "codegraph"):
         env["DOTFILES_TEST_" + name.upper()] = str(home / ".local/bin" / name)
+    kimi = home / ".local/bin/kimi"
+    if kimi.is_file():
+        env["DOTFILES_TEST_KIMI"] = str(kimi)
     summaries = []
     for pattern in ("test_shell_behavior.py", "test_agent_payload.py", "test_codegraph.py", "test_history_behavior.py"):
         result = run([str(home / ".local/bin/python"), "-m", "unittest", "discover", "-s", "tests",

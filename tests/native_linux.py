@@ -48,7 +48,7 @@ REQUIRED_SUITES = (
     "test_shell_behavior.py", "test_agent_payload.py", "test_codegraph.py",
     "test_history_behavior.py", "test_local_history_behavior.py", "test_portable_history_import.py",
 )
-DEFAULT_AGENTS = {"kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "dsh", "dsh-tui", "commandcode"}
+DEFAULT_AGENTS = {"pi", "opencode", "claude", "codex", "minimax", "dsh", "dsh-tui"}
 SCOPED_AGENTS = ("kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder", "commandcode")
 LOG_LIMIT = 2 * 1024 * 1024
 TASK_CPUS = 4
@@ -937,8 +937,11 @@ def main():
                         DOTFILES_TEST_ATUIN=str(args.home / ".pixi/envs/atuin/bin/atuin"),
                         DOTFILES_TEST_PYTHON=str(args.home / ".pixi/envs/python/bin/python"),
                         DOTFILES_TEST_PI_MODULE=str(args.home / ".bun/managed/pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js"))
-        for name in ("codegraph", "codex", "claude", "kimi", "opencode"):
+        for name in ("codegraph", "codex", "claude", "opencode"):
             test_env["DOTFILES_TEST_" + name.upper()] = str(args.home / ".local/bin" / name)
+        kimi = args.home / ".local/bin/kimi"
+        if kimi.is_file():
+            test_env["DOTFILES_TEST_KIMI"] = str(kimi)
         for key, value in test_env.items():
             if key.startswith("DOTFILES_TEST_") and key not in {"DOTFILES_TEST_PLATFORM", "DOTFILES_TEST_ROLE", "DOTFILES_TEST_TOOL_HOME"}:
                 require(Path(value).is_file(), f"required installed test prerequisite missing: {key}")

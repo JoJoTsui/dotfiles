@@ -1,14 +1,25 @@
 # Coding agent installation
 
-Ordinary bootstrap installs Kimi Code, pi, OpenCode, Claude Code, Codex,
-MiniMax Code, dsh, dsh-tui, and Command Code through frozen Bun projects,
-plus Qoder from a pinned native release manifest. `--agents all`, `--agents
-none`, or a comma-separated list selects which client executables to install.
-Names are `kimi`, `pi`, `opencode`, `claude`, `codex`, `minimax`, `dsh`,
-`dsh-tui`, `qoder`, and `commandcode`; `kimi-code`, `claude-code`, and
-`minimax-code` are accepted aliases. Repeated names are deduplicated in
-catalog order. Flags override `DOTFILES_AGENTS`.
-Unknown/empty/mixed all-or-none selections fail before writing files.
+Ordinary bootstrap installs the enabled agents declared in
+`deployment/agents/providers.tsv`. With the shipped switches that is pi,
+OpenCode, Claude Code, Codex, MiniMax Code, dsh, and dsh-tui through frozen Bun
+projects, plus the independent CodeGraph, fast-anything, and pnpm tools. The
+`enabled` column is each agent's quick switch, with the same yes/no shape as
+the Magpie provider catalog. The shipped `kimi`, `qoder`, and `commandcode`
+records are `no`, so they stay in the catalog but are skipped by the default
+`all` selection, plan, installation, and updates; during bootstrap the selected
+agents also gate Magpie wiring. Flipping that one field to `yes` restores them.
+Explicit `--agents` names still select a switched-off agent for a deliberate
+deployment.
+
+`--agents all`, `--agents none`, or a comma-separated list selects which
+client executables to install. Names are `kimi`, `pi`, `opencode`, `claude`,
+`codex`, `minimax`, `dsh`, `dsh-tui`, `qoder`, and `commandcode`;
+`kimi-code`, `claude-code`, and `minimax-code` are accepted aliases. Repeated
+names are deduplicated in catalog order. Flags override `DOTFILES_AGENTS`.
+Unknown/empty/mixed all-or-none selections fail before writing files. Turning
+an agent switch off never uninstalls an existing client or removes its local
+state; it only stops deploying it by default.
 
 Codex also has a parallel Pixi-managed installation declared in
 `deployment/common-tools.tsv`. The provider catalog owns the version; the common

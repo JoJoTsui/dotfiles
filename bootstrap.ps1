@@ -195,7 +195,7 @@ function Get-AgentCatalog {
             version = $fields[4]; policy = $fields[5]; commands = $fields[6]; platforms = $fields[7]
             order = [int]$fields[8]; selection = $fields[9]; herdr = $fields[10]
             minimumNode = $fields[11]; trusted = $fields[12]
-            lock = $fields[13]; diagnostic = $fields[14]
+            lock = $fields[13]; diagnostic = $fields[14]; enabled = $fields[15]
         }
     }
     return $rows
@@ -266,6 +266,9 @@ function Test-AgentCatalog {
         if ($row.selection -notin @('selectable', 'always')) {
             Stop-Deployment "invalid agent provider catalog record (unknown selection '$($row.selection)'): $label"
         }
+        if ($row.enabled -notin @('yes', 'no')) {
+            Stop-Deployment "invalid agent provider catalog record (unknown enabled switch '$($row.enabled)'): $label"
+        }
         if (-not $row.commands -or $row.commands.StartsWith(',') -or $row.commands.EndsWith(',')) {
             Stop-Deployment "invalid agent provider catalog record (commands): $label"
         }
@@ -316,6 +319,9 @@ function Test-AgentCatalog {
         }
         if (@($records | ForEach-Object { $_.selection } | Select-Object -Unique).Count -ne 1) {
             Stop-Deployment "agent provider catalog records disagree on the selection of $agent"
+        }
+        if (@($records | ForEach-Object { $_.enabled } | Select-Object -Unique).Count -ne 1) {
+            Stop-Deployment "agent provider catalog records disagree on the enabled switch of $agent"
         }
         $viable = @(Select-AgentRecords $catalog $agent)
         if ($viable.Count -eq 0) { Stop-Deployment "agent $agent has no provider that can serve windows" }
@@ -370,8 +376,10 @@ function Get-Selection {
 function Get-Agents {
     $selection = Get-Input 'DOTFILES_AGENTS' 'all'
     if ($script:EntryParameters.ContainsKey('Agents')) { $selection = $Agents }
-    $catalog = @(Get-AgentCatalog | Where-Object { $_.selection -eq 'selectable' -or ($AgentUpdate -and $selection -ne 'all') } |
-        ForEach-Object { [string]$_.agent } | Select-Object -Unique)
+    $catalog = @(Get-AgentCatalog | Where-Object {
+            ($_.selection -eq 'selectable' -or ($AgentUpdate -and $selection -ne 'all')) -and
+            ($selection -ne 'all' -or $_.enabled -eq 'yes')
+        } | ForEach-Object { [string]$_.agent } | Select-Object -Unique)
     if ($selection -eq 'all') { return $catalog }
     if ($selection -eq 'none') { return @() }
     if (-not $selection -or $selection -match '(^,|,$|,,)') { Stop-Deployment 'invalid agent selection' }

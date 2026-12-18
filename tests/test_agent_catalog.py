@@ -114,13 +114,12 @@ class ProviderCatalogTests(unittest.TestCase):
         # macOS resolves Homebrew first; the other platforms use the
         # deployment-owned provider alone.
         providers = {
-            "macos": {"kimi": "homebrew", "pi": "homebrew", "opencode": "homebrew",
+            "macos": {"pi": "homebrew", "opencode": "homebrew",
                       "claude": "homebrew", "codex": "homebrew", "minimax": "bun",
-                      "codegraph": "bun", "fast-anything": "bun", "pnpm": "bun", "qoder": "native", "dsh": "bun", "dsh-tui": "bun",
-                      "commandcode": "bun"},
-            "linux": {"kimi": "bun", "pi": "bun", "opencode": "bun", "claude": "bun",
+                      "codegraph": "bun", "fast-anything": "bun", "pnpm": "bun", "dsh": "bun", "dsh-tui": "bun"},
+            "linux": {"pi": "bun", "opencode": "bun", "claude": "bun",
                       "codex": "bun", "minimax": "bun", "codegraph": "bun", "fast-anything": "bun", "pnpm": "bun",
-                      "qoder": "native", "dsh": "bun", "dsh-tui": "bun", "commandcode": "bun"},
+                      "dsh": "bun", "dsh-tui": "bun"},
         }
         providers["wsl"] = providers["linux"]
         for platform in PLATFORMS:
@@ -130,6 +129,10 @@ class ProviderCatalogTests(unittest.TestCase):
                 plan = json.loads(result.stdout)
                 packages = {entry["name"]: entry for entry in plan["agentPackages"]}
                 self.assertEqual(set(packages), set(plan["agents"]) | {"codegraph", "fast-anything", "pnpm"})
+                self.assertEqual(set(plan["agents"]), {"pi", "opencode", "claude", "codex", "minimax", "dsh", "dsh-tui"})
+                for disabled in ("kimi", "qoder", "commandcode"):
+                    self.assertNotIn(disabled, packages)
+                    self.assertNotIn(disabled, plan["tools"])
                 for name, entry in packages.items():
                     provider = providers[platform][name]
                     record = next(item for item in self.catalog_records()
@@ -166,7 +169,9 @@ class ProviderCatalogTests(unittest.TestCase):
                 self.assertFalse(self.home.exists())
 
     def test_a_homebrew_plan_entry_names_the_homebrew_package_and_kind(self):
-        result = self.plan("macos")
+        # kimi is switched off for the default selection; naming it explicitly
+        # still selects it and exercises the Homebrew formula entry.
+        result = self.plan("macos", SOURCE, "--agents", "kimi,codex")
         self.assertEqual(result.returncode, 0, result.stderr)
         packages = {entry["name"]: entry for entry in json.loads(result.stdout)["agentPackages"]}
         for name, kind in (("kimi", "formula"), ("codex", "cask")):
@@ -295,7 +300,7 @@ class ProviderCatalogTests(unittest.TestCase):
         source = self.source_copy()
         records = self.catalog_records(source)
         records.append(["widget", "bun", "@example/widget", "-", "1.2.3", "exact", "widget", "all", "1",
-                        "selectable", "-", "22.0.0", "-", "deployment/agents/widget/bun.lock", "-"])
+                        "selectable", "-", "22.0.0", "-", "deployment/agents/widget/bun.lock", "-", "yes"])
         self.write_catalog(source, records)
         lock = source / "deployment/agents/widget/bun.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
@@ -310,6 +315,39 @@ class ProviderCatalogTests(unittest.TestCase):
         self.assertEqual(packages["widget"]["commands"], ["widget"])
         self.assertIn("widget", plan["tools"])
 
+    def test_agent_switches_default_kimi_qoder_and_commandcode_off(self):
+        records = self.catalog_records()
+        enabled = {}
+        for record in records:
+            enabled.setdefault(record[0], set()).add(record[15])
+        self.assertTrue(all(len(values) == 1 for values in enabled.values()), enabled)
+        self.assertEqual({name: next(iter(values)) for name, values in enabled.items()}, {
+            "kimi": "no", "pi": "yes", "opencode": "yes", "claude": "yes", "codex": "yes",
+            "minimax": "yes", "codegraph": "yes", "fast-anything": "yes", "pnpm": "yes",
+            "qoder": "no", "dsh": "yes", "dsh-tui": "yes", "commandcode": "no",
+        })
+        source = self.source_copy("source-switches")
+        records = self.catalog_records(source)
+        records = [record[:15] + ["yes"] if record[0] == "kimi" else record for record in records]
+        self.write_catalog(source, records)
+        result = self.plan("linux", source=source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertIn("kimi", plan["agents"])
+        self.assertNotIn("qoder", plan["agents"])
+        self.assertNotIn("commandcode", plan["agents"])
+        for arguments in ((), ("--agents", "all")):
+            with self.subTest(update=arguments):
+                update = self.plan("linux", SOURCE, "--agent-update", *arguments)
+                self.assertEqual(update.returncode, 0, update.stderr)
+                update_plan = json.loads(update.stdout)
+                self.assertEqual(update_plan["agents"], [
+                    "pi", "opencode", "claude", "codex", "minimax", "dsh", "dsh-tui",
+                ])
+                self.assertNotIn("kimi", {item["name"] for item in update_plan["agentPackages"]})
+                self.assertNotIn("qoder", {item["name"] for item in update_plan["agentPackages"]})
+                self.assertNotIn("commandcode", {item["name"] for item in update_plan["agentPackages"]})
+
     def test_invalid_catalog_records_fail_before_any_state_is_created(self):
         cases = {
             "duplicate agent provider row": (
@@ -317,7 +355,7 @@ class ProviderCatalogTests(unittest.TestCase):
                 "duplicate agent provider catalog record", "linux"),
             "unknown provider": (
                 lambda records: records + [["widget", "brew", "-", "-", "1.0.0", "exact", "widget", "all", "1",
-                                            "selectable", "-", "-", "-", "-", "-"]],
+                                            "selectable", "-", "-", "-", "-", "-", "yes"]],
                 "unknown provider", "linux"),
             "unsupported platform": (
                 lambda records: [record[:7] + ["plan9"] + record[8:] for record in records],
@@ -340,13 +378,20 @@ class ProviderCatalogTests(unittest.TestCase):
                 "share the order", "macos"),
             "wrong field count": (
                 lambda records: [record[:-1] for record in records],
-                "expected 15 fields", "linux"),
+                "expected 16 fields, found 15", "linux"),
             "extra empty field": (
                 lambda records: [record + [""] for record in records],
-                "expected 15 fields, found 16", "linux"),
+                "expected 16 fields, found 17", "linux"),
             "empty final diagnostic": (
-                lambda records: [record[:-1] + [""] for record in records if record[1] == "bun"],
+                lambda records: [record[:14] + [""] + record[15:] for record in records if record[1] == "bun"],
                 "a Bun record accepts a containing diagnostic", "linux"),
+            "unknown enabled switch": (
+                lambda records: [record[:15] + ["maybe"] if record[0] == "pi" else record for record in records],
+                "unknown enabled switch 'maybe'", "linux"),
+            "disagreeing enabled switch": (
+                lambda records: [record[:15] + ["yes"] if record[0] == "kimi" and record[1] == "bun" else record
+                                 for record in records],
+                "records disagree on the enabled switch of kimi", "linux"),
         }
         for label, (mutate, message, platform) in cases.items():
             source = self.source_copy("source-" + label.replace(" ", "-"))
@@ -364,7 +409,7 @@ class ProviderCatalogTests(unittest.TestCase):
         source = self.source_copy()
         records = self.catalog_records(source)
         records.append(["widget", "bun", "@example/widget", "-", "1.2.3", "exact", "widget", "all", "1",
-                        "selectable", "widgetd", "22.0.0", "-", "deployment/agents/widget/bun.lock", "-"])
+                        "selectable", "widgetd", "22.0.0", "-", "deployment/agents/widget/bun.lock", "-", "yes"])
         self.write_catalog(source, records)
         lock = source / "deployment/agents/widget/bun.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
@@ -407,9 +452,11 @@ class WindowsProviderCatalogTests(unittest.TestCase):
         self.assertEqual(packages["codex"]["provider"], "bun")
         self.assertEqual(packages["codex"]["herdr"], "codex")
         self.assertEqual(packages["minimax"]["herdr"], None)
-        self.assertEqual(packages["qoder"]["herdr"], "qodercli")
         self.assertEqual(packages["dsh"]["herdr"], None)
         self.assertEqual(packages["dsh-tui"]["herdr"], None)
+        for disabled in ("kimi", "qoder", "commandcode"):
+            self.assertNotIn(disabled, packages)
+            self.assertNotIn(disabled, plan["agents"])
         self.assertFalse(self.home.exists())
 
 

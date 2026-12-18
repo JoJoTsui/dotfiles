@@ -11,7 +11,7 @@ $script:TarIsGnu = $null
 function Test-AgentSelected($Row) {
     if ($Row.agent -in $selectedAgents) { return $true }
     if ($script:TargetedUpdate) { return 'dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh' }
-    return $Row.selection -eq 'always'
+    return $Row.selection -eq 'always' -and $Row.enabled -eq 'yes'
 }
 
 function Get-SelectedClientSettings {

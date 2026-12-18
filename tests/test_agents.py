@@ -692,18 +692,17 @@ class AgentTests(unittest.TestCase):
         result = self.deploy("--plan")
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
-        self.assertEqual(plan["agents"], ["kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder",
-                                         "dsh", "dsh-tui", "commandcode"])
+        self.assertEqual(plan["agents"], ["pi", "opencode", "claude", "codex", "minimax", "dsh", "dsh-tui"])
         selected = {item["name"]: item for item in plan["agentPackages"]}
+        for disabled in ("kimi", "qoder", "commandcode"):
+            self.assertNotIn(disabled, selected)
+            self.assertNotIn(disabled, plan["agents"])
         self.assertEqual(selected["codex"]["package"], "@openai/codex")
         self.assertEqual(selected["codex"]["version"], agent_pins()["codex"]["version"])
-        self.assertEqual(selected["kimi"]["package"], "@moonshot-ai/kimi-code")
         self.assertEqual(selected["opencode"]["package"], "@opencode/cli")
         self.assertEqual(selected["opencode"]["version"], agent_pins()["opencode"]["version"])
         self.assertEqual(selected["minimax"]["package"], "@minimax-ai/code")
         self.assertEqual(selected["minimax"]["version"], agent_pins()["minimax"]["version"])
-        self.assertEqual(selected["qoder"]["manager"], "native")
-        self.assertEqual(selected["qoder"]["version"], native_agent_pins()["qoder"]["version"])
         self.assertEqual(selected["codegraph"]["version"], agent_pins()["codegraph"]["version"])
         self.assertEqual(selected["fast-anything"]["package"], "@el4cteo/fast-anything")
         self.assertEqual(selected["fast-anything"]["provider"], "bun")
@@ -717,10 +716,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(selected["dsh"]["commands"], ["dsh"])
         self.assertEqual(selected["dsh-tui"]["package"], "@deepseek-harness-tui/dsh-tui")
         self.assertEqual(selected["dsh-tui"]["commands"], ["dsh-tui", "dst"])
-        self.assertEqual(selected["commandcode"]["package"], "command-code")
-        self.assertEqual(selected["commandcode"]["version"], agent_pins()["commandcode"]["version"])
-        self.assertEqual(selected["commandcode"]["commands"], ["commandcode", "command-code", "cmdc"])
-        self.assertEqual(len(selected), 13)
+        self.assertEqual(len(selected), 10)
         self.assertFalse(self.home.exists())
 
     def test_the_dsh_agents_install_their_launchers(self):
@@ -872,8 +868,7 @@ class AgentTests(unittest.TestCase):
         for selector, expected in (("none", []), ("codex,kimi-code,codex", ["kimi", "codex"]),
                                    ("claude-code,pi", ["pi", "claude"]),
                                    ("minimax-code,qoder", ["minimax", "qoder"]),
-                                   ("all", ["kimi", "pi", "opencode", "claude", "codex", "minimax", "qoder",
-                                            "dsh", "dsh-tui", "commandcode"])):
+                                   ("all", ["pi", "opencode", "claude", "codex", "minimax", "dsh", "dsh-tui"])):
             with self.subTest(selector=selector):
                 result = self.deploy("--plan", "--agents", selector)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -1107,7 +1102,8 @@ class AgentInstallTests(unittest.TestCase):
                            XDG_CACHE_HOME=str(home / ".cache"), BUN_INSTALL=str(home / ".bun"),
                            CODEX_HOME=str(home / ".codex"), CLAUDE_CONFIG_DIR=str(home / ".claude"))
         expected = {name: (item["version"], item["commands"].split(",")[0])
-                    for name, item in agent_pins().items()}
+                    for name, item in agent_pins().items()
+                    if name not in ("kimi", "commandcode")}
         previous = None
         for attempt, selector in enumerate((None, "none", "codex", "all"), 1):
             selected_command = command if selector is None else [*command, "--agents", selector]
@@ -1126,13 +1122,11 @@ class AgentInstallTests(unittest.TestCase):
                                                 env=diagnostics, capture_output=True, text=True, timeout=60)
                     self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
                     self.assertIn(version, diagnostic.stdout + diagnostic.stderr)
-            qoder = native_agent_pins()["qoder"]
-            if selector in (None, "all"):
-                self.assertTrue((home / ".local/bin/qodercli").is_file())
-                diagnostic = subprocess.run([str(home / ".local/bin/qodercli"), "--version"], cwd=home,
-                                            env=diagnostics, capture_output=True, text=True, timeout=60)
-                self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
-                self.assertIn(qoder["version"], diagnostic.stdout + diagnostic.stderr)
+            # qoder, kimi, and commandcode are switched off in the catalog,
+            # so the default all selection never installs them.
+            self.assertFalse((home / ".local/bin/qodercli").exists())
+            self.assertFalse((home / ".bun/bin/kimi").exists())
+            self.assertFalse((home / ".bun/bin/commandcode").exists())
             self.assertEqual(registry.read_text(), original_registry)
             self.assertEqual(subprocess.check_output([str(extra)], env=diagnostics, text=True).strip(), "device-extra-1")
             current = {tool: (home / f".bun/bin/{command_name}").read_bytes()

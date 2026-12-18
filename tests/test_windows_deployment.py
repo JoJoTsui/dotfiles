@@ -1788,10 +1788,10 @@ function Get-AgentCatalog {
     @(
         [pscustomobject]@{ record = 'codegraph'; agent = 'codegraph'; provider = 'bun'; package = 'fixture-js'
             version = '1.2.3'; policy = 'exact'; commands = 'fixture-js'; platforms = 'all'; order = 1
-            selection = 'always'; herdr = '-'; minimumNode = '0.0.0'; trusted = ''; lock = ''; diagnostic = '-' }
+            selection = 'always'; herdr = '-'; minimumNode = '0.0.0'; trusted = ''; lock = ''; diagnostic = '-'; enabled = 'yes' }
         [pscustomobject]@{ record = 'codex'; agent = 'codex'; provider = 'bun'; package = 'fixture-native'
             version = '4.5.6'; policy = 'exact'; commands = 'fixture-native'; platforms = 'all'; order = 1
-            selection = 'selectable'; herdr = 'codex'; minimumNode = '0.0.0'; trusted = ''; lock = ''; diagnostic = '-' }
+            selection = 'selectable'; herdr = 'codex'; minimumNode = '0.0.0'; trusted = ''; lock = ''; diagnostic = '-'; enabled = 'yes' }
     )
 }
 function Test-AgentPlatform([string]$Platforms) { return $true }
@@ -1998,8 +1998,10 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertEqual(plan["settings"]["secondaryShells"], ["git-bash"])
         self.assertFalse(plan["settings"]["systemChanges"])
         self.assertFalse(plan["settings"]["loginShellChanges"])
-        for tool in ("pixi", "bun", "atuin", "rtk", "nu", "uv", "zoxide", "tspin", "hx", "jq", "kimi", "pi", "opencode", "claude", "codex", "mcode", "qoder", "qodercli", "codegraph"):
+        for tool in ("pixi", "bun", "atuin", "rtk", "nu", "uv", "zoxide", "tspin", "hx", "jq", "pi", "opencode", "claude", "codex", "mcode", "codegraph"):
             self.assertIn(tool, plan["tools"])
+        for tool in ("kimi", "qoder", "qodercli", "commandcode", "cmdc"):
+            self.assertNotIn(tool, plan["tools"])
         packages = {item["environment"]: item for item in plan["packages"]}
         self.assertEqual(packages["rtk-cli"]["dependencies"], {"rtk-cli": "==" + common_pin("rtk-cli")})
         self.assertNotIn("zsh", packages)
@@ -2991,14 +2993,11 @@ class WindowsNativeInstallTests(unittest.TestCase):
                      'rclone': (common_pin('rclone'), '.pixi/bin/rclone.exe'),
                     'hx': (windows_assets()['helix']['version'], '.pixi/bin/hx.exe'),
                     'jq': (windows_assets()['jq']['version'], '.pixi/bin/jq.exe'),
-                    'kimi': (agent_pins()['kimi']['version'], '.bun/bin/kimi.cmd'),
                     'pi': (agent_pins()['pi']['version'], '.bun/bin/pi.cmd'),
                     'opencode': (agent_pins()['opencode']['version'], '.bun/bin/opencode.cmd'),
                     'claude': (agent_pins()['claude']['version'], '.bun/bin/claude.cmd'),
                     'codex': (agent_pins()['codex']['version'], '.bun/bin/codex.cmd'),
                     'minimax': (agent_pins()['minimax']['version'], '.bun/bin/mcode.cmd'),
-                    'qoder': (native_agent_pins()['qoder']['version'], '.local/bin/qoder.cmd'),
-                    'qodercli': (native_agent_pins()['qoder']['version'], '.local/bin/qodercli.cmd'),
                     'codegraph': (agent_pins()['codegraph']['version'], '.bun/bin/codegraph.cmd')}
         for name, (pin, relative) in commands.items():
             with self.subTest(command=name):
@@ -3018,9 +3017,9 @@ class WindowsNativeInstallTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=60)
         self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
         self.assertIn(magpie_releases()['windows-amd64']['version'], diagnostic.stdout + diagnostic.stderr)
-        doctor = subprocess.run([str(self.home / '.bun/bin/kimi.cmd'), 'doctor'], env=environment,
-                                capture_output=True, text=True, timeout=60)
-        self.assertEqual(doctor.returncode, 0, doctor.stderr)
+        # The switched-off Kimi client is not installed, while its shared
+        # shell helper path still belongs to the managed Git Bash surface.
+        self.assertFalse((self.home / '.bun/bin/kimi.cmd').exists())
         self.assertTrue(Path(environment['KIMI_SHELL_PATH']).is_file())
         if bundles:
             # The native adapter reads this report to state what the native
@@ -3050,11 +3049,11 @@ class WindowsNativeInstallTests(unittest.TestCase):
         self.assertIn('rclone lsd remote:path [flags]', nu_pvc.stdout + nu_pvc.stderr)
         # Actual shell discovery must exercise the launchers used in each
         # managed shell, including Git Bash's bare companion scripts.
-        pins = [pin for name, (pin, _) in commands.items() if name in ('kimi', 'pi', 'opencode', 'claude', 'codex', 'minimax', 'qoder', 'qodercli', 'codegraph')]
+        pins = [pin for name, (pin, _) in commands.items() if name in ('pi', 'opencode', 'claude', 'codex', 'minimax', 'codegraph')]
         nu_versions = subprocess.run([str(self.home / '.pixi/bin/nu.exe'), '-e',
-                                      'print ([(^kimi --version) (^pi --version) (^opencode --version) '
+                                      'print ([(^pi --version) (^opencode --version) '
                                       '(^claude --version) (^codex --version) (^mcode --version) '
-                                      '(^qodercli --version) (^codegraph --version)] | to json --raw); exit'],
+                                      '(^codegraph --version)] | to json --raw); exit'],
                                      env=ordinary, capture_output=True, text=True, timeout=120)
         self.assertEqual(nu_versions.returncode, 0, nu_versions.stderr)
         for pin in pins:
@@ -3090,8 +3089,8 @@ class WindowsNativeInstallTests(unittest.TestCase):
         self.assertEqual(pvc_help.returncode, 0, pvc_help.stderr)
         self.assertIn('rclone lsd remote:path [flags]', pvc_help.stdout + pvc_help.stderr)
         bash_versions = subprocess.run([environment['KIMI_SHELL_PATH'], '--noprofile', '-c',
-                                        'set -e; . "$HOME/.env_core"; command -v bunx; kimi --version; pi --version; opencode --version; '
-                                        'claude --version; codex --version; mcode --version; qodercli --version; codegraph --version'],
+                                        'set -e; . "$HOME/.env_core"; command -v bunx; pi --version; opencode --version; '
+                                        'claude --version; codex --version; mcode --version; codegraph --version'],
                                        env=environment, capture_output=True, text=True, timeout=120)
         self.assertEqual(bash_versions.returncode, 0, bash_versions.stderr)
         for pin in pins:
