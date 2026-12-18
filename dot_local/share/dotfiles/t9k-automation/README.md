@@ -6,6 +6,11 @@ Run `~/.local/bin/t9k-run-job` from the T9K pod with Bash, the host's
 pod's mounted service-account token and CA at runtime. Use
 the `aim-xzy` project and keep the token in its mounted file.
 
+Prefer submitting compute work as a job over running it in the submitting pod
+while project quota allows. When the quota check refuses a job, report the
+limit and reduce the request or wait; do not override it with `--force` or
+`--skip-quota-check` without the user's authorization.
+
 ## Prepare and submit
 
 1. Map each path to the worker image or a [mounted PVC](#launcher-defaults).
@@ -26,11 +31,11 @@ the `aim-xzy` project and keep the token in its mounted file.
    image supplies tools that aren't mounted. Keep credentials out of
    arguments, `--env` and manifests. Run `--dry-run` for quota and server
    admission. Neither check runs the script or verifies files in the image.
-4. Submit only when authorized and the dry-run succeeds. The launcher checks
-   admission again, then waits and prints recent logs by default.
-   Use `--no-wait` to monitor GPU work from the submitting shell. If creation
-   times out or monitoring fails, look up that name before retrying. Escalate
-   quota or permission failures before using `--force` or `--skip-quota-check`.
+4. Submit only when authorized, within project quota and after the dry-run
+   succeeds. The launcher checks admission again, then waits and prints recent
+   logs by default. Use `--no-wait` to monitor GPU work from the submitting
+   shell. If creation times out or monitoring fails, look up that name before
+   retrying. Escalate quota or permission failures before overriding a check.
 
 For a CPU task, run this preview in Bash on the submitting pod. Replace
 `project` with the worker's mounted project root. The example uses the
@@ -59,11 +64,16 @@ For an authorized submission after validation, run `"${job[@]}" "${args[@]}"`.
 
 With `-s`, the launcher runs `bash PATH` in the worker. Use a script for
 setup and quoting. The inline `-c` option splits its command on spaces.
-Assume a fresh home, a non-login shell and no activated environment. Set up
-the runtime inside `worker.sh`. Source a trusted worker `~/.env_core` or project `env.sh` when
-present. Use a mounted environment compatible with the image or an explicit
-interpreter in the image. Check that the interpreter's symlink target and
-required libraries exist there. Keep scratch files on the worker.
+Assume a fresh home, a non-login shell and no activated environment; the
+submitter's `$HOME`, `/tmp` and shell state are not present. Pass the script,
+working directory, inputs and a fresh output directory as absolute paths
+visible in the worker under mounted PVCs or the image (see
+[launcher defaults](#launcher-defaults)). Set up the runtime inside
+`worker.sh`. Source a trusted worker `~/.env_core` or project `env.sh` when
+present. Use a mounted environment compatible with
+the image or an explicit interpreter in the image. Check that the
+interpreter's symlink target and required libraries exist there. Keep scratch
+files on the worker.
 
 This example expects `task.py` to accept `--input` and `--out`. Add the
 project's required imports and version checks before creating the output

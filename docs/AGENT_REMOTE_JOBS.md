@@ -13,8 +13,11 @@ and remote execution differ in ways an agent must account for.
 | resources | host view, cgroup may still cap | cgroup of the execution container |
 | scratch | operator tree | must be created on the execution host |
 
-For T9K jobs, follow the [worker environment and links section](../dot_local/share/dotfiles/t9k-automation/README.md#worker-environment-and-links).
-Use the project's opt-in link step after its check-only run. Link missing
+For T9K jobs, prefer submitting compute work as a cluster job while project
+quota allows and report quota limits before overriding the check. Follow the
+[worker environment and links section](../dot_local/share/dotfiles/t9k-automation/README.md#worker-environment-and-links)
+for absolute worker paths and environment setup inside the fresh worker. Use
+the project's opt-in link step after its check-only run. Link missing
 prerequisites from an authorized, trusted mount and keep existing home
 entries and project opt-outs. Use read-only paths or task-owned caches for
 other remote work.
