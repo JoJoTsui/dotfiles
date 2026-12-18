@@ -513,10 +513,10 @@ class AgentPayloadTests(unittest.TestCase):
                 block = self.managed_instruction_block(path.read_text())
                 self.assertIn("## Cross-agent delegation", block)
                 section = block.split("## Cross-agent delegation", 1)[1].split("\n## ", 1)[0]
-                # A workhorse takes the bounded task; the conductor keeps the
+                # A workhorse takes the bounded task; the advisor keeps the
                 # intelligent-heavy planning and supervision.
                 self.assertIn("workhorse", section)
-                self.assertIn("conductor", section)
+                self.assertIn("advisor", section)
                 self.assertIn("planning", section)
                 self.assertIn("supervision", section)
                 self.assertIn("no stronger", section)

@@ -8,10 +8,10 @@ depth at one. Give concurrent writers separate persistent worktrees.
 ## Choose the worker and reviewer
 
 Keep routine edits, tests, summaries and tools on the workhorse. Use the
-advisor route for the substantive review checkpoints in the shared
-instructions; reserve the conductor route for planning and repeated hard
-failures. Keep the same executor responsible for the change. Skip duplicate
-reviews when a native advisor already checked the same plan, diff or failure.
+advisor route for substantive review checkpoints, planning and repeated hard
+failures in the shared instructions. Keep the same executor responsible for
+the change. Skip duplicate reviews when a native advisor already checked the
+same plan, diff or failure.
 The automatic strong routes drain subscriptions before pay-as-you-go API
 fallback so routine reviews do not spend API credit first.
 
@@ -34,7 +34,7 @@ The Unix command below lets a client without a native pair request a
 single answer. Preview with `dotfiles-magpie ask plan`. For a bounded
 implementation question use `work` (workhorse). Use `verify` (advisor) for
 the routine review checkpoints: missed requirements, regressions and missing
-evidence. Use `plan` or `blocked` (conductor) only to review a substantial
+evidence. Use `plan` or `blocked` (advisor) only to review a substantial
 plan or diagnose a repeated failure.
 
 Sending costs provider quota. Only use `--send` with permission for the

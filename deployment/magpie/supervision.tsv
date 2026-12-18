@@ -24,9 +24,9 @@
 #            disabled writes nothing: the catalog states the intent, the
 #            adapter states what the device really does.
 #
-# All enabled review pairs use group/advisor for routine checkpoints; reserve
-# group/conductor for planning and repeated hard failures. A route-only client
-# still has group/advisor in its picker for a deliberate review session.
+# All enabled review pairs use the single strong group/advisor for routine
+# checkpoints, planning and repeated hard failures. A route-only client still
+# has group/advisor in its picker for a deliberate review or planning session.
 #
 # A row here never changes a wiring row. Turning an agent's own sessions
 # cheaper is a separate edit to wiring.tsv and the client's settings, and this

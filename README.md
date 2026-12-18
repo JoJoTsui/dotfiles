@@ -283,9 +283,9 @@ dotfiles-magpie test                      # one small completion per model role
 ```
 
 The [daily routes](docs/MAGPIE.md#supervision-a-cheap-executor-and-a-strong-reviewer)
-use DeepSeek V4.1 Flash (via OpenCode Go, then via MiniMax) for work. Native
-advisors or supervisor agents review substantive checkpoints on the advisor
-route, while the conductor route is for planning and hard failures. Every
+use DeepSeek V4.1 Flash via MiniMax, then via OpenCode Go, for work. Native
+advisors or supervisor agents review substantive checkpoints, and plan or
+diagnose repeated hard failures, on the unified advisor route. Every
 wired agent sees the advisor route; Pi, DSH and other sessions without a pair
 can also use [one-shot consultation](docs/MAGPIE.md#one-shot-consultation).
 
@@ -295,7 +295,7 @@ Use `dotfiles-magpie status` for current model routes. Each provider row in
 [deployment/magpie/providers.tsv](deployment/magpie/providers.tsv) has an
 `enabled` switch: `no` disables the provider in Magpie and hides all of its
 models from groups, picks, visibility and contexts, while `yes` restores them.
-The shipped Kimi row is `no`. `codex -p magpie` uses
+The shipped Kimi and Zed rows are `no`. `codex -p magpie` uses
 the separate `~/.codex/magpie.config.toml` (mode 0600). Plain Codex keeps its
 device-owned configuration. Provider credentials are read from the stores that
 already hold them. The Kimi Code

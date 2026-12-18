@@ -425,7 +425,7 @@ instead of extending it.
 **Known limitation (model metadata):** the layer carries provider definitions
 only, so a thread whose model the active catalog does not know — every Magpie
 group id — runs with Codex's fallback model metadata, and Codex says so
-(`warning: Model metadata for `magpie-only/group-openai-stack` not found.
+(`warning: Model metadata for `magpie-only/group-chatgpt` not found.
 Defaulting to fallback metadata; this can degrade performance and cause
 issues.`). The fallback changes what Codex assumes about the model: the
 context window it assumes, the model-specific tool modes, and the web search
@@ -583,8 +583,10 @@ Magpie owns that entry. The deployment owns exactly four scalars beside it:
 | `defaultAdvisor.enabled` | `true` |
 | `defaultAdvisor.model` | `custom_provider:magpie/group~advisor` |
 
-The advisor route is the fixed `group/advisor`: subscription GPT-6.3 Astra
-first, then MiniMax M4, then API GPT-6.3 Astra, then Kimi K3.1 Pro. The step
+The advisor route is the fixed `group/advisor`: MiniMax M4 at max, then
+subscription GPT-6.3 Astra at medium, API GPT-6.3 Astra at medium and
+subscription Sol at medium, with Kimi K3.1 Pro last while its provider switch
+is on. The step
 is planned before the backup and runs right after the wiring
 loop. A standard-library-only, line-based editor keeps every other key,
 comment, blank line and order, appends a missing block at the end, writes
@@ -616,11 +618,11 @@ model and advisor; new sessions pick up the new default.
 
 Tool-mode review makes the advisor tool available to the executor, which
 consults it at the shared checkpoints instead of paying for automatic reviews
-every ten steps and before every final reply. The advisor route shares the
-subscription-first strong accounts `group/conductor` uses, so a busy advisor
-can still spend the accounts planning would use next. When subscription Astra
-is spent the route falls to subscription MiniMax M4 before API Astra, and
-reaches K3.1 Pro only while Kimi is enabled and later members are exhausted,
+every ten steps and before every final reply. The unified strong accounts `group/advisor` uses are shared by review,
+planning and hard-failure diagnosis, so a busy review can still spend the
+accounts planning would use next. The route drains MiniMax M4 first, then
+subscription Astra, API Astra and Sol, and reaches K3.1 Pro only while Kimi is
+enabled and later members are exhausted,
 until the gateway's stay rule lets it return. `status` prints
 `advisor|minimax-code|on|custom_provider:magpie/group~advisor` when the live
 file matches, `advisor|minimax-code|drift (<key paths>)` or
@@ -632,19 +634,18 @@ from the configuration, which holds the official provider's key.
 
 | Route | Members in drain order | Intended work |
 | --- | --- | --- |
-| `group/workhorse` | [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go), DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`) | Daily implementation, tests and helper tasks. Both members request max effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
-| `group/advisor` | ChatGPT subscription GPT-6.3 Astra at medium, MiniMax M4 at max when served, OpenAI API GPT-6.3 Astra at medium, Kimi K3.1 Pro at max when its provider switch is on | Routine review, native advice, OpenCode and Codex supervisor checkpoints, independent verification |
-| `group/conductor` | ChatGPT subscription GPT-6.3 Astra at medium, subscription Sol at medium, MiniMax M4 at max when served, OpenAI API GPT-6.3 Astra at medium, Kimi K3.1 Pro at max when its provider switch is on | Planning, guiding and repeated failures |
+| `group/workhorse` | DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`), [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go) | Daily implementation, tests and helper tasks. Both members request max effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
+| `group/advisor` | MiniMax M4 at max when served, ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, subscription Sol at medium, Kimi K3.1 Pro at max when its provider switch is on | Unified routine review, native advice, OpenCode and Codex supervisor checkpoints, planning, repeated hard failures and independent verification |
+| `group/chatgpt` | OpenAI API GPT-6.3 Astra at medium, API Sol at medium, API Terra at high, ChatGPT subscription GPT-6.3 Astra at medium, subscription Sol at medium, subscription Terra at high, Kimi K3.1 Pro at max when its provider switch is on | Unified OpenAI API then ChatGPT subscription stack with Astra, Sol and Terra |
 
-The three groups omit Zed. The shipped `kimi-code-cn` switch is `no`, so the
-effective groups also omit Kimi K3.1 Pro until the provider row is enabled
-again. Each automatic strong route drains the subscriptions first and leaves
-OpenAI API Astra as the last fallback behind both ChatGPT and MiniMax quota,
-so ordinary supervision does not reach for pay-as-you-go credit while a
-subscription can still answer. A user can still select other routes, including
-`group/openai-stack`, explicitly. These choices limit the default provider
-set. Provider policies determine actual charges. The catalog does not enforce
-a spending cap.
+The managed groups omit Zed. The shipped `kimi-code-cn` and `zed` switches are
+`no`, so the effective groups also omit Kimi K3.1 Pro and Zed until those
+provider rows are enabled again. The advisor route drains MiniMax then the
+subscription and API strong members; `group/chatgpt` puts the OpenAI API
+provider before the ChatGPT subscription provider. A user can still select
+other routes, including `group/auto-gpt-6-astra`, explicitly. These choices
+limit the default provider set. Provider policies determine actual charges.
+The catalog does not enforce a spending cap.
 
 Both DeepSeek routes use versionless provider ids
 (`opencode-go/deepseek-v4.1-flash` and `minimax-cn/DeepSeek-Flash`).
@@ -655,14 +656,14 @@ is no separate 1017 entry to keep selectable. If a provider later exposes
 a working 1017 id, restore it as a picker-only entry outside the groups.
 
 Subscription Astra and Sol draw on the same weekly ChatGPT account, so
-Astra-then-Sol in `group/conductor` is a model preference, not a quota
-fallback, and the two fail together when that account is exhausted. MiniMax
-M4 is the next subscription fallback, and API Astra remains the final
-pay-as-you-go fallback for both strong routes. Drain does not return to an
-earlier member until the stay rule allows it, so after a subscription reset a
-drained route can keep serving from its later member for a while. The advisor
-runs only at the shared checkpoints and shares the same strong accounts as
-planning, so keep routine review brief and deliberate.
+Astra and Sol in `group/advisor` and `group/chatgpt` are model preferences,
+not separate quota pools, and the two fail together when that account is
+exhausted. MiniMax M4 leads `group/advisor`; API Astra and API Sol/Terra are
+later fallbacks. Drain does not return to an earlier member until the stay
+rule allows it, so after a provider reset a drained route can keep serving
+from its later member for a while. The advisor runs only at the shared
+checkpoints and handles planning on the same route, so keep routine review
+brief and deliberate.
 
 Keep small routine changes on the executor. For substantive work, send a
 short brief per checkpoint. Reuse a native review of the same evidence.
@@ -671,10 +672,10 @@ for session selection and fallback.
 
 Each agent runs on one route. `supervision.tsv` adds the second model that
 reviews it: the executor does the work, the supervisor reads and guides. All
-enabled supervisor pairs use `group/advisor` for routine review and
-verification; `group/conductor` is the planning and hard-failure route. The
-advisor route is visible and picked for every Magpie-wired agent, including
-the route-only clients, so every agent can reach the review tier deliberately.
+enabled supervisor pairs use the single `group/advisor` route for routine
+review, verification, planning and repeated hard failures. The advisor route
+is visible and picked for every Magpie-wired agent, including the route-only
+clients, so every agent can reach the strong tier deliberately.
 Two clients have a native mechanism and this deployment writes both.
 
 **MiniMax Code** runs its own advisor on the live session: the four scalars
@@ -899,17 +900,21 @@ choice: for a 1M model, Codex's catalog omits the lower
 `auto_compact_token_limit` that would otherwise force compaction at 272K.
 A separate provider or model compaction threshold still takes precedence.
 
-Every managed group declares `context=smallest`. Its advertised and compaction
+The managed groups declare `context=smallest`. Its advertised and compaction
 window is the smallest effective member window, including nested groups, so a
 mixed route cannot promise capacity that a capped member cannot serve.
-Conductor, advisor and auto-Astra therefore have a 272K window; ChatGPT,
-OpenAI-stack and workhorse have 500K, 500K and 1M respectively.
+Advisor and chatgpt therefore have a 272K window, while auto-Astra has 272K and
+workhorse has 1M.
 
 A group member's `:effort` overrides the agent-wide effort for that member.
 Astra is medium, Sol medium, Terra high, and DeepSeek, M4 and Kimi max in
-their managed groups. `group/openai-stack` uses ChatGPT first, then the API
-Sol and Terra at those same efforts, then Kimi at max. Workhorse uses max for
-both DeepSeek members. A member with no suffix follows the agent default.
+their managed groups. `group/chatgpt` uses the OpenAI API provider before the
+ChatGPT subscription provider: API Astra at medium, API Sol at medium and API
+Terra at high, then subscription Astra at medium, Sol at medium and Terra at
+high, then Kimi at max. `group/advisor` uses MiniMax M4 at max, subscription
+Astra at medium, API Astra at medium, Sol at medium and Kimi at max. Workhorse
+uses MiniMax DeepSeek at max before OpenCode Go DeepSeek at max. A member with
+no suffix follows the agent default.
 
 The fifth field of [wiring.tsv](../deployment/magpie/wiring.tsv) sets the
 agent default for direct model picks. Claude Code, Codex, OpenCode, Pi and
@@ -921,8 +926,8 @@ DSH. Group member overrides take precedence over this default.
 
 Magpie has no per-model default-effort setting for an arbitrary provider.
 Consequently, direct Astra picks follow the agent default, rather than the
-medium default of the managed Astra groups; select `group/conductor`,
-`group/advisor` or `group/auto-gpt-6-astra` for a guaranteed medium Astra
+medium default of the managed Astra groups; select `group/advisor` or
+`group/auto-gpt-6-astra` for a guaranteed medium Astra
 request. MiniMax Code exposes only its `model` field to Magpie, not `effort`,
 so managed M4 and other group routes guarantee max while direct picks retain
 the client default.
@@ -942,7 +947,7 @@ fallback model IDs. Use `dotfiles-magpie status` to inspect the deployed routes.
 The permission classifier uses a group so it can fall back when a provider
 account is exhausted. An isolated auto-mode check on this Mac reached that
 route through Magpie. Verify the route on each device before applying because
-classifier outages deny checked actions. Advisor and conductor routes share
+classifier outages deny checked actions. Advisor and the other managed strong routes share
 some provider accounts, so concurrent review can consume their shared quota.
 
 The four GPT routes are each named once. Three belong to the gateway and the
@@ -1173,8 +1178,8 @@ dotfiles-magpie ask verify
 dotfiles-magpie ask verify --send < approved-brief.txt
 ```
 
-`work` selects the workhorse. `plan` and `blocked` select the conductor.
-`verify` selects the advisor. Aliases `mcode` and `minimax-code` resolve to
+`work` selects the workhorse. `plan`, `blocked` and `verify` select the
+unified advisor route. Aliases `mcode` and `minimax-code` resolve to
 `minimax` for route inspection. `dsh-tui` resolves to `dsh`. Asking works
 independently of the caller's session. It does not move the session, change
 settings or grant repository tools.

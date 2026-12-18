@@ -23,9 +23,7 @@
 # purpose   what the group is for.
 # context  smallest tells agents the smallest effective member window, so a
 #          mixed group never advertises a request its capped members cannot serve.
-chatgpt|chatgpt.sol:medium,chatgpt.terra:high|drain|auto|yes|weekly ChatGPT quota|smallest
-openai-stack|group/chatgpt,openai.sol:medium,openai.terra:high,conductor.kimi:max|drain|auto|yes|manual OpenAI stack with Terra|smallest
-conductor|chatgpt.astra:medium,conductor.codex-sol:medium,conductor.minimax:max,openai.astra:medium,conductor.kimi:max|drain|auto|yes|planning and diagnosis on subscription Astra then Sol, MiniMax M4 and API Astra|smallest
-workhorse|conductor.deepseek:max,workhorse.minimax-deepseek:max|drain|auto|yes|daily execution on DeepSeek V4.1 Flash via OpenCode Go then MiniMax|smallest
+chatgpt|openai.astra:medium,openai.sol:medium,openai.terra:high,chatgpt.astra:medium,chatgpt.sol:medium,chatgpt.terra:high,conductor.kimi:max|drain|auto|yes|unified OpenAI API then ChatGPT subscription stack|smallest
+workhorse|workhorse.minimax-deepseek:max,conductor.deepseek:max|drain|auto|yes|daily execution on DeepSeek V4.1 Flash via MiniMax then OpenCode Go|smallest
 auto-gpt-6-astra|chatgpt.astra:medium,openai.astra:medium|drain|auto|yes|GPT-6 Astra: codex, openai|smallest
-advisor|chatgpt.astra:medium,conductor.minimax:max,openai.astra:medium,conductor.kimi:max|drain|auto|yes|review on subscription Astra then MiniMax M4 and API Astra|smallest
+advisor|conductor.minimax:max,chatgpt.astra:medium,openai.astra:medium,conductor.codex-sol:medium,conductor.kimi:max|drain|auto|yes|unified review and planning on MiniMax M4 then subscription Astra, API Astra and Sol|smallest

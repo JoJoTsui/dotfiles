@@ -594,8 +594,7 @@ MODELS = ["codex/gpt-6.2-sol", "codex/gpt-6.1-sol", "codex/gpt-6.1-terra", "code
           # The gateway's own routes, published under their model id.
           "auto/gpt-6.1-sol", "auto/gpt-6.1-terra", "auto/gpt-6-luna",
           # The groups the deployment owns, published under their group id.
-          "group/chatgpt", "group/openai-stack", "group/conductor", "group/workhorse",
-          "group/auto-gpt-6-astra", "group/advisor"]
+          "group/chatgpt", "group/workhorse", "group/auto-gpt-6-astra", "group/advisor"]
 
 
 class MagpieCatalogTests(unittest.TestCase):
@@ -740,7 +739,7 @@ class MagpieCatalogTests(unittest.TestCase):
 
     def test_a_group_member_that_is_not_declared_is_rejected(self):
         self.catalog_copy()
-        text = self.read_catalog("groups.tsv").replace("group/chatgpt", "group/absent")
+        text = self.read_catalog("groups.tsv").replace("chatgpt|openai.astra:medium,", "chatgpt|group/absent,")
         self.write_catalog("groups.tsv", text)
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
@@ -749,17 +748,17 @@ class MagpieCatalogTests(unittest.TestCase):
     def test_a_group_without_a_reachable_model_role_is_rejected(self):
         self.catalog_copy()
         text = self.read_catalog("groups.tsv").replace(
-            "chatgpt|chatgpt.sol:medium,chatgpt.terra:high|drain|auto|yes|weekly ChatGPT quota|smallest",
+            "chatgpt|openai.astra:medium,openai.sol:medium,openai.terra:high,chatgpt.astra:medium,chatgpt.sol:medium,chatgpt.terra:high,conductor.kimi:max|drain|auto|yes|unified OpenAI API then ChatGPT subscription stack|smallest",
             "chatgpt|group/workhorse|drain|auto|no|nothing|smallest")
         text = text.replace(
-            "workhorse|conductor.deepseek:max,workhorse.minimax-deepseek:max|drain|auto|yes|daily execution on DeepSeek V4.1 Flash via OpenCode Go then MiniMax|smallest",
+            "workhorse|workhorse.minimax-deepseek:max,conductor.deepseek:max|drain|auto|yes|daily execution on DeepSeek V4.1 Flash via MiniMax then OpenCode Go|smallest",
             "workhorse|group/chatgpt|drain|auto|yes|nothing|smallest")
         self.write_catalog("groups.tsv", text)
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("has no model role", result.stderr)
 
-    def test_the_openai_stack_and_the_pinned_effort_are_declared(self):
+    def test_the_unified_groups_and_the_pinned_effort_are_declared(self):
         providers = (CATALOG / "providers.tsv").read_text(encoding="utf-8").splitlines()
         self.assertIn("openai|openai|env:OPENAI_API_KEY|yes|yes", providers)
         self.assertIn("kimi-code-cn|kimi-code-cn|env:KIMI_CODE_CN_API_KEY|yes|no", providers)
@@ -770,8 +769,7 @@ class MagpieCatalogTests(unittest.TestCase):
         groups = [line for line in (CATALOG / "groups.tsv").read_text(encoding="utf-8").splitlines()
                   if line and not line.startswith("#")]
         self.assertEqual([line.split("|")[0] for line in groups],
-                         ["chatgpt", "openai-stack", "conductor", "workhorse", "auto-gpt-6-astra",
-                          "advisor"])
+                         ["chatgpt", "workhorse", "auto-gpt-6-astra", "advisor"])
         self.assertEqual(groups[0].split("|")[4], "yes", "a hidden chatgpt group loses model discovery")
         # The gateway's own routes are offered, not declared: the deployment
         # names them and never writes their routing.
@@ -783,12 +781,14 @@ class MagpieCatalogTests(unittest.TestCase):
                          ["auto/gpt-6.1-sol", "auto/gpt-6.1-terra", "auto/gpt-6-luna"])
         self.assertEqual([line.split("|")[2] for line in families],
                          ["codex,openai,zed", "codex,openai", "zed"])
+        self.assertEqual(groups[0].split("|")[1],
+                         "openai.astra:medium,openai.sol:medium,openai.terra:high,chatgpt.astra:medium,chatgpt.sol:medium,chatgpt.terra:high,conductor.kimi:max")
         self.assertEqual(groups[1].split("|")[1],
-                         "group/chatgpt,openai.sol:medium,openai.terra:high,conductor.kimi:max")
+                         "workhorse.minimax-deepseek:max,conductor.deepseek:max")
         self.assertEqual(groups[2].split("|")[1],
-                         "chatgpt.astra:medium,conductor.codex-sol:medium,conductor.minimax:max,openai.astra:medium,conductor.kimi:max")
+                         "chatgpt.astra:medium,openai.astra:medium")
         self.assertEqual(groups[3].split("|")[1],
-                         "conductor.deepseek:max,workhorse.minimax-deepseek:max")
+                         "conductor.minimax:max,chatgpt.astra:medium,openai.astra:medium,conductor.codex-sol:medium,conductor.kimi:max")
         self.assertTrue(all(line.split("|")[6] == "smallest" for line in groups))
 
     def test_an_unknown_reasoning_effort_is_rejected(self):
@@ -814,7 +814,7 @@ class MagpieCatalogTests(unittest.TestCase):
 
     def test_a_group_reference_cannot_carry_a_reasoning_effort(self):
         self.catalog_copy()
-        text = self.read_catalog("groups.tsv").replace("group/chatgpt", "group/chatgpt:max")
+        text = self.read_catalog("groups.tsv").replace("chatgpt|openai.astra:medium,", "chatgpt|group/chatgpt:max,")
         self.write_catalog("groups.tsv", text)
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
@@ -880,8 +880,8 @@ class MagpieCatalogTests(unittest.TestCase):
     def test_a_picked_route_that_is_not_visible_to_the_agent_is_rejected(self):
         self.catalog_copy()
         visible = self.read_catalog("visible.tsv").replace(
-            "pi|chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,",
-            "pi|chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,")
+            "pi|chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,",
+            "pi|chatgpt,workhorse,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,")
         self.write_catalog("visible.tsv", visible)
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
@@ -926,8 +926,8 @@ class MagpieCatalogTests(unittest.TestCase):
     def test_a_picked_provider_outside_the_visible_row_is_rejected(self):
         self.catalog_copy()
         visible = self.read_catalog("visible.tsv").replace(
-            "pi|chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,",
-            "pi|chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,")
+            "pi|chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,zed,",
+            "pi|chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-luna,auto-gpt-6-astra,codex,openai,")
         self.write_catalog("visible.tsv", visible)
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
@@ -969,8 +969,8 @@ class MagpieCatalogTests(unittest.TestCase):
         groups = self.catalog_rows("groups.tsv")
         self.assertEqual(
             groups["advisor"],
-            "chatgpt.astra:medium,conductor.minimax:max,openai.astra:medium,conductor.kimi:max|drain|auto|yes|"
-            "review on subscription Astra then MiniMax M4 and API Astra|smallest")
+            "conductor.minimax:max,chatgpt.astra:medium,openai.astra:medium,conductor.codex-sol:medium,conductor.kimi:max|drain|auto|yes|"
+            "unified review and planning on MiniMax M4 then subscription Astra, API Astra and Sol|smallest")
         self.assertEqual(self.catalog_rows("wiring.tsv")["minimax-code"],
                          "group/workhorse|magpie|yes|-")
         # Every wired agent sees the same groups and providers and picks the
@@ -987,22 +987,16 @@ class MagpieCatalogTests(unittest.TestCase):
         groups = self.catalog_rows("groups.tsv")
         roles = self.catalog_rows("models.tsv")
         for group, providers in {
-            "workhorse": ["opencode-go", "minimax-cn"],
-            "conductor": ["codex", "codex", "minimax-cn", "openai", "kimi-code-cn"],
-            "advisor": ["codex", "minimax-cn", "openai", "kimi-code-cn"],
+            "chatgpt": ["openai", "openai", "openai", "codex", "codex", "codex", "kimi-code-cn"],
+            "workhorse": ["minimax-cn", "opencode-go"],
+            "auto-gpt-6-astra": ["codex", "openai"],
+            "advisor": ["minimax-cn", "codex", "openai", "codex", "kimi-code-cn"],
         }.items():
             members = groups[group].split("|")[0].split(",")
             self.assertEqual(len(members), len(providers))
             for member, provider in zip(members, providers):
                 candidates = roles[member.partition(":")[0]].split("|")[0].split(",")
                 self.assertEqual({model.split("/")[0] for model in candidates}, {provider})
-            # API Astra is the last fallback behind the subscription members;
-            # only the disabled Kimi member may follow it in the catalog.
-            for index, provider in enumerate(providers):
-                if provider == "openai":
-                    self.assertGreater(index, 0, group)
-                    self.assertTrue(all(item == "kimi-code-cn" for item in providers[index + 1:]),
-                                    (group, providers))
 
     def test_opencode_is_wired_and_supervised(self):
         self.assertEqual(self.catalog_rows("wiring.tsv")["opencode"],
@@ -1140,13 +1134,13 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertIn("supervision agent claude names an undeclared supervisor group: absent",
                       result.stderr)
 
-    def test_a_supervisor_route_other_than_advisor_or_conductor_is_rejected(self):
+    def test_a_supervisor_route_other_than_advisor_is_rejected(self):
         self.rewrite("claude|group/workhorse|group/advisor|",
                      "claude|group/workhorse|group/chatgpt|")
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("supervision agent claude supervisor must be group/advisor or "
-                      "group/conductor: group/chatgpt", result.stderr)
+        self.assertIn("supervision agent claude supervisor must be group/advisor: "
+                      "group/chatgpt", result.stderr)
 
     def check_adapters(self, catalog=None):
         """Run the adapter check an apply runs after catalog validation."""
@@ -1172,10 +1166,10 @@ class MagpieCatalogTests(unittest.TestCase):
 
     def test_an_enabled_pair_off_its_wiring_group_is_rejected(self):
         self.rewrite("claude|group/workhorse|group/advisor|native-advisor|yes",
-                     "claude|group/conductor|group/advisor|native-advisor|yes")
+                     "claude|group/chatgpt|group/advisor|native-advisor|yes")
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("supervision agent claude runs on group/conductor but its wiring row "
+        self.assertIn("supervision agent claude runs on group/chatgpt but its wiring row "
                       "names group/workhorse", result.stderr)
 
     def test_an_active_supervisor_must_be_visible_and_picked(self):
@@ -1206,7 +1200,7 @@ class MagpieCatalogTests(unittest.TestCase):
 
     def test_a_pair_without_a_supervisor_route_cannot_name_one(self):
         self.rewrite("pi|group/workhorse|-|route-only|no",
-                     "pi|group/workhorse|group/conductor|route-only|no")
+                     "pi|group/workhorse|group/advisor|route-only|no")
         result = self.validate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("supervision agent pi has no supervisor mechanism but names a route",
@@ -2371,7 +2365,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         profile = self.home / ".codex/magpie.config.toml"
         alias = self.home / "device-profile.toml"
         profile.write_text(profile.read_text(encoding="utf-8").replace(
-            'model = "group/workhorse"', 'model = "group/conductor"'), encoding="utf-8")
+            'model = "group/workhorse"', 'model = "group/chatgpt"'), encoding="utf-8")
         alias.write_text(profile.read_text(encoding="utf-8"), encoding="utf-8")
         profile.unlink()
         os.link(alias, profile)
@@ -2551,7 +2545,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(self.apply().returncode, 0)
         profile = self.home / ".codex/magpie.config.toml"
         profile.write_text(profile.read_text(encoding="utf-8").replace(
-            'model = "group/workhorse"', 'model = "group/conductor"'))
+            'model = "group/workhorse"', 'model = "group/chatgpt"'))
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('model = "group/workhorse"', profile.read_text(encoding="utf-8"))
@@ -2620,7 +2614,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual([command for command in commands if command.startswith("provider add")],
                          ["provider add codex"])
         self.assertFalse(any("sk-fixture" in command for command in commands))
-        self.assertTrue(any(command.startswith("group add conductor models=") for command in commands))
+        self.assertTrue(any(command.startswith("group add advisor models=") for command in commands))
         self.assertEqual([command for command in commands if command == "pi group/workhorse"],
                          ["pi group/workhorse"])
         self.assertEqual([command for command in commands if command == "dsh group/workhorse"],
@@ -2911,8 +2905,8 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         commands = self.commands()
         order = ["codex scope profile", "provider add codex", "settings set proxy",
                  "plugin add npm:@magpie-community/opencode-zed-auth@0.1.19",
-                 "group add chatgpt", "group add openai-stack", "group add conductor", "group add workhorse",
-                 "visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
+                 "group add chatgpt", "group add workhorse", "group add auto-gpt-6-astra", "group add advisor",
+                 "visible claude chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible codex chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible pi chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible dsh chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
                  "codex group/workhorse", "pi group/workhorse", "dsh group/workhorse"]
         positions = []
         for command in order:
@@ -2926,7 +2920,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         for command in self.commands():
             if command.startswith("visible "):
                 self.assertNotIn("--only-picked", command)
-        names = "chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn"
+        names = "chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn"
         narrowing = [command for command in self.commands() if len(command.split()) == 3
                      and command.startswith("visible ")]
         self.assertEqual(narrowing, ["visible claude " + names + ",advisor",
@@ -2966,11 +2960,11 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(data["proxy"], "direct")
         self.assertEqual(data["pickedModels"]["other"], ["other/model"])
         self.assertIn("claude", data["pickedModels"])
-        self.assertIn("group/conductor", data["pickedModels"]["claude"])
+        self.assertIn("group/workhorse", data["pickedModels"]["claude"])
     def test_a_failing_visible_aborts_the_apply(self):
         result = self.apply(environment={"FAKE_MAGPIE_FAIL_VISIBLE": "1"})
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("cannot narrow the agent claude to chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn", result.stderr)
+        self.assertIn("cannot narrow the agent claude to chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn", result.stderr)
     def test_a_visibility_only_run_rewires_and_backs_up_the_client_lists(self):
         self.assertEqual(self.apply().returncode, 0)
         backups = self.home / ".local/state/dotfiles/magpie/backups"
@@ -2988,11 +2982,11 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(state.stat().st_mtime_ns, state_mtime)
         self.assertEqual([command for command in self.commands() if len(command.split()) == 3
                           and command.startswith("visible ")][-6:],
-                         ["visible claude chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
-                          "visible codex chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
-                          "visible opencode chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
-                          "visible pi chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible dsh chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
-                          "visible minimax-code chatgpt,openai-stack,conductor,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor"])
+                         ["visible claude chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
+                          "visible codex chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
+                          "visible opencode chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
+                          "visible pi chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible dsh chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
+                          "visible minimax-code chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor"])
     def test_the_apply_registers_the_account_before_installing_the_plugin(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -3195,14 +3189,14 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
                 "openai/gpt-6.3-astra": {"context": 922000, "custom": True},
             }))
             (self.state / "groups.json").write_text(json.dumps({
-                "conductor": "codex/gpt-6.3-astra,openai/gpt-6.3-astra,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4",
-                "workhorse": "opencode-go/deepseek-v4.1-flash:high,minimax-cn/DeepSeek-Flash:high",
+                "advisor": "minimax-cn/MiniMax-M4:max,codex/gpt-6.3-astra:medium,openai/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium",
+                "workhorse": "minimax-cn/DeepSeek-Flash:high,opencode-go/deepseek-v4.1-flash:high",
             }))
             providers = self.home / ".config/magpie/providers.json"
             providers.parent.mkdir(parents=True, exist_ok=True)
             providers.write_text(json.dumps({
                 "providers": [],
-                "groups": [{"id": "conductor", "context": 500000},
+                "groups": [{"id": "advisor", "context": 500000},
                            {"id": "workhorse", "context": 0}],
             }))
             (self.state / "efforts.json").write_text(json.dumps({
@@ -3244,34 +3238,35 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertNotIn("minimax-cn/MiniMax-M4", specs)
         groups = json.loads((self.home / ".config/magpie/providers.json").read_text())["groups"]
         policies = {group["id"]: group["context"] for group in groups}
-        self.assertEqual(policies["conductor"], 500000)
+        self.assertEqual(policies["advisor"], 500000)
         self.assertEqual(policies["workhorse"], 0)
         self.assertEqual(json.loads((self.state / "efforts.json").read_text()), {
             "codex": "high", "opencode": "default", "dsh": "medium",
         })
 
-    def test_the_openai_stack_drains_the_plan_then_the_api(self):
+    def test_the_unified_groups_write_the_requested_member_order(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         commands = self.commands()
-        stack = [command for command in commands if command.startswith("group add openai-stack")]
-        self.assertEqual(stack, [
-            "group add openai-stack models=group/chatgpt,openai/gpt-6.1-sol:medium,openai/gpt-6.1-terra:high "
-            "routing=drain stays=auto listed=yes context=smallest"], commands)
-        conductor = [command for command in commands if command.startswith("group add conductor")]
-        self.assertEqual(conductor, [
-            "group add conductor models=codex/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium,"
-            "minimax-cn/MiniMax-M4:max,openai/gpt-6.3-astra:medium "
-            "routing=drain stays=auto listed=yes context=smallest"],
+        chatgpt = [command for command in commands if command.startswith("group add chatgpt")]
+        self.assertEqual(chatgpt, [
+            "group add chatgpt models=openai/gpt-6.3-astra:medium,openai/gpt-6.1-sol:medium,"
+            "openai/gpt-6.1-terra:high,codex/gpt-6.3-astra:medium,codex/gpt-6.1-sol:medium,"
+            "codex/gpt-6.1-terra:high routing=drain stays=auto listed=yes context=smallest"],
             commands)
+        workhorse = [command for command in commands if command.startswith("group add workhorse")]
+        self.assertEqual(workhorse, [
+            "group add workhorse models=minimax-cn/DeepSeek-Flash:max,opencode-go/deepseek-v4.1-flash:max "
+            "routing=drain stays=auto listed=yes context=smallest"], commands)
         advisor = [command for command in commands if command.startswith("group add advisor")]
         self.assertEqual(advisor, [
-            "group add advisor models=codex/gpt-6.3-astra:medium,"
-            "minimax-cn/MiniMax-M4:max,openai/gpt-6.3-astra:medium "
+            "group add advisor models=minimax-cn/MiniMax-M4:max,codex/gpt-6.3-astra:medium,"
+            "openai/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium "
             "routing=drain stays=auto listed=yes context=smallest"],
             commands)
+        self.assertNotIn("group add openai-stack", " ".join(commands))
+        self.assertNotIn("group add conductor", " ".join(commands))
         self.assertNotIn("kimi-code-cn/k3.1-pro", " ".join(commands))
-        self.assertNotIn("gpt-6.1-terra", conductor[0])
     def test_a_local_proxy_is_resolved_at_call_time(self):
         self.seed_home()
         config = self.home / ".config/chezmoi/chezmoi.toml"
@@ -3363,13 +3358,14 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertIn("the optional member conductor.minimax of advisor is not served; skipped",
                       result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
-        self.assertEqual(groups["advisor"], "codex/gpt-6.3-astra:medium,openai/gpt-6.3-astra:medium")
+        self.assertEqual(groups["advisor"],
+                         "codex/gpt-6.3-astra:medium,openai/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium")
         written = [command for command in self.commands()
                    if command.startswith(("group add workhorse", "group set workhorse"))]
         self.assertTrue(written, self.commands())
         models = written[0].split("models=")[1].split()[0]
         self.assertEqual(models,
-                         "opencode-go/deepseek-v4.1-flash:max,minimax-cn/DeepSeek-Flash:max")
+                         "minimax-cn/DeepSeek-Flash:max,opencode-go/deepseek-v4.1-flash:max")
     def test_an_absent_plugin_account_is_not_reported_as_a_tui_key(self):
         self.write_catalog("providers.tsv", self.read_catalog("providers.tsv").replace(
             "zed|zed|plugin-account|no|no", "zed|zed|plugin-account|no|yes"))
@@ -3429,25 +3425,25 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
         self.assertEqual(groups["auto-gpt-6-astra"], "codex/gpt-6-astra:medium,openai/gpt-6.3-astra:medium")
-    def test_conductor_uses_older_sol_only_when_newer_is_unavailable(self):
+    def test_advisor_uses_older_sol_only_when_newer_is_unavailable(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
-        self.assertEqual(groups["conductor"],
-                         "codex/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4:max,openai/gpt-6.3-astra:medium")
-        self.server.models = [model for model in MODELS if "gpt-6.2-sol" not in model]
+        self.assertEqual(groups["advisor"],
+                         "minimax-cn/MiniMax-M4:max,codex/gpt-6.3-astra:medium,openai/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium")
+        self.server.models = [model for model in MODELS if not model.startswith("codex/gpt-6.2-sol") and model != "codex/gpt-6.2-sol"]
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         groups = json.loads((self.state / "groups.json").read_text())
-        self.assertEqual(groups["conductor"],
-                         "codex/gpt-6.3-astra:medium,codex/gpt-6.1-sol:medium,minimax-cn/MiniMax-M4:max,openai/gpt-6.3-astra:medium")
+        self.assertEqual(groups["advisor"],
+                         "minimax-cn/MiniMax-M4:max,codex/gpt-6.3-astra:medium,openai/gpt-6.3-astra:medium,codex/gpt-6.1-sol:medium")
     def test_new_chatgpt_provider_is_added_before_resolving_its_models(self):
         self.server.provider_state = self.state
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("provider add codex", self.commands())
         groups = json.loads((self.state / "groups.json").read_text())
-        self.assertIn("codex/gpt-6.2-sol:medium", groups["conductor"])
+        self.assertIn("codex/gpt-6.2-sol:medium", groups["advisor"])
         backups = list((self.home / ".local/state/dotfiles/magpie/backups").iterdir())
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / ".codex/config.toml").read_text(), 'model = "gpt-6-luna"\n')
@@ -4074,19 +4070,19 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.dsh_compact_commands(), ["dsh compact_model"])
-    def test_the_compaction_group_stays_workhorse_when_the_main_wiring_moves_to_conductor(self):
+    def test_the_compaction_group_stays_workhorse_when_the_main_wiring_moves_to_advisor(self):
         # Compaction is a lightweight auxiliary route. Moving DSH's main
-        # session group to the conductor tier must not drag it along; the
+        # session group to the advisor tier must not drag it along; the
         # enabled Magpie-owned row still only gates whether we set it at all.
         wiring = self.catalog / "wiring.tsv"
         wiring.write_text(wiring.read_text().replace(
-            "dsh|group/workhorse|magpie|yes|max", "dsh|group/conductor|magpie|yes|max"))
+            "dsh|group/workhorse|magpie|yes|max", "dsh|group/advisor|magpie|yes|max"))
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.dsh_compact_value(), "group/workhorse")
         self.assertIn("dsh compact_model group/workhorse", self.commands())
-        # The DSH session itself still starts on the conductor group.
-        self.assertIn("dsh group/conductor", self.commands())
+        # The DSH session itself still starts on the advisor group.
+        self.assertIn("dsh group/advisor", self.commands())
     def test_a_disabled_dsh_wiring_row_leaves_compaction_alone(self):
         wiring = self.catalog / "wiring.tsv"
         wiring.write_text(wiring.read_text().replace(
@@ -4370,7 +4366,7 @@ class MagpieProviderSwitchTests(MagpieApplyHarness, unittest.TestCase):
 
     def assert_kimi_active(self):
         groups = json.loads((self.state / "groups.json").read_text(encoding="utf-8"))
-        for group in ("openai-stack", "conductor", "advisor"):
+        for group in ("chatgpt", "advisor"):
             self.assertIn("kimi-code-cn/k3.1-pro:max", groups[group])
         settings = json.loads(
             (self.home / ".config/magpie/settings.json").read_text(encoding="utf-8"))
@@ -4739,12 +4735,10 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
             "groups": [{"id": group, "context": -1} for group in self.catalog_column("groups.tsv", 1)],
         }), encoding="utf-8")
         (self.state / "groups.json").write_text(json.dumps({
-            "chatgpt": "codex/gpt-6.1-sol:medium,codex/gpt-6.1-terra:high",
-            "openai-stack": "group/chatgpt,openai/gpt-6.1-sol:medium,openai/gpt-6.1-terra:high",
-            "conductor": "codex/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium,minimax-cn/MiniMax-M4:max,openai/gpt-6.3-astra:medium",
-            "workhorse": "opencode-go/deepseek-v4.1-flash:max,minimax-cn/DeepSeek-Flash:max",
+            "chatgpt": "openai/gpt-6.3-astra:medium,openai/gpt-6.1-sol:medium,openai/gpt-6.1-terra:high,codex/gpt-6.3-astra:medium,codex/gpt-6.1-sol:medium,codex/gpt-6.1-terra:high",
+            "workhorse": "minimax-cn/DeepSeek-Flash:max,opencode-go/deepseek-v4.1-flash:max",
             "auto-gpt-6-astra": "codex/gpt-6.3-astra:medium,openai/gpt-6.3-astra:medium",
-            "advisor": "codex/gpt-6.3-astra:medium,minimax-cn/MiniMax-M4:max,openai/gpt-6.3-astra:medium",
+            "advisor": "minimax-cn/MiniMax-M4:max,codex/gpt-6.3-astra:medium,openai/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium",
         }), encoding="utf-8")
         (self.state / "visible.json").write_text(
             json.dumps({agent: self.effective_visible_names(names)
@@ -4804,7 +4798,7 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
         self.assertIn("spec|openai/gpt-6.3-astra|272000", status.stdout)
         self.assertIn("spec|minimax-cn/MiniMax-M4|1000000", status.stdout)
-        self.assertIn("group-context|conductor|smallest", status.stdout)
+        self.assertIn("group-context|advisor|smallest", status.stdout)
         for agent in ("claude", "codex", "opencode", "pi", "dsh"):
             self.assertIn(f"effort|{agent}|max", status.stdout)
         self.assertIn("effort|minimax-code|client-default", status.stdout)
@@ -4812,13 +4806,13 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
 
         providers_path = self.home / ".config/magpie/providers.json"
         providers = json.loads(providers_path.read_text())
-        group = next(group for group in providers["groups"] if group["id"] == "conductor")
+        group = next(group for group in providers["groups"] if group["id"] == "advisor")
         group["context"] = 0
         providers_path.write_text(json.dumps(providers))
         status = self.run_command("status")
         self.assertNotEqual(status.returncode, 0)
-        self.assertIn("group-context|conductor|largest", status.stdout)
-        self.assertIn("context of group conductor", status.stderr)
+        self.assertIn("group-context|advisor|largest", status.stdout)
+        self.assertIn("context of group advisor", status.stderr)
 
         path = self.state / "model-specs.json"
         specs = json.loads(path.read_text())
@@ -5080,8 +5074,8 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.seed_home()
         self.healthy_gateway()
         brief = "Synthetic fixture\nCheck the revised total of 42."
-        for task, group in (("work", "workhorse"), ("plan", "conductor"),
-                            ("verify", "advisor"), ("blocked", "conductor")):
+        for task, group in (("work", "workhorse"), ("plan", "advisor"),
+                            ("verify", "advisor"), ("blocked", "advisor")):
             with self.subTest(task=task):
                 before = list(self.server.completions)
                 plan = self.run_command("ask", task, brief=brief)
@@ -5104,12 +5098,12 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.healthy_gateway()
         path = self.state / "groups.json"
         groups = json.loads(path.read_text())
-        groups["conductor"] += ",openai/gpt-6.2-sol:medium"
+        groups["advisor"] += ",openai/gpt-6.2-sol:medium"
         groups["workhorse"] = ",".join(reversed(groups["workhorse"].split(",")))
         path.write_text(json.dumps(groups))
         status = self.run_command("status")
         self.assertNotEqual(status.returncode, 0)
-        for group in ("workhorse", "conductor"):
+        for group in ("workhorse", "advisor"):
             self.assertIn("finding|group|" + group + "|routing drift", status.stdout)
         for task in ("plan", "work"):
             result = self.run_command("ask", task, "--send", brief="test")
@@ -5120,7 +5114,7 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
     def test_ask_refuses_an_unpublished_group_or_nonlocal_gateway(self):
         self.seed_home()
         self.healthy_gateway()
-        self.server.models = [model for model in MODELS if model != "group/conductor"]
+        self.server.models = [model for model in MODELS if model != "group/advisor"]
         result = self.run_command("ask", "blocked", "--send", brief="test")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("routing drift", result.stderr)
@@ -5217,11 +5211,11 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
     def test_the_status_reports_a_group_the_gateway_does_not_publish(self):
         self.seed_home()
         self.healthy_gateway()
-        self.server.models = [model for model in self.server.models if model != "group/conductor"]
+        self.server.models = [model for model in self.server.models if model != "group/advisor"]
         result = self.run_command("status")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("finding|group|conductor|not published as a model id", result.stdout)
-        self.assertIn("published group conductor", result.stderr)
+        self.assertIn("finding|group|advisor|not published as a model id", result.stdout)
+        self.assertIn("published group advisor", result.stderr)
 
     def test_the_status_reports_a_group_that_holds_an_unserved_member(self):
         self.seed_home()
@@ -5260,13 +5254,13 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
     def test_the_apply_re_asserts_a_group_routing_and_stays(self):
         self.assertEqual(self.apply().returncode, 0)
         # The gateway's routing drifts after the group was created.
-        (self.state / "routing.json").write_text(json.dumps({"conductor": "rotate"}), encoding="utf-8")
-        (self.state / "stays.json").write_text(json.dumps({"conductor": "session"}), encoding="utf-8")
+        (self.state / "routing.json").write_text(json.dumps({"advisor": "rotate"}), encoding="utf-8")
+        (self.state / "stays.json").write_text(json.dumps({"advisor": "session"}), encoding="utf-8")
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("the group conductor routing is rotate and stays is session", result.stdout)
+        self.assertIn("the group advisor routing is rotate and stays is session", result.stdout)
         recorded = " ".join(self.commands())
-        self.assertIn("group set conductor", recorded)
+        self.assertIn("group set advisor", recorded)
         self.assertIn("routing=drain", recorded)
         self.assertIn("stays=auto", recorded)
 

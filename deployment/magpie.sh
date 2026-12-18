@@ -54,8 +54,8 @@ MAGPIE_STOP_ATTEMPTS="${MAGPIE_STOP_ATTEMPTS:-10}"
 MAGPIE_CLAUDE_AUX_MODEL="group/workhorse"
 # DSH's compaction override is a fixed lightweight route. It is deliberately
 # not derived from the group the dsh wiring row starts its sessions on: moving
-# the session to the conductor tier must not drag background summarisation up
-# with it. The wiring row is only a gate, never the value.
+# the session to the stronger tier must not drag background summarisation up with
+# it. The wiring row is only a gate, never the value.
 MAGPIE_DSH_COMPACT_TARGET="group/workhorse"
 # A supervising model is not a choice per device: every device reviews on the
 # route `supervision.tsv` names, and the group drains to its second member when
@@ -1323,8 +1323,8 @@ magpie_catalog_supervision() {
                 magpie_list_contains "$MAGPIE_GROUP_IDS" "${supervisor#group/}" ||
                     { magpie_fail "supervision agent $agent names an undeclared supervisor group: ${supervisor#group/}"; return 1; }
                 case "$supervisor" in
-                    group/advisor|group/conductor) ;;
-                    *) magpie_fail "supervision agent $agent supervisor must be group/advisor or group/conductor: $supervisor"; return 1 ;;
+                    group/advisor) ;;
+                    *) magpie_fail "supervision agent $agent supervisor must be group/advisor: $supervisor"; return 1 ;;
                 esac ;;
             *)
                 magpie_fail "invalid supervision supervisor: $supervisor"
@@ -5508,8 +5508,8 @@ magpie_ask() {
     local group task gateway published output python
     case "${1:-}" in
         work) group=workhorse; task='Answer this bounded implementation question. State what remains untested.' ;;
-        plan) group=conductor; task='Review the proposed plan. Flag material risks and recommend the smallest adequate verification.' ;;
-        blocked) group=conductor; task='Diagnose the repeated failure. Identify the disputed assumption and one discriminating test.' ;;
+        plan) group=advisor; task='Review the proposed plan. Flag material risks and recommend the smallest adequate verification.' ;;
+        blocked) group=advisor; task='Diagnose the repeated failure. Identify the disputed assumption and one discriminating test.' ;;
         verify) group=advisor; task='Review the change against the stated goal and evidence. Report blocking findings and missing evidence, or give a verdict.' ;;
         *) magpie_fail 'usage: dotfiles-magpie ask work|plan|blocked|verify [--send]'; return 1 ;;
     esac
@@ -6010,7 +6010,7 @@ magpie_status() {
                 missing="$missing context of group $group"
             fi
             case "$group" in
-                workhorse|conductor|advisor)
+                workhorse|advisor)
                     if ! magpie_group_current "$group" "$output" "$published_ids"; then
                         printf 'finding|group|%s|routing drift\n' "$group"
                         missing="$missing routing of group $group"
