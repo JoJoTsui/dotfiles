@@ -57,6 +57,7 @@
 {{- /* Unix batches only the selected catalog rows. Single-file callers
        (Windows, legacy and Magpie inspection) keep their original output. */ -}}
 {{- $output := env "DOTFILES_SETTINGS_OUTPUT" -}}
+{{- $codegraphEnabled := ne (env "DOTFILES_SETTINGS_CODEGRAPH") "no" -}}
 {{- $rows := list "" -}}
 {{- $last := dict -}}
 {{- if eq $output "batch" -}}
@@ -106,16 +107,32 @@
 {{- if eq $.platform "windows" -}}
 {{- $node := joinPath (env "PIXI_HOME") "bin" "node.exe" -}}
 {{- $shim := joinPath (env "HOME") ".bun" "managed" "codegraph" "node_modules" "@colbymchenry" "codegraph" "npm-shim.js" -}}
-{{- if eq $policy "codegraph-mcp" -}}
+{{- if and $codegraphEnabled (eq $policy "codegraph-mcp") -}}
 {{- $_ := setValueAtPath (list "mcpServers" "codegraph" "command") $node $desired -}}
 {{- $_ := setValueAtPath (list "mcpServers" "codegraph" "args") (list $shim "serve" "--mcp") $desired -}}
-{{- else if eq $policy "codex" -}}
+{{- else if and $codegraphEnabled (eq $policy "codex") -}}
 {{- $_ := setValueAtPath (list "mcp_servers" "codegraph" "command") $node $desired -}}
 {{- $_ := setValueAtPath (list "mcp_servers" "codegraph" "args") (list $shim "serve" "--mcp") $desired -}}
-{{- else if eq $policy "opencode" -}}
+{{- else if and $codegraphEnabled (eq $policy "opencode") -}}
 {{- $_ := setValueAtPath (list "mcp" "servers" "codegraph" "command") (list $node $shim "serve" "--mcp") $desired -}}
 {{- else if eq $policy "pi-settings" -}}
 {{- $_ := set $desired "shellPath" (env "KIMI_SHELL_PATH") -}}
+{{- end -}}
+{{- end -}}
+{{- /* The codegraph tool switch removes its MCP defaults from every client
+       merge without touching device-owned server entries. */ -}}
+{{- if not $codegraphEnabled -}}
+{{- range $key := list "mcpServers" "mcp_servers" "mcp" -}}
+{{- if hasKey $desired $key -}}
+{{- $node := get $desired $key -}}
+{{- if kindIs "map" $node -}}
+{{- if hasKey $node "servers" -}}
+{{- $servers := get $node "servers" -}}
+{{- if kindIs "map" $servers -}}{{- $_ := unset $servers "codegraph" -}}{{- end -}}
+{{- end -}}
+{{- $_ := unset $node "codegraph" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if not (kindIs "map" $host) -}}{{- fail "client config must be an object/table" -}}{{- end -}}
@@ -236,6 +253,7 @@
 {{- end -}}
 {{- if not (hasKey $policies $policy) -}}{{- fail (printf "unknown client settings policy %q" $policy) -}}{{- end -}}
 {{- range $path := get $policies $policy -}}
+{{- if or $codegraphEnabled (not (has "codegraph" $path)) -}}
 {{- $value := $desired -}}
 {{- $found := true -}}
 {{- range $part := $path -}}
@@ -249,6 +267,7 @@
 {{- end -}}
 {{- if $found -}}
 {{- $_ := setValueAtPath $path $value $host -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- template "disabled-agent-integrations" $host -}}

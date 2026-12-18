@@ -34,7 +34,13 @@ to a separate, explicit setup.
 
 The default selection is `auto`. Use `DOTFILES_SKILLS=<tag>` to add a group or
 `DOTFILES_SKILLS=<name>` to add one skill. The selection also applies when
-`DOTFILES_SKILLS_DIR` supplies an offline library. See the
+`DOTFILES_SKILLS_DIR` supplies an offline library. Each catalog row also has an
+`enabled` switch with the same yes/no shape as the agent provider catalog.
+Setting it to `no` keeps the row but skips deployment, fetch, refresh, and the
+skill's bundled CLI, so a disabled tool is not updated. A same-named `enabled`
+switch in `deployment/agents/providers.tsv` or `deployment/common-tools.tsv`
+also gates the skill and its CLI. Set the switch back to `yes` to restore the
+skill and its updates. See the
 [skill catalog](../deployment/skills.tsv) and [selection guide](SKILL_REVIEW.md).
 
 - Ask for `show-me` explicitly for quick visual explanations, or use

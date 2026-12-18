@@ -221,12 +221,18 @@ printf '%s\\n' "${0##*/}" "$@"
         self.assertFalse(self.home.exists())
 
     def test_agent_update_plan_limits_package_and_stage_selection(self):
+        always = ["codegraph", "fast-anything", "pnpm"]
         narrow = self.plan("--platform", "linux", "--agent-update", "--agents", "kimi-code")
         self.assertEqual(narrow["agents"], ["kimi"])
-        self.assertEqual([agent["name"] for agent in narrow["agentPackages"]], ["kimi"])
-        self.assertEqual(narrow["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
+        self.assertEqual([agent["name"] for agent in narrow["agentPackages"]], ["kimi", *always])
+        update_steps = ["install-managers", "prepare-agent-update", "update-agent-common-tools",
+                        "apply-agent-skills", "deploy-agent-skills", "install-agents"]
+        self.assertEqual(narrow["steps"], update_steps)
+        for tool in always:
+            self.assertIn(tool, narrow["tools"])
         dependent = self.plan("--platform", "linux", "--agent-update", "--agents", "dsh-tui")
-        self.assertEqual([agent["name"] for agent in dependent["agentPackages"]], ["dsh", "dsh-tui"])
+        self.assertEqual([agent["name"] for agent in dependent["agentPackages"]],
+                         ["codegraph", "fast-anything", "pnpm", "dsh", "dsh-tui"])
         for selected in ("all", "pi,codex", "dsh-tui,kimi-code,kimi"):
             with self.subTest(selected=selected):
                 update = self.plan("--platform", "linux", "--agent-update", "--agents", selected)
@@ -234,8 +240,11 @@ printf '%s\\n' "${0##*/}" "$@"
                 self.assertEqual(update["steps"], narrow["steps"])
                 self.assertIn("apply-source", old["steps"])
                 self.assertEqual(update["agents"], old["agents"])
-                expected = update["agents"] if selected != "dsh-tui,kimi-code,kimi" else ["kimi", "dsh", "dsh-tui"]
-                self.assertEqual([agent["name"] for agent in update["agentPackages"]], expected)
+                expected_packages = [item["name"] for item in old["agentPackages"]]
+                if selected == "dsh-tui,kimi-code,kimi":
+                    at = expected_packages.index("dsh-tui")
+                    expected_packages.insert(at, "dsh")
+                self.assertEqual([agent["name"] for agent in update["agentPackages"]], expected_packages)
         self.assertEqual(self.plan("--platform", "linux", "--agent-update", "--agents", "none"),
                          self.plan("--platform", "linux", "--agents-only", "--agents", "none"))
         self.assertFalse(self.home.exists())
@@ -269,6 +278,8 @@ magpie_apply() { :; }
 install_managers() { DEPLOY_CHEZMOI=/usr/bin/true; }
 prepare_skill_library() { :; }
 deploy_agent_payload() { :; }
+deploy_agent_skills() { :; }
+update_agent_common_tools() { :; }
 prune_managed_skills() { :; }
 deploy_client_settings() { :; }
 deploy_macos_config() { :; }

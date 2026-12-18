@@ -30,6 +30,36 @@ client_settings_bundle_selected() {
     return 1
 }
 
+# Whether a target's optional owning agent or enabled switch selects it for
+# this run. A targeted agent update only touches targets owned by the selected
+# agents; a full deployment keeps applying every enabled target.
+client_settings_target_scope() {
+    local owner=$1 enabled=$2 policy=$3
+    case "$enabled" in
+        ''|yes) ;;
+        no) return 1 ;;
+        *) fail "invalid client settings enabled switch '$enabled': $policy" ;;
+    esac
+    if [ -n "${DEPLOY_TARGET_AGENTS:-}" ]; then
+        [ "$owner" != "-" ] || return 1
+        case " ${DEPLOY_TARGET_AGENTS} " in
+            *" $owner "*) ;;
+            *) return 1 ;;
+        esac
+    fi
+    return 0
+}
+
+# CodeGraph MCP targets follow the codegraph tool switch in the provider
+# catalog. Disabling the tool leaves existing client configs untouched.
+client_settings_policy_enabled() {
+    local policy=$1
+    if [ "$policy" = codegraph-mcp ] && declare -F agent_enabled >/dev/null 2>&1; then
+        agent_enabled codegraph || return 1
+    fi
+    return 0
+}
+
 client_settings_target_path() {
     local target=$1
     if [ "${DEPLOY_PLATFORM:-}" = macos ] && [ "$target" = .config/lazygit/config.yml ]; then
@@ -54,15 +84,20 @@ client_claude_uses_plain_opus() {
 }
 
 validate_client_settings() {
-    local format source target policy bundle destination value policies=${1:-}
-    while IFS=$'|\r' read -r format source target policy bundle; do
+    local format source target policy bundle owner enabled destination value policies=${1:-}
+    while IFS=$'|\r' read -r format source target policy bundle owner enabled; do
         case "$format" in ''|\#*) continue ;; json|jsonc|toml|yaml) ;; *) fail "unknown client settings format: $format" ;; esac
+        [ -n "$owner" ] || owner=-
+        [ -n "$enabled" ] || enabled=yes
+        case "$enabled" in yes|no) ;; *) fail "invalid client settings enabled switch '$enabled': $policy" ;; esac
         client_settings_policy_selected "$policy" "$policies" || continue
         case "$bundle" in
             '') ;;
             bio|bio-extra|gpu|desktop|developer|developer-portable) client_settings_bundle_selected "$bundle" || continue ;;
             *) fail "unknown client settings bundle: $bundle" ;;
         esac
+        client_settings_target_scope "$owner" "$enabled" "$policy" || continue
+        client_settings_policy_enabled "$policy" || continue
         for value in "$source" "$target" "$policy"; do
             case "$value" in ''|/*|..|../*|*/../*|*/..) fail "client settings catalog path must be relative: $value" ;; esac
         done
@@ -98,7 +133,7 @@ stage_client_settings() (
 )
 
 deploy_client_settings() {
-    local format source target policy bundle destination stage key keep_plain_opus=${1:-0} magpie_wiring=${2:-0} policies=${3:-}
+    local format source target policy bundle owner enabled destination stage key keep_plain_opus=${1:-0} magpie_wiring=${2:-0} policies=${3:-}
     local config=${DEPLOY_CHEZMOI_CONFIG:-$XDG_CONFIG_HOME/chezmoi/chezmoi.toml}
     case "$keep_plain_opus" in 0|1) ;; *) fail 'invalid internal Claude model preservation request' ;; esac
     case "$magpie_wiring" in 0|1) ;; *) fail 'invalid internal Magpie client wiring request' ;; esac
@@ -111,13 +146,22 @@ deploy_client_settings() {
     else
         export DOTFILES_SETTINGS_MAGPIE=false
     fi
+    if declare -F agent_enabled >/dev/null 2>&1; then
+        if agent_enabled codegraph; then export DOTFILES_SETTINGS_CODEGRAPH=yes; else export DOTFILES_SETTINGS_CODEGRAPH=no; fi
+    else
+        export DOTFILES_SETTINGS_CODEGRAPH=yes
+    fi
     validate_client_settings "$policies"
     local rows='' baseline_dir="$XDG_STATE_HOME/dotfiles/client-settings" count=0
     local -a destinations baselines directories renderer
-    while IFS=$'|\r' read -r format source target policy bundle; do
+    while IFS=$'|\r' read -r format source target policy bundle owner enabled; do
         case "$format" in ''|\#*) continue ;; esac
+        [ -n "$owner" ] || owner=-
+        [ -n "$enabled" ] || enabled=yes
         client_settings_policy_selected "$policy" "$policies" || continue
         client_settings_bundle_selected "$bundle" || continue
+        client_settings_target_scope "$owner" "$enabled" "$policy" || continue
+        client_settings_policy_enabled "$policy" || continue
         client_settings_target_path "$target" destination
         destinations[count]=$destination
         directories[count]=${destination%/*}
@@ -126,7 +170,7 @@ deploy_client_settings() {
         count=$((count + 1))
     done < "$DEPLOY_SOURCE/deployment/client-settings/targets.tsv"
     if [ "$count" -eq 0 ]; then
-        unset DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE
+        unset DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE DOTFILES_SETTINGS_CODEGRAPH
         return 0
     fi
     stage=$(mktemp -d "$TMPDIR/client-settings.XXXXXX")
@@ -147,7 +191,7 @@ deploy_client_settings() {
         fail 'cannot render the client settings batch'
     fi
     unset DOTFILES_SETTINGS_OUTPUT DOTFILES_SETTINGS_SOURCE DOTFILES_SETTINGS_TARGET DOTFILES_SETTINGS_BASELINE
-    unset DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE
+    unset DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE DOTFILES_SETTINGS_CODEGRAPH
     if ! stage_client_settings "$stage" "$count" < "$stage/batch"; then
         rm -rf "$stage"
         fail 'cannot stage the complete client settings batch'
@@ -173,14 +217,21 @@ deploy_client_settings() {
 # a client that rewrote its own file in another format is not a change.
 # Returns success when a migration is pending.
 client_settings_magpie_pending() {
-    local format source target policy bundle destination stage key pending=1
+    local format source target policy bundle owner enabled destination stage key pending=1
     stage=$(mktemp -d "$TMPDIR/client-settings-pending.XXXXXX")
     export DOTFILES_SETTINGS_MAGPIE=true DOTFILES_SETTINGS_KEEP_PLAIN_OPUS=0
+    if declare -F agent_enabled >/dev/null 2>&1; then
+        if agent_enabled codegraph; then export DOTFILES_SETTINGS_CODEGRAPH=yes; else export DOTFILES_SETTINGS_CODEGRAPH=no; fi
+    else
+        export DOTFILES_SETTINGS_CODEGRAPH=yes
+    fi
     cat > "$stage/normalize.tmpl" <<'TEMPLATE'
 {{- (include (env "DOTFILES_SETTINGS_TARGET") | fromJsonc) | toPrettyJson -}}
 TEMPLATE
-    while IFS=$'|\r' read -r format source target policy bundle; do
+    while IFS=$'|\r' read -r format source target policy bundle owner enabled; do
         case "$format" in ''|\#*) continue ;; esac
+        [ -n "$enabled" ] || enabled=yes
+        [ "$enabled" = no ] && continue
         if [ -n "$bundle" ] && ! client_settings_bundle_selected "$bundle"; then continue; fi
         case " $CLIENT_SETTINGS_MAGPIE_POLICIES " in *" $policy "*) ;; *) continue ;; esac
         key=$(printf '%s' "$target" | tr '/.' '__')
@@ -210,6 +261,6 @@ TEMPLATE
         esac
     done < "$DEPLOY_SOURCE/deployment/client-settings/targets.tsv"
     rm -rf "$stage"
-    unset DOTFILES_SETTINGS_FORMAT DOTFILES_SETTINGS_POLICY DOTFILES_SETTINGS_SOURCE DOTFILES_SETTINGS_TARGET DOTFILES_SETTINGS_BASELINE DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE
+    unset DOTFILES_SETTINGS_FORMAT DOTFILES_SETTINGS_POLICY DOTFILES_SETTINGS_SOURCE DOTFILES_SETTINGS_TARGET DOTFILES_SETTINGS_BASELINE DOTFILES_SETTINGS_KEEP_PLAIN_OPUS DOTFILES_SETTINGS_MAGPIE DOTFILES_SETTINGS_CODEGRAPH
     return "$pending"
 }

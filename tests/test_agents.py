@@ -173,7 +173,9 @@ class AgentTests(unittest.TestCase):
                 (self.home / ".npmrc").write_text("registry=https://device.invalid/\n")
             result = self.deploy("--agent-update", "--agents", "pi", env=dict(env, DOTFILES_MIRROR=mirror))
             self.assertEqual(result.returncode, 0, result.stderr)
-            expected = ["https://registry.npmmirror.com", "default"] if mirror == "tuna" and not private else ["default"]
+            count = 4  # pi plus the always-installed codegraph, fast-anything, and pnpm tools
+            expected = (["https://registry.npmmirror.com", "default"] * count
+                        if mirror == "tuna" and not private else ["default"] * count)
             self.assertEqual(log.read_text().splitlines(), expected)
             log.unlink()
 
@@ -558,19 +560,22 @@ class AgentTests(unittest.TestCase):
         (self.home / ".codex/config.toml").write_text("unrelated invalid config\n")
         result = self.deploy("--agent-update", "--agents", "opencode,pi,pi", env=dict(
             self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
-            DOTFILES_NODE_BIN=str(node), DOTFILES_SKILLS_DIR=str(self.root / "unavailable")))
+            DOTFILES_NODE_BIN=str(node), DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library")))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skipped shared source", result.stdout)
         self.assertTrue((self.home / ".pi/agent/settings.json").is_file())
         self.assertTrue((self.home / ".config/opencode/opencode.jsonc").is_file())
         self.assertEqual((self.home / ".codex/config.toml").read_text(), "unrelated invalid config\n")
-        self.assertEqual(sorted(p.name for p in (self.home / ".bun/managed").iterdir()), ["opencode", "pi"])
+        self.assertEqual(sorted(p.name for p in (self.home / ".bun/managed").iterdir()),
+                         ["codegraph", "fast-anything", "opencode", "pi", "pnpm"])
         self.assertIn("codex|bun|1.0.0", (state / "agents.lock.tsv").read_text())
-        self.assertIn("pnpm|bun|1.0.1", (state / "agents.lock.tsv").read_text())
+        self.assertIn(f"pnpm|bun|{agent_pins()['pnpm']['version']}|{agent_pins()['pnpm']['version']}",
+                      (state / "agents.lock.tsv").read_text())
         self.assertTrue(stale.is_file())
         self.assertEqual(set(herdr.read_text().splitlines()), {
             "# agent|kind|state", "codex|codex|current", "pi|pi|unavailable", "opencode|opencode|unavailable"})
         self.assertFalse((state / "generated-skills.tsv").exists())
+        self.assertTrue((self.home / ".agents/skills/tdd/SKILL.md").is_file())
 
     def test_batch_update_checks_all_selected_state_roots_before_writes(self):
         self.home.mkdir()
@@ -632,8 +637,6 @@ class AgentTests(unittest.TestCase):
             ".config/git/ignore": b"device ignore drift\n",
             ".agents/skills/herdr/SKILL.md": b"existing generated skill\n",
             ".local/state/dotfiles/generated-skills.tsv": b"herdr|.agents/skills|fixture\n",
-            ".pi/agent/mcp.json": b'{"codegraph":"device drift"}\n',
-            ".local/bin/codegraph": b"preserve independent CodeGraph\n",
         }
         for relative, content in unrelated.items():
             path = self.home / relative
@@ -656,7 +659,8 @@ class AgentTests(unittest.TestCase):
         shutil.copy2(node, adjusted)
         updated = self.deploy("--agent-update", "--agents", "pi", env=dict(environment, DOTFILES_NODE_BIN=str(adjusted)))
         self.assertEqual(updated.returncode, 0, updated.stderr)
-        self.assertEqual(installed.read_text().splitlines(), ["pi", "pi force"])
+        self.assertEqual(installed.read_text().splitlines(),
+                         ["pi", "pi force", "codegraph", "fast-anything", "pnpm"])
         self.assertIn("reconciled pi", updated.stdout)
         self.assertIn("skipped shared source", updated.stdout)
         self.assertIn("repairing the installed pi package", updated.stdout)
@@ -664,6 +668,9 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(subprocess.check_output([str(launcher), "--version"], text=True).strip(),
                          pins["pi"]["version"])
         self.assertTrue(settings.exists())
+        mcp = json.loads((self.home / ".pi/agent/mcp.json").read_text())
+        self.assertEqual(mcp["mcpServers"]["codegraph"]["command"], "codegraph")
+        self.assertIn("# Managed by dotfiles;", (self.home / ".local/bin/codegraph").read_text())
         self.assertIn("codex|codex|current", state.read_text())
         self.assertEqual(plugins.read_text().splitlines(), ["config plugins pi install --yes"])
         for relative, content in unrelated.items():

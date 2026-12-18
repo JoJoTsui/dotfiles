@@ -12,7 +12,7 @@ import tempfile
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
 
-from deployment.update_skills import check as check_skill_lock, rows
+from deployment.update_skills import catalog_rows, check as check_skill_lock, rows
 from fixtures.skill_discovery import codex_prompt, command_catalog, opencode_skills, pi_resources, qoder_skills, resolve_skill_path
 from native_linux import managed_environment
 
@@ -25,7 +25,7 @@ def require(condition, message):
 def selected_inventory(home, source=SOURCE):
     catalog, lock = source / "deployment/skills.tsv", source / "deployment/skills.lock.tsv"
     check_skill_lock(catalog, lock)
-    selected = {row[0] for row in rows(catalog, 6) if row[5] == "auto"}
+    selected = {row[0] for row in catalog_rows(catalog) if row[5] == "auto" and row[6] == "yes"}
     pins = {row[0]: row[:4] for row in rows(lock, 5) if row[0] in selected}
     installed = {row[0]: row for row in rows(home / ".local/state/dotfiles/skills.lock.tsv", 4)}
     require(selected and installed == pins, "deployed skill inventory differs from the default selection or reviewed lock")

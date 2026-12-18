@@ -36,6 +36,9 @@
 magpie-snapshot|10|unix|gateway|local|the client settings backup is local
 install-managers|20|all||proxy|manager releases are fetched from GitHub
 prepare-agent-update|25|all|update|local|the selected agent's local configuration prerequisites
+update-agent-common-tools|26|all|update|direct|enabled common tools marked for agents are synced through Pixi
+apply-agent-skills|27|all|update|proxy|enabled agent skills and bundled CLIs are fetched from the reviewed lock
+deploy-agent-skills|28|all|update|local|enabled agent skills are copied into discovery roots and pruned
 apply-source|30|all|source|local|the Unix source application is local; the native single stage fetches skill archives without the deployment proxy
 apply-source.skills|31|unix|source|proxy|skill clones and archive downloads
 apply-source.agent-payload|32|unix|source|local|the payload copy is local

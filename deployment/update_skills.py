@@ -42,9 +42,30 @@ def rows(path: Path, width: int) -> list[list[str]]:
     return result
 
 
+def catalog_rows(path: Path) -> list[list[str]]:
+    """Read the skill catalog, accepting the optional enabled switch column."""
+    result = []
+    seen = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("|")
+        if len(fields) not in (6, 7) or fields[0] in seen:
+            raise ValueError(f"malformed or duplicate row in {path.name}")
+        if len(fields) == 6:
+            fields.append("yes")
+        if not fields[6]:
+            fields[6] = "yes"
+        if fields[6] not in ("yes", "no"):
+            raise ValueError(f"invalid skill enabled switch: {fields[0]}")
+        seen.add(fields[0])
+        result.append(fields)
+    return result
+
+
 def check(catalog: Path, lock: Path) -> dict[str, list[str]]:
     """Validate the catalog against the reviewed lock; return the declarations."""
-    declarations = {row[0]: row for row in rows(catalog, 6)}
+    declarations = {row[0]: row for row in catalog_rows(catalog)}
     pins = {row[0]: row for row in rows(lock, 5)}
     disabled = catalog.with_name("disabled-skills.tsv")
     if disabled.is_file() and declarations.keys() & {row[0] for row in rows(disabled, 2)}:
@@ -72,7 +93,8 @@ def report_review(library: Path, catalog: Path, exceptions: Path, clients: Path,
     It reports the rows that fail the budget gate, so a caller decides what
     the result means.
     """
-    selections = {row[0]: row[5] for row in rows(catalog, 6)}
+    selections = {row[0]: row[5] for row in catalog_rows(catalog)
+                  if row[6] == "yes" and provider_enabled(catalog, row[0])}
     result = skill_review.review(
         library,
         selections,
@@ -172,7 +194,7 @@ def smoke_rows(catalog: Path) -> dict[str, tuple[str, str]]:
 
 
 def validate_skill_assets(catalog: Path) -> None:
-    declarations = {row[0] for row in rows(catalog, 6)}
+    declarations = {row[0] for row in catalog_rows(catalog)}
     seen = set()
     if catalog.with_name("skill-layouts.tsv").is_file():
         for line in catalog.with_name("skill-layouts.tsv").read_text(encoding="utf-8").splitlines():
@@ -294,13 +316,47 @@ def run_skill_smoke(catalog: Path, name: str, destination: Path) -> None:
         raise ValueError(f"skill smoke check failed: {name}: {detail}")
 
 
+def provider_enabled(catalog: Path, name: str) -> bool:
+    """Whether a same-named provider or common tool leaves this skill on."""
+    catalogs = (
+        (catalog.parent / "agents/providers.tsv", 15),
+        (catalog.parent / "common-tools.tsv", 6),
+    )
+    for path, enabled_index in catalogs:
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split("|")
+            if fields[0] != name:
+                continue
+            if len(fields) > enabled_index:
+                switch = fields[enabled_index].strip() or "yes"
+                if switch not in ("yes", "no"):
+                    raise ValueError(f"invalid enabled switch for tool: {name}")
+                if switch == "no":
+                    return False
+            break
+    return True
+
+
 def refresh(catalog: Path, lock: Path) -> None:
     lines = ["# Reviewed source snapshot: name|kind|source|git commit or archive SHA-256|selection"]
+    existing = {row[0]: row for row in rows(lock, 5)} if lock.is_file() else {}
     with tempfile.TemporaryDirectory(prefix="dotfiles-skills-update-") as temporary:
         root = Path(temporary)
         repositories = {}
         smokes = smoke_rows(catalog)
-        for name, kind, source, ref, path, selection in rows(catalog, 6):
+        for name, kind, source, ref, path, selection, enabled in catalog_rows(catalog):
+            if enabled == "no" or not provider_enabled(catalog, name):
+                pin = existing.get(name)
+                if pin is None:
+                    raise ValueError(f"disabled skill has no reviewed pin: {name}; enable it once to pin it")
+                if pin[1] != kind or pin[2] != source:
+                    raise ValueError(f"disabled skill lock source mismatch: {name}")
+                lines.append("|".join((name, kind, source, pin[3], selection)))
+                continue
             if kind == "git":
                 key = (source, ref)
                 if key not in repositories:

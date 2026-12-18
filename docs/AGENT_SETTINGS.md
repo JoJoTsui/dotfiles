@@ -8,10 +8,13 @@ settings before the merge. The renderer uses the already-required Chezmoi;
 apply-only does not require Python, Node, Bun, or an installed agent.
 
 `targets.tsv` declares format, source, target relative to the designated home,
-ownership policy, and an optional owning bundle. `policies.json` names the enforced fields: the seven owned
-CodeGraph server entries and the clients' disabled self-updaters. Other defaults
-fill missing fields. Existing device values, including false values, custom
-providers, hooks, MCP servers, project trust, and authentication survive.
+ownership policy, an optional owning bundle, the owning agent, and an `enabled`
+switch. Setting `enabled` to `no` leaves that target's device file untouched.
+`policies.json` names the enforced fields: the seven owned CodeGraph server
+entries and the clients' disabled self-updaters. Other defaults fill missing
+fields. Existing device values, including false values, custom providers, hooks,
+MCP servers, project trust, and authentication survive. The `codegraph` switch
+in the provider catalog gates the CodeGraph MCP targets and embedded defaults.
 
 Codex's `.codex/hooks.json` has one compatibility migration: retire the exact
 `rtk hook claude` command from `PreToolUse` by replacing it with `exit 0`.

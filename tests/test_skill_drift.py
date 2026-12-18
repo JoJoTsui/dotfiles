@@ -49,7 +49,7 @@ class AdoptedCatalogTests(unittest.TestCase):
     """The five skills the CLI knew are catalogued rows with pinned bytes."""
 
     def test_each_adopted_skill_is_a_catalogued_row_with_its_selection(self):
-        catalog = rows(CATALOG, 6)
+        catalog = rows(CATALOG, 7)
         for name, (source, path, selection) in ADOPTED.items():
             with self.subTest(skill=name):
                 self.assertIn(name, catalog)
@@ -58,9 +58,10 @@ class AdoptedCatalogTests(unittest.TestCase):
                 self.assertEqual(row[2], source)
                 self.assertEqual(row[4], path)
                 self.assertEqual(row[5], selection)
+                self.assertEqual(row[6], "yes")
 
     def test_each_adopted_skill_is_pinned_to_a_reviewed_commit(self):
-        catalog = rows(CATALOG, 6)
+        catalog = rows(CATALOG, 7)
         pins = rows(LOCK, 5)
         for name, (source, _, selection) in ADOPTED.items():
             with self.subTest(skill=name):

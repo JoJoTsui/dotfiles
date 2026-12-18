@@ -8,11 +8,13 @@ deployment installs it, the binary is managed as a common tool.
 
 ## Install and update
 
-Herdr is a managed common tool: `deployment/common-tools.tsv` pins `herdr` and
-the deployment installs it through Pixi with the other common tools. An
-ordinary apply repairs the accepted installation; an explicit deployment
-update advances the pin. Do not run `herdr update` on a managed host: it would
-replace the Pixi-owned binary behind the deployment's back.
+Herdr is a managed common tool: `deployment/common-tools.tsv` pins `herdr`,
+marks it `agent-tool=yes`, and the deployment installs it through Pixi with the
+other common tools. A targeted agent update reconciles it only while its
+`enabled` switch is `yes` and skips its integrations when the tool is switched
+off. An ordinary apply repairs the accepted installation; an explicit
+deployment update advances the pin. Do not run `herdr update` on a managed
+host: it would replace the Pixi-owned binary behind the deployment's back.
 
 ```bash
 herdr --version

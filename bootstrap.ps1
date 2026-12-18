@@ -29,6 +29,9 @@ $script:StageFactNames = @('source', 'agents', 'full', 'update', 'gateway', 'pro
 $script:StageHandlers = [ordered]@{
     'install-managers' = 'Install-Managers'
     'prepare-agent-update' = 'Prepare-AgentUpdate'
+    'update-agent-common-tools' = 'Update-AgentCommonTools'
+    'apply-agent-skills' = 'Import-AgentSkills'
+    'deploy-agent-skills' = 'Copy-AgentSkills'
     'apply-source' = 'Apply-Source'
     'install-common' = 'Install-Common'
     'install-agents' = 'Install-Agents'
@@ -173,7 +176,9 @@ function Test-StagePlan($Stages, $Facts) {
     if ($null -ne $Facts) { $offered = @($Facts) }
     $required = @('install-managers')
     if (-not $script:ReleaseUpdateScope) {
-        if ($script:TargetedUpdate) { $required += 'prepare-agent-update' } else { $required += 'apply-source' }
+        if ($script:TargetedUpdate) {
+            $required += @('prepare-agent-update', 'update-agent-common-tools', 'apply-agent-skills', 'deploy-agent-skills')
+        } else { $required += 'apply-source' }
         if ($offered -ccontains 'agents') { $required += 'install-agents' }
     }
     foreach ($stage in $required) {
@@ -424,7 +429,13 @@ function Get-MagpieSelection {
 }
 function Get-Packages {
     foreach ($row in (Read-Catalog 'deployment/common-tools.tsv')) {
-        if ($row.columns[3] -ne 'all') { continue }
+        if ($row.columns.Count -gt 6 -and $row.columns[6]) {
+            $commonEnabled = [string]$row.columns[6]
+            if ($commonEnabled -notin @('yes', 'no')) { Stop-Deployment "invalid common catalog enabled switch '$commonEnabled'" }
+            if ($commonEnabled -eq 'no') { continue }
+        }
+        $targets = [string]$row.columns[3]
+        if ($targets -ne 'all' -and $targets.Split(',') -notcontains 'windows') { continue }
         if ($row.columns.Count -gt 5 -and $row.columns[5] -and $row.columns[5] -notin $selectedBundles) { continue }
         $dependencies = [ordered]@{}; $exposed = [ordered]@{}
         foreach ($specification in $row.columns[1].Split(',')) { $parts = $specification.Split(@('=='), [StringSplitOptions]::None); $dependencies[$parts[0]] = '==' + $parts[1] }
@@ -694,7 +705,7 @@ try {
         & ($steps[$stepName])
     }
     if ($script:TargetedUpdate) {
-        [Console]::Out.WriteLine("dotfiles: reconciled $($selectedAgents -join ' ') and dependencies; skipped shared source, skills and unselected client settings")
+        [Console]::Out.WriteLine("dotfiles: reconciled $($selectedAgents -join ' ') and dependencies; skipped shared source and unselected client settings")
     } elseif ($script:ReleaseUpdateScope) {
         [Console]::Out.WriteLine("dotfiles: updated managed releases ($script:ReleaseUpdateScope); skipped unrelated stages")
     } else {

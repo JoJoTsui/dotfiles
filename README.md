@@ -231,11 +231,17 @@ inspect the client installation for this host. The
 [provider catalog](deployment/agents/providers.tsv) declares commands, versions,
 provider order, and each agent's `enabled` switch. The shipped switches turn
 `kimi`, `qoder`, and `commandcode` off while leaving the rest on; flip one
-field to `yes` to restore it. Use `--agents none` or an explicit list such as
+field to `yes` to restore it. The same `enabled` column switches always-installed
+tools such as `codegraph`, `fast-anything`, and `pnpm`; agent updates refresh
+enabled tools and selected agents' client and MCP targets, while switched-off
+tools and disabled skills stay untouched. Agent-related common tools in
+`deployment/common-tools.tsv` (`graphify`, `worktrunk`, and `herdr`) have the
+same `enabled` switch and are reconciled through Pixi during an update only
+when enabled. Use `--agents none` or an explicit list such as
 `--agents codex,pi` to control a run. Omitted clients keep their settings and
-local state. See [agent installation](docs/AGENT_INSTALLATION.md) for selection,
-updates, and launchers, and [client settings](docs/AGENT_SETTINGS.md) for
-configuration and credential ownership. [Claude on T9K](docs/CLAUDE_SETUP_T9K.md)
+local state. See [agent installation](docs/AGENT_INSTALLATION.md) for
+selection, updates, and launchers, and [client settings](docs/AGENT_SETTINGS.md)
+for configuration and credential ownership. [Claude on T9K](docs/CLAUDE_SETUP_T9K.md)
 covers watcher errors and legacy state recovery.
 
 Herdr integrations are installed or repaired for the selected managed agents
@@ -243,8 +249,10 @@ after the agent step, and Herdr's own skill is generated into the shared tree.
 The shared skill library is one catalog with `auto` and the `caveman` and `lark`
 tags; the four design skills and the lark documentation cluster are in the
 default set, and `find-skills` is disabled. The
-[skill catalog](deployment/skills.tsv) lists the pstack selections and
-`fast-anything`, which supplies instructions for its companion CLI.
+[skill catalog](deployment/skills.tsv) lists the pstack selections,
+`fast-anything`, which supplies instructions for its companion CLI, and each
+skill's `enabled` switch, which keeps a disabled skill and its CLI out of
+deployment, fetch, and refresh.
 Claude and MiniMax receive filtered
 copies, the shared-tree
 clients read the same profile, and a managed inventory prunes only what the

@@ -90,7 +90,7 @@ class CatalogTaggingTests(unittest.TestCase):
                 fields = line.split("|")
                 rows[fields[0]] = fields
         row = rows["archify-figures"]
-        self.assertEqual(row[1:], ["git", "https://github.com/tt-a1i/archify", "main", ".", "optional"])
+        self.assertEqual(row[1:], ["git", "https://github.com/tt-a1i/archify", "main", ".", "optional", "yes"])
         pins = {}
         for line in (SOURCE / "deployment/skills.lock.tsv").read_text().splitlines():
             if line and not line.startswith("#"):
@@ -161,10 +161,10 @@ console.log(JSON.stringify({ok: true}));
                 selection = "optional" if name in OPTIONAL_WORKFLOWS else "auto"
                 self.assertEqual(fields[1:],
                                  ["git", "https://github.com/cursor/plugins", "main",
-                                  f"pstack/skills/{name}", selection])
+                                  f"pstack/skills/{name}", selection, "yes"])
         self.assertEqual(rows["fast-anything"][1:],
                          ["git", "https://github.com/EL4CTEO/fast-anything", "main",
-                          "skills/fast-anything", "auto"])
+                          "skills/fast-anything", "auto", "yes"])
         # The catalog owns one skill name per discovery root, so the two names
         # pstack also defines stay with the reviewed rows that already hold them.
         self.assertEqual(rows["tdd"][2], "https://github.com/mattpocock/skills")
@@ -275,6 +275,15 @@ console.log(JSON.stringify({ok: true}));
                      "lark-doc", "caveman"):
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
+
+    def test_every_catalog_row_has_an_enabled_switch(self):
+        for line in (SOURCE / "deployment/skills.tsv").read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split("|")
+            with self.subTest(skill=fields[0]):
+                self.assertEqual(len(fields), 7)
+                self.assertIn(fields[6], ("yes", "no"))
 
     def test_find_skills_is_disabled_and_not_in_the_catalog(self):
         self.assertNotIn("find-skills", catalog_selections())

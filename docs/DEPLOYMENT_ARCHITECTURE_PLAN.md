@@ -18,8 +18,9 @@ instructions.
 
 ## Decisions
 
-1. A targeted agent update reconciles the selected coding agent and its
-   verified dependencies. Leave unrelated drift for a full apply.
+1. A targeted agent update reconciles the selected coding agent, its enabled
+   always-installed tools, and its owned client and MCP targets. Leave unrelated
+   drift for a full apply.
 2. A demonstrated optional capability loss produces a degraded result. An
    operation that could not be exercised is unverified. Required behavior,
    ownership violations, and verified regressions in supported scenarios

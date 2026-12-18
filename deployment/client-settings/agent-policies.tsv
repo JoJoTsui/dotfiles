@@ -1,7 +1,12 @@
 # Targeted update ownership: agent|space-separated client settings policies
-# CodeGraph's shared registrations are reconciled by source application.
-claude|claude-settings
+# Each agent owns its config and MCP targets; targets.tsv filters shared
+# policies by the owning agent column for a targeted update.
+claude|claude-settings codegraph-mcp
 codex|codex codex-hooks
-kimi|kimi kimi-tui
+kimi|kimi kimi-tui codegraph-mcp
 opencode|opencode opencode-cli
-pi|pi-settings pi-models-store
+pi|pi-settings pi-models-store pi-theme codegraph-mcp
+minimax|minimax-hooks minimax-tui-settings codegraph-mcp
+qoder|codegraph-mcp
+commandcode|commandcode-settings
+dsh-tui|dsh-tui-theme

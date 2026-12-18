@@ -75,9 +75,10 @@ install_common() {
     if [ "$DEPLOY_PLATFORM" != windows ]; then
         [ -x "$DOTFILES_COMMON_BIN/mihomo" ] || fail 'required common command missing: mihomo'
     fi
-    local environment specifications mappings targets t9k bundle mapping saved_ifs
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle; do
+    local environment specifications mappings targets t9k bundle enabled agent_tool mapping saved_ifs
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
+        common_row_enabled "$enabled" || continue
         common_t9k_excluded "$t9k" && continue
         common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue
@@ -95,6 +96,44 @@ install_common() {
     done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
     DEPLOY_STEP=install-common.verify-bundle-exposure
     verify_bundle_exposure
+}
+# Reconcile only the enabled common tools marked agent-tool=yes. The device's
+# other Pixi environments and launchers stay untouched. A missing managed Pixi
+# leaves the old binary in place; a full common install repairs that host.
+update_agent_common_tools() {
+    local pixi="${DOTFILES_PIXI_BIN:-$PIXI_HOME/bin/pixi}" stage manifest
+    local provider_arguments=() override_arguments=()
+    prepare_pixi_concurrency
+    if [ ! -x "$pixi" ]; then
+        printf 'dotfiles: managed Pixi is missing; skipped agent common tools update\n' >&2
+        return 0
+    fi
+    stage=$(mktemp -d "$TMPDIR/agent-tools.XXXXXX")
+    manifest="$stage/agent-tools.toml"
+    DEPLOY_STEP=update-agent-common-tools.render
+    "$pixi" exec ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} --spec "$(common_python_spec)" python "$DEPLOY_SOURCE/deployment/render_agent_tools.py" \
+        --catalog "$DEPLOY_SOURCE/deployment/common-tools.tsv" \
+        --platform "$DEPLOY_PLATFORM" --arch "$DEPLOY_ARCH" \
+        --t9k "${DEPLOY_T9K_JOBS:-0}" --bundles "${DEPLOY_BUNDLES_CSV:-none}" --output "$manifest" ||
+        { rm -rf "$stage"; fail 'cannot render the agent common tool manifest'; }
+    if ! grep -q '^\[envs\.' "$manifest"; then
+        rm -rf "$stage"
+        return 0
+    fi
+    if [ "$DEPLOY_PLATFORM" = macos ] && [ -f "$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv" ]; then
+        provider_arguments=(--providers "$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv")
+    fi
+    DEPLOY_STEP=update-agent-common-tools.version-overrides
+    deploy_version_overrides
+    override_arguments=(--overrides "$XDG_STATE_HOME/dotfiles/version-overrides.json")
+    DEPLOY_STEP=update-agent-common-tools.merge-manifest
+    "$pixi" exec ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} --spec "$(common_python_spec)" python "$DEPLOY_SOURCE/deployment/merge_pixi.py" ${provider_arguments[@]+"${provider_arguments[@]}"} ${override_arguments[@]+"${override_arguments[@]}"} "$manifest" "$PIXI_HOME/manifests/pixi-global.toml" ||
+        { rm -rf "$stage"; fail 'cannot merge the agent common tool manifest'; }
+    DEPLOY_STEP=update-agent-common-tools.pixi-sync
+    "$pixi" global sync ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} ||
+        { rm -rf "$stage"; fail 'cannot sync the agent common tools'; }
+    installer_expose_common agent-tools
+    rm -rf "$stage"
 }
 prepare_shell() {
     prepare_managed_shell

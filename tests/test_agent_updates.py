@@ -242,6 +242,9 @@ class AgentUpdateTests(unittest.TestCase):
             subprocess.CompletedProcess([], 0, stdout="opencode-v2 2.3.1\n", stderr=""),
             subprocess.CompletedProcess([], 0, stdout="", stderr=""),
             subprocess.CompletedProcess([], 0, stdout="opencode-v2 2.3.2\n", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="worktrunk 0.81.0\n", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="worktrunk 0.82.0\n", stderr=""),
         ])
 
         def fake_run(command, **kwargs):
@@ -254,13 +257,17 @@ class AgentUpdateTests(unittest.TestCase):
         finally:
             updater.subprocess.run = original
         self.assertEqual(report, {
-            "upgraded": ["opencode (opencode-v2) 2.3.1 -> 2.3.2"],
+            "upgraded": ["opencode (opencode-v2) 2.3.1 -> 2.3.2",
+                         "worktrunk (worktrunk) 0.81.0 -> 0.82.0"],
             "current": [],
             "notInstalled": [],
         })
         self.assertEqual(calls, [["brew", "list", "--versions", "opencode-v2"],
                                   ["brew", "upgrade", "opencode-v2"],
-                                  ["brew", "list", "--versions", "opencode-v2"]])
+                                  ["brew", "list", "--versions", "opencode-v2"],
+                                  ["brew", "list", "--versions", "worktrunk"],
+                                  ["brew", "upgrade", "worktrunk"],
+                                  ["brew", "list", "--versions", "worktrunk"]])
 
     def test_a_current_homebrew_client_is_reported_without_an_upgrade(self):
         import importlib.util
@@ -274,7 +281,9 @@ class AgentUpdateTests(unittest.TestCase):
         def fake_run(command, **kwargs):
             if command[1] == "upgrade":
                 return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-            return subprocess.CompletedProcess(command, 0, stdout="opencode-v2 2.3.2\n", stderr="")
+            package = command[-1]
+            version = "2.3.2" if package == "opencode-v2" else "0.82.0"
+            return subprocess.CompletedProcess(command, 0, stdout=f"{package} {version}\n", stderr="")
 
         updater.subprocess.run = fake_run
         try:
@@ -283,7 +292,7 @@ class AgentUpdateTests(unittest.TestCase):
             updater.subprocess.run = original
         self.assertEqual(report, {
             "upgraded": [],
-            "current": ["opencode (opencode-v2) 2.3.2"],
+            "current": ["opencode (opencode-v2) 2.3.2", "worktrunk (worktrunk) 0.82.0"],
             "notInstalled": [],
         })
 
@@ -312,9 +321,10 @@ class AgentUpdateTests(unittest.TestCase):
         self.assertEqual(upgraded, {
             "upgraded": [],
             "current": [],
-            "notInstalled": ["opencode (opencode-v2)"],
+            "notInstalled": ["opencode (opencode-v2)", "worktrunk (worktrunk)"],
         })
-        self.assertEqual(calls, [["brew", "list", "--versions", "opencode-v2"]])
+        self.assertEqual(calls, [["brew", "list", "--versions", "opencode-v2"],
+                                  ["brew", "list", "--versions", "worktrunk"]])
 
     def test_a_failing_homebrew_upgrade_is_reported(self):
         import importlib.util
@@ -338,6 +348,65 @@ class AgentUpdateTests(unittest.TestCase):
         finally:
             updater.subprocess.run = original
         self.assertIn("cannot upgrade the Homebrew formula opencode-v2", str(raised.exception))
+
+    def test_disabled_common_agent_tool_is_not_upgraded_by_agent_update(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "dotfiles_update_versions", SOURCE / "deployment/update_versions.py")
+        updater = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(updater)
+        root = self.root / "disabled-tool-root"
+        deployment = root / "deployment"
+        (deployment / "agents").mkdir(parents=True)
+        for relative in ("deployment/agents/providers.tsv", "deployment/installer-tools.tsv",
+                         "deployment/common-tools.tsv"):
+            shutil.copy2(SOURCE / relative, root / relative)
+        catalog = deployment / "common-tools.tsv"
+        lines = []
+        for line in catalog.read_text(encoding="utf-8").splitlines():
+            if line.startswith("worktrunk|"):
+                fields = line.split("|")
+                fields[6] = "no"
+                line = "|".join(fields)
+            lines.append(line)
+        catalog.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        calls = []
+        original = subprocess.run
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            if command[1] == "list":
+                return subprocess.CompletedProcess(command, 0, stdout="opencode-v2 2.3.2\n", stderr="")
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        updater.subprocess.run = fake_run
+        try:
+            report = updater.homebrew_upgrade(root, "opencode", "brew")
+        finally:
+            updater.subprocess.run = original
+        self.assertEqual(report["notInstalled"], [])
+        self.assertTrue(all("worktrunk" not in command for command in calls), calls)
+
+    def test_none_selection_does_not_upgrade_agent_tools(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "dotfiles_update_versions", SOURCE / "deployment/update_versions.py")
+        updater = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(updater)
+        original = subprocess.run
+
+        def fake_run(command, **kwargs):
+            self.fail(f"unexpected Homebrew call for an empty selection: {command}")
+
+        updater.subprocess.run = fake_run
+        try:
+            report = updater.homebrew_upgrade(SOURCE, "none", "brew")
+        finally:
+            updater.subprocess.run = original
+        self.assertEqual(report, {"upgraded": [], "current": [], "notInstalled": []})
 
     def test_status_queries_bun_once_and_reports_in_catalog_order(self):
         registry = self.root / "custom bun"

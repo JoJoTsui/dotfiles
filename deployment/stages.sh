@@ -28,6 +28,9 @@ magpie-snapshot=snapshot_magpie_clients
 install-managers=install_managers
 prepare-agent-update=prepare_agent_update
 apply-source=apply_source
+apply-agent-skills=prepare_skill_library
+deploy-agent-skills=deploy_agent_skills
+update-agent-common-tools=update_agent_common_tools
 apply-source.skills=prepare_skill_library
 apply-source.agent-payload=deploy_agent_payload
 apply-source.skills-prune=prune_managed_skills
@@ -195,7 +198,7 @@ deploy_stage_plan_has() {
 deploy_stage_plan_check() {
     local required='install-managers' stage
     if [ -n "$DEPLOY_TARGET_AGENTS" ]; then
-        required="$required prepare-agent-update"
+        required="$required prepare-agent-update update-agent-common-tools apply-agent-skills deploy-agent-skills"
     else
         required="$required apply-source"
     fi

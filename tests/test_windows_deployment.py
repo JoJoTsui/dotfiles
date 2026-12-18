@@ -2012,28 +2012,35 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assert_original_profile_unchanged()
 
     def test_agent_update_plan_limits_package_and_stage_selection(self):
+        always = ["codegraph", "fast-anything", "pnpm"]
         result = self.deploy("-Plan", "-AgentUpdate", "-Agents", "kimi-code")
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
         self.assertEqual(plan["agents"], ["kimi"])
-        self.assertEqual([agent["name"] for agent in plan["agentPackages"]], ["kimi"])
-        self.assertEqual(plan["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
+        self.assertEqual([agent["name"] for agent in plan["agentPackages"]], ["kimi", *always])
+        update_steps = ["install-managers", "prepare-agent-update", "update-agent-common-tools",
+                        "apply-agent-skills", "deploy-agent-skills", "install-agents"]
+        self.assertEqual(plan["steps"], update_steps)
         result = self.deploy("-Plan", "-AgentUpdate", "-Agents", "dsh-tui")
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
-        self.assertEqual([agent["name"] for agent in plan["agentPackages"]], ["dsh", "dsh-tui"])
+        self.assertEqual([agent["name"] for agent in plan["agentPackages"]],
+                         ["codegraph", "fast-anything", "pnpm", "dsh", "dsh-tui"])
         result = self.deploy("-Plan", "-AgentUpdate", "-Agents", "fast-anything")
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
         self.assertEqual(plan["agents"], ["fast-anything"])
         self.assertEqual([(agent["name"], agent["manager"]) for agent in plan["agentPackages"]],
-                         [("fast-anything", "bun")])
-        self.assertEqual(plan["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
+                         [("codegraph", "bun"), ("fast-anything", "bun"), ("pnpm", "bun")])
+        update_steps = ["install-managers", "prepare-agent-update", "update-agent-common-tools",
+                        "apply-agent-skills", "deploy-agent-skills", "install-agents"]
+        self.assertEqual(plan["steps"], update_steps)
         result = self.deploy("-Plan", "-AgentUpdate", "-Agents", "fast-anything,pi,fast-anything")
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
         self.assertEqual(plan["agents"], ["pi", "fast-anything"])
-        self.assertEqual([agent["name"] for agent in plan["agentPackages"]], plan["agents"])
+        self.assertEqual([agent["name"] for agent in plan["agentPackages"]],
+                         ["pi", "codegraph", "fast-anything", "pnpm"])
         for selected in ("all", "none", "pi,codex"):
             with self.subTest(selected=selected):
                 update = self.deploy("-Plan", "-AgentUpdate", "-Agents", selected)
@@ -2044,9 +2051,16 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
                 if selected == "none":
                     self.assertEqual(plan, json.loads(old.stdout))
                 else:
-                    self.assertEqual(plan["steps"], ["install-managers", "prepare-agent-update", "install-agents"])
+                    update_steps = ["install-managers", "prepare-agent-update", "update-agent-common-tools",
+                                    "apply-agent-skills", "deploy-agent-skills", "install-agents"]
+                    self.assertEqual(plan["steps"], update_steps)
                     self.assertEqual(plan["agents"], json.loads(old.stdout)["agents"])
-                    self.assertEqual([agent["name"] for agent in plan["agentPackages"]], plan["agents"])
+                    old_packages = [item["name"] for item in json.loads(old.stdout)["agentPackages"]]
+                    if selected == "pi,codex":
+                        expected = [name for name in old_packages if name in {*plan["agents"], *always}]
+                    else:
+                        expected = old_packages
+                    self.assertEqual([agent["name"] for agent in plan["agentPackages"]], expected)
         self.assertFalse(self.home.exists())
         self.assert_original_profile_unchanged()
 
@@ -3179,8 +3193,7 @@ class WindowsNativeInstallTests(unittest.TestCase):
         pending_config = self.home / '.codex/config.toml'
         pending_config.write_bytes(b'unrelated config drift remains for a full apply\n')
         preserved = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in
-                     (pending_shell, pending_config, self.home / '.local/bin/codegraph.cmd',
-                      self.home / '.bun/bin/codex.cmd')}
+                     (pending_shell, pending_config, self.home / '.bun/bin/codex.cmd')}
         pi_settings = self.home / '.pi/agent/settings.json'
         pi_settings.unlink()
         pi_launcher = self.home / '.local/bin/pi.cmd'

@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 
 from deployment import skill_links as skill_link_checks
 from deployment.skill_links import skill_links
-from deployment.update_skills import layout_rows, overlay_source, rows
+from deployment.update_skills import catalog_rows, layout_rows, overlay_source
 
 SOURCE = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
@@ -49,7 +49,7 @@ class DocLinkTests(unittest.TestCase):
 
     def test_repo_owned_skill_links_target_published_resources(self):
         catalog = SOURCE / "deployment/skills.tsv"
-        selections = {name: selection for name, _, _, _, _, selection in rows(catalog, 6)}
+        selections = {name: selection for name, _, _, _, _, selection, enabled in catalog_rows(catalog) if enabled == "yes"}
         overlays = catalog.parent / "skill-overlays"
         documents = {}
         for skill in sorted(overlays.iterdir()):

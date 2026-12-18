@@ -16,8 +16,10 @@ version = 1
 {{- if gt (len $fields) 4 }}{{ $t9k = index $fields 4 }}{{ end }}
 {{- $bundle := "" }}
 {{- if gt (len $fields) 5 }}{{ $bundle = index $fields 5 }}{{ end }}
+{{- $enabled := "yes" }}
+{{- if gt (len $fields) 6 }}{{ $enabled = index $fields 6 }}{{ end }}
 {{- $include := or (eq $targets "all") (and (eq $targets "unix") (ne $platform "windows")) (has $platform (splitList "," $targets)) }}
-{{- if and $include (or (eq $bundle "") (has $bundle $selected)) (not (and (get $ "t9kJobs") (eq $t9k "no"))) }}
+{{- if and (eq $enabled "yes") $include (or (eq $bundle "") (has $bundle $selected)) (not (and (get $ "t9kJobs") (eq $t9k "no"))) }}
 
 [envs.{{ index $fields 0 | quote }}]
 channels = ["conda-forge"]

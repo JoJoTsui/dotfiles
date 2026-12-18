@@ -100,6 +100,7 @@ print_installer_tools() {
     while IFS=$'|\r' read -r name installer kind package minimum bundle platforms; do
         case "$name" in ''|\#*) continue ;; esac
         installer_selected "$bundle" || continue
+        if [ "$bundle" = common ] && ! common_environment_enabled "$name"; then continue; fi
         installer_tool_matches "$platforms" || continue
         # A device override raises the floor the device accepts.
         override_lookup cli "$name" override
@@ -137,8 +138,8 @@ installer_native_target() {
 }
 
 installer_common_mappings() {
-    local environment specifications mappings targets
-    while IFS=$'|\r' read -r environment specifications mappings targets; do
+    local environment specifications mappings targets t9k bundle enabled agent_tool
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         [ "$environment" != "$1" ] || { printf '%s' "$mappings"; return 0; }
     done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
     return 1
@@ -303,8 +304,8 @@ installer_resolve_common() {
 # Only files carrying the common-installer header are removed; agent
 # launchers and device files are never touched.
 installer_retire_common_launchers() {
-    local environment specifications mappings targets t9k bundle mapping saved_ifs candidate command exposed=' '
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle; do
+    local environment specifications mappings targets t9k bundle enabled agent_tool mapping saved_ifs candidate command exposed=' '
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
         common_t9k_excluded "$t9k" && continue
         common_optional_selected "$bundle" || continue
@@ -329,15 +330,17 @@ installer_retire_common_launchers() {
 # Existing Pixi registry entries remain available for rollback and device aliases.
 installer_expose_common() {
     [ "$DEPLOY_PLATFORM" = macos ] || return 0
-    local environment specifications mappings targets t9k bundle mapping saved_ifs ready temporary
+    local scope=${1:-} environment specifications mappings targets t9k bundle enabled agent_tool mapping saved_ifs ready temporary
     local installed='|' state="$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv"
     if [ -f "$state" ]; then
         while IFS='|' read -r environment _ || [ -n "$environment" ]; do
             installed="$installed$environment|"
         done < "$state"
     fi
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle; do
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
+        common_row_enabled "$enabled" || continue
+        if [ "$scope" = agent-tools ] && [ "$agent_tool" != yes ]; then continue; fi
         common_t9k_excluded "$t9k" && continue
         common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue
@@ -387,6 +390,7 @@ install_installer_tools() {
     while IFS=$'|\r' read -r name installer kind package minimum bundle platforms; do
         case "$name" in ''|\#*) continue ;; esac
         installer_selected "$bundle" || continue
+        if [ "$bundle" = common ] && ! common_environment_enabled "$name"; then continue; fi
         installer_tool_matches "$platforms" || continue
         # A device override raises the floor the device accepts.
         override_lookup cli "$name" override

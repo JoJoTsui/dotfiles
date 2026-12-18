@@ -35,8 +35,10 @@ def check_skills(home, library, names):
 def benchmark(case, sources, runs, chezmoi):
     library = case.root / "library"
     for row in (SOURCE / "deployment/skills.tsv").read_text().splitlines():
-        if row.endswith("|auto") and not row.startswith("#"):
-            name = row.split("|")[0]
+        fields = row.split("|")
+        if (len(fields) >= 6 and fields[5] == "auto" and (len(fields) < 7 or fields[6] in ("", "yes"))
+                and not row.startswith("#")):
+            name = fields[0]
             directory = library / name
             directory.mkdir(parents=True)
             (directory / "SKILL.md").write_text(

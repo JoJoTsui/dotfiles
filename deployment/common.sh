@@ -44,8 +44,36 @@ common_optional_selected() {
     case ",$selection," in *",$bundle,"*) return 0 ;; *) return 1 ;; esac
 }
 
-while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets common_t9k common_bundle; do
+# The catalog's quick switch. Missing columns default to yes so older fixture
+# catalogs remain readable.
+common_row_enabled() {
+    local enabled=${1:-yes}
+    [ -n "$enabled" ] || enabled=yes
+    case "$enabled" in
+        yes) return 0 ;;
+        no) return 1 ;;
+        *) fail "invalid common catalog enabled switch: $enabled" ;;
+    esac
+}
+
+# Whether one common environment is enabled in the catalog. An environment
+# missing from the catalog is treated as enabled for compatibility.
+common_environment_enabled() {
+    local want=$1 environment specifications mappings targets t9k bundle enabled agent_tool
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
+        case "$environment" in ''|\#*) continue ;; esac
+        if [ "$environment" = "$want" ]; then
+            common_row_enabled "$enabled"
+            return
+        fi
+    done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
+    return 0
+}
+
+while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets common_t9k common_bundle common_enabled common_agent_tool; do
     case "$common_env" in ''|\#*) continue ;; esac
+    case "$common_agent_tool" in ''|yes|no) ;; *) fail "invalid common catalog agent-tool switch: $common_agent_tool" ;; esac
+    common_row_enabled "$common_enabled" || continue
     common_t9k_excluded "$common_t9k" && continue
     common_optional_selected "$common_bundle" || continue
     if common_target_matches "$common_targets"; then
@@ -57,11 +85,11 @@ while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets c
         IFS=$saved_ifs
     fi
 done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
-unset common_env common_specs common_exposed common_targets common_t9k common_bundle common_mapping common_command saved_ifs
+unset common_env common_specs common_exposed common_targets common_t9k common_bundle common_enabled common_agent_tool common_mapping common_command saved_ifs
 
 common_python_spec() {
-    local environment specifications mappings targets t9k specification saved_ifs
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
+    local environment specifications mappings targets t9k bundle enabled agent_tool specification saved_ifs
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
         saved_ifs=$IFS; IFS=,
         for specification in $specifications; do
@@ -77,8 +105,8 @@ common_python_spec() {
 }
 
 common_package_pin() {
-    local environment specifications mappings targets t9k specification saved_ifs override
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k; do
+    local environment specifications mappings targets t9k bundle enabled agent_tool specification saved_ifs override
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         saved_ifs=$IFS; IFS=,
         for specification in $specifications; do
             if [ "${specification%%==*}" = "$1" ]; then
@@ -94,10 +122,11 @@ common_package_pin() {
 }
 
 print_common_packages() {
-    local environment specifications mappings targets t9k bundle separator='' item inner_separator saved_ifs version override
+    local environment specifications mappings targets t9k bundle enabled agent_tool separator='' item inner_separator saved_ifs version override
     printf '['
-    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle; do
+    while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
+        common_row_enabled "$enabled" || continue
         common_t9k_excluded "$t9k" && continue
         common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue

@@ -101,11 +101,42 @@ def exact_specs(value: str, context: str) -> dict[str, str]:
 def common_versions(root: Path) -> dict[str, str]:
     versions: dict[str, str] = {}
     for row in rows(root / "deployment/common-tools.tsv", 4):
+        if len(row) > 6 and row[6] not in ("", "yes", "no"):
+            raise VersionError(f"invalid common catalog enabled switch for {row[0]}")
+        if len(row) > 7 and row[7] not in ("", "yes", "no"):
+            raise VersionError(f"invalid common catalog agent-tool switch for {row[0]}")
         for package, version in exact_specs(row[1], f"common environment {row[0]}").items():
             if package in versions and versions[package] != version:
                 raise VersionError(f"common package {package!r} has inconsistent pins")
             versions[package] = version
     return versions
+
+
+def common_agent_homebrew_rows(root: Path) -> list[tuple[str, str, str]]:
+    """Enabled common tools marked for agent updates that Homebrew manages."""
+    common = {}
+    for row in rows(root / "deployment/common-tools.tsv", 4):
+        fields = row + [""] * (8 - len(row))
+        environment, _specs, _mappings, _targets, _t9k, _bundle, enabled, agent_tool = fields[:8]
+        enabled = enabled or "yes"
+        agent_tool = agent_tool or "no"
+        if enabled not in ("yes", "no"):
+            raise VersionError(f"invalid common catalog enabled switch for {environment}")
+        if agent_tool not in ("yes", "no"):
+            raise VersionError(f"invalid common catalog agent-tool switch for {environment}")
+        if enabled == "yes" and agent_tool == "yes":
+            common[environment] = True
+    result = []
+    for row in rows(root / "deployment/installer-tools.tsv", 7):
+        name, installer, kind, package, _minimum, bundle, platforms = row[:7]
+        if name not in common or bundle != "common":
+            continue
+        if installer != "homebrew" or kind not in ("formula", "cask"):
+            continue
+        if "macos" not in platforms.split(",") and platforms != "all":
+            continue
+        result.append((f"{name} ({package})", package, kind))
+    return result
 
 
 def _read_constant(path: Path, name: str) -> str:
@@ -1148,7 +1179,7 @@ def brew_installed_version(brew: str, package: str, kind: str) -> str:
 
 
 def homebrew_upgrade(root: Path, selection: str, brew: str) -> dict[str, list[str]]:
-    """Bring installed Homebrew clients up to date and classify the outcome.
+    """Bring installed Homebrew clients and agent tools up to date.
 
     Homebrew owns an installed formula or cask: the catalog states a floor
     and the deployment adopts what is installed without installing it. A
@@ -1158,6 +1189,7 @@ def homebrew_upgrade(root: Path, selection: str, brew: str) -> dict[str, list[st
     catalog = provider_rows(root)
     names = selected_agents(root, selection)
     report: dict[str, list[str]] = {"upgraded": [], "current": [], "notInstalled": []}
+    targets = []
     for name in names:
         for row in catalog:
             if row["agent"] != name or row["provider"] != "homebrew":
@@ -1166,26 +1198,37 @@ def homebrew_upgrade(root: Path, selection: str, brew: str) -> dict[str, list[st
             kind = row["packageKind"]
             if kind not in ("formula", "cask"):
                 raise VersionError(f"unknown Homebrew package kind for {name}: {kind}")
-            label = f"{name} ({package})"
-            installed = brew_installed_version(brew, package, kind)
-            if not installed:
-                # The deployment adopts a Homebrew client and never installs
-                # one, so a client that is not installed is not upgraded
-                # either: the chain falls through to the deployment-owned
-                # provider.
-                report["notInstalled"].append(label)
-                continue
-            command = [brew, "upgrade"] + (["--cask"] if kind == "cask" else []) + [package]
-            result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=3600)
-            if result.returncode:
-                raise VersionError(f"cannot upgrade the Homebrew {kind} {package}: {tool_diagnostic(result)}")
-            observed = brew_installed_version(brew, package, kind)
-            if not observed:
-                raise VersionError(f"cannot verify the Homebrew {kind} {package} after its upgrade command")
-            if observed != installed:
-                report["upgraded"].append(f"{label} {installed} -> {observed}")
-            else:
-                report["current"].append(f"{label} {observed}")
+            targets.append((f"{name} ({package})", package, kind))
+    # Enabled common tools shared with the agent stack follow the same
+    # Homebrew update rule during an agent update. A nonempty selection keeps
+    # an explicit `none` update from touching unrelated device state.
+    if names:
+        targets.extend(common_agent_homebrew_rows(root))
+    seen = set()
+    for label, package, kind in targets:
+        key = (package, kind)
+        if key in seen:
+            continue
+        seen.add(key)
+        installed = brew_installed_version(brew, package, kind)
+        if not installed:
+            # The deployment adopts a Homebrew client and never installs
+            # one, so a client that is not installed is not upgraded
+            # either: the chain falls through to the deployment-owned
+            # provider.
+            report["notInstalled"].append(label)
+            continue
+        command = [brew, "upgrade"] + (["--cask"] if kind == "cask" else []) + [package]
+        result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=3600)
+        if result.returncode:
+            raise VersionError(f"cannot upgrade the Homebrew {kind} {package}: {tool_diagnostic(result)}")
+        observed = brew_installed_version(brew, package, kind)
+        if not observed:
+            raise VersionError(f"cannot verify the Homebrew {kind} {package} after its upgrade command")
+        if observed != installed:
+            report["upgraded"].append(f"{label} {installed} -> {observed}")
+        else:
+            report["current"].append(f"{label} {observed}")
     return report
 
 

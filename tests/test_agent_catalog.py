@@ -336,6 +336,22 @@ class ProviderCatalogTests(unittest.TestCase):
         self.assertIn("kimi", plan["agents"])
         self.assertNotIn("qoder", plan["agents"])
         self.assertNotIn("commandcode", plan["agents"])
+        # Always-installed tools follow their own switches on a targeted update.
+        records = [record[:15] + ["no"] if record[0] in ("fast-anything", "codegraph") else record
+                   for record in self.catalog_records(source)]
+        self.write_catalog(source, records)
+        for arguments in (("--agent-update",), ("--agent-update", "--agents", "all")):
+            with self.subTest(tools_disabled=arguments):
+                updated = self.plan("linux", source, *arguments)
+                self.assertEqual(updated.returncode, 0, updated.stderr)
+                updated_plan = json.loads(updated.stdout)
+                packages = {item["name"] for item in updated_plan["agentPackages"]}
+                self.assertIn("pnpm", packages)
+                self.assertNotIn("codegraph", packages)
+                self.assertNotIn("fast-anything", packages)
+                self.assertIn("pnpm", updated_plan["tools"])
+                self.assertNotIn("codegraph", updated_plan["tools"])
+                self.assertNotIn("fast-anything", updated_plan["tools"])
         for arguments in ((), ("--agents", "all")):
             with self.subTest(update=arguments):
                 update = self.plan("linux", SOURCE, "--agent-update", *arguments)

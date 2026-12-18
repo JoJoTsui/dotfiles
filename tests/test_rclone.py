@@ -22,7 +22,7 @@ class RcloneCatalogTests(unittest.TestCase):
     def test_rclone_is_a_default_tool_with_macos_homebrew_adoption(self):
         common = {row[0]: row for row in catalog_rows("deployment/common-tools.tsv")}
         self.assertEqual(common["rclone"],
-                         ["rclone", "rclone==1.76.0", "rclone=rclone", "all", "no"])
+                         ["rclone", "rclone==1.76.0", "rclone=rclone", "all", "no", "", "yes", "no"])
         installer = {row[0]: row for row in catalog_rows("deployment/installer-tools.tsv")}
         self.assertEqual(installer["rclone"],
                          ["rclone", "homebrew", "formula", "rclone", "1.76.0", "common", "macos"])

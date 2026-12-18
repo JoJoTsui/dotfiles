@@ -445,7 +445,7 @@ fi
 
 source "$ROOT/deployment/skills.sh"
 row=$(awk -F '|' '$1 == "graphify" {print}' "$ROOT/deployment/skills.tsv")
-IFS=$'|\r' read -r name kind source_url ref path selection <<< "$row"
+IFS=$'|\r' read -r name kind source_url ref path selection enabled <<< "$row"
 [ "$name" = graphify ] && [ "$kind" = git ] || fail 'Graphify declaration is missing'
 graphify_selected=false
 if skill_selected "$name" "$selection"; then

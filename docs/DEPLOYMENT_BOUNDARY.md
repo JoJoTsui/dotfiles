@@ -65,7 +65,9 @@ Choose `--apply-only` to exercise the working source, `--agents-only`
 for an agent installation with existing prerequisites, or the
 [agent updater](AGENT_INSTALLATION.md#updating-a-client-cli) for a
 targeted repair. A nonempty update batches the selected packages and their
-dependencies. Shared source, skills and unrelated settings stay untouched.
+dependencies, refreshes enabled skills and agent-related common tools, and
+merges the selected agents' owned client settings, while disabled tools stay
+untouched and shared source and unrelated settings remain for a full apply.
 An empty update retains `--agents-only` behavior. Check the separate
 CodeGraph selection when excluding client packages.
 

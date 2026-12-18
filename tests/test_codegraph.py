@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -116,6 +117,67 @@ class CodeGraphTests(unittest.TestCase):
                                "--apply-only", *arguments],
                               cwd=SOURCE, env=self.env, capture_output=True,
                               text=True, timeout=60)
+
+    def apply_seam(self, home, policies, agent_enabled_body, target_agents=""):
+        if not self.chezmoi:
+            self.skipTest("client settings merge requires chezmoi")
+        config = home / ".config/chezmoi/chezmoi.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('[data]\n    platform = "linux"\n    role = "workstation"\n'
+                          '    arch = "x86_64"\n    kimiApiKey = "REPLACE_ME"\n', encoding="utf-8")
+        (home / ".cache/tmp").mkdir(parents=True, exist_ok=True)
+        script = home / "run-settings.sh"
+        script.write_text("\n".join([
+            "set -e",
+            "export HOME=" + shlex.quote(str(home)),
+            "export DEPLOY_SOURCE=" + shlex.quote(str(SOURCE)),
+            "export DEPLOY_HOME=$HOME",
+            "export DEPLOY_CHEZMOI=" + shlex.quote(str(self.chezmoi)),
+            "export XDG_CONFIG_HOME=" + shlex.quote(str(home / ".config")),
+            "export XDG_STATE_HOME=" + shlex.quote(str(home / ".local/state")),
+            "export TMPDIR=" + shlex.quote(str(home / ".cache/tmp")),
+            "export DEPLOY_PLATFORM=linux",
+            "fail() { printf 'dotfiles: %s\\n' \"$*\" >&2; exit 1; }",
+            'source "$DEPLOY_SOURCE/deployment/payload.sh"',
+            'source "$DEPLOY_SOURCE/deployment/client-settings.sh"',
+            "agent_enabled() { " + agent_enabled_body + "; }",
+            ("export DEPLOY_TARGET_AGENTS=" + shlex.quote(target_agents)) if target_agents else ":",
+            "deploy_client_settings 0 0 " + shlex.quote(policies),
+        ]) + "\n", encoding="utf-8")
+        environment = dict(self.env)
+        environment["PATH"] = "/usr/bin:/bin"
+        return subprocess.run(["/bin/bash", str(script)], env=environment,
+                              capture_output=True, text=True, timeout=120)
+
+    def test_targeted_settings_follow_agent_ownership_and_tool_switches(self):
+        home = self.root / "settings target"
+        result = self.apply_seam(home, "pi-settings pi-models-store pi-theme codegraph-mcp",
+                                 'return 0', target_agents="pi")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((home / ".pi/agent/mcp.json").read_text())
+                         ["mcpServers"]["codegraph"]["command"], "codegraph")
+        self.assertTrue((home / ".pi/agent/settings.json").is_file())
+        self.assertFalse((home / ".claude.json").exists())
+        self.assertFalse((home / ".kimi-code/mcp.json").exists())
+        self.assertFalse((home / ".qoder/settings.json").exists())
+        self.assertFalse((home / ".minimax/mcp.json").exists())
+
+        disabled = self.root / "settings codegraph disabled"
+        result = self.apply_seam(disabled, "codegraph-mcp", '[ "$1" != codegraph ]')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for relative in (".claude.json", ".kimi-code/mcp.json", ".pi/agent/mcp.json",
+                         ".minimax/mcp.json", ".qoder/settings.json"):
+            self.assertFalse((disabled / relative).exists(), relative)
+        self.assertFalse((disabled / ".local/state/dotfiles/client-settings/codegraph-mcp.json").exists())
+        result = self.apply_seam(disabled, "codex", '[ "$1" != codegraph ]')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        codex = (disabled / ".codex/config.toml").read_text()
+        self.assertNotIn("mcp_servers.codegraph", codex)
+        self.assertNotIn("codegraph", codex)
+        enabled = self.root / "settings codegraph reenabled"
+        result = self.apply_seam(enabled, "codex", 'return 0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[mcp_servers.codegraph]", (enabled / ".codex/config.toml").read_text())
 
     def diagnostic_env(self):
         binary = os.environ.get("DOTFILES_TEST_CODEGRAPH", "")

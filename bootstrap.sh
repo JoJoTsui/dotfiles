@@ -515,6 +515,13 @@ if [ -n "$DEPLOY_TARGET_AGENTS" ]; then
     DEPLOY_STEP=prepare-agent-update
     payload_safe_destination "$DEPLOY_HOME/.cache/chezmoi"
     if [ -n "$DEPLOY_TARGET_POLICIES" ]; then validate_client_settings "$DEPLOY_TARGET_POLICIES"; fi
+    DEPLOY_STEP=apply-agent-skills
+    validate_skill_catalog
+    if [ -z "${DOTFILES_SKILLS_DIR:-}" ]; then
+        validate_skill_state "$DEPLOY_HOME/.local/state/dotfiles/skills.lock.tsv"
+    fi
+    DEPLOY_STEP=deploy-agent-skills
+    validate_agent_payload
 else
     DEPLOY_STEP=apply-source.skills
     validate_skill_catalog
@@ -593,7 +600,7 @@ fi
 if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
     printf 'dotfiles: updated %s\n' "${DEPLOY_RELEASE_SELECTED[*]}"
 elif [ -n "$DEPLOY_TARGET_AGENTS" ]; then
-    printf 'dotfiles: reconciled %s and dependencies; skipped shared source, skills and unselected client settings\n' "$DEPLOY_TARGET_AGENTS"
+    printf 'dotfiles: reconciled %s and dependencies; skipped shared source and unselected client settings\n' "$DEPLOY_TARGET_AGENTS"
 elif "$DEPLOY_AGENTS_ONLY"; then
     printf 'dotfiles: applied agent files and selected packages for %s to %s (copy mode)\n' "$DEPLOY_PROFILE" "$HOME"
 else

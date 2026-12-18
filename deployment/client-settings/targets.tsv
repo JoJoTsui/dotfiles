@@ -1,25 +1,29 @@
-# format|default source relative to client-settings|target relative to designated home|policy|optional bundle
-json|claude-mcp.json|.claude.json|codegraph-mcp
-json|claude-settings.json.tmpl|.claude/settings.json|claude-settings
-toml|codex.toml|.codex/config.toml|codex
-json|codex-hooks.json|.codex/hooks.json|codex-hooks
-toml|kimi.toml.tmpl|.kimi-code/config.toml|kimi
-toml|kimi-tui.toml|.kimi-code/tui.toml|kimi-tui
-json|mcp-codegraph.json|.kimi-code/mcp.json|codegraph-mcp
-json|mcp-codegraph.json|.pi/agent/mcp.json|codegraph-mcp
-json|mcp-codegraph.json|.minimax/mcp.json|codegraph-mcp
-json|minimax-hooks.json.tmpl|.minimax/hooks.json|minimax-hooks
-json|qoder-settings.json|.qoder/settings.json|codegraph-mcp
-json|commandcode-settings.json|.commandcode/config.json|commandcode-settings
-jsonc|opencode.jsonc.tmpl|.config/opencode/opencode.jsonc|opencode
-json|opencode-cli.json|.config/opencode/cli.json|opencode-cli
-json|pi-settings.json.tmpl|.pi/agent/settings.json|pi-settings
-json|pi-theme.json|.pi/agent/themes/catppuccin-mocha.json|pi-theme
-json|pi-models-store.json|.pi/agent/models-store.json|pi-models-store
-json|minimax-tui-settings.json|.minimax/tui/tui-settings.json|minimax-tui-settings
-json|dsh-tui-theme.json|.dsh-tui/theme.json|dsh-tui-theme
-json|zed-settings.json|.config/zed/settings.json|zed-settings|desktop
-toml|helix-settings.toml|.config/helix/config.toml|helix-settings
-toml|yazi-theme.toml|.config/yazi/theme.toml|yazi-theme|developer
-yaml|lazygit-settings.yml|.config/lazygit/config.yml|lazygit-settings|developer-portable
-yaml|lsd-settings.yaml|.config/lsd/config.yaml|lsd-settings|developer-portable
+# format|default source relative to client-settings|target relative to designated home|policy|optional bundle|agent|enabled
+#
+# agent    the client that owns this target, or - when no agent owns it.
+# enabled  the target quick switch. yes keeps the target in applies and targeted
+#          updates; no leaves the device file untouched without removing the row.
+json|claude-mcp.json|.claude.json|codegraph-mcp||claude|yes
+json|claude-settings.json.tmpl|.claude/settings.json|claude-settings||claude|yes
+toml|codex.toml|.codex/config.toml|codex||codex|yes
+json|codex-hooks.json|.codex/hooks.json|codex-hooks||codex|yes
+toml|kimi.toml.tmpl|.kimi-code/config.toml|kimi||kimi|yes
+toml|kimi-tui.toml|.kimi-code/tui.toml|kimi-tui||kimi|yes
+json|mcp-codegraph.json|.kimi-code/mcp.json|codegraph-mcp||kimi|yes
+json|mcp-codegraph.json|.pi/agent/mcp.json|codegraph-mcp||pi|yes
+json|mcp-codegraph.json|.minimax/mcp.json|codegraph-mcp||minimax|yes
+json|minimax-hooks.json.tmpl|.minimax/hooks.json|minimax-hooks||minimax|yes
+json|qoder-settings.json|.qoder/settings.json|codegraph-mcp||qoder|yes
+json|commandcode-settings.json|.commandcode/config.json|commandcode-settings||commandcode|yes
+jsonc|opencode.jsonc.tmpl|.config/opencode/opencode.jsonc|opencode||opencode|yes
+json|opencode-cli.json|.config/opencode/cli.json|opencode-cli||opencode|yes
+json|pi-settings.json.tmpl|.pi/agent/settings.json|pi-settings||pi|yes
+json|pi-theme.json|.pi/agent/themes/catppuccin-mocha.json|pi-theme||pi|yes
+json|pi-models-store.json|.pi/agent/models-store.json|pi-models-store||pi|yes
+json|minimax-tui-settings.json|.minimax/tui/tui-settings.json|minimax-tui-settings||minimax|yes
+json|dsh-tui-theme.json|.dsh-tui/theme.json|dsh-tui-theme||dsh-tui|yes
+json|zed-settings.json|.config/zed/settings.json|zed-settings|desktop|-|yes
+toml|helix-settings.toml|.config/helix/config.toml|helix-settings||-|yes
+toml|yazi-theme.toml|.config/yazi/theme.toml|yazi-theme|developer|-|yes
+yaml|lazygit-settings.yml|.config/lazygit/config.yml|lazygit-settings|developer-portable|-|yes
+yaml|lsd-settings.yaml|.config/lsd/config.yaml|lsd-settings|developer-portable|-|yes

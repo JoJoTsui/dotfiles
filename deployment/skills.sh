@@ -110,11 +110,57 @@ skill_slug() {
     printf '%s' "${slug//[^A-Za-z0-9._-]/_}"
 }
 
-# A skill is deployed when it is automatic, or when the host asks for it by
-# tag or by name. The Lark skills are tagged: they are not deployed unless a
-# host asks for them.
+# Whether the catalog's quick switch leaves this skill enabled. A missing
+# column defaults to yes so older catalogs remain readable. The row itself is
+# never removed by disabling it.
+skill_catalog_enabled() {
+    local catalog="$DEPLOY_SOURCE/deployment/skills.tsv" name=$1 value=''
+    [ -f "$catalog" ] || return 0
+    value=$(SKILL_CATALOG_NAME=$name awk -F '|' '
+        BEGIN { name = ENVIRON["SKILL_CATALOG_NAME"] }
+        !/^#/ && NF >= 7 && $1 == name {
+            value = $7
+            sub(/\r$/, "", value)
+            print value
+            exit
+        }
+    ' "$catalog")
+    [ -n "$value" ] || return 0
+    [ "$value" = yes ] || return 1
+    local providers="$DEPLOY_SOURCE/deployment/agents/providers.tsv" provider=''
+    local common="$DEPLOY_SOURCE/deployment/common-tools.tsv" common_switch=''
+    if [ -f "$providers" ]; then
+        provider=$(SKILL_CATALOG_NAME=$name awk -F '|' '
+            BEGIN { name = ENVIRON["SKILL_CATALOG_NAME"] }
+            !/^#/ && $1 == name {
+                value = (NF >= 16 ? $16 : "yes")
+                sub(/\r$/, "", value)
+                print value
+                exit
+            }
+        ' "$providers")
+    fi
+    [ "$provider" != no ] || return 1
+    if [ -f "$common" ]; then
+        common_switch=$(SKILL_CATALOG_NAME=$name awk -F '|' '
+            BEGIN { name = ENVIRON["SKILL_CATALOG_NAME"] }
+            !/^#/ && $1 == name {
+                value = (NF >= 7 ? $7 : "yes")
+                sub(/\r$/, "", value)
+                print value
+                exit
+            }
+        ' "$common")
+    fi
+    [ "$common_switch" != no ]
+}
+
+# A skill is deployed when it is enabled and automatic, or when the host asks
+# for it by tag or name. The Lark skills are tagged: they are not deployed
+# unless a host asks for them.
 skill_selected() {
     local name=$1 selection=$2 requested
+    skill_catalog_enabled "$name" || return 1
     [ "$selection" = auto ] && return 0
     [ -n "${DOTFILES_SKILLS:-}" ] || return 1
     requested=",${DOTFILES_SKILLS},"
@@ -213,10 +259,10 @@ EOF
 }
 
 validate_skill_catalog() {
-    local catalog="$DEPLOY_SOURCE/deployment/skills.tsv" name kind source ref path seen=' '
+    local catalog="$DEPLOY_SOURCE/deployment/skills.tsv" name kind source ref path selection enabled seen=' '
     [ -f "$catalog" ] || fail 'skill catalog is missing'
     [ ! -L "$catalog" ] || fail 'skill catalog is a symlink'
-    while IFS=$'|\r' read -r name kind source ref path selection; do
+    while IFS=$'|\r' read -r name kind source ref path selection enabled; do
         case "$name" in ''|\#*) continue ;; esac
         case " $seen " in *" $name "*) fail "duplicate skill catalog entry: $name" ;; esac
         seen="$seen$name "
@@ -225,6 +271,11 @@ validate_skill_catalog() {
         case "$selection" in
             auto|[a-z][a-z0-9-]*) ;;
             *) fail "invalid skill selection: $name" ;;
+        esac
+        [ -n "$enabled" ] || enabled=yes
+        case "$enabled" in
+            yes|no) ;;
+            *) fail "invalid skill enabled switch '$enabled': $name" ;;
         esac
         [ -n "$source" ] || fail "skill source is missing: $name"
         case "$kind" in
@@ -474,8 +525,10 @@ prepare_skill_library() {
     skill_refresh_check
     SKILL_REFRESH_OK=1
     : > "$index"
-    plan=$(while IFS=$'|\r' read -r name kind source ref path selection; do
+    plan=$(while IFS=$'|\r' read -r name kind source ref path selection enabled; do
         [[ -n "$name" && "$name" != \#* ]] || continue
+        [ -n "$enabled" ] || enabled=yes
+        [ "$enabled" = yes ] || continue
         skill_selected "$name" "$selection" || continue
         printf '%s|%s|%s|%s|%s\n' "$name" "$kind" "$source" "$ref" "$path"
     done < "$catalog" | skill_fetch_plan "$lock") || fail 'invalid skill lock'

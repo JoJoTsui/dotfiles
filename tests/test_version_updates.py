@@ -316,6 +316,7 @@ class VersionUpdateTests(unittest.TestCase):
             "claude-code": "3.0.0",
             "codex": "4.0.0",
             "kimi-code": "5.0.0",
+            "worktrunk": "0.82.0",
         }
         calls = []
 
@@ -336,11 +337,12 @@ class VersionUpdateTests(unittest.TestCase):
                 "opencode (opencode-v2) 2.0.0",
                 "claude (claude-code) 3.0.0",
                 "codex (codex) 4.0.0",
+                "worktrunk (worktrunk) 0.82.0",
             ],
             "notInstalled": [],
         })
         self.assertEqual({command[-1] for command in calls if command[1] == "list"},
-                         {"pi-coding-agent", "opencode-v2", "claude-code", "codex"})
+                         {"pi-coding-agent", "opencode-v2", "claude-code", "codex", "worktrunk"})
         self.assertNotIn("kimi-code", {command[-1] for command in calls})
 
     def test_propose_agents_reports_only_changed_pins(self):

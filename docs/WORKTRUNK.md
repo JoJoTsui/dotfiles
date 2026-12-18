@@ -20,7 +20,11 @@ form with a scoped managed-bin PATH. The executable guard keeps native Windows
 Terminal's `wt` from winning while `wt config show` still reports both shells as
 configured.
 
-The CLI's exact Pixi pin lives with the other common tools. macOS can adopt a
+The CLI's exact Pixi pin lives with the other common tools. Its
+`deployment/common-tools.tsv` row is marked `agent-tool=yes`, so a targeted
+agent update reconciles `wt` (and the Homebrew formula when adopted) only while
+the row's `enabled` switch is `yes`; a disabled tool leaves the binary, launcher,
+and plugins untouched. macOS can adopt a
 compatible command or Homebrew formula and exposes it through the common
 launcher directory. The shared skill points to the installed command's
 `wt <command> --help-page --plain` for command references. Its layout keeps the

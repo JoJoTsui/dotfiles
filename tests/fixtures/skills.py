@@ -16,8 +16,11 @@ def skill_fixture_inventory(source, library, selection=""):
     allowed = set()
     for line in (source / "deployment/skills.tsv").read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
-            name, *_origin, tag = line.split("|")
-            if not tag or tag == "auto" or name in selected or tag in selected:
+            fields = line.split("|")
+            name = fields[0]
+            tag = fields[5] if len(fields) > 5 else "auto"
+            enabled = fields[6] if len(fields) > 6 and fields[6] else "yes"
+            if enabled == "yes" and (not tag or tag == "auto" or name in selected or tag in selected):
                 allowed.add(name)
     available = {path.parent.name for path in library.glob("*/SKILL.md")}
     return (available & allowed) - disabled, disabled

@@ -54,7 +54,7 @@ payload_source_path() {
 # destination of a written skill is inspected when the skill is copied: a
 # device entry there is preserved and reported, never written through.
 payload_validate_skills() {
-    local origin=$1 name kind source ref path selection disabled=$'\n'
+    local origin=$1 name kind source ref path selection enabled disabled=$'\n'
     [ ! -L "$origin" ] || fail "agent payload source is a symlink: $origin"
     PAYLOAD_SELECTED_SKILLS=()
     if [ -f "$DEPLOY_SOURCE/deployment/disabled-skills.tsv" ]; then
@@ -62,8 +62,10 @@ payload_validate_skills() {
             disabled+="$name"$'\n'
         done < "$DEPLOY_SOURCE/deployment/disabled-skills.tsv"
     fi
-    while IFS=$'|\r' read -r name kind source ref path selection; do
+    while IFS=$'|\r' read -r name kind source ref path selection enabled; do
         case "$name" in ''|\#*) continue ;; .|*/*|*..*) fail "unsafe skill name: $name" ;; esac
+        [ -n "$enabled" ] || enabled=yes
+        [ "$enabled" = yes ] || continue
         case "$disabled" in *$'\n'"$name"$'\n'*) continue ;; esac
         skill_selected "$name" "$selection" || continue
         [ -e "$origin/$name" ] || [ -L "$origin/$name" ] || continue
@@ -798,6 +800,23 @@ payload_quarantine_disabled() {
             printf '%s|%s\n' "$root/$name" "$batch/$root/$name" >> "$batch/restore.tsv"
         done < "$catalog"
     done < "$roots"
+}
+
+# A targeted agent update refreshes only the skill trees. Shared instructions
+# and unrelated agent payload files stay for a full source apply.
+deploy_agent_skills() {
+    local payload="$DEPLOY_SOURCE/deployment/agent-payload" kind source target origin
+    validate_agent_payload
+    payload_quarantine_disabled
+    if [ "${#PAYLOAD_COPY_ROOTS[@]}" -gt 0 ] && [ "${#PAYLOAD_SELECTED_SKILLS[@]}" -gt 0 ]; then payload_compare_skills; fi
+    while IFS=$'|\r' read -r kind source target; do
+        [ "$kind" = tree ] && [ "$source" = skills ] || continue
+        mkdir -p "$HOME/$target"
+        origin=$(payload_source_path "$source")
+        payload_copy_skills "$origin" "$HOME/$target" "$target"
+    done < "$payload/targets.tsv"
+    prune_managed_skills
+    report_skill_collisions
 }
 
 deploy_agent_payload() {

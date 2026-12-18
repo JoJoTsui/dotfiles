@@ -213,15 +213,17 @@ managed launcher.
 The Homebrew-managed clients are the other half of the same rule. Homebrew
 owns an installed formula or cask: the catalog states a floor, and the
 deployment adopts what is installed without installing it. The update brings
-the device's own installation up to date first, so a client the operator
-upgraded by hand and a client the update upgraded end in the same place, and
-the deployment's launcher follows the new version. Adoption verifies that the
-resolved executable lies in the installed formula keg or staged cask before
-running its version probe. When the formula exposes a package-scoped opt
-path, the launcher follows the active keg even after a manual upgrade.
-Casks and formulae without a verified opt path use the checked, versioned
-executable. A targeted update re-adopts that executable after a manual
-upgrade and refreshes the last applied version in either case.
+the device's own installation up to date first, including enabled common tools
+marked `agent-tool=yes` that Homebrew manages (such as `worktrunk`), and never
+upgrades a disabled one. That way a client the operator upgraded by hand and a
+client the update upgraded end in the same place, and the deployment's launcher
+follows the new version. Adoption verifies that the resolved executable lies in
+the installed formula keg or staged cask before running its version probe. When
+the formula exposes a package-scoped opt path, the launcher follows the active
+keg even after a manual upgrade. Casks and formulae without a verified opt path
+use the checked, versioned executable. A targeted update re-adopts that
+executable after a manual upgrade and refreshes the last applied version in
+either case.
 
 `update` reconciles a nonempty selection in one batch. Aliases and repeated
 names resolve once in catalog order. `all` selects the clients. Name an
@@ -232,25 +234,37 @@ Inspect the selected packages and steps with
 `./bootstrap.ps1 -AgentUpdate -Agents pi,codex -Plan`.
 
 A targeted update reruns each selected provider's install and diagnostics,
-rebuilds its launchers, and merges the union of selected client settings.
-If a frozen Bun install leaves a missing or failing package entry, the
-adapter forces a reinstall of that package project and verifies the launcher.
-The DSH TUI update also reconciles its DSH runtime. On Unix, the selected
-agent's existing Worktrunk and Herdr integration steps still run. A Codex
-update restores the managed Herdr hook files when Herdr is available. On
-Windows a missing `.env_core` is restored for the Git Bash launchers. The
-update checks the existing file against the managed rendering without sourcing
-it. A different role's polling default and trailing comments are accepted.
-Other changes to the shell program stop the update and preserve the file.
-Put local shell inputs in `.config/dotfiles/env.local.sh`.
+rebuilds its launchers, and merges the selected agents' client settings and MCP
+targets. Enabled always-installed tools (`codegraph`, `fast-anything`, and
+`pnpm`) follow their provider `enabled` switches in the same update, so they are
+updated with the agents unless switched off. Enabled common tools marked
+`agent-tool=yes` in `deployment/common-tools.tsv` (`graphify`, `worktrunk`, and
+`herdr`) are reconciled through Pixi only when their `enabled` switch is `yes`;
+disabled tools and their launchers stay untouched. Enabled skills and their
+bundled CLIs are fetched from the reviewed lock and redeployed, while a skill
+switched off with its catalog `enabled` column, or by a same-named disabled
+provider or common tool, is neither fetched nor deployed. Each selected agent
+merges the targets it owns under `deployment/client-settings/targets.tsv`; the
+`agent` and `enabled` columns keep unrelated and switched-off targets out of
+the update. The `codegraph` tool switch also gates its MCP targets and embedded
+MCP defaults. If a frozen Bun install leaves a missing or failing package
+entry, the adapter forces a reinstall of that package project and verifies the
+launcher. The DSH TUI update also reconciles its DSH runtime. On Unix, the
+selected agent's existing Worktrunk and Herdr integration steps still run when
+their common-tool switches are enabled. A Codex update restores the managed
+Herdr hook files when Herdr is available. On Windows a missing `.env_core` is
+restored for the Git Bash launchers. The update checks the existing file against
+the managed rendering without sourcing it. A different role's polling default
+and trailing comments are accepted. Other changes to the shell program stop the
+update and preserve the file. Put local shell inputs in
+`.config/dotfiles/env.local.sh`.
 
-CodeGraph's independent installation and standalone registrations, configuration
-of other clients, generated skills, and shared shell drift remain for a full
-apply. The targeted client policy map under `deployment/client-settings/`
-limits which settings are merged. Their defaults use the current deployment
-profile without changing the device's Chezmoi configuration. Existing device
-values within those settings keep the same ownership policy as a full apply.
-See the
+Herdr's generated skill, shared instructions, and shared shell drift remain for
+a full apply. The targeted client policy map under `deployment/client-settings/`
+limits which settings are merged for each selected agent. Their defaults use
+the current deployment profile without changing the device's Chezmoi
+configuration. Existing device values within those settings keep the same
+ownership policy as a full apply. See the
 [paired timing measurements](verification/deployment-timing.md).
 
 `update` never invokes a vendor self-updater and never edits the device's

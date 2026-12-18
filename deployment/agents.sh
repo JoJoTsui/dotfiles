@@ -452,6 +452,14 @@ resolve_agent_selection() {
     done
     if "${DEPLOY_AGENT_UPDATE:-false}" && [ "${#DEPLOY_AGENTS[@]}" -gt 0 ]; then
         DEPLOY_TARGET_AGENTS="${DEPLOY_AGENTS[*]}"
+        # Always-installed tools follow their own catalog switch during a
+        # targeted update, just as they follow it during a full install.
+        for name in ${DEPLOY_ALWAYS_AGENTS[@]+"${DEPLOY_ALWAYS_AGENTS[@]}"}; do
+            case " $DEPLOY_TARGET_AGENTS " in
+                *" $name "*) ;;
+                *) DEPLOY_TARGET_AGENTS="$DEPLOY_TARGET_AGENTS $name" ;;
+            esac
+        done
     fi
     # The commands of every selected agent, taken from the provider the plan
     # selects on this platform.
@@ -1046,6 +1054,9 @@ herdr_generated_skills_write() {
 install_herdr_integrations() {
     local herdr helper name kind state installed=false
     local states=''
+    if declare -F common_environment_enabled >/dev/null 2>&1; then
+        common_environment_enabled herdr || return 0
+    fi
     herdr=$(command -v herdr 2>/dev/null || true)
     # The helper is the managed command the status report and the health
     # check read. The source tree holds the same bytes, so the deployment
@@ -1119,6 +1130,9 @@ install_herdr_integrations() {
 # installed through it instead of being written from this source.
 install_worktrunk_plugins() {
     local wt="${DOTFILES_COMMON_BIN:-$PIXI_HOME/bin}/wt" client
+    if declare -F common_environment_enabled >/dev/null 2>&1; then
+        common_environment_enabled worktrunk || return 0
+    fi
     [ -x "$wt" ] || wt="$PIXI_HOME/bin/wt"
     [ -x "$wt" ] || return 0
     for client in claude codex opencode pi; do

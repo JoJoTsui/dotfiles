@@ -37,7 +37,8 @@ UNIX_SOURCE_STAGES = [
 ]
 UNIX_APPLY_ONLY_STAGES = list(UNIX_SOURCE_STAGES)
 UNIX_AGENTS_ONLY_STAGES = UNIX_SOURCE_STAGES + ["install-agents"]
-UNIX_UPDATE_STAGES = ["install-managers", "prepare-agent-update", "install-agents"]
+UNIX_UPDATE_STAGES = ["install-managers", "prepare-agent-update", "update-agent-common-tools",
+                      "apply-agent-skills", "deploy-agent-skills", "install-agents"]
 # An explicit proxy installation runs before the gateway and the shell.
 UNIX_PROXY_STAGES = [
     "magpie-snapshot", "install-managers", "apply-source", "apply-source.skills",
@@ -53,7 +54,8 @@ WINDOWS_FULL_STAGES = [
 ]
 WINDOWS_APPLY_ONLY_STAGES = ["install-managers", "apply-source"]
 WINDOWS_AGENTS_ONLY_STAGES = ["install-managers", "apply-source", "install-agents"]
-WINDOWS_UPDATE_STAGES = ["install-managers", "prepare-agent-update", "install-agents"]
+WINDOWS_UPDATE_STAGES = ["install-managers", "prepare-agent-update", "update-agent-common-tools",
+                         "apply-agent-skills", "deploy-agent-skills", "install-agents"]
 WINDOWS_NO_MAGPIE_STAGES = [stage for stage in WINDOWS_FULL_STAGES if stage != "install-magpie-cli"]
 
 # The installer fixture replaces the effectful interfaces of the Unix adapter
@@ -69,6 +71,8 @@ magpie_apply() { :; }
 install_managers() { DEPLOY_CHEZMOI=/usr/bin/true; }
 prepare_skill_library() { :; }
 deploy_agent_payload() { :; }
+deploy_agent_skills() { :; }
+update_agent_common_tools() { :; }
 prune_managed_skills() { :; }
 deploy_client_settings() { :; }
 deploy_macos_config() { :; }

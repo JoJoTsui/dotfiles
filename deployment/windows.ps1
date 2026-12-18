@@ -2,6 +2,8 @@
 $script:TargetedUpdate = $false
 $script:TargetedPolicies = @()
 $script:TargetedRenderDirectory = ''
+$script:SkillLibrary = ''
+$script:Pixi = ''
 # An explicit release update runs only the manager stage for its scope. The
 # bootstrap adapter validates and sets it; an empty scope is an ordinary run.
 $script:ReleaseUpdateScope = ''
@@ -10,20 +12,46 @@ $script:TarIsGnu = $null
 
 function Test-AgentSelected($Row) {
     if ($Row.agent -in $selectedAgents) { return $true }
-    if ($script:TargetedUpdate) { return 'dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh' }
+    if ($script:TargetedUpdate) {
+        if ('dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh') { return $true }
+        # Always-installed tools follow their own catalog switch on updates too.
+        return $Row.selection -eq 'always' -and $Row.enabled -eq 'yes'
+    }
     return $Row.selection -eq 'always' -and $Row.enabled -eq 'yes'
 }
 
+function Test-CodegraphEnabled {
+    $providers = Join-Path $Source 'deployment/agents/providers.tsv'
+    if (-not [IO.File]::Exists($providers)) { return $true }
+    foreach ($line in [IO.File]::ReadAllLines($providers)) {
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        $fields = $line.Split('|')
+        if ($fields[0] -eq 'codegraph') {
+            $enabled = if ($fields.Count -gt 15 -and $fields[15]) { $fields[15] } else { 'yes' }
+            return ($enabled -ne 'no')
+        }
+    }
+    return $true
+}
 function Get-SelectedClientSettings {
+    $codegraphEnabled = Test-CodegraphEnabled
     foreach ($row in (Read-Catalog 'deployment/client-settings/targets.tsv')) {
         $bundle = if ($row.columns.Count -gt 4) { [string]$row.columns[4] } else { '' }
+        $owner = if ($row.columns.Count -gt 5 -and $row.columns[5]) { [string]$row.columns[5] } else { '-' }
+        $enabled = if ($row.columns.Count -gt 6 -and $row.columns[6]) { [string]$row.columns[6] } else { 'yes' }
+        if ($enabled -notin @('yes', 'no')) { Stop-Deployment "invalid client settings enabled switch '$enabled'" }
+        if ($enabled -eq 'no') { continue }
         if ($bundle) {
             if ($bundle -notin @('bio', 'bio-extra', 'gpu', 'desktop', 'developer', 'developer-portable')) {
                 Stop-Deployment "unknown client settings bundle: $bundle"
             }
             if ($bundle -notin $selectedBundles) { continue }
         }
-        if (-not $script:TargetedUpdate -or $row.columns[3] -in $script:TargetedPolicies) { $row }
+        if ($row.columns[3] -eq 'codegraph-mcp' -and -not $codegraphEnabled) { continue }
+        if (-not $script:TargetedUpdate) { $row; continue }
+        if ($row.columns[3] -notin $script:TargetedPolicies) { continue }
+        if ($owner -eq '-' -or $owner -notin $selectedAgents) { continue }
+        $row
     }
 }
 function Get-ClientSettingsDestination($Row) {
@@ -404,18 +432,46 @@ function Get-DotfilesStateRoot {
     if (-not $stateRoot) { $stateRoot = Join-Path $TargetHome '.local/state' }
     return $stateRoot
 }
+function Test-ProviderToolEnabled([string]$Name) {
+    $providers = Join-Path $Source 'deployment/agents/providers.tsv'
+    $common = Join-Path $Source 'deployment/common-tools.tsv'
+    foreach ($catalog in @(
+            @{ path = $providers; column = 15 },
+            @{ path = $common; column = 6 })) {
+        $catalogPath = [string]$catalog['path']; $catalogColumn = [int]$catalog['column']
+        if (-not [IO.File]::Exists($catalogPath)) { continue }
+        foreach ($line in [IO.File]::ReadAllLines($catalogPath)) {
+            if (-not $line -or $line.StartsWith('#')) { continue }
+            $fields = $line.Split('|')
+            if ($fields[0] -ne $Name) { continue }
+            $enabled = if ($fields.Count -gt $catalogColumn -and $fields[$catalogColumn]) { [string]$fields[$catalogColumn] } else { 'yes' }
+            if ($enabled -notin @('yes', 'no')) { Stop-Deployment "invalid tool enabled switch '$enabled': $Name" }
+            if ($enabled -eq 'no') { return $false }
+            break
+        }
+    }
+    return $true
+}
 function Get-SkillSelections {
     $map = @{}
+    $script:SkillEnabled = @{}
     foreach ($row in (Read-Catalog 'deployment/skills.tsv')) {
         $name = [string]$row.columns[0]
         if (-not $name -or $name.StartsWith('#')) { continue }
-        $selection = [string]$row.columns[5]; if (-not $selection) { $selection = 'auto' }
+        $selection = if ($row.columns.Count -gt 5) { [string]$row.columns[5] } else { '' }
+        if (-not $selection) { $selection = 'auto' }
+        $enabled = if ($row.columns.Count -gt 6) { [string]$row.columns[6] } else { '' }
+        if (-not $enabled) { $enabled = 'yes' }
+        if ($enabled -notin @('yes', 'no')) { Stop-Deployment "invalid skill enabled switch: $name" }
+        if (-not (Test-ProviderToolEnabled $name)) { $enabled = 'no' }
         $map[$name] = $selection
+        $script:SkillEnabled[$name] = $enabled
     }
     return $map
 }
 function Test-SkillSelected([string]$Name, $Selections) {
     if (-not $Selections.ContainsKey($Name)) { return $false }
+    if ($script:SkillEnabled.ContainsKey($Name) -and $script:SkillEnabled[$Name] -eq 'no') { return $false }
     if ($Selections[$Name] -eq 'auto') { return $true }
     $requested = ",$env:DOTFILES_SKILLS,"
     return ($requested -like "*,$($Selections[$Name]),*" -or $requested -like "*,$Name,*")
@@ -425,7 +481,16 @@ function Get-DisabledSkills {
     if (Test-Path -LiteralPath (Join-Path $Source 'deployment/disabled-skills.tsv')) {
         $disabled = @(Read-Catalog 'deployment/disabled-skills.tsv' | ForEach-Object { $_.columns[0] })
     }
-    return $disabled
+    if (Test-Path -LiteralPath (Join-Path $Source 'deployment/skills.tsv')) {
+        foreach ($row in (Read-Catalog 'deployment/skills.tsv')) {
+            if (-not $row.columns[0] -or ([string]$row.columns[0]).StartsWith('#')) { continue }
+            $enabled = if ($row.columns.Count -gt 6) { [string]$row.columns[6] } else { '' }
+            if ($enabled -eq 'no' -or -not (Test-ProviderToolEnabled ([string]$row.columns[0]))) {
+                $disabled += [string]$row.columns[0]
+            }
+        }
+    }
+    return @($disabled | Select-Object -Unique)
 }
 # The library the deployment copies the selected skills from. Only a selected
 # skill is written, so only its source is validated: a source that carries a
@@ -790,8 +855,13 @@ function Import-SkillLibrary {
     $selected = @()
     foreach ($row in (Read-Catalog 'deployment/skills.tsv')) {
         $name = [string]$row.columns[0]
-        $skillSelection = $row.columns[5]; if (-not $skillSelection) { $skillSelection = 'auto' }
         if (-not $name -or $name.StartsWith('#')) { continue }
+        $skillSelection = if ($row.columns.Count -gt 5) { [string]$row.columns[5] } else { '' }
+        if (-not $skillSelection) { $skillSelection = 'auto' }
+        $skillEnabled = if ($row.columns.Count -gt 6) { [string]$row.columns[6] } else { '' }
+        if (-not $skillEnabled) { $skillEnabled = 'yes' }
+        if ($skillEnabled -notin @('yes', 'no')) { Stop-Deployment "invalid skill enabled switch: $name" }
+        if ($skillEnabled -eq 'no' -or -not (Test-ProviderToolEnabled $name)) { continue }
         # Tagged skills are not deployed automatically; a host asks for them.
         if ($skillSelection -ne 'auto') {
             $requested = ",$env:DOTFILES_SKILLS,"
@@ -995,6 +1065,7 @@ function Merge-ClientSettings {
     # and only the Unix magpie step requests the gateway wiring.
     $env:DOTFILES_SETTINGS_KEEP_PLAIN_OPUS = '0'
     $env:DOTFILES_SETTINGS_MAGPIE = 'false'
+    $env:DOTFILES_SETTINGS_CODEGRAPH = if (Test-CodegraphEnabled) { 'yes' } else { 'no' }
     $stage = Join-Path $env:TEMP ('client-settings-' + [Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     try {
@@ -1034,7 +1105,7 @@ function Merge-ClientSettings {
         }
     } finally {
         Remove-Item -LiteralPath $stage -Recurse -Force
-        foreach ($name in @('FORMAT', 'POLICY', 'SOURCE', 'TARGET', 'BASELINE', 'OUTPUT', 'KEEP_PLAIN_OPUS', 'MAGPIE')) { [Environment]::SetEnvironmentVariable("DOTFILES_SETTINGS_$name", $null, 'Process') }
+        foreach ($name in @('FORMAT', 'POLICY', 'SOURCE', 'TARGET', 'BASELINE', 'OUTPUT', 'KEEP_PLAIN_OPUS', 'MAGPIE', 'CODEGRAPH')) { [Environment]::SetEnvironmentVariable("DOTFILES_SETTINGS_$name", $null, 'Process') }
     }
 }
 function Get-WindowsTerminalSettingsPaths {
@@ -1276,6 +1347,74 @@ function Prepare-AgentUpdate {
         Stop-Deployment '.env_core failed the Git Bash check; preserve local shell inputs in .config/dotfiles/env.local.sh and restore the managed environment before updating'
     } finally {
         $script:FailureCode = $savedFailureCode
+    }
+}
+function Import-AgentSkills {
+    Import-SkillLibrary
+}
+function Copy-AgentSkills {
+    $script:Step = 'deploy-agent-skills'
+    if ($script:SkillLibrary) { Assert-SkillSource $script:SkillLibrary }
+    $disabled = Get-DisabledSkills
+    $backup = $null
+    $selections = Get-SkillSelections
+    $script:SkillWritten = @()
+    $script:PreviousManaged = @(Get-ManagedSkillRows)
+    foreach ($row in (Read-Catalog 'deployment/agent-payload/discovery-roots.tsv')) {
+        $root = [string]$row.columns[0]; Assert-Relative $root
+        foreach ($name in $disabled) {
+            Assert-Relative $name
+            $target = Join-Path $TargetHome "$root/$name"
+            Assert-SafePath $target
+            if (-not (Test-Path -LiteralPath $target)) { continue }
+            if (-not $backup) { $backup = Join-Path $TargetHome ('.local/state/dotfiles/disabled-integrations/skills.' + [Guid]::NewGuid().ToString('N')) }
+            $saved = Join-Path $backup "$root/$name"
+            Assert-SafePath $saved
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($saved)) | Out-Null
+            Move-Item -LiteralPath $target -Destination $saved
+            Add-Content -LiteralPath (Join-Path $backup 'restore.tsv') -Value "$root/$name|$saved"
+        }
+    }
+    foreach ($row in (Read-Catalog 'deployment/agent-payload/targets.tsv')) {
+        if ($row.columns[0] -ne 'tree' -or $row.columns[1] -ne 'skills') { continue }
+        $root = [string]$row.columns[2]
+        Assert-Relative $root
+        $to = Join-Path $TargetHome $root
+        Assert-SafePath $to
+        $from = if ($script:SkillLibrary) { $script:SkillLibrary } else { Join-Path $Source "deployment/agent-payload/$($row.columns[1])" }
+        [IO.Directory]::CreateDirectory($to) | Out-Null
+        foreach ($entry in (Get-ChildItem -LiteralPath $from -Force)) {
+            if ($disabled -contains $entry.Name) { continue }
+            if (-not (Test-SkillSelected $entry.Name $selections)) { continue }
+            Copy-ManagedSkill $entry.FullName (Join-Path $to $entry.Name) $entry.Name $root
+        }
+    }
+    Complete-SkillInventory
+}
+function Update-AgentCommonTools {
+    # Windows Pixi environments use the same enabled agent-tool manifest as Unix.
+    $pixi = if ($script:Pixi) { $script:Pixi } else { Get-Input 'DOTFILES_PIXI_BIN' (Join-Path $roots.pixi 'bin/pixi.exe') }
+    if (-not [IO.File]::Exists($pixi)) {
+        [Console]::Error.WriteLine('dotfiles: managed Pixi is missing; skipped agent common tools update')
+        return
+    }
+    $stage = Get-Scratch 'agent-tools'
+    try {
+        $manifest = Join-Path $stage 'agent-tools.toml'
+        $bundles = if ($selectedBundles.Count) { $selectedBundles -join ',' } else { 'none' }
+        Invoke-Tool $pixi @('exec', '--spec', ('python==' + (Get-Pin 'python')), 'python',
+            (Join-Path $Source 'deployment/render_agent_tools.py'),
+            '--catalog', (Join-Path $Source 'deployment/common-tools.tsv'),
+            '--platform', 'windows', '--arch', 'x86_64', '--t9k', '0',
+            '--bundles', $bundles, '--output', $manifest) -Quiet | Out-Null
+        if ([IO.File]::ReadAllText($manifest) -match '(?m)^\[envs\.') {
+            Invoke-Tool $pixi @('exec', '--spec', ('python==' + (Get-Pin 'python')), 'python',
+                (Join-Path $Source 'deployment/merge_pixi.py'), $manifest,
+                (Join-Path $roots.pixi 'manifests/pixi-global.toml')) -Quiet | Out-Null
+            Invoke-Tool $pixi @('global', 'sync') -Quiet | Out-Null
+        }
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 function Apply-Source {

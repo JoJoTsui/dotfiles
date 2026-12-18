@@ -238,7 +238,7 @@ class HerdrSelectionTests(unittest.TestCase, HerdrFixture):
         installed = sorted(path.name for path in self.fixture.marker.iterdir())
         self.assertEqual(installed, ["codex"])
 
-    def test_targeted_codex_update_repairs_herdr_hook_without_updating_shared_skills(self):
+    def test_targeted_codex_update_repairs_herdr_hook_and_enabled_skills(self):
         with tempfile.TemporaryDirectory(prefix="dotfiles-targeted-herdr-") as temporary:
             fixture = HerdrFixture()
             fixture.build(Path(temporary))
@@ -252,7 +252,8 @@ class HerdrSelectionTests(unittest.TestCase, HerdrFixture):
                              ".local/bin/with-proxy", ".local/bin/dotfiles-codex-resume"):
                 self.assertTrue(os.access(fixture.home / relative, os.X_OK), relative)
             self.assertIn("herdr-codex-resume.sh", (fixture.home / ".codex/hooks.json").read_text())
-            self.assertFalse((fixture.home / ".agents/skills").exists())
+            # Enabled skills and their bundled CLIs are refreshed by the update.
+            self.assertTrue((fixture.home / ".agents/skills/tdd/SKILL.md").is_file())
 
 
 @unittest.skipUnless(shutil.which("chezmoi"), "the deployment boundary requires chezmoi")
@@ -713,7 +714,7 @@ class HerdrCodexHookTests(unittest.TestCase, HerdrFixture):
         hooks = json.loads((self.fixture.home / ".codex/hooks.json").read_bytes())
         self.assertEqual(hooks["hooks"]["SessionStart"][-1]["hooks"][-1]["command"],
                          'bash "$HOME/.codex/herdr-codex-resume.sh"')
-        self.assertFalse((self.fixture.home / ".agents/skills").exists())
+        self.assertTrue((self.fixture.home / ".agents/skills/tdd/SKILL.md").is_file())
 
     def test_a_registration_failure_can_be_retried_without_reinstalling_codex(self):
         arguments = ("--agents-only", "--agents", "codex")

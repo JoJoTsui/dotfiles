@@ -47,13 +47,14 @@ class SkillFetchTests(unittest.TestCase):
         # The catalog carries a selection column; these rows are automatic
         # unless a test names its own selection.
         rows = [row if len(row.split('|')) >= 6 else row + '|auto' for row in rows]
-        self.catalog.write_text("# name|kind|source|ref|path|selection\n" + "\n".join(rows) + "\n")
+        self.catalog.write_text("# name|kind|source|ref|path|selection|enabled\n" + "\n".join(rows) + "\n")
         if reviewed:
             # Fetch fixtures pin the actual local bytes. Catalog-validation and
             # hermetic-library cases do not need an upstream lock.
             pins = []
             for row in rows:
-                name, kind, source, ref, _, selection = row.split('|')
+                fields = row.split('|')
+                name, kind, source, ref, selection = fields[0], fields[1], fields[2], fields[3], fields[5]
                 if kind == "git":
                     pin = subprocess.check_output(
                         ["git", "-C", source, "rev-parse", ref], text=True).strip()
@@ -674,6 +675,118 @@ prepare_skill_library
         self.assertIn('checksum mismatch', result.stderr)
         result = self.run_script('prepare_skill_library', env={'DOTFILES_SKILLS_REFRESH': '0'})
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_disabled_skill_is_not_fetched_or_refreshed(self):
+        disabled_repo = self.make_git_repo("impeccable-disabled", "skills/impeccable")
+        enabled_repo = self.make_git_repo("demo-enabled", "skills/demo")
+        launcher = disabled_repo / "skills/impeccable/scripts/impeccable"
+        launcher.parent.mkdir()
+        launcher.write_text("#!/bin/sh\necho old\n", encoding="utf-8")
+        launcher.chmod(0o755)
+        subprocess.run(["git", "-C", str(disabled_repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(disabled_repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qm", "cli"], check=True)
+        old_disabled = subprocess.check_output(["git", "-C", str(disabled_repo), "rev-parse", "HEAD"], text=True).strip()
+        old_enabled = subprocess.check_output(["git", "-C", str(enabled_repo), "rev-parse", "HEAD"], text=True).strip()
+        self.write_catalog(f"impeccable|git|{disabled_repo}|main|skills/impeccable|auto|no",
+                           f"demo|git|{enabled_repo}|main|skills/demo|auto|yes")
+        lock = self.catalog.parent / "skills.lock.tsv"
+        lock.write_text(
+            "# Reviewed source snapshot: name|kind|source|git commit or archive SHA-256|selection\n"
+            f"impeccable|git|{disabled_repo}|{old_disabled}|auto\n"
+            f"demo|git|{enabled_repo}|{old_enabled}|auto\n", encoding="utf-8")
+        for repo, relative, body in ((disabled_repo, "skills/impeccable/scripts/impeccable", "echo new\n"),
+                                     (enabled_repo, "skills/demo/note.md", "new\n")):
+            (repo / relative).write_text(body, encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "commit", "-qm", "update"], check=True)
+        new_enabled = subprocess.check_output(["git", "-C", str(enabled_repo), "rev-parse", "HEAD"], text=True).strip()
+        result = subprocess.run(
+            [sys.executable, str(SOURCE / "deployment/update_skills.py"), "refresh",
+             "--catalog", str(self.catalog), "--lock", str(lock), "--no-drift"],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pins = {}
+        for line in lock.read_text().splitlines():
+            if line and not line.startswith("#"):
+                fields = line.split("|")
+                pins[fields[0]] = fields
+        self.assertEqual(pins["impeccable"][3], old_disabled)
+        self.assertEqual(pins["demo"][3], new_enabled)
+        result = self.run_script('prepare_skill_library && printf "%s" "$PAYLOAD_SKILLS_DIR"',
+                                 env={"DOTFILES_SKILLS": "impeccable"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        library = Path(result.stdout.strip().splitlines()[-1])
+        self.assertFalse((library / "impeccable").exists())
+        self.assertTrue((library / "demo/SKILL.md").is_file())
+
+    def test_disabled_skill_is_not_deployed_even_when_selected(self):
+        repo = self.make_git_repo("disabled-copy", "skills/impeccable")
+        self.write_catalog(f"impeccable|git|{repo}|main|skills/impeccable|auto|no")
+        self.deploy_skill_payload()
+        self.assertFalse((self.root / ".agents/skills/impeccable").exists())
+
+    def test_provider_tool_switch_skips_its_skill_refresh_and_fetch(self):
+        repo = self.make_git_repo("fast-tool", "skills/fast-anything")
+        self.write_catalog(f"fast-anything|git|{repo}|main|skills/fast-anything|auto|yes")
+        lock = self.catalog.parent / "skills.lock.tsv"
+        old = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        providers = self.catalog.parent / "agents/providers.tsv"
+        providers.parent.mkdir()
+        providers.write_text(
+            "agent|provider|package|kind|version|policy|commands|platforms|order|selection|herdr|node|trusted|lock|diagnostic|enabled\n"
+            "fast-anything|bun|@el4cteo/fast-anything|-|1.8.1|exact|fast-anything|all|1|always|-|18.0.0|-|lock|-|no\n")
+        (repo / "skills/fast-anything/note.md").write_text("new\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qm", "update"], check=True)
+        result = subprocess.run(
+            [sys.executable, str(SOURCE / "deployment/update_skills.py"), "refresh",
+             "--catalog", str(self.catalog), "--lock", str(lock), "--no-drift"],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = next(line.split("|") for line in lock.read_text().splitlines()
+                   if line.startswith("fast-anything|"))
+        self.assertEqual(row[3], old)
+        result = self.run_script('prepare_skill_library && printf "%s" "$PAYLOAD_SKILLS_DIR"',
+                                 env={"DOTFILES_SKILLS": "fast-anything"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        library = Path(result.stdout.strip().splitlines()[-1])
+        self.assertFalse((library / "fast-anything").exists())
+
+    def test_common_tool_switch_skips_its_skill_fetch(self):
+        repo = self.make_git_repo("graphify-tool", "skills/graphify")
+        self.write_catalog(f"graphify|git|{repo}|main|skills/graphify|auto|yes")
+        (self.catalog.parent / "common-tools.tsv").write_text(
+            "graphify|graphifyy==0.9.130|graphify=graphify|all|yes||no|yes\n", encoding="utf-8")
+        result = self.run_script('prepare_skill_library && printf "%s" "$PAYLOAD_SKILLS_DIR"',
+                                 env={"DOTFILES_SKILLS": "graphify"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        library = Path(result.stdout.strip().splitlines()[-1])
+        self.assertFalse((library / "graphify").exists())
+
+    def test_targeted_skill_deploy_copies_only_enabled_skills(self):
+        repo = self.make_git_repo("targeted-skills", "skills/demo")
+        self.write_catalog(f"demo|git|{repo}|main|skills/demo|auto|yes",
+                           f"impeccable|git|{repo}|main|skills/demo|auto|no")
+        payload = self.catalog.parent / "agent-payload"
+        payload.mkdir(exist_ok=True)
+        (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n", encoding="utf-8")
+        shutil.copy2(SOURCE / "deployment/skill_compare.py", self.catalog.parent / "skill_compare.py")
+        env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
+               "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
+               "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
+        result = self.run_script("prepare_skill_library\ndeploy_agent_skills\n", env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.root / ".agents/skills/demo/SKILL.md").is_file())
+        self.assertFalse((self.root / ".agents/skills/impeccable").exists())
+
+    def test_catalog_rejects_an_unknown_enabled_switch(self):
+        self.write_catalog("demo|git|https://example.invalid/r|main|skills/demo|auto|maybe", reviewed=False)
+        result = self.run_script("validate_skill_catalog")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid skill enabled switch 'maybe'", result.stderr)
 
     def test_explicit_refresh_changes_only_lock_and_fails_atomically(self):
         repo = self.make_git_repo('demo-repo')

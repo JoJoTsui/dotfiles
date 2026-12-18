@@ -15,8 +15,11 @@ Review generated Herdr instructions against the installed binary.
 ## The selection rules
 
 Use the [selection tests](../tests/test_skill_selection.py) to check defaults,
-tags, individual names and pruning. Choose `lark-openapi-explorer` for raw
-OpenAPI exploration and `lark-meeting` for records and minutes.
+tags, individual names and pruning. Each [catalog](../deployment/skills.tsv) row
+also carries an `enabled` switch. Turning a skill off keeps its row but skips
+deployment, fetch, refresh, and its bundled CLI updates. Choose
+`lark-openapi-explorer` for raw OpenAPI exploration and `lark-meeting` for
+records and minutes.
 Install the upstream plugin for `academic-pipeline` and its shared handoff
 schemas, commands and hooks.
 
