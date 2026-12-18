@@ -148,6 +148,24 @@ files. Review executor changes in [wiring.tsv](../deployment/magpie/wiring.tsv)
 separately from [supervision.tsv](../deployment/magpie/supervision.tsv).
 Check live wiring with `dotfiles-magpie status` before relying on a supervisor.
 
+### Provider switches
+
+The `enabled` column in [providers.tsv](../deployment/magpie/providers.tsv) is
+the quick switch for a provider and every model that names it. Set the row to
+`no` and apply. The apply turns the Magpie provider off with `magpie provider
+off` (the same switch the GUI shows), removes direct picks and provider
+visibility from Magpie's settings, drops the provider's model roles from every
+routing group, and skips its context specs and test roles. Set it back to `yes`
+and apply to turn the provider on and restore all of those catalog rows without
+another edit. The rows stay in the catalogs while the provider is off, so
+`status` reports `provider|<role>|disabled|switched off`, `providers` reports
+`disabled`, and `test` skips the disabled roles.
+
+The repository ships `kimi-code-cn` with `enabled=no`: the ended Kimi
+subscription's provider and its `k3.1-pro` and `kimi-for-coding` models are off
+in the Magpie app and hidden from the routing groups, picks, visibility and
+contexts until that one field changes to `yes`.
+
 Hiding `group/chatgpt` also hid its models from `/v1/models`,
 which the next apply needs to resolve group members. Use
 [families.tsv](../deployment/magpie/families.tsv) for routes whose membership
@@ -608,10 +626,12 @@ from the configuration, which holds the official provider's key.
 | Route | Members in drain order | Intended work |
 | --- | --- | --- |
 | `group/workhorse` | [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go), DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`) | Daily implementation, tests and helper tasks. Both members request max effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
-| `group/advisor` | ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, MiniMax M4 at max when served, Kimi K3.1 Pro at max | Native advice, OpenCode review and independent verification |
-| `group/conductor` | ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, subscription Sol at medium, MiniMax M4 at max when served, Kimi K3.1 Pro at max | Planning, repeated failures and Codex checkpoints |
+| `group/advisor` | ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, MiniMax M4 at max when served, Kimi K3.1 Pro at max when its provider switch is on | Native advice, OpenCode review and independent verification |
+| `group/conductor` | ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, subscription Sol at medium, MiniMax M4 at max when served, Kimi K3.1 Pro at max when its provider switch is on | Planning, repeated failures and Codex checkpoints |
 
-The three groups omit Zed. Conductor and advisor use OpenAI API Astra only
+The three groups omit Zed. The shipped `kimi-code-cn` switch is `no`, so the
+effective groups also omit Kimi K3.1 Pro until the provider row is enabled
+again. Conductor and advisor use OpenAI API Astra only
 as the fallback behind subscription Astra, so they still serve Astra when
 the ChatGPT quota is exhausted. A user can still select other routes,
 including `group/openai-stack`, explicitly. These choices limit the default
@@ -741,7 +761,30 @@ turning one off is a catalog edit.
 Magpie owns provider accounts and keys. The apply uses an existing provider
 as it is and never passes a key to a command. The provider catalog's source
 fields describe the device stores; the `providers` status command can check
-whether those sources resolve without reporting their values.
+whether those sources resolve without reporting their values. A provider with
+`enabled=no` needs no credential: its key stays stored but unused while the
+provider is switched off, and turning the switch back on restores its models.
+
+### Switching a provider off
+
+Edit only the `enabled` cell of one row in
+[providers.tsv](../deployment/magpie/providers.tsv), from `yes` to `no` or
+back, then apply (`dotfiles-magpie apply`, or the bootstrap's `magpie-apply`
+step). For example, the Kimi subscription's row is:
+
+```text
+kimi-code-cn|kimi-code-cn|env:KIMI_CODE_CN_API_KEY|yes|no
+```
+
+The apply reads Magpie's own provider switch state and invokes `magpie
+provider off <preset>` or `magpie provider on <preset>` only when it differs,
+so repeating an apply writes nothing. It switches the provider off in the app,
+removes the provider's direct picks and visibility names from Magpie's
+`settings.json`, removes its model roles from the groups, and skips its
+context specs. `status` fails when a disabled provider is still on or an
+enabled provider is switched off; both say so on the provider line. A provider
+that has never been provisioned is reported `disabled` without requiring its
+key.
 
 For an unprovisioned provider, `providers` and `status` report `unsafe` when
 the source is a symlink, is unreadable, belongs to another user or allows
@@ -1086,7 +1129,7 @@ serve, and a gateway route the deployment offers under an id the gateway does
 not publish. Each finding fails the status, because a picker that offers a
 route the gateway cannot serve is a silent failure.
 `providers` prints the catalog with the state of each credential source and
-never a value.
+never a value; a switched-off provider's credential cell is `disabled`.
 
 `apply` runs the same engine as the deployment step and wires the
 Magpie-owned agents. The repo-owned Claude Code and Pi settings migrate
@@ -1129,7 +1172,9 @@ path before relying on the new policy.
 ### `dotfiles-magpie test`
 
 `test [role…]` sends one completion to each requested model role, or to every
-role in `models.tsv` when none is named. A role is tested through the **first
+role in `models.tsv` when none is named. A role whose candidates all belong to
+a switched-off provider is skipped by the default run; naming it explicitly
+reports `provider is switched off`. A role is tested through the **first
 candidate the gateway serves**, resolved from `GET /v1/models`, so OpenCode Go
 is tested through `opencode-go/deepseek-v4.1-flash` and never through its
 Gemini API. Each role gets one short turn against

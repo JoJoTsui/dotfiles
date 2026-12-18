@@ -126,6 +126,33 @@ magpie_csv_contains() {
     return 1
 }
 
+# Whether a provider preset is switched off in providers.tsv. A disabled
+# provider keeps its rows so flipping the one field back restores its models:
+# every model that names the provider is ignored while it is off.
+magpie_provider_disabled() {
+    magpie_list_contains "${MAGPIE_PROVIDER_DISABLED_IDS:-}" "$1"
+}
+
+# A picked list with direct models of switched-off providers removed. Group
+# and gateway route entries stay; group resolution applies the same switch to
+# their members.
+magpie_picked_effective() {
+    local entries=$1 out='' entry provider
+    local -a entry_list
+    IFS=, read -r -a entry_list <<< "$entries"
+    for entry in "${entry_list[@]}"; do
+        [ -n "$entry" ] || continue
+        case "$entry" in
+            group/*|auto/*) ;;
+            *)
+                provider=${entry%%/*}
+                magpie_provider_disabled "$provider" && continue ;;
+        esac
+        out="${out:+$out,}$entry"
+    done
+    printf '%s' "$out"
+}
+
 # The value of one "|key=value|" list entry.
 magpie_list_value() {
     local list=$1 key=$2 rest
@@ -739,7 +766,8 @@ magpie_picked_write() {
             if magpie_minimax_code_skipped "${MAGPIE_PICKED_AGENT[index]}"; then continue; fi
             if magpie_opencode_skipped "${MAGPIE_PICKED_AGENT[index]}"; then continue; fi
             if magpie_codex_profile_skipped "${MAGPIE_PICKED_AGENT[index]}"; then continue; fi
-            printf '%s|%s\n' "${MAGPIE_PICKED_AGENT[index]}" "${MAGPIE_PICKED_MODELS[index]}"
+            printf '%s|%s\n' "${MAGPIE_PICKED_AGENT[index]}" \
+                "$(magpie_picked_effective "${MAGPIE_PICKED_MODELS[index]}")"
         done
     } > "$input" || { rm -f "$input"; return 1; }
     "$python" - "$settings" "$input" <<'PYTHON'
@@ -819,20 +847,23 @@ magpie_account_home() {
     esac
 }
 
-# The provider catalog: role, Magpie provider, key source, required.
+# The provider catalog: role, Magpie provider, key source, required, enabled.
 magpie_catalog_providers() {
-    local file=$1 line role preset source required
+    local file=$1 line role preset source required enabled
     local variable rest path key
-    MAGPIE_PROVIDER_ROLE=(); MAGPIE_PROVIDER_PRESET=(); MAGPIE_PROVIDER_SOURCE=(); MAGPIE_PROVIDER_REQUIRED=()
+    MAGPIE_PROVIDER_ROLE=(); MAGPIE_PROVIDER_PRESET=(); MAGPIE_PROVIDER_SOURCE=(); MAGPIE_PROVIDER_REQUIRED=(); MAGPIE_PROVIDER_ENABLED=()
     MAGPIE_PROVIDER_ROLES=''
     MAGPIE_PROVIDER_PRESET_ROWS=''
     MAGPIE_PROVIDER_PRESET_IDS=''
+    MAGPIE_PROVIDER_ENABLED_IDS=''
+    MAGPIE_PROVIDER_DISABLED_IDS=''
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
-        magpie_row_fields "$line" 4 provider || return 1
+        magpie_row_fields "$line" 5 provider || return 1
         role=${MAGPIE_ROW_FIELDS[0]}; preset=${MAGPIE_ROW_FIELDS[1]}
         source=${MAGPIE_ROW_FIELDS[2]}; required=${MAGPIE_ROW_FIELDS[3]}
+        enabled=${MAGPIE_ROW_FIELDS[4]}
         magpie_name_ok "$role" || { magpie_fail "invalid provider role: $role"; return 1; }
         if magpie_list_contains "$MAGPIE_PROVIDER_ROLES" "$role"; then
             magpie_fail "duplicate provider role: $role"
@@ -871,11 +902,20 @@ magpie_catalog_providers() {
             yes|no) ;;
             *) magpie_fail "invalid provider required flag: $required"; return 1 ;;
         esac
+        case "$enabled" in
+            yes|no) ;;
+            *) magpie_fail "invalid provider enabled flag: $enabled"; return 1 ;;
+        esac
         MAGPIE_PROVIDER_ROLE+=("$role"); MAGPIE_PROVIDER_PRESET+=("$preset")
         MAGPIE_PROVIDER_SOURCE+=("$source"); MAGPIE_PROVIDER_REQUIRED+=("$required")
+        MAGPIE_PROVIDER_ENABLED+=("$enabled")
         MAGPIE_PROVIDER_ROLES="$MAGPIE_PROVIDER_ROLES|$role|"
         MAGPIE_PROVIDER_PRESET_ROWS="$MAGPIE_PROVIDER_PRESET_ROWS|$role=$preset|"
         MAGPIE_PROVIDER_PRESET_IDS="$MAGPIE_PROVIDER_PRESET_IDS|$preset|"
+        case "$enabled" in
+            yes) MAGPIE_PROVIDER_ENABLED_IDS="$MAGPIE_PROVIDER_ENABLED_IDS|$preset|" ;;
+            no) MAGPIE_PROVIDER_DISABLED_IDS="$MAGPIE_PROVIDER_DISABLED_IDS|$preset|" ;;
+        esac
     done < "$file"
     return 0
 }
@@ -2142,6 +2182,39 @@ magpie_provider_present() {
     magpie_run provider "$1" >/dev/null 2>&1
 }
 
+# Whether Magpie's store has switched one provider off: off, on, or missing
+# when the store or provider entry cannot say. An unreadable store fails
+# closed, so apply never guesses the switch state.
+magpie_provider_switch_state() {
+    local preset=$1 file python
+    file="${XDG_CONFIG_HOME:-$HOME/.config}/magpie/providers.json"
+    [ -e "$file" ] || { printf 'missing'; return 0; }
+    python=$(magpie_python) || return 1
+    "$python" - "$file" "$preset" <<'PYTHON'
+import json
+import sys
+
+path, wanted = sys.argv[1:]
+try:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+except FileNotFoundError:
+    print("missing")
+    raise SystemExit(0)
+except Exception:
+    raise SystemExit(1)
+providers = data.get("providers") if isinstance(data, dict) else None
+if not isinstance(providers, list):
+    print("missing")
+    raise SystemExit(0)
+for provider in providers:
+    if isinstance(provider, dict) and provider.get("id") == wanted:
+        print("off" if provider.get("off") is True else "on")
+        raise SystemExit(0)
+print("missing")
+PYTHON
+}
+
 # The ChatGPT account the gateway reports, read once per run: the presence
 # check and the allowance measure ask the same question. The read happens in
 # the shell that owns the answer, so a later question reuses it.
@@ -2315,6 +2388,7 @@ magpie_visible_names_for() {
             models=$(magpie_list_value "$MAGPIE_GROUP_MODELS" "$name" || true)
             [ -n "$models" ] || continue
         elif magpie_list_contains "$MAGPIE_PROVIDER_PRESET_IDS" "$name"; then
+            magpie_provider_disabled "$name" && continue
             magpie_list_contains "$MAGPIE_PROVIDER_READY" "$name" || continue
         elif magpie_list_contains "$MAGPIE_FAMILY_NAMES" "$name"; then
             id=''
@@ -2461,6 +2535,7 @@ magpie_role_servable() {
             *'?'*) id=${candidate%?} ;;
         esac
         provider=${id%%/*}
+        magpie_provider_disabled "$provider" && continue
         magpie_list_contains "$ready" "$provider" || continue
         servable="$servable$id,"
     done
@@ -2479,6 +2554,7 @@ magpie_role_models() {
         esac
         bare=${id#*/}
         provider=${id%%/*}
+        magpie_provider_disabled "$provider" && continue
         magpie_list_contains "$ready" "$provider" || continue
         if magpie_list_contains "$live" "$id" || magpie_list_contains "$live" "$bare"; then
             matched="$matched$id,"
@@ -2498,6 +2574,26 @@ magpie_role_optional() {
             [ "${MAGPIE_MODEL_REQUIRED[index]}" = no ]
             return $?
         fi
+    done
+    return 1
+}
+
+# Whether every candidate of one model role belongs to a switched-off
+# provider. Such a role is skipped by a group even when the role is required:
+# the provider switch removes the member from the route.
+magpie_role_disabled() {
+    local role=$1 index candidates candidate provider active=no
+    local -a candidate_list
+    for (( index=0; index<${#MAGPIE_MODEL_ROLE[@]}; index++ )); do
+        [ "${MAGPIE_MODEL_ROLE[index]}" = "$role" ] || continue
+        candidates=${MAGPIE_MODEL_CANDIDATES[index]}
+        IFS=, read -r -a candidate_list <<< "$candidates"
+        for candidate in "${candidate_list[@]}"; do
+            provider=${candidate%%/*}
+            magpie_provider_disabled "$provider" || active=yes
+        done
+        [ "$active" = no ]
+        return $?
     done
     return 1
 }
@@ -2532,6 +2628,11 @@ magpie_group_models_for() {
             *)
                 status=$(magpie_list_value "$MAGPIE_ROLE_STATUS" "$member_role") || return 1
                 if [ "$status" != resolved ]; then
+                    if magpie_role_disabled "$member_role"; then
+                        printf 'dotfiles: magpie: the member %s of %s belongs to a switched-off provider; skipped\n' \
+                            "$member_role" "$id" >&2
+                        continue
+                    fi
                     if magpie_role_optional "$member_role"; then
                         printf 'dotfiles: magpie: the optional member %s of %s is not served; skipped\n' \
                             "$member_role" "$id" >&2
@@ -2605,6 +2706,7 @@ magpie_group_providers() {
                 for candidate in "${MAGPIE_LOCAL_CANDIDATES[@]}"; do
                     provider=${candidate%%/*}
                     provider=${provider%%\?*}
+                    magpie_provider_disabled "$provider" && continue
                     used="$used|$provider|"
                 done ;;
         esac
@@ -3735,14 +3837,17 @@ magpie_codex_supervisor_state() {
 # order, the wiring, the proxy, the DSH compaction group, the MiniMax Code
 # advisor, and the guard result.
 magpie_state_content() {
-    local guard=$1 index role group agent provider recorded
+    local guard=$1 index role group agent provider recorded enabled
     {
         printf '# Magpie apply state. The deployment owns this file.\n'
         printf '# kind|key|value\n'
         for (( index=0; index<${#MAGPIE_PROVIDER_ROLE[@]}; index++ )); do
             role=${MAGPIE_PROVIDER_ROLE[index]}
             provider=${MAGPIE_PROVIDER_PRESET[index]}
-            if magpie_list_contains "$MAGPIE_PROVIDER_PRESENT" "$provider"; then
+            enabled=${MAGPIE_PROVIDER_ENABLED[index]}
+            if [ "$enabled" = no ]; then
+                printf 'provider|%s|disabled\n' "$role"
+            elif magpie_list_contains "$MAGPIE_PROVIDER_PRESENT" "$provider"; then
                 printf 'provider|%s|present\n' "$role"
             else
                 printf 'provider|%s|missing\n' "$role"
@@ -4339,10 +4444,35 @@ plugin-add:$name"
     for (( index=0; index<${#MAGPIE_PROVIDER_ROLE[@]}; index++ )); do
         role=${MAGPIE_PROVIDER_ROLE[index]}; preset=${MAGPIE_PROVIDER_PRESET[index]}
         source=${MAGPIE_PROVIDER_SOURCE[index]}; required=${MAGPIE_PROVIDER_REQUIRED[index]}
+        enabled=${MAGPIE_PROVIDER_ENABLED[index]}
+        if [ "$enabled" = no ]; then
+            if magpie_provider_present "$preset"; then
+                state=$(magpie_provider_switch_state "$preset") ||
+                    { magpie_fail "cannot read the switch state of the Magpie provider $preset"; return 1; }
+                if [ "$state" = off ]; then
+                    printf 'dotfiles: magpie: the provider %s is disabled and switched off\n' "$role"
+                else
+                    change="$change
+provider-off:$role"
+                    printf 'dotfiles: magpie: the provider %s will be switched off\n' "$role"
+                fi
+            else
+                printf 'dotfiles: magpie: the provider %s is disabled\n' "$role"
+            fi
+            continue
+        fi
         if magpie_provider_present "$preset"; then
+            state=$(magpie_provider_switch_state "$preset") ||
+                { magpie_fail "cannot read the switch state of the Magpie provider $preset"; return 1; }
+            if [ "$state" = off ]; then
+                change="$change
+provider-on:$role"
+                printf 'dotfiles: magpie: the provider %s will be switched on\n' "$role"
+            else
+                printf 'dotfiles: magpie: the provider %s is present\n' "$role"
+            fi
             MAGPIE_PROVIDER_PRESENT="$MAGPIE_PROVIDER_PRESENT|$preset|"
             MAGPIE_PROVIDER_READY="$MAGPIE_PROVIDER_READY|$preset|"
-            printf 'dotfiles: magpie: the provider %s is present\n' "$role"
             continue
         fi
         if [ "$source" = codex-account ]; then
@@ -4425,19 +4555,30 @@ $role (source: $source; variable: $variable)"
     magpie_codex_scope_preflight "$codex_before" "$codex_auth_before" || return 1
 
     # Model discovery depends on an account provider being registered first.
-    # Back up and guard Codex before this one credential-free mutation; if a
-    # later model check fails the provider and backup remain for the next run.
-    if printf '%s\n' "$change" | grep -q '^provider:'; then
+    # Back up and guard Codex before these credential-free mutations; if a
+    # later model check fails the provider changes and backup remain for the
+    # next run.
+    if printf '%s\n' "$change" | grep -q '^provider'; then
         DEPLOY_STEP=magpie-apply.backup
         backup=$(magpie_backup_create "$(magpie_backup_stamp)" "${DEPLOY_MAGPIE_BACKUP_SOURCE:-$HOME}") || return 1
         printf 'dotfiles: magpie: the client files are backed up in %s\n' "$backup"
         DEPLOY_STEP=magpie-apply.providers
         while IFS= read -r entry; do
-            case "$entry" in provider:*) ;; *) continue ;; esac
-            role=${entry#provider:}
+            case "$entry" in provider:*|provider-off:*|provider-on:*) ;; *) continue ;; esac
+            case "$entry" in
+                provider:*)
+                    role=${entry#provider:}
+                    action=add ;;
+                provider-off:*)
+                    role=${entry#provider-off:}
+                    action=off ;;
+                provider-on:*)
+                    role=${entry#provider-on:}
+                    action=on ;;
+            esac
             preset=$(magpie_list_value "$MAGPIE_PROVIDER_PRESET_ROWS" "$role")
             preset=${preset#*=}
-            if magpie_run provider add "$preset" >/dev/null; then
+            if magpie_run provider "$action" "$preset" >/dev/null; then
                 status=0
             else
                 status=$?
@@ -4452,9 +4593,18 @@ $role (source: $source; variable: $variable)"
                 magpie_fail 'the Codex authentication changed during the apply; the backup is kept'
                 return 1
             fi
-            [ "$status" = 0 ] || { magpie_fail "cannot add the Magpie provider $preset"; return 1; }
-            MAGPIE_PROVIDER_PRESENT="$MAGPIE_PROVIDER_PRESENT|$preset|"
-            printf 'dotfiles: magpie: the provider %s was added\n' "$preset"
+            case "$action" in
+                add) message="cannot add the Magpie provider $preset" ;;
+                off) message="cannot switch off the Magpie provider $preset" ;;
+                on) message="cannot switch on the Magpie provider $preset" ;;
+            esac
+            [ "$status" = 0 ] || { magpie_fail "$message"; return 1; }
+            if [ "$action" = add ]; then
+                MAGPIE_PROVIDER_PRESENT="$MAGPIE_PROVIDER_PRESENT|$preset|"
+                printf 'dotfiles: magpie: the provider %s was added\n' "$preset"
+            else
+                printf 'dotfiles: magpie: the provider %s was switched %s\n' "$preset" "$action"
+            fi
         done <<< "$change"
     fi
 
@@ -4475,6 +4625,11 @@ $role (source: $source; variable: $variable)"
         role=${MAGPIE_MODEL_ROLE[index]}
         candidates=${MAGPIE_MODEL_CANDIDATES[index]}
         required=${MAGPIE_MODEL_REQUIRED[index]}
+        if magpie_role_disabled "$role"; then
+            printf 'dotfiles: magpie: the model role %s belongs to a switched-off provider; skipped\n' "$role"
+            MAGPIE_ROLE_STATUS="$MAGPIE_ROLE_STATUS|$role=unresolved|"
+            continue
+        fi
         servable=$(magpie_role_servable "$candidates" "$MAGPIE_PROVIDER_READY")
         if [ -z "$servable" ]; then
             printf 'dotfiles: magpie: the model role %s has no provider the gateway knows; skipped\n' "$role"
@@ -4508,6 +4663,10 @@ $role (source: $source; variable: $variable)"
     DEPLOY_STEP=magpie-apply.specs
     for (( index=0; index<${#MAGPIE_SPEC_MODEL[@]}; index++ )); do
         id=${MAGPIE_SPEC_MODEL[index]}; desired=${MAGPIE_SPEC_CONTEXT[index]}
+        if magpie_provider_disabled "${id%%/*}"; then
+            printf 'dotfiles: magpie: the model %s belongs to a switched-off provider; its context spec is skipped\n' "$id"
+            continue
+        fi
         if ! magpie_list_contains "$live" "$id"; then
             printf 'dotfiles: magpie: the model %s is not served; its context spec is skipped\n' "$id"
             continue
@@ -4610,7 +4769,8 @@ visible:$agent"
 
     DEPLOY_STEP=magpie-apply.picked
     for (( index=0; index<${#MAGPIE_PICKED_AGENT[@]}; index++ )); do
-        agent=${MAGPIE_PICKED_AGENT[index]}; desired=${MAGPIE_PICKED_MODELS[index]}
+        agent=${MAGPIE_PICKED_AGENT[index]}
+        desired=$(magpie_picked_effective "${MAGPIE_PICKED_MODELS[index]}")
         if [ "$agent" = dsh ] && ! magpie_dsh_compact_selected; then continue; fi
         if magpie_minimax_code_skipped "$agent"; then continue; fi
         if magpie_opencode_skipped "$agent"; then continue; fi
@@ -5119,12 +5279,15 @@ client-settings"
 
 # What the device runs, in one report.
 magpie_apply_summary() {
-    local index role group agent preset supervised
+    local index role group agent preset supervised enabled
     printf 'dotfiles: magpie: the gateway is %s\n' "$MAGPIE_GATEWAY"
     printf 'dotfiles: magpie: the proxy is %s\n' "$MAGPIE_PROXY"
     for (( index=0; index<${#MAGPIE_PROVIDER_ROLE[@]}; index++ )); do
         role=${MAGPIE_PROVIDER_ROLE[index]}; preset=${MAGPIE_PROVIDER_PRESET[index]}
-        if magpie_list_contains "$MAGPIE_PROVIDER_PRESENT" "$preset"; then
+        enabled=${MAGPIE_PROVIDER_ENABLED[index]}
+        if [ "$enabled" = no ]; then
+            printf 'dotfiles: magpie: the provider %s is disabled\n' "$role"
+        elif magpie_list_contains "$MAGPIE_PROVIDER_PRESENT" "$preset"; then
             printf 'dotfiles: magpie: the provider %s is present\n' "$role"
         else
             printf 'dotfiles: magpie: the provider %s is missing\n' "$role"
@@ -5236,7 +5399,7 @@ PYTHON
 
 # Every model id the catalog knows, space separated.
 magpie_catalog_model_ids() {
-    local index candidates candidate id known=''
+    local index candidates candidate id provider known=''
     local -a candidate_list
     for (( index=0; index<${#MAGPIE_MODEL_ROLE[@]}; index++ )); do
         candidates=${MAGPIE_MODEL_CANDIDATES[index]}
@@ -5246,6 +5409,8 @@ magpie_catalog_model_ids() {
             case "$candidate" in
                 *'?'*) id=${candidate%?} ;;
             esac
+            provider=${id%%/*}
+            magpie_provider_disabled "$provider" && continue
             known="$known $id"
         done
     done
@@ -5256,13 +5421,16 @@ magpie_catalog_model_ids() {
 # provider already in Magpie owns its credential there; the source is reported
 # for operator provisioning. The value of a credential is never printed.
 magpie_providers() {
-    local index role preset source required state
+    local index role preset source required state enabled
     magpie_catalog_validate "$(magpie_catalog_dir)" || return 1
     printf 'role|magpie provider|key source|required|credential\n'
     for (( index=0; index<${#MAGPIE_PROVIDER_ROLE[@]}; index++ )); do
         role=${MAGPIE_PROVIDER_ROLE[index]}; preset=${MAGPIE_PROVIDER_PRESET[index]}
         source=${MAGPIE_PROVIDER_SOURCE[index]}; required=${MAGPIE_PROVIDER_REQUIRED[index]}
-        if magpie_provider_present "$preset"; then
+        enabled=${MAGPIE_PROVIDER_ENABLED[index]}
+        if [ "$enabled" = no ]; then
+            state=disabled
+        elif magpie_provider_present "$preset"; then
             state=present
         else
             state=$(magpie_credential_state "$source") || return 1
@@ -5287,7 +5455,8 @@ magpie_group_current() {
     local MAGPIE_ROLE_MODELS='' MAGPIE_ROLE_STATUS=''
     for (( index=0; index<${#MAGPIE_MODEL_ROLE[@]}; index++ )); do
         role=${MAGPIE_MODEL_ROLE[index]}
-        model=$(magpie_role_models "$role" "${MAGPIE_MODEL_CANDIDATES[index]}" "$live" "$MAGPIE_PROVIDER_PRESET_IDS")
+        model=$(magpie_role_models "$role" "${MAGPIE_MODEL_CANDIDATES[index]}" "$live" \
+            "${MAGPIE_PROVIDER_ENABLED_IDS-$MAGPIE_PROVIDER_PRESET_IDS}")
         if [ -n "$model" ]; then
             MAGPIE_ROLE_MODELS="$MAGPIE_ROLE_MODELS|$role=$model|"
             MAGPIE_ROLE_STATUS="$MAGPIE_ROLE_STATUS|$role=resolved|"
@@ -5386,13 +5555,18 @@ magpie_test_role() {
         case "$candidate" in
             *'?'*) candidate=${candidate%?} ;;
         esac
+        magpie_provider_disabled "${candidate%%/*}" && continue
         if magpie_list_contains "$live" "$candidate" || magpie_list_contains "$live" "${candidate#*/}"; then
             id=$candidate
             break
         fi
     done
     if [ -z "$id" ]; then
-        printf '%s|-|error|no candidate the gateway serves\n' "$role"
+        if magpie_role_disabled "$role"; then
+            printf '%s|-|error|provider is switched off\n' "$role"
+        else
+            printf '%s|-|error|no candidate the gateway serves\n' "$role"
+        fi
         return 1
     fi
     start=$(magpie_now_ms || true)
@@ -5444,7 +5618,11 @@ magpie_test() {
         done
         roles=("$@")
     else
-        roles=("${MAGPIE_MODEL_ROLE[@]}")
+        roles=()
+        for role in "${MAGPIE_MODEL_ROLE[@]}"; do
+            magpie_role_disabled "$role" && continue
+            roles+=("$role")
+        done
     fi
     output=$(magpie_models_fetch "$gateway" || true)
     if [ -z "$output" ]; then
@@ -5693,7 +5871,34 @@ magpie_status() {
     for (( index=0; index<${#MAGPIE_PROVIDER_ROLE[@]}; index++ )); do
         role=${MAGPIE_PROVIDER_ROLE[index]}; preset=${MAGPIE_PROVIDER_PRESET[index]}
         source=${MAGPIE_PROVIDER_SOURCE[index]}; required=${MAGPIE_PROVIDER_REQUIRED[index]}
+        enabled=${MAGPIE_PROVIDER_ENABLED[index]}
+        if [ "$enabled" = no ]; then
+            if magpie_provider_present "$preset"; then
+                if ! state=$(magpie_provider_switch_state "$preset"); then
+                    printf 'provider|%s|disabled|switch state unreadable\n' "$role"
+                    missing="$missing switch state of provider $role"
+                elif [ "$state" = off ]; then
+                    printf 'provider|%s|disabled|switched off\n' "$role"
+                else
+                    printf 'provider|%s|disabled|still on\n' "$role"
+                    missing="$missing disabled provider $role"
+                fi
+            else
+                printf 'provider|%s|disabled|absent\n' "$role"
+            fi
+            continue
+        fi
         if magpie_provider_present "$preset"; then
+            if ! state=$(magpie_provider_switch_state "$preset"); then
+                printf 'provider|%s|unreadable|switch state unreadable\n' "$role"
+                missing="$missing switch state of provider $role"
+                continue
+            fi
+            if [ "$state" = off ]; then
+                printf 'provider|%s|off|switched off\n' "$role"
+                missing="$missing provider $role"
+                continue
+            fi
             state=present
             credential=owned
         else
@@ -5741,6 +5946,7 @@ magpie_status() {
     done
     for (( index=0; index<${#MAGPIE_SPEC_MODEL[@]}; index++ )); do
         id=${MAGPIE_SPEC_MODEL[index]}; desired=${MAGPIE_SPEC_CONTEXT[index]}
+        magpie_provider_disabled "${id%%/*}" && continue
         if ! magpie_list_contains "$published_ids" "$id"; then
             printf 'spec|%s|not served\n' "$id"
             continue
@@ -5963,7 +6169,8 @@ magpie_status() {
         fi
     done
     for (( index=0; index<${#MAGPIE_PICKED_AGENT[@]}; index++ )); do
-        agent=${MAGPIE_PICKED_AGENT[index]}; desired=${MAGPIE_PICKED_MODELS[index]}
+        agent=${MAGPIE_PICKED_AGENT[index]}
+        desired=$(magpie_picked_effective "${MAGPIE_PICKED_MODELS[index]}")
         if [ "$agent" = dsh ] && [ "$dsh_excluded" = yes ]; then continue; fi
         if [ "$agent" = codex ] && [ "$codex_excluded" = yes ]; then continue; fi
         if [ "$agent" = minimax-code ] && [ "$minimax_excluded" = yes ]; then continue; fi

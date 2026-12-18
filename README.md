@@ -289,7 +289,11 @@ sessions without a pair, see [one-shot consultation](docs/MAGPIE.md#one-shot-con
 
 The gateway step runs by default on macOS, Linux, and WSL. Use `--no-magpie`
 or `DOTFILES_MAGPIE=false` to skip it. Native Windows installs the CLI only.
-Use `dotfiles-magpie status` for current model routes. `codex -p magpie` uses
+Use `dotfiles-magpie status` for current model routes. Each provider row in
+[deployment/magpie/providers.tsv](deployment/magpie/providers.tsv) has an
+`enabled` switch: `no` disables the provider in Magpie and hides all of its
+models from groups, picks, visibility and contexts, while `yes` restores them.
+The shipped Kimi row is `no`. `codex -p magpie` uses
 the separate `~/.codex/magpie.config.toml` (mode 0600). Plain Codex keeps its
 device-owned configuration. Provider credentials are read from the stores that
 already hold them. The Kimi Code
