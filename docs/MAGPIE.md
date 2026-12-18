@@ -161,10 +161,12 @@ another edit. The rows stay in the catalogs while the provider is off, so
 `status` reports `provider|<role>|disabled|switched off`, `providers` reports
 `disabled`, and `test` skips the disabled roles.
 
-The repository ships `kimi-code-cn` with `enabled=no`: the ended Kimi
+The repository ships `kimi-code-cn` and `zed` with `enabled=no`: the ended Kimi
 subscription's provider and its `k3.1-pro` and `kimi-for-coding` models are off
 in the Magpie app and hidden from the routing groups, picks, visibility and
-contexts until that one field changes to `yes`.
+contexts until that one field changes to `yes`, and Zed is off by default for
+the same switch. Every provider row uses this same switch; the other providers
+ship `enabled=yes` and can be turned off by changing only that field.
 
 Hiding `group/chatgpt` also hid its models from `/v1/models`,
 which the next apply needs to resolve group members. Use
@@ -207,7 +209,9 @@ when you need to leave other agents alone.
 ## Codex: separate Magpie sessions
 
 The separate profile leaves plain `codex` on the device's existing subscription
-configuration. Start a **new** gateway session with:
+configuration; Magpie writes no gateway, workhorse, or advisor model settings
+into it. Only the Magpie profile carries that wiring and the `group/advisor`
+supervisor route. Start a **new** gateway session with:
 
 ```bash
 codex -p magpie
@@ -575,12 +579,12 @@ Magpie owns that entry. The deployment owns exactly four scalars beside it:
 | Key | Value |
 | --- | --- |
 | `advisor.enabled` | `true` |
-| `advisor.mode` | `proactive` |
+| `advisor.mode` | `tool` |
 | `defaultAdvisor.enabled` | `true` |
 | `defaultAdvisor.model` | `custom_provider:magpie/group~advisor` |
 
 The advisor route is the fixed `group/advisor`: subscription GPT-6.3 Astra
-first, then API GPT-6.3 Astra, then MiniMax M4, then Kimi K3.1 Pro. The step
+first, then MiniMax M4, then API GPT-6.3 Astra, then Kimi K3.1 Pro. The step
 is planned before the backup and runs right after the wiring
 loop. A standard-library-only, line-based editor keeps every other key,
 comment, blank line and order, appends a missing block at the end, writes
@@ -600,7 +604,8 @@ client's visibility, picked models, wiring and advisor alone; the state
 records `selection|minimax-code|excluded` and keeps the last recorded wiring.
 
 The deployment does not own `advisor.reviewEverySteps` (the client's default of
-ten steps applies), `defaultAdvisor.thinking.effort`,
+ten steps applies only if the device switches `advisor.mode` back to
+`proactive`), `defaultAdvisor.thinking.effort`,
 `defaultAdvisor.contextWindow`, `defaultModelContextWindow`,
 `defaultModelThinking`, `defaultModelVariant`, `beta.*`, or the official
 `provider.minimax` block. To roll the advisor back, restore
@@ -609,12 +614,14 @@ ten steps applies), `defaultAdvisor.thinking.effort`,
 the file at start-up and does not watch it, so running sessions keep their
 model and advisor; new sessions pick up the new default.
 
-Proactive review sends the session's context to the advisor every ten steps.
-The advisor route drains the same subscription and API Astra, MiniMax M4 and
-Kimi accounts `group/conductor` uses, so a busy advisor can exhaust the accounts
-Codex's supervisor route would use next. While the subscription is spent the
-routes serve API Astra, and they stay on K3.1 Pro only after that path is
-exhausted too, until the gateway's stay rule lets them return. `status` prints
+Tool-mode review makes the advisor tool available to the executor, which
+consults it at the shared checkpoints instead of paying for automatic reviews
+every ten steps and before every final reply. The advisor route shares the
+subscription-first strong accounts `group/conductor` uses, so a busy advisor
+can still spend the accounts planning would use next. When subscription Astra
+is spent the route falls to subscription MiniMax M4 before API Astra, and
+reaches K3.1 Pro only while Kimi is enabled and later members are exhausted,
+until the gateway's stay rule lets it return. `status` prints
 `advisor|minimax-code|on|custom_provider:magpie/group~advisor` when the live
 file matches, `advisor|minimax-code|drift (<key paths>)` or
 `advisor|minimax-code|unreadable` otherwise (both fail the status), and no line
@@ -626,17 +633,18 @@ from the configuration, which holds the official provider's key.
 | Route | Members in drain order | Intended work |
 | --- | --- | --- |
 | `group/workhorse` | [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go), DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`) | Daily implementation, tests and helper tasks. Both members request max effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
-| `group/advisor` | ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, MiniMax M4 at max when served, Kimi K3.1 Pro at max when its provider switch is on | Native advice, OpenCode review and independent verification |
-| `group/conductor` | ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, subscription Sol at medium, MiniMax M4 at max when served, Kimi K3.1 Pro at max when its provider switch is on | Planning, repeated failures and Codex checkpoints |
+| `group/advisor` | ChatGPT subscription GPT-6.3 Astra at medium, MiniMax M4 at max when served, OpenAI API GPT-6.3 Astra at medium, Kimi K3.1 Pro at max when its provider switch is on | Routine review, native advice, OpenCode and Codex supervisor checkpoints, independent verification |
+| `group/conductor` | ChatGPT subscription GPT-6.3 Astra at medium, subscription Sol at medium, MiniMax M4 at max when served, OpenAI API GPT-6.3 Astra at medium, Kimi K3.1 Pro at max when its provider switch is on | Planning, guiding and repeated failures |
 
 The three groups omit Zed. The shipped `kimi-code-cn` switch is `no`, so the
 effective groups also omit Kimi K3.1 Pro until the provider row is enabled
-again. Conductor and advisor use OpenAI API Astra only
-as the fallback behind subscription Astra, so they still serve Astra when
-the ChatGPT quota is exhausted. A user can still select other routes,
-including `group/openai-stack`, explicitly. These choices limit the default
-provider set. Provider policies determine actual charges. The catalog does
-not enforce a spending cap.
+again. Each automatic strong route drains the subscriptions first and leaves
+OpenAI API Astra as the last fallback behind both ChatGPT and MiniMax quota,
+so ordinary supervision does not reach for pay-as-you-go credit while a
+subscription can still answer. A user can still select other routes, including
+`group/openai-stack`, explicitly. These choices limit the default provider
+set. Provider policies determine actual charges. The catalog does not enforce
+a spending cap.
 
 Both DeepSeek routes use versionless provider ids
 (`opencode-go/deepseek-v4.1-flash` and `minimax-cn/DeepSeek-Flash`).
@@ -648,12 +656,13 @@ a working 1017 id, restore it as a picker-only entry outside the groups.
 
 Subscription Astra and Sol draw on the same weekly ChatGPT account, so
 Astra-then-Sol in `group/conductor` is a model preference, not a quota
-fallback, and the two fail together when that account is exhausted. API
-Astra draws on the OpenAI API quota instead and still serves during a
-subscription outage. Drain does not return to an earlier member until the
-stay rule allows it, so after a subscription reset the routes can keep
-spending API credit for a while. The advisor fires every ten steps, so
-routine review spends the same quotas planning depends on.
+fallback, and the two fail together when that account is exhausted. MiniMax
+M4 is the next subscription fallback, and API Astra remains the final
+pay-as-you-go fallback for both strong routes. Drain does not return to an
+earlier member until the stay rule allows it, so after a subscription reset a
+drained route can keep serving from its later member for a while. The advisor
+runs only at the shared checkpoints and shares the same strong accounts as
+planning, so keep routine review brief and deliberate.
 
 Keep small routine changes on the executor. For substantive work, send a
 short brief per checkpoint. Reuse a native review of the same evidence.
@@ -661,12 +670,19 @@ See the [client guide](../deployment/agent-payload/COLLABORATION.md#choose-the-w
 for session selection and fallback.
 
 Each agent runs on one route. `supervision.tsv` adds the second model that
-reviews it: the executor does the work, the supervisor reads and guides. Two
-clients have a native mechanism and this deployment writes both.
+reviews it: the executor does the work, the supervisor reads and guides. All
+enabled supervisor pairs use `group/advisor` for routine review and
+verification; `group/conductor` is the planning and hard-failure route. The
+advisor route is visible and picked for every Magpie-wired agent, including
+the route-only clients, so every agent can reach the review tier deliberately.
+Two clients have a native mechanism and this deployment writes both.
 
 **MiniMax Code** runs its own advisor on the live session: the four scalars
-described above, on `group/advisor`. The advisor can run proactively.
-The client owns the `reviewEverySteps` interval, which the merger preserves.
+described above, on `group/advisor`. The advisor mode is `tool`, so the
+executor consults it at the shared checkpoints rather than paying for an
+automatic review every ten steps and before every final reply. The client owns
+the `reviewEverySteps` interval, which the merger preserves for a device that
+opts back into proactive mode.
 
 **Claude Code** exposes the same idea as one field. Magpie owns the write:
 
@@ -706,32 +722,32 @@ Codex has no native advisor: a synthetic run against Codex 0.175.0 in a fresh
 approval requests rather than the session's work. What Codex does have is the
 same checkpoint shape as OpenCode's: a custom agent definition in
 `~/.codex/agents/supervisor.toml` registers a `supervisor` role whose `model`
-the spawn pins (`group/conductor` here), and the executor consults it at the
-shared checkpoints. The payload copier writes that one file, under the
-supervisor-definition ownership rules, only while the codex row is enabled;
-the deployment writes nothing into `~/.codex/config.toml`, so its content
-guard still passes. Two limits are the client's, verified in the same run. A
-spawned child inherits its parent session's provider, and a `model_provider`
-key in the definition is ignored, so the supervisor route resolves only in a
-session whose provider serves it — a `codex -p magpie` session. In a plain
-subscription session the spawn would carry `group/conductor` to that provider
-and fail upstream. The pair's executor is the wiring row's `group/workhorse`:
-the magpie profile's main loop is the cheap route, and the strong model is
-consulted only as the spawned supervisor. The profile
-pair stays unbuilt for the reason ticket 06 recorded: a second `-p` profile
-would need a second copy of the gateway credential Magpie owns, and the
-deployment does not invent one.
+the spawn pins (`group/advisor` here, like every other enabled pair), and the
+executor consults it at the shared checkpoints. The payload copier writes that
+one file, under the supervisor-definition ownership rules, only while the
+codex row is enabled; the deployment writes nothing into
+`~/.codex/config.toml`, so its content guard still passes. Two limits are the
+client's, verified in the same run. A spawned child inherits its parent
+session's provider, and a `model_provider` key in the definition is ignored,
+so the supervisor route resolves only in a session whose provider serves it —
+a `codex -p magpie` session. In a plain subscription session the spawn would
+carry `group/advisor` to that provider and fail upstream. The pair's executor
+is the wiring row's `group/workhorse`: the magpie profile's main loop is the
+cheap route, and the strong model is consulted only as the spawned supervisor.
+The profile pair stays unbuilt for the reason ticket 06 recorded: a second
+`-p` profile would need a second copy of the gateway credential Magpie owns,
+and the deployment does not invent one.
 
 Each enabled pair needs more than a client setting. The supervisor route must be in the
 agent's `visible.tsv` row and its `picked.tsv` list, or the client cannot
 resolve it. OpenCode's supervisor failed live with `Model unavailable:
 magpie/group/advisor` while the record pointed at the route, because the
-advisor group was in neither list; after both catalogs gained it (and the
+advisor group was in neither list; after all agent catalogs gained it (and the
 same picked entry for Claude Code, whose server-side advisor had answered
 with visible coverage alone), OpenCode's build agent received a real
 supervisor verdict and the stored child session ran on `group/advisor`
 under the `magpie` provider, Claude Code's advisor tool returned its check,
-and Codex's spawned supervisor child ran on `group/conductor`.
+and Codex's spawned supervisor child runs on `group/advisor`.
 
 `status` prints one line per catalog row:
 
@@ -739,7 +755,7 @@ and Codex's spawned supervisor child ran on `group/conductor`.
 supervision|claude|group/workhorse|group/advisor|native-advisor|on
 supervision|minimax|group/workhorse|group/advisor|native-advisor|on
 supervision|opencode|group/workhorse|group/advisor|subagent|on
-supervision|codex|group/workhorse|group/conductor|subagent|on
+supervision|codex|group/workhorse|group/advisor|subagent|on
 supervision|pi|group/workhorse|-|route-only|gated
 ```
 
@@ -748,13 +764,14 @@ wiring row, or the selection leaves the pair alone, and `drift (<live>)`,
 `unreadable`, and `unimplemented` fail the status. The line never prints a
 value read from a client configuration.
 
-Two costs are worth stating. A proactive advisor draws from the same
-subscription and API Astra, MiniMax M4 and Kimi accounts `group/conductor`
-uses, so a busy advisor can spend the accounts Codex's supervisor would use next.
-And a supervisor is only cheaper while the strong model is consulted rarely: on a
-client that asks on every turn, the executor's tokens are added to the
-supervisor's instead of replacing them. The pair is declared per agent, so
-turning one off is a catalog edit.
+Two costs are worth stating. A checkpoint advisor draws from the same
+subscription-first strong route as planning, so a busy advisor can spend the
+accounts Codex's supervisor would use next. And a supervisor is only cheaper
+while the strong model is consulted rarely: on a client that asks on every
+turn, the executor's tokens are added to the supervisor's instead of replacing
+them. Keeping the native MiniMax advisor in tool mode and using the shared
+checkpoints rather than automatic per-step review is what keeps that balance.
+The pair is declared per agent, so turning one off is a catalog edit.
 
 ## Provider credentials
 
@@ -942,20 +959,25 @@ serves:
 
 `deployment/magpie/families.tsv` declares the three gateway routes: the name
 `magpie visible` reports for each, the model id the gateway publishes for it,
-and what the route is. The deployment offers them in the pickers and never
-writes their routing, because the gateway owns it. The Sol, Terra and Luna
-routes are the gateway's own, and the ids the deployment used for them
-(`group/auto-gpt-6-1-sol` and its two siblings) are not model ids the gateway
-serves: the gateway resolves those names to its routes and publishes them
-under the ids above.
+the provider presets that currently expose a model on it, and what the route
+is. The deployment offers them in the pickers and never writes their routing,
+because the gateway owns it. The Sol, Terra and Luna routes are the gateway's
+own, and the ids the deployment used for them (`group/auto-gpt-6-1-sol` and its
+two siblings) are not model ids the gateway serves: the gateway resolves those
+names to its routes and publishes them under the ids above.
 
 The Luna route holds members Codex, OpenAI and OpenCode Go do not currently
-expose. The deployment does not own that route, so it neither repairs nor
-reports its membership; the status reports the route itself, and reports a
-group that holds an unserved member when the deployment owns that group. The
-remaining groups are available to the catalog's five agents; only the default
-differs. The picked list puts the preferred provider-prefixed models beside
-the groups, so a failed route can be replaced by an exact provider/model on
+expose; Zed is the provider whose switch currently keeps it published. Its
+catalog provider column therefore names Zed, and turning Zed off hides the
+`auto/gpt-6-luna` route from picks and visibility, reports
+`route|auto-gpt-6-luna|disabled` in status, and does not fail the apply.
+Turning Zed on restores the route without another catalog edit. The deployment
+does not own that route, so it neither repairs nor reports its membership; the
+status reports an active route itself, and reports a group that holds an
+unserved member when the deployment owns that group. The remaining groups are
+available to the catalog's five agents; only the default differs. The picked
+list puts the preferred provider-prefixed models beside the
+groups, so a failed route can be replaced by an exact provider/model on
 the spot. A group member's `:effort` fixes the reasoning for that route; a
 directly picked model uses the agent default described in
 [context windows and thinking effort](#context-windows-and-thinking-effort).

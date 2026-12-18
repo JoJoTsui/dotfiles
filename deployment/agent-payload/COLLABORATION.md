@@ -7,10 +7,13 @@ depth at one. Give concurrent writers separate persistent worktrees.
 
 ## Choose the worker and reviewer
 
-Keep routine edits, tests, summaries and tools on the workhorse. Use a
-strong reviewer for the substantive checkpoints in the shared instructions.
-Keep the same executor responsible for the change. Skip duplicate reviews
-when a native advisor already checked the same plan, diff or failure.
+Keep routine edits, tests, summaries and tools on the workhorse. Use the
+advisor route for the substantive review checkpoints in the shared
+instructions; reserve the conductor route for planning and repeated hard
+failures. Keep the same executor responsible for the change. Skip duplicate
+reviews when a native advisor already checked the same plan, diff or failure.
+The automatic strong routes drain subscriptions before pay-as-you-go API
+fallback so routine reviews do not spend API credit first.
 
 On a Magpie host check `dotfiles-magpie routes CLIENT` for declared intent
 and `dotfiles-magpie status` for live wiring. A configured pair needs a
@@ -19,19 +22,20 @@ automatic reviewer.
 
 | Client | Daily work | Review |
 | --- | --- | --- |
-| Codex | Start `codex -p magpie` for the workhorse. Plain Codex keeps the device provider. | Use the `supervisor` child on the conductor only in a session serving that model. |
-| MiniMax Code (`mcode`) and Claude Code | Use the wired workhorse. | Use the native advisor. Respect device review cadence. |
+| Codex | Start `codex -p magpie` for the workhorse. Plain Codex keeps the original subscription configuration with no Magpie advisor route. | Use the `supervisor` child on the advisor route only in `codex -p magpie`. |
+| MiniMax Code (`mcode`) and Claude Code | Use the wired workhorse. | Use the native advisor tool at the shared checkpoints. |
 | OpenCode | Use the wired workhorse, including automatic helper agents. | Ask `@supervisor` for one read-only verdict on the advisor route. |
-| Pi and DSH (`dsh-tui`) | Use the workhorse session. DSH TUI inherits DSH. | Request one independent check below. Keep the session model unchanged. |
+| Pi and DSH (`dsh-tui`) | Use the workhorse session. DSH TUI inherits DSH. | Use the advisor route manually for a review session or request one independent check below. Keep the session model unchanged. |
 | Kimi Code and Qoder | Their native sessions use device models. For a Flash-backed session use a wired client such as Pi. | Use the same independent check or a private handoff. |
 
 ## Ask a model from any client
 
 The Unix command below lets a client without a native pair request a
 single answer. Preview with `dotfiles-magpie ask plan`. For a bounded
-implementation question use `work` (workhorse). Use `plan` or `blocked`
-(conductor) to review a decision or diagnose a repeated failure. Use
-`verify` (advisor) to look for missed requirements and regressions.
+implementation question use `work` (workhorse). Use `verify` (advisor) for
+the routine review checkpoints: missed requirements, regressions and missing
+evidence. Use `plan` or `blocked` (conductor) only to review a substantial
+plan or diagnose a repeated failure.
 
 Sending costs provider quota. Only use `--send` with permission for the
 brief to reach the route's providers. Write a short, sanitized brief from

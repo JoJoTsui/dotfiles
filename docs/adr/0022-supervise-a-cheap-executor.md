@@ -132,6 +132,20 @@ session. It requires an explicit send and has no tools or automatic retry.
 The executor keeps the context and verifies the result. A native verdict
 on the same evidence covers that checkpoint.
 
+Amendment (2026-12-18, cost/performance balance). The automatic strong routes
+now drain the subscriptions before pay-as-you-go API fallback: `group/advisor`
+is subscription Astra, MiniMax M4, then API Astra; `group/conductor` is
+subscription Astra, Sol, MiniMax M4, then API Astra. MiniMax Code's native
+advisor runs in `tool` mode so the executor consults it at the shared
+checkpoints instead of paying for proactive reviews every ten steps and before
+every final reply. All enabled supervisor rows now use `group/advisor` for
+routine review, including Codex's spawned supervisor, while `group/conductor`
+is reserved for planning and hard failures. Every Magpie-wired agent's
+visibility and picked catalogs include `group/advisor`, so route-only clients
+can also switch to the review tier deliberately or use one-shot consultation.
+Kimi Code and Qoder remain gated because they are not wired to the gateway;
+Pi and DSH have no supervisor mechanism this deployment can write.
+
 Rollback is a catalog edit: `enabled=no` stops the adapter from writing, the
 `status` line reports the row as gated, and the previously written keys stay
 until an operator removes them or restores the backup the adapter took.

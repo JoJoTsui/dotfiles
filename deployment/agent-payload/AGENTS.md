@@ -122,7 +122,8 @@ its installed noninteractive command and check its help for supported options.
 Prefix Codex with `with-proxy` where the host requires it. Confirm offered
 routes with `opencode models` / `pi --list-models` / `qoder --list-models`
 and never guess a model name. Use the **workhorse** for daily execution and
-ordinary children. Reserve the **conductor** for planning and hard failures.
+ordinary children. Use the **advisor** for routine supervision and review
+checkpoints. Reserve the **conductor** for planning and hard failures.
 Keep a worker no stronger than its parent through model inheritance or a
 verified route. A new process can have a different configured default.
 If uncertain, do not delegate. Only read-only supervision may use a stronger
@@ -143,8 +144,9 @@ client's own CLI — credentials stay host-local.
 ## Supervision
 
 Stay on the executor for implementation and tests. Handle small routine
-tasks locally. For substantive changes, consult a verified reviewer once
+tasks locally. For substantive changes, consult the verified advisor once
 per checkpoint. Reuse a native advisor's verdict on the same evidence.
+Do not enable automatic per-step review.
 
 1. Before committing to a plan that touches more than one file.
 2. Before declaring a change verified.
@@ -159,8 +161,9 @@ consult the supervisor about a supervisor answer.
 
 Use the session route for executor roles. On supported Unix hosts,
 `dotfiles-magpie routes <client>` shows declared routes and
-`dotfiles-magpie status` verifies live wiring. Use the client's advisor or
-`supervisor` agent for reviews when the route is verified.
+`dotfiles-magpie status` verifies live wiring. Use the advisor route or the
+client's `supervisor` agent for review checkpoints when the route is verified,
+and reserve the conductor route for planning and repeated failures.
 Use the parent model when the supervisor is unavailable or unverified.
 Never pass a Cursor slug. Omit `model` when the client cannot name a route.
 

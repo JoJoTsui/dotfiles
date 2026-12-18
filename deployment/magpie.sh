@@ -133,17 +133,39 @@ magpie_provider_disabled() {
     magpie_list_contains "${MAGPIE_PROVIDER_DISABLED_IDS:-}" "$1"
 }
 
-# A picked list with direct models of switched-off providers removed. Group
-# and gateway route entries stay; group resolution applies the same switch to
-# their members.
+# Whether a gateway family route is active under the provider switches. A
+# family lists the presets that currently expose a model on it; the route is
+# inactive only when every one of them is disabled. An empty or unknown list
+# keeps the route offered, so the standalone visibility seam without loaded
+# families behaves as before.
+magpie_family_active() {
+    local name=$1 providers provider
+    providers=$(magpie_list_value "${MAGPIE_FAMILY_PROVIDERS_ROWS:-}" "$name" 2>/dev/null || true)
+    [ -n "$providers" ] || return 0
+    local -a provider_list
+    IFS=, read -r -a provider_list <<< "$providers"
+    for provider in "${provider_list[@]}"; do
+        magpie_provider_disabled "$provider" || return 0
+    done
+    return 1
+}
+
+# A picked list with direct models of switched-off providers and gateway
+# routes with no enabled provider removed. Group entries stay because group
+# resolution applies the same switch to their members.
 magpie_picked_effective() {
-    local entries=$1 out='' entry provider
+    local entries=$1 out='' entry provider family
     local -a entry_list
     IFS=, read -r -a entry_list <<< "$entries"
     for entry in "${entry_list[@]}"; do
         [ -n "$entry" ] || continue
         case "$entry" in
-            group/*|auto/*) ;;
+            group/*) ;;
+            auto/*)
+                family=$(magpie_list_value "${MAGPIE_FAMILY_ID_NAMES:-}" "$entry" 2>/dev/null || true)
+                if [ -n "$family" ]; then
+                    magpie_family_active "$family" || continue
+                fi ;;
             *)
                 provider=${entry%%/*}
                 magpie_provider_disabled "$provider" && continue ;;
@@ -1077,17 +1099,19 @@ magpie_catalog_groups() {
 # them in the pickers and never writes them, so every picker entry is an id
 # the gateway serves.
 magpie_catalog_families() {
-    local file=$1 line name id purpose
+    local file=$1 line name id providers purpose provider
     MAGPIE_FAMILY_NAME=(); MAGPIE_FAMILY_ID=()
     MAGPIE_FAMILY_NAMES=''
     MAGPIE_FAMILY_IDS=''
     MAGPIE_FAMILY_ID_NAMES=''
+    MAGPIE_FAMILY_PROVIDERS_ROWS=''
+    local -a provider_list
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
-        magpie_row_fields "$line" 3 family || return 1
+        magpie_row_fields "$line" 4 family || return 1
         name=${MAGPIE_ROW_FIELDS[0]}; id=${MAGPIE_ROW_FIELDS[1]}
-        purpose=${MAGPIE_ROW_FIELDS[2]}
+        providers=${MAGPIE_ROW_FIELDS[2]}; purpose=${MAGPIE_ROW_FIELDS[3]}
         magpie_name_ok "$name" || { magpie_fail "invalid family name: $name"; return 1; }
         case "$id" in
             */*) ;;
@@ -1101,11 +1125,19 @@ magpie_catalog_families() {
             magpie_fail "duplicate family id: $id"
             return 1
         fi
+        [ -n "$providers" ] || { magpie_fail "family has no providers: $name"; return 1; }
+        IFS=, read -r -a provider_list <<< "$providers"
+        for provider in "${provider_list[@]}"; do
+            magpie_name_ok "$provider" || { magpie_fail "invalid family provider: $provider"; return 1; }
+            magpie_list_contains "$MAGPIE_PROVIDER_PRESET_IDS" "$provider" ||
+                { magpie_fail "family $name names an undeclared provider: $provider"; return 1; }
+        done
         [ -n "$purpose" ] || { magpie_fail "family has no purpose: $name"; return 1; }
         MAGPIE_FAMILY_NAME+=("$name"); MAGPIE_FAMILY_ID+=("$id")
         MAGPIE_FAMILY_NAMES="$MAGPIE_FAMILY_NAMES|$name|"
         MAGPIE_FAMILY_IDS="$MAGPIE_FAMILY_IDS|$id|"
         MAGPIE_FAMILY_ID_NAMES="$MAGPIE_FAMILY_ID_NAMES|$id=$name|"
+        MAGPIE_FAMILY_PROVIDERS_ROWS="$MAGPIE_FAMILY_PROVIDERS_ROWS|$name=$providers|"
     done < "$file"
     return 0
 }
@@ -2391,6 +2423,7 @@ magpie_visible_names_for() {
             magpie_provider_disabled "$name" && continue
             magpie_list_contains "$MAGPIE_PROVIDER_READY" "$name" || continue
         elif magpie_list_contains "$MAGPIE_FAMILY_NAMES" "$name"; then
+            magpie_family_active "$name" || continue
             id=''
             for (( family_index=0; family_index<${#MAGPIE_FAMILY_NAME[@]}; family_index++ )); do
                 if [ "${MAGPIE_FAMILY_NAME[family_index]}" = "$name" ]; then
@@ -3049,7 +3082,7 @@ import tempfile
 
 OWNED = (
     ("advisor", "enabled", "true"),
-    ("advisor", "mode", "proactive"),
+    ("advisor", "mode", "tool"),
     ("defaultAdvisor", "enabled", "true"),
     ("defaultAdvisor", "model", None),
 )
@@ -6012,9 +6045,12 @@ magpie_status() {
     done
     # A gateway route the deployment offers must be published under the id the
     # deployment names, or the picker offers a route the gateway cannot serve.
+    # A route whose providers are all switched off is inactive instead.
     for (( index=0; index<${#MAGPIE_FAMILY_NAME[@]}; index++ )); do
         name=${MAGPIE_FAMILY_NAME[index]}; id=${MAGPIE_FAMILY_ID[index]}
-        if magpie_list_contains "$published_ids" "$id"; then
+        if ! magpie_family_active "$name"; then
+            printf 'route|%s|disabled\n' "$name"
+        elif magpie_list_contains "$published_ids" "$id"; then
             printf 'route|%s|%s\n' "$name" "$id"
         else
             printf 'route|%s|not published as %s\n' "$name" "$id"

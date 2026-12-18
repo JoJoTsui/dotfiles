@@ -637,7 +637,7 @@ class AgentPayloadTests(unittest.TestCase):
         if tomllib is not None:
             data = tomllib.loads(target.read_text())
             self.assertEqual(data["name"], "supervisor")
-            self.assertEqual(data["model"], "group/conductor")
+            self.assertEqual(data["model"], "group/advisor")
         inventory = self.home / ".local/state/dotfiles/managed-agent-definitions.tsv"
         self.assertIn("supervisor.toml|.codex/agents", inventory.read_text())
 

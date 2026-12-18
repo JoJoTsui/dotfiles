@@ -42,3 +42,10 @@ falls back to, so a busy advisor can spend the account Claude Code would use
 next, and then stays on K3.1 Pro until the gateway's stay rule lets it return.
 The client reads its configuration at start-up, so running sessions keep their
 model and advisor; new sessions pick up the new default.
+
+Amendment (2026-12-18): the deployment now sets `advisor.mode` to `tool`
+rather than `proactive`. The operator wanted the strong model spent at the
+shared review checkpoints instead of automatically every ten steps and before
+every final reply; `reviewEverySteps` stays device-owned for a device that
+chooses proactive mode explicitly. The advisor route itself is subscription
+first, with MiniMax M4 before pay-as-you-go API Astra.

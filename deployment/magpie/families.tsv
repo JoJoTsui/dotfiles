@@ -3,12 +3,16 @@
 # the pickers and never writes them, so every picker entry is an id the
 # gateway serves.
 #
-# name|id|purpose
+# name|id|providers|purpose
 #
-# name    the name `magpie visible` reports and accepts for the route.
-# id      the model id the gateway publishes for the route, the form a client
-#         and the picker use.
-# purpose what the route is.
-auto-gpt-6-1-sol|auto/gpt-6.1-sol|GPT-6.1 Sol: codex, openai, zed
-auto-gpt-6-1-terra|auto/gpt-6.1-terra|GPT-6.1 Terra: codex, openai
-auto-gpt-6-luna|auto/gpt-6-luna|GPT-6 Luna: codex, openai, zed, opencode go
+# name       the name `magpie visible` reports and accepts for the route.
+# id         the model id the gateway publishes for the route, the form a client
+#            and the picker use.
+# providers  comma-separated Magpie provider presets that currently expose a
+#            model on the route. The route is active while at least one of them
+#            is enabled; switching all of them off hides the route without
+#            editing these catalogs, and switching one back on restores it.
+# purpose    what the route is.
+auto-gpt-6-1-sol|auto/gpt-6.1-sol|codex,openai,zed|GPT-6.1 Sol: codex, openai, zed
+auto-gpt-6-1-terra|auto/gpt-6.1-terra|codex,openai|GPT-6.1 Terra: codex, openai
+auto-gpt-6-luna|auto/gpt-6-luna|zed|GPT-6 Luna: codex, openai, zed, opencode go (currently exposed by Zed)

@@ -24,14 +24,18 @@
 #            disabled writes nothing: the catalog states the intent, the
 #            adapter states what the device really does.
 #
+# All enabled review pairs use group/advisor for routine checkpoints; reserve
+# group/conductor for planning and repeated hard failures. A route-only client
+# still has group/advisor in its picker for a deliberate review session.
+#
 # A row here never changes a wiring row. Turning an agent's own sessions
 # cheaper is a separate edit to wiring.tsv and the client's settings, and this
 # catalog only decides who reviews them.
 minimax|group/workhorse|group/advisor|native-advisor|yes
 claude|group/workhorse|group/advisor|native-advisor|yes
 opencode|group/workhorse|group/advisor|subagent|yes
-codex|group/workhorse|group/conductor|subagent|yes
-kimi|group/workhorse|group/conductor|subagent|no
-qoder|group/workhorse|group/conductor|subagent|no
+codex|group/workhorse|group/advisor|subagent|yes
+kimi|group/workhorse|group/advisor|subagent|no
+qoder|group/workhorse|group/advisor|subagent|no
 pi|group/workhorse|-|route-only|no
 dsh|group/workhorse|-|route-only|no

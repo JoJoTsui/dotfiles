@@ -13,8 +13,8 @@
 # Codex 0.175 children inherit the parent session's sandbox either way,
 # so the pin would claim a boundary the client does not enforce.
 name = "supervisor"
-description = "Give one read-only verdict at a shared Supervision checkpoint. Use only when the session provider serves group/conductor."
-model = "group/conductor"
+description = "Give one read-only verdict at a shared Supervision checkpoint. Use only when the session provider serves group/advisor."
+model = "group/advisor"
 developer_instructions = """
 Follow the shared Supervision policy. Review only the assigned checkpoint.
 State a verdict, blocking risks with evidence and the smallest next check.
