@@ -25,22 +25,18 @@
   },
 {{- if and (has .platform (list "macos" "linux" "wsl")) (eq (env "DOTFILES_SETTINGS_MAGPIE") "true") }}
   // Written only when the gateway migration runs; an ordinary source apply
-  // leaves the device's own records alone. The default model is the wiring
-  // catalog's opencode route, written again by Magpie's own wiring step.
-  // The supervisor is a child agent on the strong route (the supervision
-  // catalog's opencode row); the prompt points at the shared policy instead
-  // of restating its checkpoints. Title, summary, compaction and the
-  // delegated subagents are automatic paths: pin them to the cheap route so
-  // a manually selected heavy session model never spends on them. Build and
-  // Plan stay unpinned on purpose: they follow the session's manual choice.
-  "model": "magpie/group/workhorse",
+  // leaves the device's own records alone. The main session runs on the
+  // strong advisor route, while delegated work, automatic helpers and
+  // compaction run on the cheap workhorse route. Build and Plan stay
+  // unpinned on purpose: they follow the session's manual choice.
+  "model": "magpie/group/advisor",
   "agent": {
-    "supervisor": {
+    "workhorse": {
       "mode": "subagent",
-      "model": "magpie/group/advisor",
-      "description": "Give one read-only verdict at a shared Supervision checkpoint.",
-      "permission": {"edit": "deny", "bash": "deny", "task": "deny", "webfetch": "deny", "websearch": "deny"},
-      "prompt": "Follow the shared Supervision policy. Review only the assigned checkpoint. Return a brief verdict, blocking risks with evidence and the smallest next check. Do not edit, delegate or request another review."
+      "model": "magpie/group/workhorse",
+      "description": "Run one bounded delegated task for the advisor main session.",
+      "permission": {"task": "deny"},
+      "prompt": "You are a workhorse subagent for the advisor main session. Execute only the delegated task, keep it bounded, and return concrete evidence and results. Do not edit outside the assigned scope, delegate or request another review."
     },
     "title": {"model": "magpie/group/workhorse"},
     "summary": {"model": "magpie/group/workhorse"},

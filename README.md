@@ -282,12 +282,14 @@ dotfiles-magpie providers                 # the catalog and its credential sourc
 dotfiles-magpie test                      # one small completion per model role
 ```
 
-The [daily routes](docs/MAGPIE.md#supervision-a-cheap-executor-and-a-strong-reviewer)
-use DeepSeek V4.1 Flash via MiniMax, then via OpenCode Go, for work. Native
-advisors or supervisor agents review substantive checkpoints, and plan or
-diagnose repeated hard failures, on the unified advisor route. Every
-wired agent sees the advisor route; Pi, DSH and other sessions without a pair
-can also use [one-shot consultation](docs/MAGPIE.md#one-shot-consultation).
+The [daily routes](docs/MAGPIE.md#supervision-paired-strong-and-cheap-routes)
+use DeepSeek V4.1 Flash via MiniMax, then via OpenCode Go, for work and helper
+subagents. MiniMax Code and Claude Code keep a workhorse main loop with native
+advisor review on the unified advisor route; OpenCode and the Codex Magpie
+profile run their main session on the advisor route and delegate bounded work
+to a workhorse child. Every wired agent sees the routes; Pi, DSH and other
+sessions without a pair can also use
+[one-shot consultation](docs/MAGPIE.md#one-shot-consultation).
 
 The gateway step runs by default on macOS, Linux, and WSL. Use `--no-magpie`
 or `DOTFILES_MAGPIE=false` to skip it. Native Windows installs the CLI only.

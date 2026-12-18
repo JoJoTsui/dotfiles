@@ -7,8 +7,8 @@ depth at one. Give concurrent writers separate persistent worktrees.
 
 ## Choose the worker and reviewer
 
-Keep routine edits, tests, summaries and tools on the workhorse. Use the
-advisor route for substantive review checkpoints, planning and repeated hard
+Keep routine edits, tests, summaries and tools on the workhorse, and use the
+advisor route for substantive planning, review checkpoints and repeated hard
 failures in the shared instructions. Keep the same executor responsible for
 the change. Skip duplicate reviews when a native advisor already checked the
 same plan, diff or failure.
@@ -20,11 +20,11 @@ and `dotfiles-magpie status` for live wiring. A configured pair needs a
 matching active session provider and a healthy route. A gated pair has no
 automatic reviewer.
 
-| Client | Daily work | Review |
+| Client | Main session | Delegated work and review |
 | --- | --- | --- |
-| Codex | Start `codex -p magpie` for the workhorse. Plain Codex keeps the original subscription configuration with no Magpie advisor route. | Use the `supervisor` child on the advisor route only in `codex -p magpie`. |
+| Codex | Start `codex -p magpie` for the advisor main session. Plain Codex keeps the original subscription configuration with no Magpie routes. | Spawn the `workhorse` child on `group/workhorse` for bounded work only in `codex -p magpie`; the main session plans, reviews and integrates. |
 | MiniMax Code (`mcode`) and Claude Code | Use the wired workhorse. | Use the native advisor tool at the shared checkpoints. |
-| OpenCode | Use the wired workhorse, including automatic helper agents. | Ask `@supervisor` for one read-only verdict on the advisor route. |
+| OpenCode | Use the Magpie-wired advisor main session for planning, review and integration. | Delegate bounded work to `@workhorse`; automatic helper agents also run on `group/workhorse`. |
 | Pi and DSH (`dsh-tui`) | Use the workhorse session. DSH TUI inherits DSH. | Use the advisor route manually for a review session or request one independent check below. Keep the session model unchanged. |
 | Kimi Code and Qoder | Their native sessions use device models. For a Flash-backed session use a wired client such as Pi. | Use the same independent check or a private handoff. |
 

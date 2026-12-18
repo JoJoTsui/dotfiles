@@ -209,6 +209,31 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* Retire the managed OpenCode reviewer record once the gateway merge
+       moves the main session to the advisor route and delegates work to the
+       `workhorse` child. Remove only a record the previous baseline proves the
+       deployment wrote, or one carrying an exact legacy managed review shape;
+       a customized device record stays. The gateway request is required so an
+       ordinary merge never touches records it did not render. */ -}}
+{{- if and (eq $policy "opencode") (hasKey $desired "agent") -}}
+{{- $liveAgent := get $host "agent" -}}
+{{- $ownedAgent := get $previous "agent" -}}
+{{- if and (kindIs "map" $liveAgent) (hasKey $liveAgent "supervisor") -}}
+{{- $record := get $liveAgent "supervisor" -}}
+{{- if kindIs "map" $record -}}
+{{- $retire := false -}}
+{{- if and (kindIs "map" $ownedAgent) (hasKey $ownedAgent "supervisor") (deepEqual $record (get $ownedAgent "supervisor")) -}}
+{{- $retire = true -}}
+{{- end -}}
+{{- if and (eq (get $record "mode") "subagent") (eq (get $record "model") "magpie/group/advisor") -}}
+{{- if or (eq (get $record "description") "Reviews the executor's plan and diff at checkpoints and returns a verdict.") (eq (get $record "description") "Give one read-only verdict at a shared Supervision checkpoint.") -}}
+{{- $retire = true -}}
+{{- end -}}
+{{- end -}}
+{{- if $retire -}}{{- $_ := unset $liveAgent "supervisor" -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if not (hasKey $policies $policy) -}}{{- fail (printf "unknown client settings policy %q" $policy) -}}{{- end -}}
 {{- range $path := get $policies $policy -}}
 {{- $value := $desired -}}

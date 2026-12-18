@@ -1,0 +1,21 @@
+# The Codex workhorse subagent definition. The payload copier writes it to
+# ~/.codex/agents/workhorse.toml only while the supervision catalog's codex
+# row is enabled, under the same ownership rules as a skill: a device file of
+# this name is preserved and reported, and a file the deployment wrote
+# earlier is replaced as a unit with its bytes recovered.
+#
+# `model` is the orchestrator row's worker route. A spawned child inherits its
+# parent session's provider, so the route resolves only in a session whose
+# provider serves it (a `codex -p magpie` session); the role carries no
+# provider of its own, and Codex ignores a `model_provider` key here. There is
+# deliberately no `sandbox_mode`: Codex 0.175 children inherit the parent
+# session's sandbox either way, so the pin would claim a boundary the client
+# does not enforce.
+name = "workhorse"
+description = "Run one bounded delegated task for the advisor main session. Use only in a session whose provider serves group/workhorse."
+model = "group/workhorse"
+developer_instructions = """
+Execute only the assigned task. Keep the scope bounded, report concrete
+evidence and results, and return a concise summary to the parent. Do not edit
+outside the assigned scope, delegate or request another review.
+"""

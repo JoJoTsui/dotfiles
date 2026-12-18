@@ -622,24 +622,44 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertEqual(target.read_text(), "device bytes\n")
         self.assertIn("preserved agent definition supervisor.md in .claude/agents", result.stderr)
 
-    def test_the_codex_supervisor_definition_is_shipped(self):
+    def test_the_codex_workhorse_definition_is_shipped(self):
         # The shipped catalog carries the codex agent-def target, and the
         # enabled supervision row lets the copier write the definition
-        # whose model is the row's supervisor route.
+        # whose model is the orchestrator row's worker route.
         self.assertIn("agent-def|agent-definitions/codex|.codex/agents",
                       (SOURCE / "deployment/agent-payload/targets.tsv").read_text().splitlines())
         result = self.deploy("--agents", "none")
         self.assertEqual(result.returncode, 0, result.stderr)
-        target = self.home / ".codex/agents/supervisor.toml"
+        target = self.home / ".codex/agents/workhorse.toml"
         self.assertTrue(target.is_file())
         self.assertEqual(target.read_text(),
-                         (SOURCE / "deployment/agent-payload/agent-definitions/codex/supervisor.toml").read_text())
+                         (SOURCE / "deployment/agent-payload/agent-definitions/codex/workhorse.toml").read_text())
         if tomllib is not None:
             data = tomllib.loads(target.read_text())
-            self.assertEqual(data["name"], "supervisor")
-            self.assertEqual(data["model"], "group/advisor")
+            self.assertEqual(data["name"], "workhorse")
+            self.assertEqual(data["model"], "group/workhorse")
         inventory = self.home / ".local/state/dotfiles/managed-agent-definitions.tsv"
-        self.assertIn("supervisor.toml|.codex/agents", inventory.read_text())
+        self.assertIn("workhorse.toml|.codex/agents", inventory.read_text())
+
+    def test_a_managed_codex_definition_the_source_retired_is_recovered(self):
+        old = self.home / ".codex/agents/supervisor.toml"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text("previous supervisor bytes\n")
+        inventory = self.home / ".local/state/dotfiles/managed-agent-definitions.tsv"
+        inventory.parent.mkdir(parents=True, exist_ok=True)
+        inventory.write_text("# name|root\nsupervisor.toml|.codex/agents\n")
+        result = self.deploy("--agents", "none")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(old.exists())
+        self.assertIn("retired managed agent definition supervisor.toml from .codex/agents",
+                      result.stderr)
+        recovered = list((self.home / ".local/state/dotfiles/agent-definitions").rglob(
+            "supervisor.toml"))
+        self.assertEqual([path.read_text() for path in recovered], ["previous supervisor bytes\n"])
+        self.assertTrue((self.home / ".codex/agents/workhorse.toml").is_file())
+        text = inventory.read_text()
+        self.assertIn("workhorse.toml|.codex/agents", text)
+        self.assertNotIn("supervisor.toml", text)
 
     def test_rtk_stays_instruction_only(self):
         catalog = (SOURCE / "deployment/skills.tsv").read_text().splitlines()

@@ -36,11 +36,15 @@ See [Catppuccin Mocha](CATPPUCCIN.md) for desktop prerequisites and
 
 OpenCode's Magpie wiring is not a template default: `magpie opencode
 <group>` writes its model and the `providers.magpie` block during the Magpie
-step, beside the device's own providers. The same step merges the `supervisor`
+step, beside the device's own providers. The same step merges the `workhorse`
 subagent record into `opencode.jsonc` only when the gateway migration runs; an
-apply-only or `--no-magpie` run leaves the file without it. A device-owned
-`supervisor` record is preserved unless the recorded baseline proves the
-deployment wrote it.
+apply-only or `--no-magpie` run leaves the file without it. The main session
+uses `group/advisor` and the `workhorse` child, automatic helpers and
+compaction use `group/workhorse`. A device-owned `workhorse` record is
+preserved unless the recorded baseline proves the deployment wrote it. The
+merge retires the older managed `supervisor` reviewer record when its shape
+matches the deployment's legacy value, while a customized device `supervisor`
+record stays in place.
 
 Private baselines under `~/.local/state/dotfiles/client-settings/` omit token,
 API-key, password, authorization, and secret fields; authentication is never

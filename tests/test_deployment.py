@@ -743,7 +743,7 @@ deactivate
                     )
                     self.assertEqual(catalog_routes.returncode, 0, catalog_routes.stderr)
                     self.assertEqual(catalog_routes.stdout,
-                                     "route|codex|group/workhorse|group/advisor|subagent|configured\n")
+                                     "route|codex|group/advisor|group/workhorse|orchestrator|configured\n")
                     live_status = subprocess.run(
                         [magpie, "status"], env=offline, cwd=self.root,
                         capture_output=True, text=True, timeout=10,

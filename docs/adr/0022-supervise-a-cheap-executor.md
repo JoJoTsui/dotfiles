@@ -93,7 +93,7 @@ by the cheap model's quality everywhere, and the strong model is spent only
 where the mechanism consults it. `group/conductor` and `group/openai-stack`
 stay picked and visible as manual routes; neither is a default any more.
 
-Amendment (2026-12-13, daily use). The [automatic groups](../MAGPIE.md#supervision-a-cheap-executor-and-a-strong-reviewer)
+Amendment (2026-12-13, daily use). The [automatic groups](../MAGPIE.md#supervision-paired-strong-and-cheap-routes)
 use both Flash subscriptions for execution, the advisor for routine
 review and the conductor for difficult decisions. Removing Zed and direct
 API fallback from these groups keeps automatic routing within the selected
@@ -145,6 +145,17 @@ visibility and picked catalogs include `group/advisor`, so route-only clients
 can also switch to the review tier deliberately or use one-shot consultation.
 Kimi Code and Qoder remain gated because they are not wired to the gateway;
 Pi and DSH have no supervisor mechanism this deployment can write.
+
+Amendment (2026-12-18, orchestrator inversion). OpenCode and the Codex Magpie
+profile reverse their pair's model selection, not the mechanism split: their
+main session runs on `group/advisor` and delegates bounded work to a `workhorse`
+child on `group/workhorse`. `supervision.tsv` records them with mechanism
+`orchestrator`, executor `group/advisor` and second route `group/workhorse`,
+and `wiring.tsv` follows the main route. OpenCode writes a `workhorse` subagent
+record and retires the older managed `supervisor` record; Codex ships
+`~/.codex/agents/workhorse.toml` and recovers the old managed `supervisor.toml`.
+MiniMax Code and Claude Code keep their native advisor over the workhorse main
+loop.
 
 Rollback is a catalog edit: `enabled=no` stops the adapter from writing, the
 `status` line reports the row as gated, and the previously written keys stay

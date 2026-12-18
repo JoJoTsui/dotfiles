@@ -346,16 +346,24 @@ other key belongs to the device.
 _Avoid_: Reviewer model, subagent
 
 **Executor route**:
-The routing group a client's own sessions run on, and the group its
-`supervision.tsv` row must name while that pair is enabled. Cheap by intent:
-`group/workhorse`, the route every enabled pair's main loop runs on.
+The routing group a client's own main sessions run on, and the group its
+`supervision.tsv` row must name while that pair is enabled: `group/workhorse`
+for native advisor and reviewer-child pairs, or `group/advisor` for
+orchestrator pairs whose main session delegates to workhorse children.
 _Avoid_: Main model, default model
 
 **Supervisor route**:
-The routing group used by the model reviewing an executor's work. The
-[supervision catalog](deployment/magpie/supervision.tsv) lists the live and
-parked client pairs.
+The second routing group in a client's supervision pair: the reviewing model's
+route for native advisors and reviewer children, or the worker child route for
+an orchestrator. The [supervision catalog](deployment/magpie/supervision.tsv)
+lists the live and parked client pairs.
 _Avoid_: Advisor model, reviewer (as a route)
+
+**Orchestrator pair**:
+A supervision pair whose main session runs on `group/advisor` and delegates
+bounded work to `workhorse` children on `group/workhorse`. OpenCode and the
+Codex Magpie profile use it.
+_Avoid_: Supervisor subagent
 
 **Checkpoint supervision**:
 Supervision that costs the strong account only when the executor asks: at a

@@ -14,7 +14,7 @@ remain device-owned; the deployment guards both files against changes.
 
 | Owner | Owns | Never owns |
 | --- | --- | --- |
-| The repository | [catalogs](../deployment/magpie/), Claude Code's settings, Pi's default provider and model, OpenCode's `supervisor` agent record, the bootstrap switch, the Codex content guard, Codex's supervisor agent definition, MiniMax Code's advisor settings and the supervision pairs | any credential, any generated agent entry, any configuration key it does not name |
+| The repository | [catalogs](../deployment/magpie/), Claude Code's settings, Pi's default provider and model, OpenCode's `workhorse` agent record, the bootstrap switch, the Codex content guard, Codex's `workhorse` agent definition, MiniMax Code's advisor settings and the supervision pairs | any credential, any generated agent entry, any configuration key it does not name |
 | Magpie | provider keys and accounts, the usage store, Pi's `~/.pi/agent/models.json`, DSH's Magpie route, OpenCode's Magpie model and `providers.magpie` block, Codex's `~/.codex/magpie.config.toml` and `magpie-models.json`, MiniMax Code's `custom_provider.magpie` entry and default model, Claude Code's `advisorModel` and its advisor tool flag | the intent: which models a group holds, Codex's base config and authentication, MiniMax Code's and Claude Code's other configuration |
 | Neither | `~/.codex/config.toml` and `~/.codex/auth.json`, the rest of the official OpenCode and Kimi Code configurations, and the rest of MiniMax Code's configuration | — |
 
@@ -146,7 +146,7 @@ Use the [catalog headers](../deployment/magpie/) for field definitions and
 the [catalog and apply tests](../tests/test_magpie.py) for constraints across
 files. Review executor changes in [wiring.tsv](../deployment/magpie/wiring.tsv)
 separately from [supervision.tsv](../deployment/magpie/supervision.tsv).
-Check live wiring with `dotfiles-magpie status` before relying on a supervisor.
+Check live wiring with `dotfiles-magpie status` before relying on a configured pair.
 
 ### Provider switches
 
@@ -210,16 +210,17 @@ when you need to leave other agents alone.
 
 The separate profile leaves plain `codex` on the device's existing subscription
 configuration; Magpie writes no gateway, workhorse, or advisor model settings
-into it. Only the Magpie profile carries that wiring and the `group/advisor`
-supervisor route. Start a **new** gateway session with:
+into it. Only the Magpie profile carries that wiring, its `group/advisor` main
+session route and the `workhorse` child on `group/workhorse`. Start a **new**
+gateway session with:
 
 ```bash
 codex -p magpie
 ```
 
-The selected default is `group/workhorse`, the cheap executor its
-supervision pair names; this is a separate invocation,
-not a combined subscription/Magpie model picker. Magpie generates
+The selected default is `group/advisor`, the strong main session its
+supervision pair names, while delegated work uses the `workhorse` child; this
+is a separate invocation, not a combined subscription/Magpie model picker. Magpie generates
 `~/.codex/magpie.config.toml` and `~/.codex/magpie-models.json`. The profile
 contains a gateway bearer credential and stays mode 0600. Keep its contents
 out of terminal output, tickets, and Git. The deployment creates a private
@@ -630,12 +631,12 @@ file matches, `advisor|minimax-code|drift (<key paths>)` or
 when the row or the selection is gated. It prints key paths only, never a value
 from the configuration, which holds the official provider's key.
 
-## Supervision: a cheap executor and a strong reviewer
+## Supervision: paired strong and cheap routes
 
 | Route | Members in drain order | Intended work |
 | --- | --- | --- |
-| `group/workhorse` | DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`), [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go) | Daily implementation, tests and helper tasks. Both members request max effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
-| `group/advisor` | MiniMax M4 at max when served, ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, subscription Sol at medium, Kimi K3.1 Pro at max when its provider switch is on | Unified routine review, native advice, OpenCode and Codex supervisor checkpoints, planning, repeated hard failures and independent verification |
+| `group/workhorse` | DeepSeek Flash via MiniMax (`minimax-cn/DeepSeek-Flash`), [DeepSeek V4.1 Flash via OpenCode Go](https://opencode.ai/docs/console/go) | Daily implementation, tests, worker subagents and helper tasks. Both members request max effort. MiniMax M3.1 Flash stays manually selectable in the picked lists but is no longer a workhorse member. |
+| `group/advisor` | MiniMax M4 at max when served, ChatGPT subscription GPT-6.3 Astra at medium, OpenAI API GPT-6.3 Astra at medium, subscription Sol at medium, Kimi K3.1 Pro at max when its provider switch is on | Unified planning, native advice, routine review checkpoints, repeated hard failures, independent verification and the OpenCode and Codex Magpie main sessions |
 | `group/chatgpt` | OpenAI API GPT-6.3 Astra at medium, API Sol at medium, API Terra at high, ChatGPT subscription GPT-6.3 Astra at medium, subscription Sol at medium, subscription Terra at high, Kimi K3.1 Pro at max when its provider switch is on | Unified OpenAI API then ChatGPT subscription stack with Astra, Sol and Terra |
 
 The managed groups omit Zed. The shipped `kimi-code-cn` and `zed` switches are
@@ -661,21 +662,28 @@ not separate quota pools, and the two fail together when that account is
 exhausted. MiniMax M4 leads `group/advisor`; API Astra and API Sol/Terra are
 later fallbacks. Drain does not return to an earlier member until the stay
 rule allows it, so after a provider reset a drained route can keep serving
-from its later member for a while. The advisor runs only at the shared
-checkpoints and handles planning on the same route, so keep routine review
-brief and deliberate.
+from its later member for a while. For native advisor pairs the advisor runs
+only at the shared checkpoints and handles planning on the same route, so
+keep routine review brief and deliberate. OpenCode and Codex Magpie instead
+run their main session on that route and delegate bounded work to the
+workhorse child.
 
-Keep small routine changes on the executor. For substantive work, send a
-short brief per checkpoint. Reuse a native review of the same evidence.
-See the [client guide](../deployment/agent-payload/COLLABORATION.md#choose-the-worker-and-reviewer)
+Keep small routine changes on the executor route. For substantive work, send a
+short brief per checkpoint. Reuse a native review of the same evidence. In
+OpenCode and Codex Magpie, keep the main session on the advisor route for
+planning and integration and delegate bounded edits and tests to the workhorse
+child. See the [client guide](../deployment/agent-payload/COLLABORATION.md#choose-the-worker-and-reviewer)
 for session selection and fallback.
 
-Each agent runs on one route. `supervision.tsv` adds the second model that
-reviews it: the executor does the work, the supervisor reads and guides. All
-enabled supervisor pairs use the single `group/advisor` route for routine
-review, verification, planning and repeated hard failures. The advisor route
-is visible and picked for every Magpie-wired agent, including the route-only
-clients, so every agent can reach the strong tier deliberately.
+Each client has one route its own sessions run on and a second route its
+supervision pair names. `supervision.tsv` decides the direction from the
+mechanism. Native advisors and reviewer children keep the workhorse executor
+and send checkpoints to `group/advisor`. Orchestrators (OpenCode and the Codex
+Magpie profile) run the main session on `group/advisor` and delegate work to
+`workhorse` children on `group/workhorse`. Planning, review, verification and
+repeated hard failures stay on the advisor route. The advisor route is visible
+and picked for every Magpie-wired agent, including the route-only clients, so
+every agent can reach the strong tier deliberately.
 Two clients have a native mechanism and this deployment writes both.
 
 **MiniMax Code** runs its own advisor on the live session: the four scalars
@@ -703,76 +711,85 @@ group: the same route under another suffix is not a change, and it writes
 nothing when the route already matches.
 
 Four clients use a separate [one-shot consultation](#one-shot-consultation). Kimi Code
-and Qoder could carry a supervisor as a child agent, but neither is wired to
+and Qoder could carry a reviewer child agent, but neither is wired to
 the gateway today, so enabling a pair for them would point at a route their
 sessions cannot reach. Pi and DSH hold one model per session. Their rows stay
 `enabled=no`, and the catalog does not pretend otherwise: an enabled row whose
 mechanism has no adapter stops the apply by name before anything is written,
 and `status` reports it as `unimplemented`.
 
-OpenCode carries its supervisor as a child agent in the `supervisor` record of
-`~/.config/opencode/opencode.jsonc`, written by the client-settings merge only
-when the gateway migration runs. Its executor is wired to `group/workhorse`, and
-its own providers and model choice stay beside Magpie's provider. The
-managed reviewer denies edits, shell commands, further delegation and
-web requests. The [CLI check](../tests/test_magpie.py) inspects the effective
-permissions with `opencode debug agents --standalone`.
+OpenCode runs as an orchestrator. Its main session is wired to `group/advisor`,
+and the `workhorse` subagent record in `~/.config/opencode/opencode.jsonc`
+pins delegated work to `magpie/group/workhorse`. Title, summary, compaction,
+explore and general stay on `magpie/group/workhorse`; Build and Plan stay
+unpinned and follow the session's manual choice. The record is written by the
+client-settings merge only when the gateway migration runs. The merge retires
+the older managed `supervisor` reviewer record while preserving customized
+device records, and its own providers and model choices stay beside Magpie's.
+The managed worker denies further delegation (`task: deny`) and keeps edits and
+commands inside the assigned scope. The [CLI check](../tests/test_magpie.py)
+inspects the effective permissions with `opencode debug agents --standalone`.
 
 Codex has no native advisor: a synthetic run against Codex 0.175.0 in a fresh
 `CODEX_HOME` found no advisor setting or command, and the guardian reviews
-approval requests rather than the session's work. What Codex does have is the
-same checkpoint shape as OpenCode's: a custom agent definition in
-`~/.codex/agents/supervisor.toml` registers a `supervisor` role whose `model`
-the spawn pins (`group/advisor` here, like every other enabled pair), and the
-executor consults it at the shared checkpoints. The payload copier writes that
-one file, under the supervisor-definition ownership rules, only while the
-codex row is enabled; the deployment writes nothing into
-`~/.codex/config.toml`, so its content guard still passes. Two limits are the
-client's, verified in the same run. A spawned child inherits its parent
-session's provider, and a `model_provider` key in the definition is ignored,
-so the supervisor route resolves only in a session whose provider serves it —
-a `codex -p magpie` session. In a plain subscription session the spawn would
-carry `group/advisor` to that provider and fail upstream. The pair's executor
-is the wiring row's `group/workhorse`: the magpie profile's main loop is the
-cheap route, and the strong model is consulted only as the spawned supervisor.
-The profile pair stays unbuilt for the reason ticket 06 recorded: a second
-`-p` profile would need a second copy of the gateway credential Magpie owns,
-and the deployment does not invent one.
+approval requests rather than the session's work. What Codex has is the
+workhorse child definition: `~/.codex/agents/workhorse.toml` registers a
+`workhorse` role whose `model` the spawn pins (`group/workhorse`), and the
+advisor main session delegates bounded work to it. The payload copier writes
+that one file, under the agent-definition ownership rules, only while the
+codex row is enabled; it recovers a previously managed retired definition such
+as the old `supervisor.toml` into its recovery batch. The deployment writes
+nothing into `~/.codex/config.toml`, so its content guard still passes. Two
+limits are the client's, verified in the same run. A spawned child inherits its
+parent session's provider, and a `model_provider` key in the definition is
+ignored, so the workhorse route resolves only in a session whose provider
+serves it — a `codex -p magpie` session. In a plain subscription session the
+spawn would carry `group/workhorse` to that provider and fail upstream. The
+pair's main session is the wiring row's `group/advisor`: the magpie profile's
+main loop is the strong route, and bounded work runs as the spawned workhorse
+child. The profile pair stays unbuilt for the reason ticket 06 recorded: a
+second `-p` profile would need a second copy of the gateway credential Magpie
+owns, and the deployment does not invent one.
 
-Each enabled pair needs more than a client setting. The supervisor route must be in the
+Each enabled pair needs more than a client setting. Both routes must be in the
 agent's `visible.tsv` row and its `picked.tsv` list, or the client cannot
-resolve it. OpenCode's supervisor failed live with `Model unavailable:
+resolve them. OpenCode's advisor failed live with `Model unavailable:
 magpie/group/advisor` while the record pointed at the route, because the
 advisor group was in neither list; after all agent catalogs gained it (and the
 same picked entry for Claude Code, whose server-side advisor had answered
-with visible coverage alone), OpenCode's build agent received a real
-supervisor verdict and the stored child session ran on `group/advisor`
-under the `magpie` provider, Claude Code's advisor tool returned its check,
-and Codex's spawned supervisor child runs on `group/advisor`.
+with visible coverage alone), OpenCode's child resolved its route under the
+`magpie` provider, Claude Code's advisor tool returned its check, and Codex's
+spawned child resolves the workhorse route in a `codex -p magpie` session.
 
 `status` prints one line per catalog row:
 
 ```text
 supervision|claude|group/workhorse|group/advisor|native-advisor|on
 supervision|minimax|group/workhorse|group/advisor|native-advisor|on
-supervision|opencode|group/workhorse|group/advisor|subagent|on
-supervision|codex|group/workhorse|group/advisor|subagent|on
+supervision|opencode|group/advisor|group/workhorse|orchestrator|on
+supervision|codex|group/advisor|group/workhorse|orchestrator|on
 supervision|pi|group/workhorse|-|route-only|gated
 ```
 
-`on` means the live client holds the route, `gated` means the catalog row, the
-wiring row, or the selection leaves the pair alone, and `drift (<live>)`,
+`on` means the live client holds its second route: the native advisor, the
+reviewer child, or the orchestrator's worker child. The two route columns are
+the main session route and that second route. `gated` means the catalog row,
+the wiring row, or the selection leaves the pair alone, and `drift (<live>)`,
 `unreadable`, and `unimplemented` fail the status. The line never prints a
-value read from a client configuration.
+value read from a client configuration. The separate `wiring|` lines check the
+main routes of Magpie-wired clients, so OpenCode and Codex Magpie report both
+directions.
 
-Two costs are worth stating. A checkpoint advisor draws from the same
-subscription-first strong route as planning, so a busy advisor can spend the
-accounts Codex's supervisor would use next. And a supervisor is only cheaper
-while the strong model is consulted rarely: on a client that asks on every
-turn, the executor's tokens are added to the supervisor's instead of replacing
-them. Keeping the native MiniMax advisor in tool mode and using the shared
-checkpoints rather than automatic per-step review is what keeps that balance.
-The pair is declared per agent, so turning one off is a catalog edit.
+Two costs are worth stating. A native advisor draws from the same
+subscription-first strong route as planning, so a busy review can spend the
+accounts planning would use next; keeping the MiniMax advisor in tool mode and
+using the shared checkpoints rather than automatic per-step review is what
+keeps that balance. Orchestrator pairs invert the trade for daily turns: every
+OpenCode and Codex Magpie main-session turn spends the strong `group/advisor`
+route, while delegated work and automatic helpers spend the cheap workhorse
+route. Native advisor pairs remain cheaper for routine turns because they keep
+the main loop on the workhorse. The pair is declared per agent, so turning one
+off is a catalog edit.
 
 ## Provider credentials
 

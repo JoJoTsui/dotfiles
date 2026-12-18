@@ -1,5 +1,5 @@
-# Agent supervision catalog. One row per client: the route that does the work,
-# the route that reviews it, and the mechanism that connects the two.
+# Agent supervision catalog. One row per client: the main session route, the
+# second route, and the mechanism that connects the two.
 #
 # agent|executor|supervisor|mechanism|enabled
 #
@@ -7,14 +7,18 @@
 #            also the name a bootstrap selection carries. Magpie's own id for
 #            the same client may differ: MiniMax Code is `minimax-code` there
 #            and `minimax` here.
-# executor   the routing group the client's own sessions run on. An enabled
-#            row must name the group the client's wiring row names, so the
-#            pair is the wiring rather than a second opinion about it.
-# supervisor the routing group the reviewing model runs on, or - when the
-#            client has no supervisor route.
+# executor   the routing group the client's own main sessions run on. An
+#            enabled row must name the group the client's wiring row names, so
+#            the pair is the wiring rather than a second opinion about it.
+# supervisor the routing group the second model runs on: the reviewer for
+#            native-advisor and subagent rows, the worker child route for an
+#            orchestrator, or - when the client has no second route.
 # mechanism  native-advisor  the client reviews its own session on the
 #                            supervisor route (MiniMax Code, Claude Code)
 #            subagent        a named child agent carries the supervisor model
+#            orchestrator    the main session runs on the strong executor route
+#                            and delegates work to cheap worker subagents on
+#                            the second route (OpenCode, Codex Magpie)
 #            profile         the client launches a second profile
 #            route-only      one model per session: the pair is two routes an
 #                            operator switches between, never supervision
@@ -24,17 +28,19 @@
 #            disabled writes nothing: the catalog states the intent, the
 #            adapter states what the device really does.
 #
-# All enabled review pairs use the single strong group/advisor for routine
-# checkpoints, planning and repeated hard failures. A route-only client still
-# has group/advisor in its picker for a deliberate review or planning session.
+# Native advisor pairs keep the executor on group/workhorse and route native
+# review to group/advisor. Orchestrator pairs (OpenCode, Codex Magpie profile)
+# run the main session on group/advisor and delegate work to subagents on
+# group/workhorse. A route-only client still has group/advisor in its picker
+# for a deliberate review or planning session.
 #
-# A row here never changes a wiring row. Turning an agent's own sessions
-# cheaper is a separate edit to wiring.tsv and the client's settings, and this
-# catalog only decides who reviews them.
+# A row here never changes a wiring row. Changing an agent's own session route
+# is a separate edit to wiring.tsv and the client's settings; this catalog only
+# declares how the two routes pair.
 minimax|group/workhorse|group/advisor|native-advisor|yes
 claude|group/workhorse|group/advisor|native-advisor|yes
-opencode|group/workhorse|group/advisor|subagent|yes
-codex|group/workhorse|group/advisor|subagent|yes
+opencode|group/advisor|group/workhorse|orchestrator|yes
+codex|group/advisor|group/workhorse|orchestrator|yes
 kimi|group/workhorse|group/advisor|subagent|no
 qoder|group/workhorse|group/advisor|subagent|no
 pi|group/workhorse|-|route-only|no

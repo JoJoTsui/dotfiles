@@ -805,8 +805,8 @@ class MagpieCatalogTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.catalog_copy()
                 text = self.read_catalog("wiring.tsv").replace(
-                    "codex|group/workhorse|magpie|yes|max",
-                    f"codex|group/workhorse|magpie|yes|{value}")
+                    "codex|group/advisor|magpie|yes|max",
+                    f"codex|group/advisor|magpie|yes|{value}")
                 self.write_catalog("wiring.tsv", text)
                 result = self.validate()
                 self.assertNotEqual(result.returncode, 0)
@@ -1000,14 +1000,15 @@ class MagpieCatalogTests(unittest.TestCase):
 
     def test_opencode_is_wired_and_supervised(self):
         self.assertEqual(self.catalog_rows("wiring.tsv")["opencode"],
-                         "group/workhorse|magpie|yes|max")
+                         "group/advisor|magpie|yes|max")
         self.assertEqual(self.catalog_rows("supervision.tsv")["opencode"],
-                         "group/workhorse|group/advisor|subagent|yes")
+                         "group/advisor|group/workhorse|orchestrator|yes")
         for name in ("visible.tsv", "picked.tsv"):
             self.assertIn("opencode", self.catalog_rows(name))
-        # The supervisor route must be visible to and picked for the agent
-        # or the gateway does not serve it to OpenCode's subagent: the
-        # lists carry advisor exactly as minimax-code's do.
+        # The worker route must be visible to and picked for the agent or the
+        # gateway does not serve it to OpenCode's subagent, and the main
+        # advisor route must be picked too. The lists carry both groups for
+        # every wired agent, as minimax-code's do.
         self.assertEqual(self.catalog_rows("visible.tsv")["opencode"],
                          self.catalog_rows("visible.tsv")["claude"])
         self.assertEqual(self.catalog_rows("picked.tsv")["opencode"],
@@ -1015,18 +1016,22 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertTrue(self.catalog_rows("picked.tsv")["opencode"]
                         .endswith(",group/advisor"))
 
-    def test_every_supervisor_route_is_a_magpie_group(self):
-        # A supervisor model must be a gateway group, never a model the
-        # agent specifies itself: every review pair uses group/advisor or has
-        # no supervisor at all.
+    def test_every_supervision_route_is_a_magpie_group_with_the_mechanism_direction(self):
+        # Every second route is a gateway group. Native advisors and reviewer
+        # children put group/advisor second; orchestrators put it first and
+        # delegate to group/workhorse children.
         for agent, row in self.catalog_rows("supervision.tsv").items():
-            supervisor = row.split("|")[1]
-            if supervisor != "-":
-                self.assertEqual(supervisor, "group/advisor", agent)
+            executor, second, mechanism = row.split("|")[:3]
+            if second == "-":
+                continue
+            if mechanism == "orchestrator":
+                self.assertEqual((executor, second), ("group/advisor", "group/workhorse"), agent)
+            else:
+                self.assertEqual(second, "group/advisor", agent)
 
-    def test_the_codex_supervisor_definition_uses_the_catalog_route(self):
+    def test_the_codex_workhorse_definition_uses_the_catalog_route(self):
         route = self.catalog_rows("supervision.tsv")["codex"].split("|")[1]
-        payload = (SOURCE / "deployment/agent-payload/agent-definitions/codex/supervisor.toml").read_text(encoding="utf-8")
+        payload = (SOURCE / "deployment/agent-payload/agent-definitions/codex/workhorse.toml").read_text(encoding="utf-8")
         self.assertIn('model = "' + route + '"', payload)
 
     def test_a_wiring_row_for_minimax_code_names_a_declared_group(self):
@@ -1072,8 +1077,8 @@ class MagpieCatalogTests(unittest.TestCase):
         rows = self.catalog_rows("supervision.tsv")
         self.assertEqual(rows["minimax"], "group/workhorse|group/advisor|native-advisor|yes")
         self.assertEqual(rows["claude"], "group/workhorse|group/advisor|native-advisor|yes")
-        self.assertEqual(rows["codex"], "group/workhorse|group/advisor|subagent|yes")
-        self.assertEqual(rows["opencode"].split("|")[3], "yes")
+        self.assertEqual(rows["codex"], "group/advisor|group/workhorse|orchestrator|yes")
+        self.assertEqual(rows["opencode"], "group/advisor|group/workhorse|orchestrator|yes")
         for agent in ("kimi", "qoder"):
             self.assertEqual(rows[agent].split("|")[2], "subagent")
             self.assertEqual(rows[agent].split("|")[3], "no")
@@ -1142,6 +1147,22 @@ class MagpieCatalogTests(unittest.TestCase):
         self.assertIn("supervision agent claude supervisor must be group/advisor: "
                       "group/chatgpt", result.stderr)
 
+    def test_an_orchestrator_worker_route_other_than_workhorse_is_rejected(self):
+        self.rewrite("codex|group/advisor|group/workhorse|orchestrator|yes",
+                     "codex|group/advisor|group/chatgpt|orchestrator|yes")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent codex orchestrator worker route must be "
+                      "group/workhorse: group/chatgpt", result.stderr)
+
+    def test_an_orchestrator_executor_must_be_the_advisor_route(self):
+        self.rewrite("codex|group/advisor|group/workhorse|orchestrator|yes",
+                     "codex|group/chatgpt|group/workhorse|orchestrator|yes")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("supervision agent codex orchestrator executor must be "
+                      "group/advisor: group/chatgpt", result.stderr)
+
     def check_adapters(self, catalog=None):
         """Run the adapter check an apply runs after catalog validation."""
         script = self.root / "adapters.sh"
@@ -1154,8 +1175,8 @@ class MagpieCatalogTests(unittest.TestCase):
         return subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, timeout=60)
 
     def test_an_enabled_mechanism_without_an_adapter_is_refused_by_the_adapter_check(self):
-        self.rewrite("codex|group/workhorse|group/advisor|subagent|yes",
-                     "codex|group/workhorse|group/advisor|profile|yes")
+        self.rewrite("codex|group/advisor|group/workhorse|orchestrator|yes",
+                     "codex|group/advisor|group/workhorse|profile|yes")
         # The catalog itself accepts the intent, so an operator can declare a
         # mechanism before it is built; only an apply refuses to promise it.
         self.assertEqual(self.validate().returncode, 0)
@@ -1666,13 +1687,13 @@ class MagpieApplyHarness:
             providers.write_text(json.dumps(["zed", "opencode-go", "kimi-code-cn", "minimax-cn", "openai"]), encoding="utf-8")
         (self.home / ".codex").mkdir(parents=True, exist_ok=True)
         (self.home / ".codex/config.toml").write_text('model = "gpt-6-luna"\n', encoding="utf-8")
-        # The payload copier's supervisor definition, as a wired device
+        # The payload copier's workhorse definition, as a wired device
         # carries it; the magpie apply never writes it.
         agents = self.home / ".codex/agents"
         agents.mkdir(parents=True, exist_ok=True)
-        supervisor = agents / "supervisor.toml"
-        if not supervisor.exists():
-            supervisor.write_text('name = "supervisor"\nmodel = "group/advisor"\n',
+        workhorse = agents / "workhorse.toml"
+        if not workhorse.exists():
+            workhorse.write_text('name = "workhorse"\nmodel = "group/workhorse"\n',
                                   encoding="utf-8")
         (self.home / ".claude").mkdir(parents=True, exist_ok=True)
         if not (self.home / ".claude/settings.json").exists():
@@ -1768,7 +1789,7 @@ class MagpieApplyHarness:
             "  model: custom_provider:magpie/group~advisor\n", encoding="utf-8")
         minimax.chmod(0o600)
         profile = self.home / ".codex/magpie.config.toml"
-        profile.write_text('model_provider = "magpie"\nmodel = "group/workhorse"\n'
+        profile.write_text('model_provider = "magpie"\nmodel = "group/advisor"\n'
                            'model_catalog_json = "magpie-models.json"\n'
                            '[model_providers.magpie]\nbase_url = "http://127.0.0.1:3425/v1"\n'
                            'experimental_bearer_token = "fixture-not-a-real-credential"\n', encoding="utf-8")
@@ -1783,16 +1804,16 @@ class MagpieApplyHarness:
         (self.state / "minimax-code.json").write_text(
             json.dumps({"value": "magpie/group/workhorse"}), encoding="utf-8")
         (self.state / "opencode.json").write_text(
-            json.dumps({"model": "magpie/group/workhorse", "small": ""}), encoding="utf-8")
+            json.dumps({"model": "magpie/group/advisor", "small": ""}), encoding="utf-8")
         opencode = self.home / ".config/opencode/opencode.jsonc"
         opencode.parent.mkdir(parents=True, exist_ok=True)
         opencode.write_text(json.dumps({
-            "agent": {"supervisor": {"mode": "subagent", "model": "magpie/group/advisor"}},
+            "agent": {"workhorse": {"mode": "subagent", "model": "magpie/group/workhorse"}},
         }, indent=2) + "\n", encoding="utf-8")
         codex_agents = self.home / ".codex/agents"
         codex_agents.mkdir(parents=True, exist_ok=True)
-        (codex_agents / "supervisor.toml").write_text(
-            'name = "supervisor"\nmodel = "group/advisor"\n', encoding="utf-8")
+        (codex_agents / "workhorse.toml").write_text(
+            'name = "workhorse"\nmodel = "group/workhorse"\n', encoding="utf-8")
 
     def apply(self, *, credentials=True, environment=None, setup=None, merger=False, premerge=False,
               platform="macos", shell=None):
@@ -2365,7 +2386,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         profile = self.home / ".codex/magpie.config.toml"
         alias = self.home / "device-profile.toml"
         profile.write_text(profile.read_text(encoding="utf-8").replace(
-            'model = "group/workhorse"', 'model = "group/chatgpt"'), encoding="utf-8")
+            'model = "group/advisor"', 'model = "group/chatgpt"'), encoding="utf-8")
         alias.write_text(profile.read_text(encoding="utf-8"), encoding="utf-8")
         profile.unlink()
         os.link(alias, profile)
@@ -2418,12 +2439,12 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
                          '{"tokens":{"access_token":"fixture-not-a-real-credential"}}\n')
         commands = self.commands()
         self.assertIn("codex scope profile", commands)
-        self.assertIn("codex group/workhorse", commands)
+        self.assertIn("codex group/advisor", commands)
         self.assertLess(commands.index("codex scope profile"),
-                        commands.index("codex group/workhorse"))
+                        commands.index("codex group/advisor"))
         profile = self.home / ".codex/magpie.config.toml"
         self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
-        self.assertIn('model = "group/workhorse"', profile.read_text(encoding="utf-8"))
+        self.assertIn('model = "group/advisor"', profile.read_text(encoding="utf-8"))
         self.assertTrue((self.home / ".codex/magpie-models.json").is_file())
         backups = list((self.home / ".local/state/dotfiles/magpie/backups").iterdir())
         self.assertEqual(len(backups), 1)
@@ -2436,7 +2457,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         commands = self.commands()
         self.assertEqual(commands.count("codex scope profile"), 1)
-        self.assertEqual(commands.count("codex group/workhorse"), 1)
+        self.assertEqual(commands.count("codex group/advisor"), 1)
         self.assertEqual(profile.stat().st_mtime_ns, profile_mtime)
     def test_a_codex_auth_change_aborts_and_keeps_its_backup(self):
         auth = self.home / ".codex/auth.json"
@@ -2501,7 +2522,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertTrue(self.state_file().is_file())
         self.assertFalse(self.state_file().with_name("codex-profile.pending").exists())
         status = self.run_command("status")
-        self.assertIn("wiring|codex|group/workhorse", status.stdout)
+        self.assertIn("wiring|codex|group/advisor", status.stdout)
         self.assertNotIn("wiring|codex|recoverable", status.stdout)
     def test_an_excluded_codex_selection_preserves_profile_and_gateway_lists(self):
         profile = self.home / ".codex/magpie.config.toml"
@@ -2540,16 +2561,16 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(profile.read_bytes(), before)
-        self.assertEqual(self.commands().count("codex group/workhorse"), 1)
+        self.assertEqual(self.commands().count("codex group/advisor"), 1)
     def test_reapplication_repairs_codex_profile_drift(self):
         self.assertEqual(self.apply().returncode, 0)
         profile = self.home / ".codex/magpie.config.toml"
         profile.write_text(profile.read_text(encoding="utf-8").replace(
-            'model = "group/workhorse"', 'model = "group/chatgpt"'))
+            'model = "group/advisor"', 'model = "group/chatgpt"'))
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('model = "group/workhorse"', profile.read_text(encoding="utf-8"))
-        self.assertEqual(self.commands().count("codex group/workhorse"), 2)
+        self.assertIn('model = "group/advisor"', profile.read_text(encoding="utf-8"))
+        self.assertEqual(self.commands().count("codex group/advisor"), 2)
     def test_the_codex_profile_is_private_before_the_writer_runs(self):
         # A profile that a device chmod, a copy, or an older run left at
         # another mode must not receive the gateway credential while another
@@ -2907,7 +2928,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
                  "plugin add npm:@magpie-community/opencode-zed-auth@0.1.19",
                  "group add chatgpt", "group add workhorse", "group add auto-gpt-6-astra", "group add advisor",
                  "visible claude chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible codex chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible pi chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor", "visible dsh chatgpt,workhorse,auto-gpt-6-1-sol,auto-gpt-6-1-terra,auto-gpt-6-astra,codex,openai,opencode-go,minimax-cn,advisor",
-                 "codex group/workhorse", "pi group/workhorse", "dsh group/workhorse"]
+                 "codex group/advisor", "pi group/workhorse", "dsh group/workhorse"]
         positions = []
         for command in order:
             matches = [index for index, recorded in enumerate(commands) if recorded.startswith(command)]
@@ -3090,9 +3111,10 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         result = self.apply(setup=seed_efforts)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         commands = self.commands()
-        for agent in ("codex", "opencode", "dsh"):
+        for agent, group in (("codex", "group/advisor"), ("opencode", "group/advisor"),
+                             ("dsh", "group/workhorse")):
             with self.subTest(agent=agent):
-                self.assertLess(commands.index(f"{agent} group/workhorse"),
+                self.assertLess(commands.index(f"{agent} {group}"),
                                 commands.index(f"{agent} effort max"), commands)
         self.assertFalse(any(command.startswith(("claude effort ", "pi effort ", "minimax-code effort "))
                              for command in commands), commands)
@@ -3770,7 +3792,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual([command for command in commands if command.startswith("claude")],
                          ["claude advisor group/advisor"])
         self.assertEqual([command for command in commands if command.startswith("codex ")],
-                         ["codex scope", "codex scope profile", "codex effort", "codex group/workhorse", "codex effort", "codex effort max"])
+                         ["codex scope", "codex scope profile", "codex effort", "codex group/advisor", "codex effort", "codex effort max"])
         self.assertFalse(any(command.startswith("accounts add") for command in commands))
         self.assertFalse(any(command.startswith("accounts import") for command in commands))
         self.assertEqual([command for command in commands if command.startswith("accounts")],
@@ -3890,7 +3912,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(patch.read_bytes(), before)
         self.assertEqual([command for command in self.commands() if command.startswith("codex ")],
-                         ["codex scope", "codex scope profile", "codex effort", "codex group/workhorse", "codex effort", "codex effort max"])
+                         ["codex scope", "codex scope profile", "codex effort", "codex group/advisor", "codex effort", "codex effort max"])
     def test_a_changed_official_deepseek_row_aborts_the_apply(self):
         result = self.apply(environment={"FAKE_MAGPIE_DSH_PATCH": "change-official"})
         self.assertNotEqual(result.returncode, 0)
@@ -3950,11 +3972,11 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         # The recorded state still named the group; only the live getter proved
         # the wiring was gone, so the reapply has to wire it again.
         self.assertEqual([command for command in self.commands()
-                          if command == "opencode group/workhorse"],
-                         ["opencode group/workhorse", "opencode group/workhorse"])
+                          if command == "opencode group/advisor"],
+                         ["opencode group/advisor", "opencode group/advisor"])
         self.assertEqual(self.state_file().read_text(encoding="utf-8"), recorded)
-        self.assertEqual(json.loads(state.read_text())["model"], "magpie/group/workhorse")
-    def test_the_gateway_migration_writes_the_opencode_supervisor_and_keeps_device_state(self):
+        self.assertEqual(json.loads(state.read_text())["model"], "magpie/group/advisor")
+    def test_the_gateway_migration_writes_the_opencode_workhorse_and_keeps_device_state(self):
         if not self.chezmoi:
             self.skipTest("client settings merge requires chezmoi")
         config = self.home / ".config/opencode/opencode.jsonc"
@@ -3966,25 +3988,24 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         }), encoding="utf-8")
         result = self.apply(merger=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("opencode group/workhorse", self.commands())
+        self.assertIn("opencode group/advisor", self.commands())
         data = json.loads(config.read_text(encoding="utf-8"))
-        # Magpie adds its provider and the supervisor beside the device's own
-        # provider and agent record; it does not replace them. The default
-        # model is Magpie's route, while the device's own models stay
-        # selectable in the client.
+        # Magpie adds its provider and the workhorse child beside the device's
+        # own provider and agent record; it does not replace them. The main
+        # session's model is Magpie's advisor route, while the device's own
+        # models stay selectable in the client.
         self.assertEqual(data["providers"], {"opencode-go": {"models": {
             "deepseek-v4.1-flash": {}, "qwen4-max": {"disabled": True}}}})
         self.assertEqual(data["agent"]["device"], {"mode": "primary"})
-        self.assertEqual(data["agent"]["supervisor"]["mode"], "subagent")
-        self.assertEqual(data["agent"]["supervisor"]["model"], "magpie/group/advisor")
-        for tool in ("edit", "bash", "task", "webfetch", "websearch"):
-            self.assertEqual(data["agent"]["supervisor"]["permission"][tool], "deny")
+        self.assertEqual(data["agent"]["workhorse"]["mode"], "subagent")
+        self.assertEqual(data["agent"]["workhorse"]["model"], "magpie/group/workhorse")
+        self.assertEqual(data["agent"]["workhorse"]["permission"]["task"], "deny")
+        self.assertNotIn("supervisor", data["agent"])
         # Every automatic model slot the deployment writes names only the
-        # cheap route or the supervisor route: a manually selected heavy
-        # session model may be picked by hand, but no automatic path (the
-        # default, title, summary, compaction, delegated subagents) may
-        # spend on a native heavy model. Build and Plan stay unpinned so
-        # they follow the session's manual choice.
+        # cheap workhorse route: a manually selected heavy session model may
+        # be picked by hand, but no automatic path (title, summary, compaction,
+        # delegated subagents) may spend on a native heavy model. Build and
+        # Plan stay unpinned so they follow the session's manual choice.
         for name in ("title", "summary", "compaction", "explore", "general"):
             self.assertEqual(data["agent"][name], {"model": "magpie/group/workhorse"}, name)
         # The top-level model slot is Magpie's own write on a real run (the
@@ -3995,15 +4016,56 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
                      if isinstance(record, dict)]
         for model in automatic:
             if model is not None:
-                self.assertIn(model, ("magpie/group/workhorse", "magpie/group/advisor"))
+                self.assertEqual(model, "magpie/group/workhorse")
         # The pre-migration bytes are in the backup the Magpie step made.
         backups = list((self.home / ".local/state/dotfiles/magpie/backups").iterdir())
         self.assertEqual(len(backups), 1)
         self.assertIn('"opencode-go"', (backups[0] / ".config/opencode/opencode.jsonc").read_text())
         status = self.run_command("status")
-        self.assertIn("supervision|opencode|group/workhorse|group/advisor|subagent|on",
+        self.assertIn("supervision|opencode|group/advisor|group/workhorse|orchestrator|on",
                       status.stdout)
-    def test_opencode_loads_an_advisor_without_shell_edit_or_delegation(self):
+
+    def test_the_gateway_migration_retires_the_managed_opencode_supervisor_record(self):
+        if not self.chezmoi:
+            self.skipTest("client settings merge requires chezmoi")
+        config = self.home / ".config/opencode/opencode.jsonc"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({
+            "agent": {
+                "supervisor": {
+                    "mode": "subagent",
+                    "model": "magpie/group/advisor",
+                    "description": "Reviews the executor's plan and diff at checkpoints and returns a verdict.",
+                    "prompt": "You are the supervisor. Follow the Supervision section of the shared instructions.",
+                },
+                "device": {"mode": "primary"},
+            },
+        }), encoding="utf-8")
+        result = self.apply(merger=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = json.loads(config.read_text(encoding="utf-8"))
+        self.assertNotIn("supervisor", data["agent"])
+        self.assertEqual(data["agent"]["workhorse"]["model"], "magpie/group/workhorse")
+        self.assertEqual(data["agent"]["device"], {"mode": "primary"})
+
+    def test_a_device_opencode_workhorse_record_is_preserved_and_reported(self):
+        if not self.chezmoi:
+            self.skipTest("client settings merge requires chezmoi")
+        config = self.home / ".config/opencode/opencode.jsonc"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({
+            "agent": {"workhorse": {"mode": "subagent", "model": "magpie/group/chatgpt"}},
+        }), encoding="utf-8")
+        result = self.apply(merger=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = json.loads(config.read_text(encoding="utf-8"))
+        self.assertEqual(data["agent"]["workhorse"]["model"], "magpie/group/chatgpt")
+        status = self.run_command("status")
+        self.assertNotEqual(status.returncode, 0)
+        self.assertIn("supervision|opencode|group/advisor|group/workhorse|orchestrator|"
+                      "drift (group/chatgpt)", status.stdout)
+
+    def test_opencode_loads_the_workhorse_subagent_without_delegation(self):
         opencode = os.environ.get("DOTFILES_TEST_OPENCODE")
         if not opencode or not self.chezmoi:
             self.skipTest("requires the pinned OpenCode CLI and chezmoi")
@@ -4021,31 +4083,16 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
                                 cwd=self.home, capture_output=True, text=True, check=False, timeout=35)
         self.assertEqual(result.returncode, 0, result.stderr)
         agents = {row["id"]: row for row in json.loads(result.stdout)}
-        supervisor = agents["supervisor"]
-        self.assertEqual(supervisor["model"], {"providerID": "magpie", "id": "group/advisor"})
-        self.assertEqual(supervisor["mode"], "subagent")
-        denied = {rule["action"] for rule in supervisor["permissions"] if rule["effect"] == "deny"}
-        self.assertTrue({"edit", "shell", "subagent"} <= denied, denied)
-        self.assertIn("Do not edit", supervisor["system"])
+        workhorse = agents["workhorse"]
+        self.assertEqual(workhorse["model"], {"providerID": "magpie", "id": "group/workhorse"})
+        self.assertEqual(workhorse["mode"], "subagent")
+        denied = {rule["action"] for rule in workhorse["permissions"] if rule["effect"] == "deny"}
+        self.assertIn("subagent", denied)
+        self.assertNotIn("edit", denied)
+        self.assertIn("Do not edit outside the assigned scope", workhorse["system"])
         for name in ("explore", "general"):
             self.assertEqual(agents[name]["model"], {"providerID": "magpie", "id": "group/workhorse"})
 
-    def test_a_device_opencode_supervisor_is_preserved_and_reported(self):
-        if not self.chezmoi:
-            self.skipTest("client settings merge requires chezmoi")
-        config = self.home / ".config/opencode/opencode.jsonc"
-        config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text(json.dumps({
-            "agent": {"supervisor": {"mode": "subagent", "model": "magpie/group/chatgpt"}},
-        }), encoding="utf-8")
-        result = self.apply(merger=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        data = json.loads(config.read_text(encoding="utf-8"))
-        self.assertEqual(data["agent"]["supervisor"]["model"], "magpie/group/chatgpt")
-        status = self.run_command("status")
-        self.assertNotEqual(status.returncode, 0)
-        self.assertIn("supervision|opencode|group/workhorse|group/advisor|subagent|"
-                      "drift (group/chatgpt)", status.stdout)
     def test_the_apply_routes_dsh_compaction_to_workhorse(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -4218,8 +4265,8 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertIn("supervision|claude|native-advisor", recorded)
         self.assertIn("supervision|minimax|native-advisor", recorded)
         self.assertIn("dotfiles: magpie: the Claude Code advisor uses group/advisor", result.stdout)
-        self.assertIn("dotfiles: magpie: the claude supervisor uses group/advisor "
-                      "(native-advisor)", result.stdout)
+        self.assertIn("dotfiles: magpie: the claude supervision pair uses group/workhorse "
+                      "and group/advisor (native-advisor)", result.stdout)
     def test_a_client_already_on_the_route_is_left_alone(self):
         # Magpie writes a context suffix beside the route, and the same route
         # under another suffix is still the same route: neither is a change.
@@ -4269,8 +4316,8 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertNotIn("claude-advisor|", recorded)
     def test_an_enabled_mechanism_without_an_adapter_stops_the_apply(self):
         self.rewrite_catalog("supervision.tsv",
-                             "codex|group/workhorse|group/advisor|subagent|yes",
-                             "codex|group/workhorse|group/advisor|profile|yes")
+                             "codex|group/advisor|group/workhorse|orchestrator|yes",
+                             "codex|group/advisor|group/workhorse|profile|yes")
         result = self.apply()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("supervision agent codex names the mechanism profile", result.stderr)
@@ -4279,12 +4326,19 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
     def test_status_reports_every_pair(self):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        opencode = self.home / ".config/opencode/opencode.jsonc"
+        opencode.parent.mkdir(parents=True, exist_ok=True)
+        opencode.write_text(json.dumps({
+            "agent": {"workhorse": {"mode": "subagent", "model": "magpie/group/workhorse"}},
+        }), encoding="utf-8")
         status = self.run_command("status")
         self.assertIn("supervision|claude|group/workhorse|group/advisor|native-advisor|on",
                       status.stdout)
         self.assertIn("supervision|minimax|group/workhorse|group/advisor|native-advisor|on",
                       status.stdout)
-        self.assertIn("supervision|codex|group/workhorse|group/advisor|subagent|on",
+        self.assertIn("supervision|codex|group/advisor|group/workhorse|orchestrator|on",
+                      status.stdout)
+        self.assertIn("supervision|opencode|group/advisor|group/workhorse|orchestrator|on",
                       status.stdout)
         self.assertIn("supervision|pi|group/workhorse|-|route-only|gated", status.stdout)
     def test_status_fails_on_a_drifted_advisor(self):
@@ -4297,15 +4351,15 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertNotEqual(status.returncode, 0)
         self.assertIn("supervision|claude|group/workhorse|group/advisor|native-advisor|"
                       "drift (group/workhorse)", status.stdout)
-    def test_status_fails_on_a_drifted_codex_supervisor(self):
+    def test_status_fails_on_a_drifted_codex_workhorse(self):
         self.assertEqual(self.apply().returncode, 0)
-        definition = self.home / ".codex/agents/supervisor.toml"
-        definition.write_text('name = "supervisor"\nmodel = "group/workhorse"\n',
+        definition = self.home / ".codex/agents/workhorse.toml"
+        definition.write_text('name = "workhorse"\nmodel = "group/advisor"\n',
                               encoding="utf-8")
         status = self.run_command("status")
         self.assertNotEqual(status.returncode, 0)
-        self.assertIn("supervision|codex|group/workhorse|group/advisor|subagent|"
-                      "drift (group/workhorse)", status.stdout)
+        self.assertIn("supervision|codex|group/advisor|group/workhorse|orchestrator|"
+                      "drift (group/advisor)", status.stdout)
     def test_status_reports_an_excluded_pair_as_gated(self):
         result = self.apply(shell=["DEPLOY_AGENTS=(pi)"])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -4319,11 +4373,11 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.run_command("status")
         managed = self.home / ".config/dotfiles/magpie/supervision.tsv"
         managed.write_text(managed.read_text(encoding="utf-8").replace(
-            "codex|group/workhorse|group/advisor|subagent|yes",
-            "codex|group/workhorse|group/advisor|profile|yes"), encoding="utf-8")
+            "codex|group/advisor|group/workhorse|orchestrator|yes",
+            "codex|group/advisor|group/workhorse|profile|yes"), encoding="utf-8")
         status = self.run_command("status")
         self.assertNotEqual(status.returncode, 0)
-        self.assertIn("supervision|codex|group/workhorse|group/advisor|profile|unimplemented",
+        self.assertIn("supervision|codex|group/advisor|group/workhorse|profile|unimplemented",
                       status.stdout)
 
 
@@ -4710,7 +4764,7 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         recorded = self.state_file()
         if not recorded.exists():
             recorded.parent.mkdir(parents=True, exist_ok=True)
-            recorded.write_text("wiring|codex|group/workhorse\n", encoding="utf-8")
+            recorded.write_text("wiring|codex|group/advisor\n", encoding="utf-8")
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "providers.json").write_text(
             json.dumps(["codex", "opencode-go", "kimi-code-cn", "minimax-cn", "openai", "zed"]),

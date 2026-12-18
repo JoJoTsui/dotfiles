@@ -1321,20 +1321,36 @@ magpie_catalog_supervision() {
             -) ;;
             group/*)
                 magpie_list_contains "$MAGPIE_GROUP_IDS" "${supervisor#group/}" ||
-                    { magpie_fail "supervision agent $agent names an undeclared supervisor group: ${supervisor#group/}"; return 1; }
-                case "$supervisor" in
-                    group/advisor) ;;
-                    *) magpie_fail "supervision agent $agent supervisor must be group/advisor: $supervisor"; return 1 ;;
-                esac ;;
+                    { magpie_fail "supervision agent $agent names an undeclared supervisor group: ${supervisor#group/}"; return 1; } ;;
             *)
                 magpie_fail "invalid supervision supervisor: $supervisor"
                 return 1 ;;
         esac
         case "$mechanism" in
-            native-advisor|subagent|profile|route-only|none) ;;
+            native-advisor|subagent|orchestrator|profile|route-only|none) ;;
             *)
                 magpie_fail "unknown supervision mechanism: $mechanism"
                 return 1 ;;
+        esac
+        # The mechanism decides which direction the pair runs. Native advice
+        # and reviewer children keep the workhorse executor and put the strong
+        # route second. An orchestrator runs its main session on the strong
+        # route and delegates work to workhorse children.
+        case "$mechanism" in
+            native-advisor|subagent)
+                case "$supervisor" in
+                    group/advisor) ;;
+                    -) magpie_fail "supervision agent $agent $mechanism needs a supervisor route"; return 1 ;;
+                    *) magpie_fail "supervision agent $agent supervisor must be group/advisor: $supervisor"; return 1 ;;
+                esac ;;
+            orchestrator)
+                case "$supervisor" in
+                    group/workhorse) ;;
+                    -) magpie_fail "supervision agent $agent orchestrator needs a worker route"; return 1 ;;
+                    *) magpie_fail "supervision agent $agent orchestrator worker route must be group/workhorse: $supervisor"; return 1 ;;
+                esac
+                [ "$executor" = group/advisor ] ||
+                    { magpie_fail "supervision agent $agent orchestrator executor must be group/advisor: $executor"; return 1; } ;;
         esac
         case "$enabled" in
             yes|no) ;;
@@ -1382,7 +1398,7 @@ magpie_supervision_index() {
 magpie_supervision_implemented() {
     local agent=$1 mechanism=$2
     case "$agent:$mechanism" in
-        minimax:native-advisor|claude:native-advisor|opencode:subagent|codex:subagent) return 0 ;;
+        minimax:native-advisor|claude:native-advisor|opencode:orchestrator|codex:orchestrator) return 0 ;;
     esac
     return 1
 }
@@ -1396,7 +1412,8 @@ magpie_supervision_wiring_agent() {
     esac
 }
 
-# The supervisor route one client's row names.
+# The second route one client's row names: the reviewer for a native advisor
+# or reviewer child, or the worker route for an orchestrator.
 magpie_supervision_route() {
     local index
     index=$(magpie_supervision_index "$1") || return 1
@@ -3724,16 +3741,16 @@ magpie_claude_advisor_state() {
     fi
 }
 
-# The OpenCode configuration that holds its supervisor agent record.
+# The OpenCode configuration that holds its worker agent record.
 magpie_opencode_settings() {
     printf '%s/.config/opencode/opencode.jsonc' "$HOME"
 }
 
-# The live OpenCode supervisor route, read from the subagent record. OpenCode
+# The live OpenCode worker route, read from the subagent record. OpenCode
 # reads JSONC, so the parser strips comments outside strings before parsing.
 # Magpie's provider prefix and one trailing context suffix are not the route.
 # Prints the route or `default`; fails when the file cannot be read.
-magpie_opencode_supervisor_current() {
+magpie_opencode_worker_current() {
     local file python
     file=$(magpie_opencode_settings)
     [ -f "$file" ] || { printf 'default'; return 0; }
@@ -3788,7 +3805,7 @@ try:
 except Exception:
     raise SystemExit(1)
 agent = data.get("agent") if isinstance(data, dict) else None
-record = agent.get("supervisor") if isinstance(agent, dict) else None
+record = agent.get("workhorse") if isinstance(agent, dict) else None
 model = record.get("model") if isinstance(record, dict) else None
 if not isinstance(model, str) or not model:
     print("default")
@@ -3801,11 +3818,11 @@ PYTHON
 }
 
 # The live state status reports for the OpenCode pair.
-magpie_opencode_supervisor_state() {
+magpie_opencode_worker_state() {
     local current route
     [ "$(magpie_supervision_gate opencode)" = on ] || { printf 'gated|'; return 0; }
     route=$(magpie_supervision_route opencode) || { printf 'unreadable|'; return 0; }
-    current=$(magpie_opencode_supervisor_current) || { printf 'unreadable|'; return 0; }
+    current=$(magpie_opencode_worker_current) || { printf 'unreadable|'; return 0; }
     if [ "$current" = "$route" ]; then
         printf 'matched|'
     elif [ "$current" = default ]; then
@@ -3815,17 +3832,17 @@ magpie_opencode_supervisor_state() {
     fi
 }
 
-# The Codex configuration that holds its supervisor agent definition.
+# The Codex configuration that holds its workhorse agent definition.
 magpie_codex_agents_settings() {
-    printf '%s/.codex/agents/supervisor.toml' "$HOME"
+    printf '%s/.codex/agents/workhorse.toml' "$HOME"
 }
 
-# The live Codex supervisor route, read from the agent definition the
+# The live Codex worker route, read from the agent definition the
 # payload copier wrote. Codex spawns the role on the model the file
 # names, under the parent session's provider, so the file's `model` is
 # the whole contract. Prints the route or `default`; fails when the
 # file cannot be read, is a symlink, or is not a regular file.
-magpie_codex_supervisor_current() {
+magpie_codex_worker_current() {
     local file python
     file=$(magpie_codex_agents_settings)
     [ -f "$file" ] || { printf 'default'; return 0; }
@@ -3852,11 +3869,11 @@ PYTHON
 }
 
 # The live state status reports for the Codex pair.
-magpie_codex_supervisor_state() {
+magpie_codex_worker_state() {
     local current route
     [ "$(magpie_supervision_gate codex)" = on ] || { printf 'gated|'; return 0; }
     route=$(magpie_supervision_route codex) || { printf 'unreadable|'; return 0; }
-    current=$(magpie_codex_supervisor_current) || { printf 'unreadable|'; return 0; }
+    current=$(magpie_codex_worker_current) || { printf 'unreadable|'; return 0; }
     if [ "$current" = "$route" ]; then
         printf 'matched|'
     elif [ "$current" = default ]; then
@@ -4943,7 +4960,7 @@ minimax-advisor"
 
     DEPLOY_STEP=magpie-apply.claude-advisor
     # Claude Code's advisor is the other native mechanism: the client reviews
-    # its own session on the catalog's supervisor route. Magpie's CLI owns the
+    # its own session on the catalog's second route. Magpie's CLI owns the
     # write and validates the route against the gateway, so the step is planned
     # beside the MiniMax Code one and runs after the groups exist.
     if magpie_claude_advisor_enabled; then
@@ -5367,8 +5384,9 @@ magpie_apply_summary() {
     for (( index=0; index<${#MAGPIE_SUPERVISION_AGENT[@]}; index++ )); do
         supervised=${MAGPIE_SUPERVISION_AGENT[index]}
         [ "$(magpie_supervision_gate "$supervised")" = on ] || continue
-        printf 'dotfiles: magpie: the %s supervisor uses %s (%s)\n' "$supervised" \
-            "${MAGPIE_SUPERVISION_SUPERVISOR[index]}" "${MAGPIE_SUPERVISION_MECHANISM[index]}"
+        printf 'dotfiles: magpie: the %s supervision pair uses %s and %s (%s)\n' "$supervised" \
+            "${MAGPIE_SUPERVISION_EXECUTOR[index]}" "${MAGPIE_SUPERVISION_SUPERVISOR[index]}" \
+            "${MAGPIE_SUPERVISION_MECHANISM[index]}"
     done
 }
 
@@ -6287,10 +6305,10 @@ magpie_status() {
                     else supervised_state=$(magpie_claude_advisor_state); fi ;;
                 opencode)
                     if [ "$opencode_excluded" = yes ]; then supervised_state='gated|'
-                    else supervised_state=$(magpie_opencode_supervisor_state); fi ;;
+                    else supervised_state=$(magpie_opencode_worker_state); fi ;;
                 codex)
                     if [ "$codex_excluded" = yes ]; then supervised_state='gated|'
-                    else supervised_state=$(magpie_codex_supervisor_state); fi ;;
+                    else supervised_state=$(magpie_codex_worker_state); fi ;;
                 *) supervised_state='unimplemented|' ;;
             esac
         fi

@@ -16,8 +16,8 @@
 #
 # Codex uses Magpie's separate profile; Claude Code's settings stay repo-owned.
 claude|group/workhorse|repo|yes|max
-codex|group/workhorse|magpie|yes|max
-opencode|group/workhorse|magpie|yes|max
+codex|group/advisor|magpie|yes|max
+opencode|group/advisor|magpie|yes|max
 pi|group/workhorse|magpie|yes|max
 dsh|group/workhorse|magpie|yes|max
 dsh-tui|-|inherited|yes|-

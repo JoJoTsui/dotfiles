@@ -469,6 +469,36 @@ payload_copy_definitions() {
         name=${entry##*/}
         payload_copy_definition "$entry" "$target/$name" "$name" "$root"
     done
+    payload_retire_definitions "$origin" "$target" "$root"
+}
+
+# Move a previously managed definition the source no longer ships out of a
+# touched root. The inventory proves ownership, so the file goes to the same
+# recovery batch as a replaced definition; an unowned or unsafe entry stays.
+payload_retire_definitions() {
+    local origin=$1 target=$2 root=$3 state destination name prev_root
+    state=$(payload_managed_definitions_state)
+    [ -f "$state" ] || return 0
+    while IFS='|' read -r name prev_root; do
+        [ -n "$name" ] && [ -n "$prev_root" ] || continue
+        [ "$prev_root" = "$root" ] || continue
+        case "$name" in */*|..|.) continue ;; esac
+        [ ! -e "$origin/$name" ] && [ ! -L "$origin/$name" ] || continue
+        destination="$target/$name"
+        if [ -L "$destination" ]; then
+            printf 'dotfiles: preserved managed agent definition %s in %s; refused to follow a symlink\n' \
+                "$name" "$root" >&2
+            continue
+        fi
+        [ -e "$destination" ] || continue
+        if [ ! -f "$destination" ]; then
+            printf 'dotfiles: preserved managed agent definition %s in %s; it is not a regular file\n' \
+                "$name" "$root" >&2
+            continue
+        fi
+        payload_definition_recover "$destination" "$root" "$name"
+        printf 'dotfiles: retired managed agent definition %s from %s\n' "$name" "$root" >&2
+    done < "$state"
 }
 
 # Record the definitions this run manages. A directory this run did not deploy

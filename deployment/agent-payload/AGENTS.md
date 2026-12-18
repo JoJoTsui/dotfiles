@@ -143,7 +143,8 @@ client's own CLI — credentials stay host-local.
 
 ## Supervision
 
-Stay on the executor for implementation and tests. Handle small routine
+Stay on the executor route for implementation and tests; an advisor main
+session delegates bounded work to its child. Handle small routine
 tasks locally. For substantive changes, consult the verified advisor once
 per checkpoint. Reuse a native advisor's verdict on the same evidence.
 Do not enable automatic per-step review.
@@ -161,10 +162,10 @@ consult the supervisor about a supervisor answer.
 
 Use the session route for executor roles. On supported Unix hosts,
 `dotfiles-magpie routes <client>` shows declared routes and
-`dotfiles-magpie status` verifies live wiring. Use the advisor route or the
-client's `supervisor` agent for review checkpoints, planning and repeated
-failures when the route is verified.
-Use the parent model when the supervisor is unavailable or unverified.
+`dotfiles-magpie status` verifies live wiring. For review checkpoints,
+planning and repeated failures use the pair's verified route: its native
+advisor or reviewer child, or the `workhorse` child of an advisor main
+session. Use the parent model when the supervisor is unavailable or unverified.
 Never pass a Cursor slug. Omit `model` when the client cannot name a route.
 
 ## Worktree persistence

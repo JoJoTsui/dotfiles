@@ -499,14 +499,14 @@ class AgentIntegrationTests(unittest.TestCase):
         apply, record the definition it wrote, and refresh a file it owns
         with the replaced bytes in the recovery batch.
         """
-        source_bytes = (SOURCE / "deployment/agent-payload/agent-definitions/codex/supervisor.toml").read_bytes()
-        definition = self.live / ".codex/agents/supervisor.toml"
+        source_bytes = (SOURCE / "deployment/agent-payload/agent-definitions/codex/workhorse.toml").read_bytes()
+        definition = self.live / ".codex/agents/workhorse.toml"
         self.fetch()
         result = self.run_policy("--apply")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(definition.read_bytes(), source_bytes)
         inventory = self.live / ".local/state/dotfiles/managed-agent-definitions.tsv"
-        self.assertIn("supervisor.toml|.codex/agents", inventory.read_text())
+        self.assertIn("workhorse.toml|.codex/agents", inventory.read_text())
 
         second = self.run_policy("--apply")
         self.assertEqual(second.returncode, 0, second.stderr)
@@ -519,28 +519,28 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(third.returncode, 0, third.stderr)
         self.assertEqual(definition.read_bytes(), source_bytes)
         backups = list((self.live / ".local/state/dotfiles/disabled-integrations").glob(
-            "files.*/.codex/agents/supervisor.toml"))
+            "files.*/.codex/agents/workhorse.toml"))
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_text(), "edited by the device after adoption\n")
 
     def test_device_agent_definition_is_preserved(self):
         """A device file with a definition's name keeps its own bytes."""
-        definition = self.live / ".codex/agents/supervisor.toml"
+        definition = self.live / ".codex/agents/workhorse.toml"
         definition.parent.mkdir(parents=True)
         definition.write_text("device definition bytes\n")
         self.fetch()
         result = self.run_policy("--apply")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(definition.read_text(), "device definition bytes\n")
-        self.assertIn("preserved agent definition supervisor.toml in .codex/agents", result.stderr)
+        self.assertIn("preserved agent definition workhorse.toml in .codex/agents", result.stderr)
         checked = self.run_policy("--check")
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
     def test_device_agent_definition_symlink_is_preserved(self):
         """A device symlink with a definition's name is never followed."""
-        linked = self.live / ".codex/device-supervisor.toml"
+        linked = self.live / ".codex/device-workhorse.toml"
         linked.write_text("linked device definition\n")
-        definition = self.live / ".codex/agents/supervisor.toml"
+        definition = self.live / ".codex/agents/workhorse.toml"
         definition.parent.mkdir(parents=True)
         definition.symlink_to(linked)
         self.fetch()
@@ -549,7 +549,7 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertTrue(definition.is_symlink())
         self.assertEqual(os.readlink(definition), str(linked))
         self.assertEqual(linked.read_text(), "linked device definition\n")
-        self.assertIn("preserved agent definition supervisor.toml in .codex/agents", result.stderr)
+        self.assertIn("preserved agent definition workhorse.toml in .codex/agents", result.stderr)
 
     def test_outside_inventory_symlink_never_authorizes_an_overwrite(self):
         """An inventory outside the live tree cannot own a device directory.
