@@ -242,7 +242,7 @@ plan_file() {
 
 plan_t9k_jobs() {
     local data=.local/share/dotfiles/t9k-automation overlay content operation resource relative file mode i=0
-    for resource in kubeconfig-incluster.yaml README.md; do
+    for resource in kubeconfig-incluster.yaml README.md storage_probe.py; do
         plan_file "$ROOT/dot_local/share/dotfiles/t9k-automation/$resource" "$data/$resource" 0644
     done
     plan_file "$ROOT/dot_local/bin/executable_t9k-run-job" .local/bin/t9k-run-job 0755

@@ -742,7 +742,7 @@ deactivate
                     )
                 if preset == "t9k":
                     self.assertEqual({p.name for p in job_dir.iterdir()},
-                                     {"kubeconfig-incluster.yaml", "README.md"})
+                                     {"kubeconfig-incluster.yaml", "README.md", "storage_probe.py"})
                     self.assertTrue(all(p.is_file() and not p.is_symlink() for p in job_dir.iterdir()))
                     self.assertFalse(runner.is_symlink())
                     self.assertTrue(runner.stat().st_mode & 0o100)

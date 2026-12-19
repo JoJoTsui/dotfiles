@@ -209,7 +209,8 @@ class AgentIntegrationTests(unittest.TestCase):
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertTrue(runner.is_file())
         self.assertEqual(runner.stat().st_mode & 0o777, 0o755)
-        self.assertEqual({path.name for path in data.iterdir()}, {"README.md", "kubeconfig-incluster.yaml"})
+        self.assertEqual({path.name for path in data.iterdir()},
+                         {"README.md", "kubeconfig-incluster.yaml", "storage_probe.py"})
         self.assertTrue(instructions.read_text().startswith(personal))
         self.assertEqual(instructions.read_text().count("<!-- DOTFILES_T9K_JOBS_START -->"), 1)
         self.assertIn("t9k-automation/README.md", instructions.read_text())

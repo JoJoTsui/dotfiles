@@ -217,7 +217,8 @@ bash deployment/legacy/agent-integrations.sh --t9k-jobs --apply
 `--check` reports drift and exits nonzero if updates are needed. `--dry-run`
 lists the files the adapter would write. Both leave the live tree untouched.
 With owner authorization, `--apply` installs `~/.local/bin/t9k-run-job`, the
-kubeconfig and runbook under `~/.local/share/dotfiles/t9k-automation`, and a
+kubeconfig, runbook and storage probe under
+`~/.local/share/dotfiles/t9k-automation`, and a
 separate managed T9K block in the supported clients' instruction files.
 Personal instructions and the global agent policy block stay intact.
 
