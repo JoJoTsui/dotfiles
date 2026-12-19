@@ -315,6 +315,37 @@ class ProviderCatalogTests(unittest.TestCase):
         self.assertEqual(packages["widget"]["commands"], ["widget"])
         self.assertIn("widget", plan["tools"])
 
+    def test_runtime_catalog_switches_only_verified_bun_agents(self):
+        rows = []
+        for line in (SOURCE / "deployment/agents/runtime.tsv").read_text().splitlines():
+            if line and not line.startswith("#"):
+                rows.append(line.split("|"))
+        self.assertEqual({row[0] for row in rows}, {"dsh", "dsh-tui", "pi", "codegraph"})
+        for name, runtime, reason in rows:
+            with self.subTest(agent=name):
+                self.assertEqual(runtime, "bun")
+                self.assertTrue(reason)
+
+    def test_a_runtime_switch_is_rejected_before_any_state(self):
+        cases = (
+            ("unknown-agent", "missing|bun|unsupported", "unknown agent"),
+            ("duplicate", "pi|bun|first\npi|node|second", "duplicate agent runtime record"),
+            ("bad-runtime", "pi|deno|unsupported", "runtime must be node or bun"),
+            ("native-provider", "qoder|bun|native agent", "only a Bun-provider agent can use bun"),
+            ("missing-reason", "pi|bun|", "missing reason"),
+            ("malformed", "pi|bun", "invalid agent runtime record"),
+        )
+        for label, body, message in cases:
+            with self.subTest(case=label):
+                source = self.source_copy("runtime-" + label)
+                path = source / "deployment/agents/runtime.tsv"
+                path.write_text("# agent|runtime|reason\n" + body + "\n", encoding="utf-8")
+                home = self.root / ("runtime-home-" + label)
+                result = self.plan("linux", source=source, home=home)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(home.exists())
+
     def test_agent_switches_default_kimi_qoder_and_commandcode_off(self):
         records = self.catalog_records()
         enabled = {}

@@ -15,7 +15,7 @@ TOOLS = {
     "rust": ("cargo", "cargo-fmt", "cargo-clippy"),
     "shell": ("shellcheck", "shfmt"),
     "nu": ("nu",),
-    "javascript": ("node",),
+    "javascript": ("bun",),
 }
 
 
@@ -111,7 +111,8 @@ def main():
         ]
     elif args.language == "javascript":
         env.pop("NODE_OPTIONS", None)
-        checks = [[tools["node"], "--check", "--", path] for path in paths]
+        checks = [[tools["bun"], "build", "--no-bundle", "--target=bun", path,
+                   "--outfile=" + os.devnull] for path in paths]
     else:
         # Pass paths as data so quotes and dollar signs stay literal.
         env["DOTFILES_CHECK_FILES"] = json.dumps(paths)
@@ -129,7 +130,13 @@ def main():
             print(shlex.join(command))
             continue
         try:
-            result = subprocess.run(command, cwd=root, env=env, check=False)
+            result = subprocess.run(
+                command,
+                cwd=root,
+                env=env,
+                check=False,
+                stdout=subprocess.DEVNULL if args.language == "javascript" else None,
+            )
         except OSError as exc:
             print(exc, file=sys.stderr)
             return 126

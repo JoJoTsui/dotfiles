@@ -153,7 +153,7 @@ class DevChecksTests(unittest.TestCase):
     def test_parse_checks_validate_each_path_without_running_the_scripts(self):
         for language, binary, extension, good, bad in (
             ("nu", "nu", "nu", "exit 23", "let x = ("),
-            ("javascript", "node", "mjs", "process.exit(23)", "const x = ("),
+            ("javascript", "bun", "mjs", "process.exit(23)", "const x = ("),
         ):
             with self.subTest(language=language):
                 tool = os.environ.get(

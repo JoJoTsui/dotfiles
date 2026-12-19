@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -224,9 +224,9 @@ function smoke() {
 function usage() {
   return [
     'Usage:',
-    '  node bin/archify-figure.mjs export <candidate.json> <figure.svg> --width 89|183 [--json]',
-    '  node bin/archify-figure.mjs presentation <candidate.json> <stem> [--theme both|light|dark] [--preset classic|signal-flow|blueprint|editorial] [--json]',
-    '  node bin/archify-figure.mjs smoke [--json]',
+    '  bun bin/archify-figure.mjs export <candidate.json> <figure.svg> --width 89|183 [--json]',
+    '  bun bin/archify-figure.mjs presentation <candidate.json> <stem> [--theme both|light|dark] [--preset classic|signal-flow|blueprint|editorial] [--json]',
+    '  bun bin/archify-figure.mjs smoke [--json]',
   ].join('\n');
 }
 

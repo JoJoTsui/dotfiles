@@ -584,6 +584,44 @@ agent_install_version() {
     printf '%s' "$default"
 }
 
+# The runtime a Bun-provider launcher may use. An agent without a row keeps
+# the Node runtime.
+AGENT_RUNTIME_PATH="deployment/agents/runtime.tsv"
+AGENT_RUNTIME_FIELDS=3
+AGENT_RUNTIME_ROWS=()
+AGENT_RUNTIME_LOADED=false
+
+agent_runtime_load() {
+    local file="$DEPLOY_SOURCE/$AGENT_RUNTIME_PATH" line fields=()
+    AGENT_RUNTIME_ROWS=()
+    [ -f "$file" ] || fail "the agent runtime catalog is missing: $AGENT_RUNTIME_PATH"
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in ''|\#*) continue ;; esac
+        IFS='|' read -r -a fields <<< "$line|"
+        [ "${#fields[@]}" = "$AGENT_RUNTIME_FIELDS" ] ||
+            fail "invalid agent runtime record (expected $AGENT_RUNTIME_FIELDS fields, found ${#fields[@]}): $line"
+        AGENT_RUNTIME_ROWS+=("$line")
+    done < "$file"
+    AGENT_RUNTIME_LOADED=true
+}
+
+# The runtime of one agent. Agents without a row keep Node.
+agent_runtime_for() {
+    [ "$AGENT_RUNTIME_LOADED" = true ] || agent_runtime_load
+    local name=$1 row runtime
+    for row in ${AGENT_RUNTIME_ROWS[@]+"${AGENT_RUNTIME_ROWS[@]}"}; do
+        case "$row" in
+            "$name|"*)
+                runtime=${row#*|}
+                printf '%s' "${runtime%%|*}"
+                return 0
+                ;;
+        esac
+    done
+    printf 'node'
+}
+
 # The resolution records the deployment accepts. A repeated or unknown agent, a
 # hold on a latest row, and a registry resolution no provider can serve all
 # stop the deployment before it writes anything. An agent the table does not
@@ -617,6 +655,33 @@ validate_agent_resolution() {
             agent_owns_bun_record "$name" ||
                 fail "invalid agent resolution record (only a Bun install resolves the registry): $row"
         fi
+    done
+}
+
+# A runtime switch is valid only for a known agent with a Bun-provider record.
+# The switch selects the top-level JavaScript runtime; Node stays installed for
+# the runtime floor and Node-shebang children.
+validate_agent_runtime() {
+    local row name runtime reason seen=''
+    agent_runtime_load
+    for row in ${AGENT_RUNTIME_ROWS[@]+"${AGENT_RUNTIME_ROWS[@]}"}; do
+        IFS='|' read -r name runtime reason <<< "$row"
+        agent_catalog_has "$name" ||
+            fail "agent runtime record names an unknown agent: $row"
+        case "$seen" in
+            *"|$name|"*) fail "duplicate agent runtime record for $name: $row" ;;
+        esac
+        seen="$seen|$name|"
+        case "$runtime" in
+            node|bun) ;;
+            *) fail "invalid agent runtime record (runtime must be node or bun): $row" ;;
+        esac
+        if [ "$runtime" = bun ]; then
+            agent_owns_bun_record "$name" ||
+                fail "invalid agent runtime record (only a Bun-provider agent can use bun): $row"
+        fi
+        [ -n "$reason" ] ||
+            fail "invalid agent runtime record (missing reason): $row"
     done
 }
 
@@ -1218,11 +1283,11 @@ agent_homebrew_command() {
 }
 
 # The version of one dependency in a package manifest, read with the managed
-# Node runtime. Prints nothing when the manifest is absent or unreadable.
+# Bun runtime. Prints nothing when the manifest is absent or unreadable.
 agent_manifest_version() {
-    local node=$1 manifest=$2 package=$3
+    local bun=$1 manifest=$2 package=$3
     [ -f "$manifest" ] || return 0
-    "$node" -e '
+    "$bun" -e '
 const fs = require("fs");
 const [manifest, packageName] = process.argv.slice(1);
 try {
@@ -1235,8 +1300,8 @@ try {
 
 # One package manifest with the device-owned version of its agent package.
 agent_manifest_pin() {
-    local node=$1 source=$2 destination=$3 package=$4 version=$5
-    "$node" -e '
+    local bun=$1 source=$2 destination=$3 package=$4 version=$5
+    "$bun" -e '
 const fs = require("fs");
 const [source, destination, packageName, version] = process.argv.slice(1);
 const manifest = JSON.parse(fs.readFileSync(source, "utf8"));
@@ -1252,17 +1317,17 @@ fs.writeFileSync(destination, JSON.stringify(manifest, null, 2) + "\n");
 # the lock that resolves it. The lock is generated once and reused, so every
 # later install of that version stays frozen and identical.
 agent_override_material() {
-    local name=$1 package=$2 version=$3 bun=$4 node=$5
+    local name=$1 package=$2 version=$3 bun=$4
     local state_dir="$XDG_STATE_HOME/dotfiles/agents/$name"
     local scratch temporary declared
     mkdir -p "$state_dir"
     [ ! -L "$state_dir" ] || fail "the agent override state is a symlink: $state_dir"
-    declared=$(agent_manifest_version "$node" "$state_dir/package.json" "$package")
+    declared=$(agent_manifest_version "$bun" "$state_dir/package.json" "$package")
     if [ "$declared" = "$version" ] && [ -f "$state_dir/bun.lock" ]; then
         return 0
     fi
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-agent-override.XXXXXX")
-    if ! agent_manifest_pin "$node" "$DEPLOY_SOURCE/deployment/agents/$name/package.json" \
+    if ! agent_manifest_pin "$bun" "$DEPLOY_SOURCE/deployment/agents/$name/package.json" \
         "$scratch/package.json" "$package" "$version"; then
         rm -rf "$scratch"
         fail "cannot prepare the overridden manifest for $package"
@@ -1291,10 +1356,10 @@ agent_override_material() {
 # a copy never runs; it only drifts from the pin. Report the leftover with the
 # command that removes it instead of deleting a device-owned package.
 agent_global_copy_warning() {
-    local package=$1 node=$2 command=$3 manifest details version bins extra
+    local package=$1 bun=$2 command=$3 manifest details version bins extra
     manifest="$BUN_INSTALL/install/global/node_modules/$package/package.json"
     [ -f "$manifest" ] || return 0
-    details=$("$node" -e 'const fs=require("fs");try{const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const b=m.bin||{};const names=typeof b==="string"?[require("path").basename(b)]:Object.keys(b);process.stdout.write(String(m.version||"")+"\t"+names.join(" "))}catch(e){}' "$manifest" 2>/dev/null) || details=''
+    details=$("$bun" -e 'const fs=require("fs");try{const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const b=m.bin||{};const names=typeof b==="string"?[require("path").basename(b)]:Object.keys(b);process.stdout.write(String(m.version||"")+"\t"+names.join(" "))}catch(e){}' "$manifest" 2>/dev/null) || details=''
     version=${details%%$'\t'*}
     bins=${details#*$'\t'}
     printf 'dotfiles: %s@%s is also installed in the Bun global registry; the managed launcher owns %s\n' \
@@ -1315,7 +1380,7 @@ agent_global_copy_warning() {
 agent_install_launchers() {
     local name=$1 version=$2 commands=$3 entrypoint_dir=$4 entrypoint_file=$5
     local comment=$6 node=$7 bun=$8 template=$9 policy=${10:-exact} prepend_path=${11:-}
-    local package=${12:-}
+    local package=${12:-} runtime=${13:-node}
     local command launcher diagnostic entrypoint path_prefix exposed_commands=()
     IFS=, read -r -a exposed_commands <<< "$commands"
     for command in "${exposed_commands[@]}"; do
@@ -1348,7 +1413,11 @@ agent_install_launchers() {
                 # the pane that started it, so set the local TUI default here.
                 cat "$DEPLOY_SOURCE/deployment/agents/codex-herdr-terminal.sh" || fail 'cannot render the Codex terminal launcher'
             fi
-            printf 'exec '; agent_shell_quote "$entrypoint"; printf ' "$@"\n'
+            if [ "$runtime" = bun ]; then
+                printf 'exec '; agent_shell_quote "$bun"; printf ' '; agent_shell_quote "$entrypoint"; printf ' "$@"\n'
+            else
+                printf 'exec '; agent_shell_quote "$entrypoint"; printf ' "$@"\n'
+            fi
         } > "$launcher"
         chmod 755 "$launcher"
         # Omitted agents never reach this loop and retain their launchers.
@@ -1442,7 +1511,7 @@ install_bun_agent() {
     else
         # The device owns this agent's version. Its manifest and lock are
         # generated once into device state, then installed frozen.
-        agent_override_material "$name" "$package" "$version" "$bun" "$node"
+        agent_override_material "$name" "$package" "$version" "$bun"
         cp "$XDG_STATE_HOME/dotfiles/agents/$name/package.json" "$project/package.json"
         cp "$XDG_STATE_HOME/dotfiles/agents/$name/bun.lock" "$project/bun.lock"
     fi
@@ -1485,9 +1554,14 @@ install_bun_agent() {
                 comment='Cargo builds the compatible Fast Anything binary' ;;
         esac
     fi
+    local runtime
+    runtime=$(agent_runtime_for "$name")
+    if [ "$runtime" = bun ] && [ "$AGENT_BUN_PROVIDER" != bun ]; then
+        runtime=node
+    fi
     agent_install_launchers "$name" "$version" "$commands" "$project/node_modules/.bin" "$entrypoint" \
-        "$comment" "$node" "$bun" "-" exact "$prepend_path" "$package"
-    agent_global_copy_warning "$package" "$node" "${exposed_commands[0]}"
+        "$comment" "$node" "$bun" "-" exact "$prepend_path" "$package" "$runtime"
+    agent_global_copy_warning "$package" "$bun" "${exposed_commands[0]}"
 }
 
 # The observed provider and version of every selected agent. The state names
@@ -1644,4 +1718,5 @@ agent_catalog_load
 agent_herdr_kinds_load
 validate_agent_catalog
 validate_agent_resolution
+validate_agent_runtime
 resolve_agent_selection

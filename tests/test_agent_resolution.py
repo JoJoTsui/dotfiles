@@ -69,12 +69,40 @@ raise SystemExit(1)
 # The Bun fixture freezes whatever manifest the deployment staged, so the
 # launchers report the version an install resolved instead of the catalog pin.
 FAKE_BUN = '''#!__PYTHON__
-import json, pathlib, sys
+import json, os, pathlib, sys
 pins = __PINS__
 args = sys.argv[1:]
 if args == ["--version"]:
     print(__BUN_PIN__)
     raise SystemExit
+if args and pathlib.Path(args[0]).is_file():
+    os.execv(args[0], args)
+if args[:1] == ["-e"]:
+    rest = args[2:]
+    if len(rest) == 2:
+        try:
+            declared = json.loads(pathlib.Path(rest[0]).read_text()).get("dependencies", {}).get(rest[1])
+        except Exception:
+            declared = None
+        if isinstance(declared, str):
+            print(declared)
+        raise SystemExit(0)
+    if len(rest) == 4:
+        source, destination, package, version = rest
+        manifest = json.loads(pathlib.Path(source).read_text())
+        manifest.setdefault("dependencies", {})[package] = version
+        pathlib.Path(destination).write_text(json.dumps(manifest, indent=2) + "\\n")
+        raise SystemExit(0)
+    if len(rest) == 1:
+        try:
+            manifest = json.loads(pathlib.Path(rest[0]).read_text())
+            bins = manifest.get("bin") or {}
+            names = [pathlib.Path(bins).name] if isinstance(bins, str) else list(bins)
+            print(str(manifest.get("version", "")) + "\\t" + " ".join(names))
+        except Exception:
+            pass
+        raise SystemExit(0)
+    raise SystemExit(1)
 project = pathlib.Path(args[args.index("--cwd") + 1])
 manifest = json.loads((project / "package.json").read_text())
 if "--lockfile-only" in args:

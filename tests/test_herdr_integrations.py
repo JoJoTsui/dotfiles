@@ -26,7 +26,9 @@ description: "Fake Herdr skill used by the deployment tests."
 The fake Herdr prints this skill.
 """
 
-BUN_HELPER = """import pathlib, sys
+BUN_HELPER = """import os, pathlib, sys
+if len(sys.argv) > 1 and pathlib.Path(sys.argv[1]).is_file():
+    os.execv(sys.argv[1], sys.argv[1:])
 pins = {pins!r}
 project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])
 pin = pins[project.name]

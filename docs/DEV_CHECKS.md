@@ -27,7 +27,7 @@ before the corresponding compiler or component is installed.
 | `rust [WORKSPACE]` | [rustfmt](https://github.com/rust-lang/rustfmt) checks all packages. [Clippy](https://doc.rust-lang.org/stable/clippy/usage.html) checks workspace targets with the existing lockfile and offline dependencies. Run in a directory with `Cargo.toml` or pass that directory. |
 | `shell FILE ...` | [ShellCheck](https://github.com/koalaman/shellcheck) and [shfmt](https://github.com/mvdan/sh) in diff mode for POSIX shell and Bash files. Use the intended shebang. For Bash 3.2 compatibility, also exercise the script under that interpreter. |
 | `nu FILE ...` | [nu-check](https://www.nushell.sh/commands/docs/nu-check.html) in a clean Nu process. Check modules separately with `nu-check --as-module`. |
-| `javascript FILE ...` | [Node syntax check](https://nodejs.org/api/cli.html#-c---check) per file. Keep the project's existing formatter and linter. |
+| `javascript FILE ...` | [Bun syntax check](https://bun.com/docs/cli/build) with `--no-bundle --target=bun` per file, which parses without executing. Keep the project's existing formatter and linter. |
 
 These checks leave the input files in place. Cargo can compile build scripts
 and procedural macros and write build artifacts. Cargo's offline mode only
@@ -35,7 +35,7 @@ governs Cargo's own network use. Run the project's tests separately.
 
 ## Add only missing tools
 
-Ruff, ty, Node, ShellCheck and shfmt belong to the
+Ruff, ty, Bun, ShellCheck and shfmt belong to the
 [common catalog](../deployment/common-tools.tsv) on their declared targets.
 Keep device overrides and project pins. The Python launcher uses the standard
 library. On native Windows, invoke the extensionless launcher through Python

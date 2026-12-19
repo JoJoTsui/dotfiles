@@ -41,10 +41,26 @@ class AgentTests(unittest.TestCase):
         bun = tools / "bun"
         bun.write_text(
             "#!/usr/bin/env python3\n"
-            "import pathlib, sys\n"
+            "import json, os, pathlib, sys\n"
             f"pins = {pins!r}\n"
             "if sys.argv[1:] == ['--version']:\n"
             f"    print({common_pin('bun')!r}); raise SystemExit\n"
+            "if len(sys.argv) > 1 and pathlib.Path(sys.argv[1]).is_file():\n"
+            "    os.execv(sys.argv[1], sys.argv[1:])\n"
+            "if sys.argv[1:2] == ['-e']:\n"
+            "    rest = sys.argv[3:]\n"
+            "    if len(rest) == 2:\n"
+            "        try: value = (json.loads(pathlib.Path(rest[0]).read_text()).get('dependencies') or {}).get(rest[1])\n"
+            "        except Exception: value = None\n"
+            "        if isinstance(value, str): print(value)\n"
+            "        raise SystemExit(0)\n"
+            "    if len(rest) == 4:\n"
+            "        source, destination, package, version = rest\n"
+            "        manifest = json.loads(pathlib.Path(source).read_text())\n"
+            "        manifest.setdefault('dependencies', {})[package] = version\n"
+            "        pathlib.Path(destination).write_text(json.dumps(manifest, indent=2) + '\\n')\n"
+            "        raise SystemExit(0)\n"
+            "    raise SystemExit(1)\n"
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             "for command in pins[project.name]['commands'].split(','):\n"
             "    target = project / 'node_modules/.bin' / command\n"
@@ -338,7 +354,7 @@ class AgentTests(unittest.TestCase):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if not chezmoi:
             self.skipTest("actual agent update requires Chezmoi")
-        bun, node = self.fake_runtime(node_version="26.13.1")
+        bun, node = self.fake_runtime(node_version="99.0.0")
         legacy, live = self.legacy_home(missing=(".dsh", ".dsh-tui"))
         package = "@earendil-works/pi-coding-agent"
         target = live / ".bun/install/global/node_modules" / package / "dist/cli.js"
@@ -375,6 +391,8 @@ class AgentTests(unittest.TestCase):
         self.assertTrue((live / ".bun/bin/pi").is_file())
         self.assertFalse((live / ".bun/bin/pi").is_symlink())
         self.assertTrue((live / ".local/bin/pi").is_file())
+        self.assertIn(f"exec '{bun}' '{live / '.bun/managed/pi/node_modules/.bin/pi'}' \"$@\"",
+                      (live / ".local/bin/pi").read_text(encoding="utf-8"))
         self.assertTrue((legacy / ".bun").is_symlink())
         for relative in (".dsh", ".dsh-tui"):
             self.assertTrue((live / relative).is_dir())
@@ -600,9 +618,11 @@ class AgentTests(unittest.TestCase):
         bun = tools / "bun"
         bun.write_text(
             f"#!{sys.executable}\n"
-            "import sys\nfrom pathlib import Path\n"
+            "import os, sys\nfrom pathlib import Path\n"
             "if sys.argv[1:] == ['--version']:\n"
             f"    print({common_pin('bun')!r}); raise SystemExit\n"
+            "if len(sys.argv) > 1 and Path(sys.argv[1]).is_file():\n"
+            "    os.execv(sys.argv[1], sys.argv[1:])\n"
             "if '--cwd' in sys.argv:\n"
             "    project = Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             f"    with Path({str(installed)!r}).open('a') as log: log.write(project.name + (' force' if '--force' in sys.argv else '') + '\\n')\n"
@@ -726,6 +746,81 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(len(selected), 10)
         self.assertFalse(self.home.exists())
 
+    def test_selected_bun_agents_launch_the_entrypoint_with_bun(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual agent install requires Chezmoi")
+        bun, node = self.fake_runtime()
+        result = self.deploy("--agents-only", "--agents", "pi,codex", env=dict(
+            self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
+            DOTFILES_NODE_BIN=str(node)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        pi = self.home / ".local/bin/pi"
+        codex = self.home / ".local/bin/codex"
+        self.assertIn(f"exec '{bun}' '{self.home / '.bun/managed/pi/node_modules/.bin/pi'}' \"$@\"",
+                      pi.read_text())
+        self.assertNotIn(str(bun), codex.read_text())
+        self.assertEqual(subprocess.check_output([str(pi), "--version"], text=True).strip(),
+                         agent_pins()["pi"]["version"])
+
+    def test_dotfiles_agents_update_keeps_switched_agents_on_bun(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("actual agent update requires Chezmoi")
+        bun, node = self.fake_runtime()
+        selection = "dsh,dsh-tui,pi,codegraph"
+        environment = dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
+                           DOTFILES_NODE_BIN=str(node))
+        seeded = self.deploy("--agents-only", "--agents", "dsh,dsh-tui,pi", env=environment)
+        self.assertEqual(seeded.returncode, 0, seeded.stdout + seeded.stderr)
+
+        pins = agent_pins()
+        owners = {"dsh": "dsh", "dsh-tui": "dsh-tui", "dst": "dsh-tui",
+                  "pi": "pi", "codegraph": "codegraph"}
+        versions = {"dsh": pins["dsh"]["version"], "dsh-tui": pins["dsh-tui"]["version"],
+                    "dst": pins["dsh-tui"]["version"], "pi": pins["pi"]["version"],
+                    "codegraph": pins["codegraph"]["version"]}
+        # Simulate launchers written by the pre-switch Node deployment.
+        for command, owner in owners.items():
+            entrypoint = self.home / f".bun/managed/{owner}/node_modules/.bin/{command}"
+            launcher = ("#!/bin/sh\n# Managed by dotfiles; Bun installs the frozen project.\n"
+                        f"exec '{entrypoint}' \"$@\"\n")
+            for directory in (".bun/bin", ".local/bin"):
+                path = self.home / directory / command
+                path.write_text(launcher, encoding="utf-8")
+                path.chmod(0o755)
+
+        wrapper = self.root / "dotfiles-agents"
+        template = (SOURCE / "dot_local/bin/executable_dotfiles-agents.tmpl").read_text()
+        wrapper.write_text(template.replace("{{ .chezmoi.sourceDir }}", str(SOURCE)))
+        wrapper.chmod(0o755)
+        offline_python = self.root / "offline-python"
+        offline_python.write_text(
+            "#!/usr/bin/env python3\nimport os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if len(args) > 1 and args[1] == 'upgrade-homebrew': raise SystemExit\n"
+            "os.execv(sys.executable, [sys.executable, *args])\n")
+        offline_python.chmod(0o755)
+        wrapper_env = dict(environment, HOME=str(self.home), DOTFILES_SOURCE=str(SOURCE),
+                           DOTFILES_PYTHON=str(offline_python),
+                           PATH=os.pathsep.join((str(bun.parent), "/usr/bin", "/bin")))
+        updated = subprocess.run(["/bin/bash", str(wrapper), "update", selection],
+                                 cwd=self.root, env=wrapper_env, capture_output=True,
+                                 text=True, timeout=120, check=False)
+        self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
+
+        for command, owner in owners.items():
+            entrypoint = self.home / f".bun/managed/{owner}/node_modules/.bin/{command}"
+            expected = f"exec '{bun}' '{entrypoint}' \"$@\""
+            for directory in (".bun/bin", ".local/bin"):
+                with self.subTest(directory=directory, command=command):
+                    launcher = self.home / directory / command
+                    self.assertTrue(launcher.is_file())
+                    self.assertTrue(launcher.stat().st_mode & 0o111)
+                    self.assertIn(expected, launcher.read_text(encoding="utf-8"))
+            self.assertEqual(subprocess.check_output([str(self.home / ".local/bin" / command), "--version"],
+                                                     text=True).strip(), versions[command])
+
     def test_the_dsh_agents_install_their_launchers(self):
         """The frozen Bun projects expose dsh, dsh-tui, and dst."""
         pins = agent_pins()
@@ -738,6 +833,8 @@ class AgentTests(unittest.TestCase):
             f"pins = {pins!r}\n"
             "if sys.argv[1:2] == ['--version']:\n"
             f"    print({common_pin('bun')!r}); raise SystemExit\n"
+            "if len(sys.argv) > 1 and pathlib.Path(sys.argv[1]).is_file():\n"
+            "    os.execv(sys.argv[1], sys.argv[1:])\n"
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             "pin = pins[project.name]\n"
             "for command in pin['commands'].split(','):\n"
@@ -761,6 +858,7 @@ class AgentTests(unittest.TestCase):
             launcher = self.home / ".local/bin" / command
             self.assertTrue(launcher.is_file(), command)
             self.assertTrue(launcher.stat().st_mode & 0o111, command)
+            self.assertIn(str(tools / "bun"), launcher.read_text(), command)
             owner = "dsh-tui" if command in ("dsh-tui", "dst") else "dsh"
             self.assertIn(f"/.bun/managed/{owner}/node_modules/.bin/{command}",
                           launcher.read_text(encoding="utf-8"))
@@ -786,10 +884,12 @@ class AgentTests(unittest.TestCase):
         bun = tools / "bun"
         bun_source = (
             "#!/usr/bin/env python3\n"
-            "import pathlib, sys\n"
+            "import os, pathlib, sys\n"
             "pins = __PINS__\n"
             "if sys.argv[1:2] == ['--version']:\n"
             "    print(__BUNPIN__); raise SystemExit\n"
+            "if len(sys.argv) > 1 and pathlib.Path(sys.argv[1]).is_file():\n"
+            "    os.execv(sys.argv[1], sys.argv[1:])\n"
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             "pin = pins[project.name]\n"
             "for command in pin['commands'].split(','):\n"
@@ -924,7 +1024,17 @@ class AgentTests(unittest.TestCase):
         bun = tools / "bun"
         helper = tools / "bun.py"
         helper.write_text(
-            "import os, pathlib, sys\n"
+            "import json, os, pathlib, sys\n"
+            "if len(sys.argv) > 1 and pathlib.Path(sys.argv[1]).is_file():\n"
+            "    os.execv(sys.argv[1], sys.argv[1:])\n"
+            "if sys.argv[1:2] == ['-e']:\n"
+            "    rest = sys.argv[3:]\n"
+            "    if len(rest) == 1:\n"
+            "        m = json.loads(pathlib.Path(rest[0]).read_text())\n"
+            "        b = m.get('bin') or {}\n"
+            "        names = [pathlib.Path(b).name] if isinstance(b, str) else list(b)\n"
+            "        print(str(m.get('version', '')) + '\\t' + ' '.join(names))\n"
+            "    raise SystemExit(0)\n"
             f"pins = {agent_pins()!r}\n"
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             "pin = pins[project.name]\n"
@@ -994,7 +1104,17 @@ class AgentTests(unittest.TestCase):
         bun = tools / "bun"
         helper = tools / "bun.py"
         helper.write_text(
-            "import os, pathlib, sys\n"
+            "import json, os, pathlib, sys\n"
+            "if len(sys.argv) > 1 and pathlib.Path(sys.argv[1]).is_file():\n"
+            "    os.execv(sys.argv[1], sys.argv[1:])\n"
+            "if sys.argv[1:2] == ['-e']:\n"
+            "    rest = sys.argv[3:]\n"
+            "    if len(rest) == 1:\n"
+            "        m = json.loads(pathlib.Path(rest[0]).read_text())\n"
+            "        b = m.get('bin') or {}\n"
+            "        names = [pathlib.Path(b).name] if isinstance(b, str) else list(b)\n"
+            "        print(str(m.get('version', '')) + '\\t' + ' '.join(names))\n"
+            "    raise SystemExit(0)\n"
             f"pins = {agent_pins()!r}\n"
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             "pin = pins[project.name]\n"

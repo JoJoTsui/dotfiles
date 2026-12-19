@@ -49,6 +49,8 @@ class ClaudeModelPreservationTests(unittest.TestCase):
         bun_helper = tools / "bun.py"
         bun_helper.write_text(
             "import json, os, pathlib, sys\n"
+            "if len(sys.argv) > 1 and pathlib.Path(sys.argv[1]).is_file():\n"
+            "    os.execv(sys.argv[1], sys.argv[1:])\n"
             f"pins = {pins!r}\n"
             "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
             "pin = pins[project.name]\n"

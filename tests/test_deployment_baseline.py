@@ -27,9 +27,11 @@ class DeploymentBaselineTests(unittest.TestCase):
                          for name, record in pins.items()}
             bun.write_text(
                 f"#!{sys.executable}\n"
-                "import sys\nfrom pathlib import Path\n"
+                "import os, sys\nfrom pathlib import Path\n"
                 "if sys.argv[1:] == ['--version']:\n"
                 f"    print({common_pin('bun')!r}); raise SystemExit\n"
+                "if len(sys.argv) > 1 and Path(sys.argv[1]).is_file():\n"
+                "    os.execv(sys.argv[1], sys.argv[1:])\n"
                 "if '--cwd' in sys.argv:\n"
                 "    project = Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
                 f"    commands, version = {launchers!r}[project.name]\n"

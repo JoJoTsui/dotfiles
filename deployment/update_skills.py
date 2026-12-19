@@ -302,12 +302,12 @@ def run_skill_smoke(catalog: Path, name: str, destination: Path) -> None:
     row = smoke_rows(catalog).get(name)
     if row is None:
         return
-    node = shutil.which("node")
-    if node is None:
-        raise ValueError(f"skill smoke check needs Node: {name}")
+    runner = shutil.which("bun") or shutil.which("node")
+    if runner is None:
+        raise ValueError(f"skill smoke check needs Bun or Node: {name}")
     script, argument = row
     result = subprocess.run(
-        [node, str(destination / script), argument],
+        [runner, str(destination / script), argument],
         env={**os.environ, "ARCHIFY_UPDATE_CHECK_DISABLED": "1"},
         capture_output=True, text=True, timeout=120,
     )

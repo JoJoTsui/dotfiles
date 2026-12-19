@@ -171,6 +171,23 @@ A catalog pin ahead of the registry's `latest` tag — a prerelease, or a releas
 published under another tag — needs a `hold`; otherwise the next install moves
 the device back to that tag.
 
+## Experimental Bun runtime
+
+[`deployment/agents/runtime.tsv`](../deployment/agents/runtime.tsv) is the
+per-agent JavaScript runtime switch. It currently selects Bun for `dsh`,
+`dsh-tui`, `pi`, and `codegraph`. With a `bun` row, the Unix managed launchers
+execute the frozen package entrypoint through the managed Bun runtime. Node
+stays installed first on `PATH` for package installs, child Node shebangs,
+native dependencies, and lifecycle scripts. Native providers and Homebrew
+adoptions keep their own runtime. Set a row to `node` or remove it to restore
+the Node launcher. The native Windows adapter keeps Node.
+
+The JavaScript syntax check in `dotfiles-dev-check` uses
+`bun build --no-bundle --target=bun` and does not execute the file. Skill smoke
+checks run with Bun when it is available and fall back to Node otherwise. The
+repo-owned `archify-figures` overlay launcher and documented commands use Bun;
+the script still runs when invoked explicitly with Node.
+
 The managed launchers own `~/.bun/bin/<command>` and `~/.local/bin/<command>`.
 Before writing a selected agent's launchers, the installer checks every target.
 An unmarked regular file and a foreign symlink are still preserved and stop the

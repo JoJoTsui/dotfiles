@@ -110,10 +110,12 @@ class CatalogTaggingTests(unittest.TestCase):
         self.assertEqual(references, {"references/nature-figures.md", "references/workflow-renderer.md"})
 
     def test_archify_smoke_checks_millimeters_in_the_exported_svg(self):
-        node = os.environ.get("DOTFILES_TEST_NODE") or shutil.which("node")
-        if not node:
-            self.skipTest("Archify's smoke command requires Node")
+        bun = os.environ.get("DOTFILES_TEST_BUN") or shutil.which("bun")
+        if not bun:
+            self.skipTest("Archify's smoke command requires Bun")
         overlay = SOURCE / "deployment/skill-overlays/archify-figures"
+        self.assertTrue((overlay / "bin/archify-figure.mjs").read_text().startswith("#!/usr/bin/env bun\n"))
+        self.assertIn("bun <skill>/bin/archify-figure.mjs export", (overlay / "SKILL.md").read_text())
         with tempfile.TemporaryDirectory(prefix="dotfiles-archify-smoke-") as temporary:
             skill = Path(temporary) / "skill"
             shutil.copytree(overlay, skill)
@@ -138,7 +140,7 @@ console.log(JSON.stringify({ok: true}));
 
             before = package_snapshot()
             result = subprocess.run(
-                [node, str(skill / "bin/archify-figure.mjs"), "smoke", "--json"],
+                [bun, str(skill / "bin/archify-figure.mjs"), "smoke", "--json"],
                 cwd=skill, env=dict(os.environ, TMPDIR=temporary), capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -244,15 +244,16 @@ skill_smoke_row() {
 }
 
 skill_run_smoke() {
-    local name=$1 destination=$2 row script argument output node
+    local name=$1 destination=$2 row script argument output runner
     row=$(skill_smoke_row "$name") || return 0
     IFS='|' read -r script argument <<EOF
 $row
 EOF
     skill_layout_path_safe "$script" || fail "unsafe smoke script for skill $name"
     case "$argument" in ''|*[[:space:]]*) fail "unsafe smoke argument for skill $name" ;; esac
-    node=$(command -v node) || fail "skill smoke check needs Node: $name"
-    if ! output=$(ARCHIFY_UPDATE_CHECK_DISABLED=1 "$node" "$destination/$script" "$argument" 2>&1); then
+    runner=$(command -v bun 2>/dev/null) || runner=$(command -v node 2>/dev/null) ||
+        fail "skill smoke check needs Bun or Node: $name"
+    if ! output=$(ARCHIFY_UPDATE_CHECK_DISABLED=1 "$runner" "$destination/$script" "$argument" 2>&1); then
         printf 'dotfiles: skill smoke check failed for %s: %s\n' "$name" "$output" >&2
         return 1
     fi

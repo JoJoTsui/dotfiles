@@ -54,7 +54,7 @@ skill's absolute path.
 ### Journal SVG
 
 ```bash
-node <skill>/bin/archify-figure.mjs export candidate.json figure.svg --width 183 --json
+bun <skill>/bin/archify-figure.mjs export candidate.json figure.svg --width 183 --json
 ```
 
 Use `--width 89` only for a compact single-column figure. A non-zero exit is not
@@ -68,7 +68,7 @@ user requests conversion.
 ### Presentation package
 
 ```bash
-node <skill>/bin/archify-figure.mjs presentation candidate.json figure --theme both --preset editorial --json
+bun <skill>/bin/archify-figure.mjs presentation candidate.json figure --theme both --preset editorial --json
 ```
 
 This writes `figure.html` and light/dark SVGs. It does not require a browser.

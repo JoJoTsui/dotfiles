@@ -175,7 +175,8 @@ version_pattern = re.compile(
 shell_word = r"'[^'\r\n]*(?:'\\''[^'\r\n]*)*'"
 launcher_pattern = re.compile(
     rf"#!/bin/sh\n# Managed by dotfiles; [^\r\n]+\n"
-    rf'(?:PATH={shell_word}:"\$PATH"\nexport PATH\n)?exec (?P<entry>{shell_word}) "\$@"\n'
+    rf'(?:PATH={shell_word}:"\$PATH"\nexport PATH\n)?'
+    rf'exec (?:(?P<runner>{shell_word}) )?(?P<entry>{shell_word}) "\$@"\n'
 )
 
 

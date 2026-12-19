@@ -81,13 +81,13 @@ def clean_environment(root: Path, *, network: bool = False) -> dict[str, str]:
     # Explicit borrowed executables are read-only prerequisites, not inherited
     # host state. Keep their paths while all runtime writes use disposable roots.
     for name in ("DOTFILES_TEST_CHEZMOI", "DOTFILES_TEST_NU", "DOTFILES_TEST_MAMBA",
-                 "DOTFILES_TEST_NODE", "DOTFILES_TEST_POWERSHELL", "DOTFILES_TEST_PWSH",
-                 "DOTFILES_TEST_TOOL_HOME"):
+                 "DOTFILES_TEST_NODE", "DOTFILES_TEST_BUN", "DOTFILES_TEST_POWERSHELL",
+                 "DOTFILES_TEST_PWSH", "DOTFILES_TEST_TOOL_HOME"):
         if os.environ.get(name):
             environment[name] = str(Path(os.environ[name]).resolve())
-    node = environment.get("DOTFILES_TEST_NODE")
+    node = environment.get("DOTFILES_TEST_BUN") or environment.get("DOTFILES_TEST_NODE")
     if node:
-        # Skill smoke checks look up Node on PATH, as they do on a managed host.
+        # Skill smoke and JavaScript checks look up Bun or Node on PATH.
         environment["PATH"] = f"{Path(node).parent}:{environment['PATH']}"
     if network:
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"):
