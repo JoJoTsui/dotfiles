@@ -585,6 +585,41 @@ class LinuxIsolationTests(unittest.TestCase):
             self.assertEqual(malformed["cpu_cgroup"], str(root))
             self.assertEqual(malformed["child_parallelism"], 4)
 
+    def test_memory_use_headroom_and_reclaim_counters_follow_the_reported_limit_layout(self):
+        probe = native_linux.resource_budget
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "memory").mkdir()
+            (root / "memory/memory.limit_in_bytes").write_text("68719476736\n")
+            (root / "memory/memory.usage_in_bytes").write_text("68600840192\n")
+            (root / "memory/memory.stat").write_text("cache 53014216704\nrss 10907566080\nshmem 17096704\n")
+            (root / "memory/memory.failcnt").write_text("2241340212\n")
+            (root / "memory/memory.oom_control").write_text("oom_kill_disable 0\nunder_oom 0\noom_kill 3\n")
+            v1 = probe.resource_snapshot(root)
+            self.assertEqual(v1["memory_cgroup"], str(root / "memory/memory.limit_in_bytes"))
+            self.assertEqual(v1["cgroup_memory_usage_bytes"], 68600840192)
+            self.assertEqual(v1["cgroup_memory_anon_bytes"], 10907566080)
+            self.assertEqual(v1["cgroup_memory_file_bytes"], 53014216704)
+            self.assertEqual(v1["cgroup_memory_shmem_bytes"], 17096704)
+            self.assertEqual(v1["cgroup_memory_unreclaimable_bytes"], 10924662784)
+            self.assertEqual(v1["cgroup_memory_headroom_bytes"], 118636544)
+            self.assertEqual(v1["cgroup_memory_limit_hits"], 2241340212)
+            self.assertEqual(v1["cgroup_memory_oom_kills"], 3)
+
+            (root / "memory.max").write_text("68719476736\n")
+            (root / "memory.current").write_text("68600840192\n")
+            (root / "memory.stat").write_text("anon 10907566080\nfile 53014216704\nshmem 17096704\nkernel 4096\n")
+            (root / "memory.events").write_text("low 0\nhigh 0\nmax 7\noom 0\noom_kill 2\n")
+            v2 = probe.resource_snapshot(root)
+            self.assertEqual(v2["memory_cgroup"], str(root / "memory.max"))
+            self.assertEqual(v2["cgroup_memory_usage_bytes"], 68600840192)
+            self.assertEqual(v2["cgroup_memory_anon_bytes"], 10907566080)
+            self.assertEqual(v2["cgroup_memory_file_bytes"], 53014216704)
+            self.assertEqual(v2["cgroup_memory_unreclaimable_bytes"], 10924662784)
+            self.assertEqual(v2["cgroup_memory_headroom_bytes"], 118636544)
+            self.assertEqual(v2["cgroup_memory_limit_hits"], 7)
+            self.assertEqual(v2["cgroup_memory_oom_kills"], 2)
+
     def test_resource_cli_reports_sub_cpu_quota_and_rejects_invalid_task_grants(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

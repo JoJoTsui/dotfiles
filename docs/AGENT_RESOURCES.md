@@ -19,6 +19,26 @@ reports CPU affinity separately from the host's visible CPU count. Supply
 `--cgroup-root` when the job mounts its controller files elsewhere. The
 scheduler grant still applies if the container cannot see its full hierarchy.
 
+## Memory ceiling
+
+The probe reports current memory use next to the limit, so a container that is
+already at its ceiling is visible before a build starts.
+
+| Field | Meaning |
+| --- | --- |
+| `cgroup_memory_usage_bytes` | Current use, page cache included |
+| `cgroup_memory_headroom_bytes` | Limit minus current use |
+| `cgroup_memory_unreclaimable_bytes` | Anonymous plus shared memory, which the kernel cannot reclaim without swap |
+| `cgroup_memory_file_bytes` | Page cache, which the kernel reclaims first |
+| `cgroup_memory_limit_hits` | Times the container reached the ceiling |
+| `cgroup_memory_oom_kills` | Processes the kernel killed for memory |
+
+Keep `cgroup_memory_unreclaimable_bytes` plus the peak of new work under 80
+percent of `cgroup_memory_limit_bytes`. Stop and report when
+`cgroup_memory_headroom_bytes` is under 10 percent of the limit. A rising
+`cgroup_memory_limit_hits` with no kill means the container is stalling on
+reclaim.
+
 ## Signals and checks
 
 - Container: `/.dockerenv`, `/run/.containerenv`, `KUBERNETES_SERVICE_HOST`, or
