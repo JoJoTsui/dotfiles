@@ -277,14 +277,19 @@ elif argv[:2] == ["model", "spec"]:
     specs = load("model-specs.json", {})
     if len(argv) == 3:
         current = specs.get(argv[2], {"context": 200000, "custom": False})
+        vendor = load("vendor-reasoning.json", {}).get(argv[2], "low,high,max")
         print(argv[2])
+        # The real CLI starts the source column at a fixed offset and leaves a
+        # single space when the value is too long for that column.
+        def row(label, value, source):
+            return "  " + label.ljust(9) + "  " + value.ljust(18) + " " + source
         source = "yours · --context auto goes back to the vendor's list" if current["custom"] else "the vendor's list / models.dev"
-        print("  context    " + str(current["context"]) + "  " + source)
-        print("  max output 128k  the vendor's list / models.dev")
+        print(row("context", str(current["context"]), source))
+        print(row("max output", "128k", "the vendor's list / models.dev"))
         if "reasoning" in current:
-            print("  reasoning  " + current["reasoning"] + "  yours · --reasoning auto clears this selection")
+            print(row("reasoning", current["reasoning"], "yours · --reasoning auto clears this selection"))
         else:
-            print("  reasoning  low,high,max  the vendor's list / models.dev")
+            print(row("reasoning", vendor, "the vendor's list / models.dev"))
     elif len(argv) >= 5 and len(argv) % 2 == 1 and all(
             argv[index] in ("--context", "--reasoning")
             for index in range(3, len(argv), 2)):
@@ -3246,6 +3251,24 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertFalse(any(command.startswith("model spec openai/gpt-6.3-astra ")
                              for command in self.commands()), self.commands())
 
+    def test_a_long_reasoning_selection_matches_its_catalog_row(self):
+        levels = "none,minimal,low,medium,high,xhigh,max"
+        text = self.read_catalog("specs.tsv").replace(
+            "openai/gpt-6.3-astra|272000", "openai/gpt-6.3-astra|272000|" + levels)
+        self.write_catalog("specs.tsv", text)
+
+        def seed():
+            (self.state / "model-specs.json").write_text(json.dumps({
+                "openai/gpt-6.3-astra": {
+                    "context": 272000, "custom": True, "reasoning": levels,
+                },
+            }), encoding="utf-8")
+
+        result = self.apply(setup=seed)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(command.startswith("model spec openai/gpt-6.3-astra ")
+                             for command in self.commands()), self.commands())
+
     def test_effort_defaults_follow_wiring_and_are_not_rewritten(self):
         def seed_efforts():
             (self.state / "efforts.json").write_text(json.dumps({
@@ -5043,6 +5066,17 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.assertNotEqual(status.returncode, 0)
         self.assertIn("spec|openai/gpt-6.3-astra|922000", status.stdout)
         self.assertIn("spec openai/gpt-6.3-astra", status.stderr)
+
+    def test_status_prints_a_long_vendor_reasoning_list_without_its_source(self):
+        self.assertEqual(self.apply().returncode, 0)
+        self.healthy_client_wiring()
+        levels = "none,minimal,low,medium,high,xhigh,max"
+        (self.state / "vendor-reasoning.json").write_text(json.dumps({
+            "openai/gpt-6.3-astra": levels,
+        }), encoding="utf-8")
+        status = self.run_command("status")
+        self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+        self.assertIn(f"\nreasoning|openai/gpt-6.3-astra|{levels}\n", status.stdout)
 
     def test_status_reports_a_missing_gateway_without_crashing(self):
         self.seed_home()

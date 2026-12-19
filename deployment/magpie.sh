@@ -2547,15 +2547,19 @@ magpie_model_context_current() {
 
 # One model's offered reasoning levels and whether its own explicit spec
 # narrows them. The value column may hold words ("thinks, no levels"), so it
-# ends at the source column carried after two or more spaces.
+# ends where the source column starts: at the column gap when the CLI leaves
+# one, and at the source column's own opening words when a level list too long
+# for the column leaves only a single space.
 magpie_model_reasoning_current() {
     local id=$1 output value own
     output=$(magpie_run model spec "$id" 2>/dev/null) || return 1
     value=$(printf '%s\n' "$output" | awk '
         $1 == "reasoning" {
-            sub(/^[[:space:]]*reasoning[[:space:]]+/, "")
-            sub(/[[:space:]][[:space:]]+.*$/, "")
-            print
+            line = $0
+            sub(/^[[:space:]]*reasoning[[:space:]]+/, "", line)
+            sub(/[[:space:]][[:space:]]+.*$/, "", line)
+            sub(/[[:space:]]+(yours|the vendor.s list|models\.dev).*$/, "", line)
+            print line
             exit
         }
     ')
