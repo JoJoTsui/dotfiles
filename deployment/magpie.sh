@@ -984,17 +984,27 @@ magpie_catalog_models() {
     return 0
 }
 
-# The explicit context catalog: provider/model, positive token count.
+# The explicit context catalog: provider/model, positive token count, and an
+# optional comma list of the reasoning levels the model offers.
 magpie_catalog_specs() {
-    local file=$1 line id context provider model
-    MAGPIE_SPEC_MODEL=(); MAGPIE_SPEC_CONTEXT=()
+    local file=$1 line id context reasoning provider model level count
+    local -a level_list
+    MAGPIE_SPEC_MODEL=(); MAGPIE_SPEC_CONTEXT=(); MAGPIE_SPEC_REASONING=()
     MAGPIE_SPEC_IDS=''
     MAGPIE_SPEC_CONTEXT_ROWS=''
+    MAGPIE_SPEC_REASONING_ROWS=''
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         case "$line" in ''|\#*) continue ;; esac
-        magpie_row_fields "$line" 2 spec || return 1
+        IFS='|' read -r -a MAGPIE_ROW_FIELDS <<< "$line"
+        count=${#MAGPIE_ROW_FIELDS[@]}
+        case "$count" in
+            2|3) ;;
+            *) magpie_fail "spec row needs 2 or 3 fields, found $count: $line"; return 1 ;;
+        esac
         id=${MAGPIE_ROW_FIELDS[0]}; context=${MAGPIE_ROW_FIELDS[1]}
+        reasoning=''
+        [ "$count" = 3 ] && reasoning=${MAGPIE_ROW_FIELDS[2]}
         case "$id" in
             */*) provider=${id%%/*}; model=${id#*/} ;;
             *) magpie_fail "invalid model id: $id"; return 1 ;;
@@ -1005,13 +1015,23 @@ magpie_catalog_specs() {
             ''|*[!0-9]*) magpie_fail "invalid model context for $id"; return 1 ;;
         esac
         [ "$context" -gt 0 ] || { magpie_fail "invalid model context for $id"; return 1; }
+        if [ -n "$reasoning" ]; then
+            IFS=, read -r -a level_list <<< "$reasoning"
+            for level in "${level_list[@]}"; do
+                case " $MAGPIE_EFFORTS " in
+                    *" $level "*) ;;
+                    *) magpie_fail "unknown reasoning level in model spec for $id: $level"; return 1 ;;
+                esac
+            done
+        fi
         if magpie_list_contains "$MAGPIE_SPEC_IDS" "$id"; then
             magpie_fail "duplicate model spec: $id"
             return 1
         fi
-        MAGPIE_SPEC_MODEL+=("$id"); MAGPIE_SPEC_CONTEXT+=("$context")
+        MAGPIE_SPEC_MODEL+=("$id"); MAGPIE_SPEC_CONTEXT+=("$context"); MAGPIE_SPEC_REASONING+=("$reasoning")
         MAGPIE_SPEC_IDS="$MAGPIE_SPEC_IDS|$id|"
         MAGPIE_SPEC_CONTEXT_ROWS="$MAGPIE_SPEC_CONTEXT_ROWS|$id=$context|"
+        MAGPIE_SPEC_REASONING_ROWS="$MAGPIE_SPEC_REASONING_ROWS|$id=$reasoning|"
     done < "$file"
     return 0
 }
@@ -1494,7 +1514,7 @@ magpie_catalog_validate() {
     local families="$dir/families.tsv" supervision="$dir/supervision.tsv"
     local file line member role candidates candidate id provider agent names name family
     local member_list_text entry executor mechanism enabled wired group owner
-    local pair_index pick_index gateway_agent supervisor line_number picked_ids=''
+    local pair_index pick_index gateway_agent supervisor line_number
     local -a candidate_list member_list name_list entry_list
     for file in "$providers" "$models" "$specs" "$groups" "$wiring" "$visible" "$plugins" "$picked" "$families" "$supervision"; do
         [ -f "$file" ] || { magpie_fail "catalog is missing: ${file##*/}"; return 1; }
@@ -1661,10 +1681,6 @@ magpie_catalog_validate() {
         IFS=, read -r -a entry_list <<< "$entries"
         for entry in "${entry_list[@]}"; do
             case "$entry" in
-                group/*|auto/*) ;;
-                *) picked_ids="$picked_ids|$entry|" ;;
-            esac
-            case "$entry" in
                 group/*)
                     id=${entry#group/}
                     if ! magpie_list_contains "$MAGPIE_GROUP_IDS" "$id"; then
@@ -1700,8 +1716,9 @@ magpie_catalog_validate() {
         done
     done < "$picked"
     for id in "${MAGPIE_SPEC_MODEL[@]}"; do
-        if ! magpie_list_contains "$picked_ids" "$id"; then
-            magpie_fail "model spec is not a directly picked model: $id"
+        provider=${id%%/*}
+        if ! magpie_list_contains "$MAGPIE_PROVIDER_PRESET_IDS" "$provider"; then
+            magpie_fail "model spec names an undeclared provider: $id"
             return 1
         fi
     done
@@ -2526,6 +2543,37 @@ magpie_model_context_current() {
         ''|*[!0-9]*) return 1 ;;
     esac
     printf '%s|%s\n' "$value" "${own:-no}"
+}
+
+# One model's offered reasoning levels and whether its own explicit spec
+# narrows them. The value column may hold words ("thinks, no levels"), so it
+# ends at the source column carried after two or more spaces.
+magpie_model_reasoning_current() {
+    local id=$1 output value own
+    output=$(magpie_run model spec "$id" 2>/dev/null) || return 1
+    value=$(printf '%s\n' "$output" | awk '
+        $1 == "reasoning" {
+            sub(/^[[:space:]]*reasoning[[:space:]]+/, "")
+            sub(/[[:space:]][[:space:]]+.*$/, "")
+            print
+            exit
+        }
+    ')
+    own=$(printf '%s\n' "$output" | awk '$1 == "reasoning" && /yours · --reasoning auto/ { print "yes"; exit }')
+    [ -n "$value" ] || return 1
+    printf '%s|%s\n' "$value" "${own:-no}"
+}
+
+# Whether a model's current reasoning selection already matches its catalog
+# row. An empty row keeps the vendor list; a narrowed selection on it drifts.
+magpie_reasoning_matches() {
+    local desired=$1 current=$2 own=$3
+    if [ -z "$desired" ]; then
+        [ "$own" = no ]
+        return
+    fi
+    [ "$own" = yes ] || return 1
+    [ "$(magpie_names_sorted "$current")" = "$(magpie_names_sorted "$desired")" ]
 }
 
 # The agent-wide effort for direct picks. Managed group members pin their own
@@ -4370,6 +4418,7 @@ magpie_apply() {
     local output live known current desired change='' entry used rest variable servable
     local fatal='' missing='' manual='' manual_fatal='' guard='unchanged' backup='' codex_before codex_after codex_auth_before codex_auth_after forced profile_failed
     local id recorded names name version plugin_state state status client_migration=no policies='' report=''
+    local desired_reasoning='' reasoning_report='' reasoning_levels='' reasoning_own='' context_drift=no reasoning_drift=no
     local MAGPIE_DSH_COMPACT_GROUP='' MAGPIE_DSH_COMPACT_BEFORE=''
     local MAGPIE_SPEC_BEFORE='' MAGPIE_GROUP_CONTEXT_BEFORE='' MAGPIE_EFFORT_BEFORE='' optimization_rows=''
     # The advisor routes the state records when a step is not gated.
@@ -4713,6 +4762,7 @@ $role (source: $source; variable: $variable)"
     DEPLOY_STEP=magpie-apply.specs
     for (( index=0; index<${#MAGPIE_SPEC_MODEL[@]}; index++ )); do
         id=${MAGPIE_SPEC_MODEL[index]}; desired=${MAGPIE_SPEC_CONTEXT[index]}
+        desired_reasoning=${MAGPIE_SPEC_REASONING[index]}
         if magpie_provider_disabled "${id%%/*}"; then
             printf 'dotfiles: magpie: the model %s belongs to a switched-off provider; its context spec is skipped\n' "$id"
             continue
@@ -4724,14 +4774,32 @@ $role (source: $source; variable: $variable)"
         report=$(magpie_model_context_current "$id") ||
             { magpie_fail "cannot read the context of model $id"; return 1; }
         current=${report%|*}; own=${report#*|}
+        reasoning_report=$(magpie_model_reasoning_current "$id") ||
+            { magpie_fail "cannot read the reasoning of model $id"; return 1; }
+        reasoning_levels=${reasoning_report%|*}; reasoning_own=${reasoning_report#*|}
         MAGPIE_SPEC_BEFORE="$MAGPIE_SPEC_BEFORE
-$id|$current|$own"
-        if [ "$current" != "$desired" ] || [ "$own" != yes ]; then
+$id|$current|$own|$reasoning_levels|$reasoning_own"
+        context_drift=no
+        if [ "$current" != "$desired" ] || [ "$own" != yes ]; then context_drift=yes; fi
+        reasoning_drift=no
+        if ! magpie_reasoning_matches "$desired_reasoning" "$reasoning_levels" "$reasoning_own"; then
+            reasoning_drift=yes
+        fi
+        if [ "$context_drift" = yes ] || [ "$reasoning_drift" = yes ]; then
             change="$change
 model-spec:$id"
+        fi
+        if [ "$context_drift" = yes ]; then
             printf 'dotfiles: magpie: the model %s will use an explicit context of %s tokens\n' "$id" "$desired"
         else
             printf 'dotfiles: magpie: the model %s has an explicit context of %s tokens\n' "$id" "$desired"
+        fi
+        if [ "$reasoning_drift" = yes ]; then
+            if [ -z "$desired_reasoning" ]; then
+                printf 'dotfiles: magpie: the model %s will return to the vendor reasoning levels\n' "$id"
+            else
+                printf 'dotfiles: magpie: the model %s will use reasoning levels %s\n' "$id" "$desired_reasoning"
+            fi
         fi
     done
 
@@ -5062,13 +5130,14 @@ client-settings"
         DEPLOY_STEP=magpie-apply.optimization-backup
         if [ -n "$backup" ] &&
            [ -n "$MAGPIE_SPEC_BEFORE$MAGPIE_GROUP_CONTEXT_BEFORE$MAGPIE_EFFORT_BEFORE" ]; then
-            # Model own=no means restore with model spec <id> --context auto.
+            # Model own=no means restore with model spec <id> --context auto;
+            # reasoning-own=no means restore with --reasoning auto.
             # Group largest maps to group set <id> context=largest. Agent
             # default maps to <agent> effort default; Claude and Pi restore
             # from their settings backups instead.
             optimization_rows=''
-            while IFS='|' read -r id current own; do
-                if [ -n "$id" ]; then optimization_rows="${optimization_rows}model|$id|$current|$own"$'\n'; fi
+            while IFS='|' read -r id current own reasoning_levels reasoning_own; do
+                if [ -n "$id" ]; then optimization_rows="${optimization_rows}model|$id|$current|$own|$reasoning_levels|$reasoning_own"$'\n'; fi
             done <<< "$MAGPIE_SPEC_BEFORE"
             while IFS='|' read -r id current; do
                 if [ -n "$id" ]; then optimization_rows="${optimization_rows}group|$id|$current"$'\n'; fi
@@ -5078,7 +5147,7 @@ client-settings"
             done <<< "$MAGPIE_EFFORT_BEFORE"
             (umask 077; : >> "$backup/optimization.tsv") ||
                 { magpie_fail 'cannot create the private Magpie optimization record'; return 1; }
-            printf '%s\n' '# model|id|tokens|own; group|id|context; effort|agent|value' \
+            printf '%s\n' '# model|id|tokens|own|levels|reasoning-own; group|id|context; effort|agent|value' \
                 "${optimization_rows%$'\n'}" >> "$backup/optimization.tsv" ||
                 { magpie_fail 'cannot record the previous Magpie model and agent settings'; return 1; }
             chmod 600 "$backup/optimization.tsv" ||
@@ -5088,9 +5157,15 @@ client-settings"
         DEPLOY_STEP=magpie-apply.specs
         for (( index=0; index<${#MAGPIE_SPEC_MODEL[@]}; index++ )); do
             id=${MAGPIE_SPEC_MODEL[index]}; desired=${MAGPIE_SPEC_CONTEXT[index]}
+            desired_reasoning=${MAGPIE_SPEC_REASONING[index]}
             if printf '%s\n' "$change" | grep -qx "model-spec:$id"; then
-                magpie_run model spec "$id" --context "$desired" >/dev/null ||
-                    { magpie_fail "cannot set the context of model $id"; return 1; }
+                if [ -n "$desired_reasoning" ]; then
+                    magpie_run model spec "$id" --context "$desired" --reasoning "$desired_reasoning" >/dev/null ||
+                        { magpie_fail "cannot set the context of model $id"; return 1; }
+                else
+                    magpie_run model spec "$id" --context "$desired" --reasoning auto >/dev/null ||
+                        { magpie_fail "cannot set the context of model $id"; return 1; }
+                fi
                 printf 'dotfiles: magpie: the model %s context was set to %s tokens\n' "$id" "$desired"
             fi
         done
@@ -5872,6 +5947,7 @@ magpie_dsh_compact_state() {
 magpie_status() {
     local index role preset source required group agent proxy output models
     local known guard='' missing='' state credential version name plugin_state current desired count own
+    local desired_reasoning='' reasoning_report='' reasoning_levels='' reasoning_own=''
     local enabled report keys recovery dsh_compact_state dsh_excluded=no codex_excluded=no
     local minimax_excluded=no minimax_advisor_state claude_excluded=no
     local opencode_excluded=no
@@ -5997,6 +6073,7 @@ magpie_status() {
     done
     for (( index=0; index<${#MAGPIE_SPEC_MODEL[@]}; index++ )); do
         id=${MAGPIE_SPEC_MODEL[index]}; desired=${MAGPIE_SPEC_CONTEXT[index]}
+        desired_reasoning=${MAGPIE_SPEC_REASONING[index]}
         magpie_provider_disabled "${id%%/*}" && continue
         if ! magpie_list_contains "$published_ids" "$id"; then
             printf 'spec|%s|not served\n' "$id"
@@ -6009,7 +6086,15 @@ magpie_status() {
         fi
         current=${report%|*}; own=${report#*|}
         printf 'spec|%s|%s\n' "$id" "$current"
-        if [ "$current" != "$desired" ] || [ "$own" != yes ]; then
+        if ! reasoning_report=$(magpie_model_reasoning_current "$id"); then
+            printf 'reasoning|%s|unreadable\n' "$id"
+            missing="$missing spec $id"
+            continue
+        fi
+        reasoning_levels=${reasoning_report%|*}; reasoning_own=${reasoning_report#*|}
+        printf 'reasoning|%s|%s\n' "$id" "$reasoning_levels"
+        if [ "$current" != "$desired" ] || [ "$own" != yes ] ||
+           ! magpie_reasoning_matches "$desired_reasoning" "$reasoning_levels" "$reasoning_own"; then
             missing="$missing spec $id"
         fi
     done

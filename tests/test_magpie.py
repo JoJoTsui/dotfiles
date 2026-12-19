@@ -281,11 +281,33 @@ elif argv[:2] == ["model", "spec"]:
         source = "yours · --context auto goes back to the vendor's list" if current["custom"] else "the vendor's list / models.dev"
         print("  context    " + str(current["context"]) + "  " + source)
         print("  max output 128k  the vendor's list / models.dev")
-    elif len(argv) == 5 and argv[3] == "--context":
-        if argv[4] == "auto":
+        if "reasoning" in current:
+            print("  reasoning  " + current["reasoning"] + "  yours · --reasoning auto clears this selection")
+        else:
+            print("  reasoning  low,high,max  the vendor's list / models.dev")
+    elif len(argv) >= 5 and len(argv) % 2 == 1 and all(
+            argv[index] in ("--context", "--reasoning")
+            for index in range(3, len(argv), 2)):
+        entry = specs.get(argv[2], {"context": 200000, "custom": False})
+        for flag, value in zip(argv[3::2], argv[4::2]):
+            if flag == "--context":
+                if value == "auto":
+                    entry["context"] = 200000
+                    entry["custom"] = False
+                else:
+                    try:
+                        entry["context"] = int(value)
+                    except ValueError:
+                        sys.exit(2)
+                    entry["custom"] = True
+            elif value == "auto":
+                entry.pop("reasoning", None)
+            else:
+                entry["reasoning"] = value
+        if not entry.get("custom") and "reasoning" not in entry:
             specs.pop(argv[2], None)
         else:
-            specs[argv[2]] = {"context": int(argv[4]), "custom": True}
+            specs[argv[2]] = entry
         save("model-specs.json", specs)
         print("saved")
     else:
@@ -589,7 +611,8 @@ MODELS = ["codex/gpt-6.2-sol", "codex/gpt-6.1-sol", "codex/gpt-6.1-terra", "code
           "openai/gpt-6.2-sol", "openai/gpt-6.1-sol", "openai/gpt-6.1-terra", "openai/gpt-6-luna", "openai/gpt-6.3-astra",
           "zed/gpt-6-luna",
           "kimi-code-cn/k3.1-pro", "kimi-code-cn/kimi-for-coding",
-          "opencode-go/deepseek-v4.1-flash", "opencode-go/gpt-6-luna",
+          "opencode-go/deepseek-v4.1-flash", "opencode-go/deepseek-v4.1-flash-fast",
+          "opencode-go/deepseek-v4.1-flash-free", "opencode-go/gpt-6-luna",
           "minimax-cn/MiniMax-M3.1-Flash", "minimax-cn/MiniMax-M4", "minimax-cn/DeepSeek-Flash",
           # The gateway's own routes, published under their model id.
           "auto/gpt-6.1-sol", "auto/gpt-6.1-terra", "auto/gpt-6-luna",
@@ -670,27 +693,45 @@ class MagpieCatalogTests(unittest.TestCase):
                 self.assertEqual(len(headers), 1)
                 fields = headers[0]
                 self.assertEqual(len(set(fields)), len(fields))
+                allowed = {2, 3} if catalog.name == "specs.tsv" else {len(fields)}
                 for number, line in enumerate(lines, 1):
                     if line and not line.startswith("#"):
-                        self.assertEqual(len(line.split("|")), len(fields), f"line {number}")
+                        self.assertIn(len(line.split("|")), allowed, f"line {number}")
 
     def test_every_picked_model_has_an_explicit_context(self):
         picked = self.catalog_rows("picked.tsv")
         direct = {entry for entries in picked.values() for entry in entries.split(",")
                   if not entry.startswith(("group/", "auto/"))}
-        contexts = {model: int(context) for model, context in self.catalog_rows("specs.tsv").items()}
-        self.assertEqual(set(contexts), direct)
+        specs = {model: value.split("|") for model, value in self.catalog_rows("specs.tsv").items()}
+        contexts = {model: int(fields[0]) for model, fields in specs.items()}
+        self.assertEqual(set(contexts), direct | {
+            "opencode-go/deepseek-v4.1-flash-fast",
+            "opencode-go/deepseek-v4.1-flash-free",
+        })
         self.assertEqual(contexts["codex/gpt-6.3-astra"], 272000)
         self.assertEqual(contexts["openai/gpt-6.3-astra"], 272000)
         for provider in ("codex", "openai"):
             for model in ("gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"):
                 self.assertEqual(contexts[f"{provider}/{model}"], 500000)
-        for model in ("opencode-go/deepseek-v4.1-flash", "minimax-cn/DeepSeek-Flash",
+        for model in ("opencode-go/deepseek-v4.1-flash", "opencode-go/deepseek-v4.1-flash-fast",
+                      "opencode-go/deepseek-v4.1-flash-free", "minimax-cn/DeepSeek-Flash",
                       "minimax-cn/MiniMax-M3.1-Flash", "minimax-cn/MiniMax-M4"):
             self.assertEqual(contexts[model], 1000000)
         self.assertEqual(contexts["zed/gpt-6-luna"], 400000)
         self.assertEqual(contexts["kimi-code-cn/k3.1-pro"], 1048576)
         self.assertEqual(contexts["kimi-code-cn/kimi-for-coding"], 1048576)
+
+    def test_only_the_deepseek_flash_models_pin_max_reasoning(self):
+        pinned = {model for model, value in self.catalog_rows("specs.tsv").items()
+                  if len(value.split("|")) == 2 and value.split("|")[1]}
+        self.assertEqual(pinned, {
+            "opencode-go/deepseek-v4.1-flash",
+            "opencode-go/deepseek-v4.1-flash-fast",
+            "opencode-go/deepseek-v4.1-flash-free",
+            "minimax-cn/DeepSeek-Flash",
+        })
+        for model in pinned:
+            self.assertEqual(self.catalog_rows("specs.tsv")[model].split("|")[1], "max")
 
     def test_an_invalid_model_context_is_rejected(self):
         for value in ("0", "-1", "1m", "many", ""):
@@ -701,8 +742,46 @@ class MagpieCatalogTests(unittest.TestCase):
                 self.write_catalog("specs.tsv", text)
                 result = self.validate()
                 self.assertNotEqual(result.returncode, 0)
-                expected = "spec row needs 2 fields" if value == "" else "invalid model context"
+                expected = "spec row needs 2 or 3 fields" if value == "" else "invalid model context"
                 self.assertIn(expected, result.stderr)
+
+    def test_an_unknown_model_reasoning_level_is_rejected(self):
+        for value in ("turbo", "max,turbo", "default"):
+            with self.subTest(value=value):
+                self.catalog_copy()
+                text = self.read_catalog("specs.tsv").replace(
+                    "opencode-go/deepseek-v4.1-flash|1000000|max",
+                    "opencode-go/deepseek-v4.1-flash|1000000|" + value)
+                self.write_catalog("specs.tsv", text)
+                result = self.validate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("unknown reasoning level in model spec for "
+                              "opencode-go/deepseek-v4.1-flash: " + value.split(",")[-1],
+                              result.stderr)
+
+    def test_a_spec_row_with_four_fields_is_rejected(self):
+        self.catalog_copy()
+        text = self.read_catalog("specs.tsv").replace(
+            "openai/gpt-6.3-astra|272000", "openai/gpt-6.3-astra|272000|max|extra")
+        self.write_catalog("specs.tsv", text)
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("spec row needs 2 or 3 fields", result.stderr)
+
+    def test_a_spec_for_an_unpicked_model_of_a_declared_provider_is_accepted(self):
+        self.catalog_copy()
+        text = self.read_catalog("specs.tsv") + "openai/gpt-9-nova|500000|low,max\n"
+        self.write_catalog("specs.tsv", text)
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_spec_with_an_undeclared_provider_is_rejected(self):
+        self.catalog_copy()
+        text = self.read_catalog("specs.tsv") + "kimi-eu/k3.1-pro|1000000|max\n"
+        self.write_catalog("specs.tsv", text)
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("model spec names an undeclared provider: kimi-eu/k3.1-pro", result.stderr)
 
     def test_an_unknown_provider_preset_is_rejected(self):
         self.catalog_copy()
@@ -1950,6 +2029,14 @@ class MagpieApplyHarness:
             entries[key] = value
         return entries
 
+    def catalog_specs(self):
+        """specs.tsv rows as (model, context, reasoning)."""
+        specs = []
+        for model, value in self.catalog_entries("specs.tsv").items():
+            context, _, reasoning = value.partition("|")
+            specs.append((model, context, reasoning))
+        return specs
+
     def enabled_provider_presets(self):
         """The provider presets whose providers.tsv enabled switch is yes."""
         enabled = {}
@@ -3083,14 +3170,15 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         commands = self.commands()
-        specs = [command for command in commands
-                 if command.startswith("model spec ") and " --context " in command]
-        self.assertEqual(specs, [
-            f"model spec {model} --context {context}"
-            for model, context in self.catalog_entries("specs.tsv").items()
-            if model.split("/", 1)[0] in {
-                preset for preset, active in self.enabled_provider_presets().items() if active}
-        ], commands)
+        active = {preset for preset, active in self.enabled_provider_presets().items() if active}
+        specs = [
+            f"model spec {model} --context {context} --reasoning {reasoning or 'auto'}"
+            for model, context, reasoning in self.catalog_specs()
+            if model.split("/", 1)[0] in active
+        ]
+        self.assertEqual([command for command in commands
+                          if command.startswith("model spec ") and " --context " in command],
+                         specs, commands)
         group_at = next(index for index, command in enumerate(commands)
                         if command.startswith("group add chatgpt "))
         self.assertLess(commands.index(specs[0]), group_at)
@@ -3099,6 +3187,63 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         result = self.apply()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(any(command.startswith("model spec ") and " --context " in command
+                             for command in self.commands()), self.commands())
+
+    def test_the_apply_writes_deepseek_flash_reasoning_max(self):
+        result = self.apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = self.commands()
+        deepseek = (
+            "opencode-go/deepseek-v4.1-flash",
+            "opencode-go/deepseek-v4.1-flash-fast",
+            "opencode-go/deepseek-v4.1-flash-free",
+            "minimax-cn/DeepSeek-Flash",
+        )
+        for model in deepseek:
+            with self.subTest(model=model):
+                self.assertIn(f"model spec {model} --context 1000000 --reasoning max", commands)
+        specs = json.loads((self.state / "model-specs.json").read_text(encoding="utf-8"))
+        for model in deepseek:
+            with self.subTest(state=model):
+                self.assertEqual(specs[model], {
+                    "context": 1000000, "custom": True, "reasoning": "max",
+                })
+        self.assertIn("model spec openai/gpt-6.3-astra --context 272000 --reasoning auto", commands)
+        self.assertNotIn("reasoning", specs["openai/gpt-6.3-astra"])
+
+    def test_an_empty_reasoning_field_clears_a_narrowed_selection(self):
+        def seed():
+            (self.state / "model-specs.json").write_text(json.dumps({
+                "openai/gpt-6.3-astra": {
+                    "context": 272000, "custom": True, "reasoning": "max",
+                },
+            }), encoding="utf-8")
+
+        result = self.apply(setup=seed)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "the model openai/gpt-6.3-astra will return to the vendor reasoning levels",
+            result.stdout)
+        self.assertIn("model spec openai/gpt-6.3-astra --context 272000 --reasoning auto",
+                      self.commands())
+        specs = json.loads((self.state / "model-specs.json").read_text(encoding="utf-8"))
+        self.assertEqual(specs["openai/gpt-6.3-astra"], {"context": 272000, "custom": True})
+
+    def test_reasoning_levels_are_compared_without_order(self):
+        text = self.read_catalog("specs.tsv").replace(
+            "openai/gpt-6.3-astra|272000", "openai/gpt-6.3-astra|272000|low,max")
+        self.write_catalog("specs.tsv", text)
+
+        def seed():
+            (self.state / "model-specs.json").write_text(json.dumps({
+                "openai/gpt-6.3-astra": {
+                    "context": 272000, "custom": True, "reasoning": "max,low",
+                },
+            }), encoding="utf-8")
+
+        result = self.apply(setup=seed)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(command.startswith("model spec openai/gpt-6.3-astra ")
                              for command in self.commands()), self.commands())
 
     def test_effort_defaults_follow_wiring_and_are_not_rewritten(self):
@@ -3156,7 +3301,7 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
 
     def test_a_failed_optimization_record_write_precedes_every_optimization_mutation(self):
         failing_writer = """printf() {
-    if [ "$1" = '%s\\n' ] && [ "$2" = '# model|id|tokens|own; group|id|context; effort|agent|value' ]; then
+    if [ "$1" = '%s\\n' ] && [ "$2" = '# model|id|tokens|own|levels|reasoning-own; group|id|context; effort|agent|value' ]; then
         return 1
     fi
     builtin printf "$@"
@@ -3173,7 +3318,9 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
     def test_the_optimization_backup_keeps_only_reversible_nonsecret_values(self):
         def seed_previous_settings():
             (self.state / "model-specs.json").write_text(json.dumps({
-                "openai/gpt-6.3-astra": {"context": 922000, "custom": True},
+                "openai/gpt-6.3-astra": {
+                    "context": 922000, "custom": True, "reasoning": "low,max",
+                },
             }))
             (self.state / "groups.json").write_text(json.dumps({
                 "workhorse": "opencode-go/deepseek-v4.1-flash:high,minimax-cn/DeepSeek-Flash:high",
@@ -3196,8 +3343,9 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
         rows = record.read_text().splitlines()
         for expected in (
-                "model|openai/gpt-6.3-astra|922000|yes",
-                "model|minimax-cn/MiniMax-M4|200000|no",
+                "model|openai/gpt-6.3-astra|922000|yes|low,max|yes",
+                "model|minimax-cn/MiniMax-M4|200000|no|low,high,max|no",
+                "model|opencode-go/deepseek-v4.1-flash|200000|no|low,high,max|no",
                 "group|workhorse|largest",
                 "effort|codex|high", "effort|opencode|default", "effort|dsh|medium"):
             with self.subTest(expected=expected):
@@ -3208,7 +3356,9 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
     def test_the_optimization_record_restores_a_partial_apply(self):
         def seed_previous_settings():
             (self.state / "model-specs.json").write_text(json.dumps({
-                "openai/gpt-6.3-astra": {"context": 922000, "custom": True},
+                "openai/gpt-6.3-astra": {
+                    "context": 922000, "custom": True, "reasoning": "low,max",
+                },
             }))
             (self.state / "groups.json").write_text(json.dumps({
                 "advisor": "minimax-cn/MiniMax-M4:max,codex/gpt-6.3-astra:medium,openai/gpt-6.3-astra:medium,codex/gpt-6.2-sol:medium",
@@ -3247,7 +3397,9 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
             kind, name, value = fields[:3]
             if kind == "model":
                 context = value if fields[3] == "yes" else "auto"
-                command = [str(self.fake), "model", "spec", name, "--context", context]
+                levels = fields[4] if fields[5] == "yes" else "auto"
+                command = [str(self.fake), "model", "spec", name,
+                           "--context", context, "--reasoning", levels]
             elif kind == "group":
                 command = [str(self.fake), "group", "set", name, "context=" + value]
             else:
@@ -3256,7 +3408,9 @@ class MagpieApplyTests(MagpieApplyHarness, unittest.TestCase):
             self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
 
         specs = json.loads((self.state / "model-specs.json").read_text())
-        self.assertEqual(specs["openai/gpt-6.3-astra"], {"context": 922000, "custom": True})
+        self.assertEqual(specs["openai/gpt-6.3-astra"], {
+            "context": 922000, "custom": True, "reasoning": "low,max",
+        })
         self.assertNotIn("minimax-cn/MiniMax-M4", specs)
         groups = json.loads((self.home / ".config/magpie/providers.json").read_text())["groups"]
         policies = {group["id"]: group["context"] for group in groups}
@@ -4769,10 +4923,13 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         (self.state / "providers.json").write_text(
             json.dumps(["codex", "opencode-go", "kimi-code-cn", "minimax-cn", "openai", "zed"]),
             encoding="utf-8")
-        (self.state / "model-specs.json").write_text(json.dumps({
-            model: {"context": int(context), "custom": True}
-            for model, context in self.catalog_column("specs.tsv", 1).items()
-        }), encoding="utf-8")
+        specs = {}
+        for model, context, reasoning in self.catalog_specs():
+            entry = {"context": int(context), "custom": True}
+            if reasoning:
+                entry["reasoning"] = reasoning
+            specs[model] = entry
+        (self.state / "model-specs.json").write_text(json.dumps(specs), encoding="utf-8")
         enabled_providers = self.enabled_provider_presets()
         providers_path = self.home / ".config/magpie/providers.json"
         providers_path.parent.mkdir(parents=True, exist_ok=True)
@@ -4852,6 +5009,8 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
         self.assertIn("spec|openai/gpt-6.3-astra|272000", status.stdout)
         self.assertIn("spec|minimax-cn/MiniMax-M4|1000000", status.stdout)
+        self.assertIn("reasoning|minimax-cn/DeepSeek-Flash|max", status.stdout)
+        self.assertIn("reasoning|openai/gpt-6.3-astra|low,high,max", status.stdout)
         self.assertIn("group-context|advisor|smallest", status.stdout)
         for agent in ("claude", "codex", "opencode", "pi", "dsh"):
             self.assertIn(f"effort|{agent}|max", status.stdout)
@@ -4869,6 +5028,14 @@ class MagpieCommandTests(MagpieApplyHarness, unittest.TestCase):
         self.assertIn("context of group advisor", status.stderr)
 
         path = self.state / "model-specs.json"
+        specs = json.loads(path.read_text())
+        specs["openai/gpt-6.3-astra"]["reasoning"] = "low"
+        path.write_text(json.dumps(specs))
+        status = self.run_command("status")
+        self.assertNotEqual(status.returncode, 0)
+        self.assertIn("reasoning|openai/gpt-6.3-astra|low", status.stdout)
+        self.assertIn("spec openai/gpt-6.3-astra", status.stderr)
+
         specs = json.loads(path.read_text())
         specs["openai/gpt-6.3-astra"]["context"] = 922000
         path.write_text(json.dumps(specs))

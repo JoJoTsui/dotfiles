@@ -895,17 +895,29 @@ the apply writes it into the gateway like any other device proxy.
 
 ## Context windows and thinking effort
 
-[The model-spec catalog](../deployment/magpie/specs.tsv) gives every directly
-picked provider model an explicit context. Apply writes these before groups,
-so group windows are calculated from the new member limits:
+[The model-spec catalog](../deployment/magpie/specs.tsv) gives sized provider
+models an explicit context and, optionally, the reasoning levels the gateway
+offers. A row may name any model of a declared provider preset, whether or not
+an agent picked it. Apply writes these before groups, so group windows are
+calculated from the new member limits:
 
 | Context | Models |
 | --- | --- |
 | 272,000 | GPT-6.3 Astra through ChatGPT and the OpenAI API |
 | 500,000 | GPT-6.2 Sol, GPT-6.1 Sol and GPT-6.1 Terra through ChatGPT and the OpenAI API |
-| 1,000,000 | DeepSeek V4.1 Flash through OpenCode Go, DeepSeek Flash, MiniMax M3.1 Flash and MiniMax M4 through MiniMax |
+| 1,000,000 | DeepSeek V4.1 Flash, `-fast` and `-free` through OpenCode Go, DeepSeek Flash, MiniMax M3.1 Flash and MiniMax M4 through MiniMax |
 | 400,000 | Zed GPT-6 Luna |
 | 1,048,576 | Kimi K3.1 Pro and Kimi for Coding |
+
+The catalog rows are `model|context|reasoning`. The third field is optional: a
+comma list of levels from `none`, `minimal`, `low`, `medium`, `high`, `xhigh`
+and `max`, or empty for the vendor's list. The four DeepSeek Flash rows
+(`opencode-go/deepseek-v4.1-flash`, its `-fast` and `-free` siblings, and
+`minimax-cn/DeepSeek-Flash`) set 1,000,000 tokens and `max`. Apply passes
+`--reasoning <levels>` when the row names levels; an empty field clears any
+narrowed device selection with `--reasoning auto`. Narrowing changes only the
+reasoning levels agents are offered for that model; it does not otherwise
+change what the provider serves.
 
 The OpenAI API Astra price rises from $8/$40 to $16/$60 per million
 input/output tokens above 272K. The explicit cap keeps that model in its
@@ -949,11 +961,14 @@ request. MiniMax Code exposes only its `model` field to Magpie, not `effort`,
 so managed M4 and other group routes guarantee max while direct picks retain
 the client default.
 
-`status` prints `spec|<model>|<tokens>`, `group-context|<group>|<policy>`
-and `effort|<agent>|<level>`. A missing model-owned context, a changed group
-window policy, or an effort mismatch fails the check. A standalone apply
-updates Magpie-owned fields; the full deployment additionally merges Claude
-and Pi's repo-owned settings.
+`status` prints `spec|<model>|<tokens>`, `reasoning|<model>|<levels>`,
+`group-context|<group>|<policy>` and `effort|<agent>|<level>`. A missing
+model-owned context, a reasoning selection that differs from the catalog (or a
+narrowed selection where the catalog row leaves the vendor list), a changed
+group window policy, or an effort mismatch fails the check. Level lists
+compare without regard to order. A standalone apply updates Magpie-owned
+fields; the full deployment additionally merges Claude and Pi's repo-owned
+settings.
 
 ## Group semantics
 
@@ -1080,20 +1095,22 @@ retained:
 - every `~/.dsh/profiles/*/cordis.patch.yml`
 - `minimax/config.yaml`, MiniMax Code's configuration
 - `dsh-compact-model.txt`, the previous compaction model (0600)
-- `optimization.tsv`, the previous served-model contexts, existing-group
-  window policies and agent efforts changed by the model optimization (0600)
+- `optimization.tsv`, the previous served-model contexts, reasoning selections,
+  existing-group window policies and agent efforts changed by the model
+  optimization (0600)
 
 `optimization.tsv` contains model IDs and settings, never provider credentials
 or a copy of Magpie's `providers.json`. Its model row is
-`model|<provider/model>|<tokens>|<yes|no>`: restore `own=yes` with `magpie
-model spec <provider/model> --context <tokens>`, and `own=no` with `--context
-auto` to return to the inherited vendor window. A group row is
-`group|<id>|<policy>`; restore it with `magpie group set <id>
-context=<policy>`. An effort row is `effort|<agent>|<level>`; restore Codex,
-OpenCode or DSH with `magpie <agent> effort <level>`, using `default` when the
-field was previously unset. Restore Claude and Pi from their settings backups
-instead. The record covers only the optimization fields, not a general group
-or provider rollback.
+`model|<provider/model>|<tokens>|<yes|no>|<levels>|<yes|no>`: restore the
+context with `--context <tokens>` when its own field is `yes` and
+`--context auto` otherwise, and the reasoning with `--reasoning <levels>` when
+its own field is `yes` and `--reasoning auto` otherwise, in one `magpie model
+spec <provider/model>` command. A group row is `group|<id>|<policy>`; restore
+it with `magpie group set <id> context=<policy>`. An effort row is
+`effort|<agent>|<level>`; restore Codex, OpenCode or DSH with `magpie <agent>
+effort <level>`, using `default` when the field was previously unset. Restore
+Claude and Pi from their settings backups instead. The record covers only the
+optimization fields, not a general group or provider rollback.
 
 To roll back a compaction choice, read `dsh-compact-model.txt` first. The
 record may be blank, which means the previous field was unset: the pinned
