@@ -20,7 +20,11 @@ for absolute worker paths and environment setup inside the fresh worker. Use
 the project's opt-in link step after its check-only run. Link missing
 prerequisites from an authorized, trusted mount and keep existing home
 entries and project opt-outs. Use read-only paths or task-owned caches for
-other remote work.
+other remote work. The
+[storage table](../dot_local/share/dotfiles/t9k-automation/README.md#storage-on-the-mounts)
+shows how far the mounts differ in speed, and the
+[pod limits section](../dot_local/share/dotfiles/t9k-automation/README.md#pod-limits)
+shows the memory ceiling a container runs under.
 
 - Verify the environment: `command -v` the tools you need, then source
   `.env_core` or the project's `env.sh` when present. A non-login shell does not

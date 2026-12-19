@@ -37,7 +37,8 @@ Keep `cgroup_memory_unreclaimable_bytes` plus the peak of new work under 80
 percent of `cgroup_memory_limit_bytes`. Stop and report when
 `cgroup_memory_headroom_bytes` is under 10 percent of the limit. A rising
 `cgroup_memory_limit_hits` with no kill means the container is stalling on
-reclaim.
+reclaim. The [T9K pod limits](../dot_local/share/dotfiles/t9k-automation/README.md#pod-limits)
+section shows a pod that sat at its ceiling.
 
 ## Signals and checks
 
