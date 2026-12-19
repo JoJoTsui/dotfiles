@@ -175,12 +175,20 @@ the device back to that tag.
 
 [`deployment/agents/runtime.tsv`](../deployment/agents/runtime.tsv) is the
 per-agent JavaScript runtime switch. It currently selects Bun for `dsh`,
-`dsh-tui`, `pi`, and `codegraph`. With a `bun` row, the Unix managed launchers
-execute the frozen package entrypoint through the managed Bun runtime. Node
-stays installed first on `PATH` for package installs, child Node shebangs,
-native dependencies, and lifecycle scripts. Native providers and Homebrew
-adoptions keep their own runtime. Set a row to `node` or remove it to restore
-the Node launcher. The native Windows adapter keeps Node.
+`dsh-tui`, `pi`, `codegraph`, `codex`, `fast-anything`, and `kimi`. With a `bun`
+row, the Unix managed launchers execute the frozen package entrypoint through
+the managed Bun runtime. Node stays installed first on `PATH` for package
+installs, child Node shebangs, native dependencies, and lifecycle scripts.
+Native providers and Homebrew adoptions keep their own runtime. Set a row to
+`node` or remove it to restore the Node launcher. The native Windows adapter
+keeps Node.
+
+The native package entrypoints for `opencode`, `claude`, and `pnpm` remain
+direct executables because they ship compiled binaries rather than JavaScript
+entrypoints. `minimax` stays on Node because its `better-sqlite3` native
+dependency is unsupported under Bun. `commandcode` stays on Node because Bun
+resolves its symlinked entrypoint and changes the command name printed by its
+CLI.
 
 The JavaScript syntax check in `dotfiles-dev-check` uses
 `bun build --no-bundle --target=bun` and does not execute the file. Skill smoke

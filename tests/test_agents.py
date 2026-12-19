@@ -751,15 +751,18 @@ class AgentTests(unittest.TestCase):
         if not chezmoi:
             self.skipTest("actual agent install requires Chezmoi")
         bun, node = self.fake_runtime()
-        result = self.deploy("--agents-only", "--agents", "pi,codex", env=dict(
+        result = self.deploy("--agents-only", "--agents", "pi,codex,claude", env=dict(
             self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
             DOTFILES_NODE_BIN=str(node)))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         pi = self.home / ".local/bin/pi"
         codex = self.home / ".local/bin/codex"
+        claude = self.home / ".local/bin/claude"
         self.assertIn(f"exec '{bun}' '{self.home / '.bun/managed/pi/node_modules/.bin/pi'}' \"$@\"",
                       pi.read_text())
-        self.assertNotIn(str(bun), codex.read_text())
+        self.assertIn(f"exec '{bun}' '{self.home / '.bun/managed/codex/node_modules/.bin/codex'}' \"$@\"",
+                      codex.read_text())
+        self.assertNotIn(str(bun), claude.read_text())
         self.assertEqual(subprocess.check_output([str(pi), "--version"], text=True).strip(),
                          agent_pins()["pi"]["version"])
 
@@ -768,17 +771,21 @@ class AgentTests(unittest.TestCase):
         if not chezmoi:
             self.skipTest("actual agent update requires Chezmoi")
         bun, node = self.fake_runtime()
-        selection = "dsh,dsh-tui,pi,codegraph"
+        selection = "codex,dsh,dsh-tui,fast-anything,kimi,pi,codegraph"
         environment = dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_BUN_BIN=str(bun),
                            DOTFILES_NODE_BIN=str(node))
-        seeded = self.deploy("--agents-only", "--agents", "dsh,dsh-tui,pi", env=environment)
+        seeded = self.deploy("--agents-only", "--agents", "codex,dsh,dsh-tui,kimi,pi",
+                             env=environment)
         self.assertEqual(seeded.returncode, 0, seeded.stdout + seeded.stderr)
 
         pins = agent_pins()
-        owners = {"dsh": "dsh", "dsh-tui": "dsh-tui", "dst": "dsh-tui",
-                  "pi": "pi", "codegraph": "codegraph"}
-        versions = {"dsh": pins["dsh"]["version"], "dsh-tui": pins["dsh-tui"]["version"],
-                    "dst": pins["dsh-tui"]["version"], "pi": pins["pi"]["version"],
+        owners = {"codex": "codex", "dsh": "dsh", "dsh-tui": "dsh-tui", "dst": "dsh-tui",
+                  "fast-anything": "fast-anything", "kimi": "kimi", "pi": "pi",
+                  "codegraph": "codegraph"}
+        versions = {"codex": pins["codex"]["version"], "dsh": pins["dsh"]["version"],
+                    "dsh-tui": pins["dsh-tui"]["version"], "dst": pins["dsh-tui"]["version"],
+                    "fast-anything": "fast-anything " + pins["fast-anything"]["version"],
+                    "kimi": pins["kimi"]["version"], "pi": pins["pi"]["version"],
                     "codegraph": pins["codegraph"]["version"]}
         # Simulate launchers written by the pre-switch Node deployment.
         for command, owner in owners.items():

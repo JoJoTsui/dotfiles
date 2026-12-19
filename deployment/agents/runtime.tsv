@@ -13,3 +13,6 @@ dsh|bun|experimental: top-level Node-shebang CLI verified under Bun
 dsh-tui|bun|experimental: both dsh-tui and dst entrypoints verified under Bun
 pi|bun|experimental: top-level Node-shebang CLI verified under Bun
 codegraph|bun|experimental: top-level Node-shebang CLI verified under Bun
+codex|bun|experimental: JS launcher for the native Codex CLI verified under Bun
+fast-anything|bun|experimental: Node-shebang CLI and native worker scan verified under Bun
+kimi|bun|experimental: Node-shebang CLI options and prompt error verified under Bun

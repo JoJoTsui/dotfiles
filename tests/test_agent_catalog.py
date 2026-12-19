@@ -320,7 +320,9 @@ class ProviderCatalogTests(unittest.TestCase):
         for line in (SOURCE / "deployment/agents/runtime.tsv").read_text().splitlines():
             if line and not line.startswith("#"):
                 rows.append(line.split("|"))
-        self.assertEqual({row[0] for row in rows}, {"dsh", "dsh-tui", "pi", "codegraph"})
+        self.assertEqual({row[0] for row in rows},
+                         {"dsh", "dsh-tui", "pi", "codegraph", "codex",
+                          "fast-anything", "kimi"})
         for name, runtime, reason in rows:
             with self.subTest(agent=name):
                 self.assertEqual(runtime, "bun")
