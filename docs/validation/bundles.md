@@ -7,7 +7,7 @@ no package rows; all former portable packages are common defaults on their
 declared targets. Common and developer environment ownership is disjoint, and
 fnm is absent from every active package group.
 
-The common catalog has 67 environments and 68 direct package pins. Its curl
+The common catalog has 69 environments and 70 direct package pins. Its curl
 entry is gated behind `bio-extra`, alongside optional Salmon, Sambamba, KMC and
 GDC Client. Bundle selection is independent of host role, and common defaults
 select no optional bundle.

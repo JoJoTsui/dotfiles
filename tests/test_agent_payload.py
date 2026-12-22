@@ -327,7 +327,7 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertFalse(installed_probe.is_symlink())
         self.assertEqual(installed_probe.read_bytes(),
                          (SOURCE / "dot_local/lib/dotfiles/resource_budget.py").read_bytes())
-        guides = ("BIOXAI.md", "COLLABORATION.md")
+        guides = ("BIOXAI.md", "ENGINEERING.md", "COLLABORATION.md")
         for guide in guides:
             copy = self.home / ".agents" / guide
             self.assertFalse(copy.is_symlink())
@@ -501,6 +501,31 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertLess(len(section.splitlines()), 20)
         for heading in ("## Skills", "## RTK", "## Worktree persistence", "## Worktree hygiene"):
             self.assertIn(heading, block)
+
+    def test_engineering_guide_covers_language_jobs_and_memory_rules(self):
+        guide = (SOURCE / "deployment/agent-payload/ENGINEERING.md").read_text()
+        for rule in (
+            "uv run --locked",
+            "cargo check",
+            "cargo test",
+            "cargo clippy",
+            "warnings denied",
+            "Python::detach",
+            "maturin build --release",
+            "dotfiles-dev-check python",
+            "dotfiles-dev-check rust",
+            "dotfiles-dev-check status python",
+            "dotfiles-dev-check status rust",
+            "dotfiles-dev-check github-actions",
+            "actionlint",
+            "t9k-run-job --no-wait",
+            "watchexec",
+            "Continue independent unfinished work",
+            "cgroup_memory_file_bytes",
+            "cgroup_memory_headroom_bytes",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, guide)
 
     def test_delegation_instructions_describe_model_role_policy(self):
         result = self.deploy("--agents", "none")

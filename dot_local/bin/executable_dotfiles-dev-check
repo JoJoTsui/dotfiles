@@ -16,6 +16,7 @@ TOOLS = {
     "shell": ("shellcheck", "shfmt"),
     "nu": ("nu",),
     "javascript": ("bun",),
+    "github-actions": ("actionlint",),
 }
 
 
@@ -95,13 +96,34 @@ def main():
             [tools["cargo"], "fmt", "--all", "--check"],
             [
                 tools["cargo"],
-                "clippy",
+                "check",
                 "--workspace",
                 "--all-targets",
                 "--locked",
                 "--offline",
             ],
+            [
+                tools["cargo"],
+                "test",
+                "--workspace",
+                "--all-targets",
+                "--locked",
+                "--offline",
+            ],
+            [
+                tools["cargo"],
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--locked",
+                "--offline",
+                "--",
+                "-D",
+                "warnings",
+            ],
         ]
+    elif args.language == "github-actions":
+        checks = [[tools["actionlint"], *paths]]
     elif not paths or not all(Path(path).is_file() for path in paths):
         parser.error(f"{args.language} requires one or more script files")
     elif args.language == "shell":

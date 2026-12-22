@@ -10,14 +10,14 @@ an explicit project action; never query both graphs for one question.
 
 ## Preferred workflows
 
-In each area, reach for the named tool before improvising; the detail lives in
-the named skill/section, not here:
+Use the named tool first. Read its skill or section for detail.
 
 | Area | First choice |
 | --- | --- |
 | Engineering and productivity method | the mattpocock skills (`tdd`, `code-review`, `research`) |
 | Pane, agent, and workspace control inside a Herdr pane | Herdr |
 | BIOxAI research, model design, plots and language checks | Read `~/.agents/BIOXAI.md` before choosing tools |
+| Python, Rust, jobs and memory | Read `~/.agents/ENGINEERING.md` |
 | Cross-client requests and replies | Read `~/.agents/COLLABORATION.md` before a handoff |
 | Worktrees | Worktrunk (`wt`) |
 | Shell output | RTK |
@@ -90,17 +90,16 @@ wider; batch output for agent work; ShellCheck/shfmt, `just` recipes, and
 
 ## Resource limits
 
-Before builds or parallel jobs, run `python3 ~/.local/lib/dotfiles/resource_budget.py`
-on the execution host. Include scheduler grants and apply the worker count through
-the tool's own flags. Reduce load after throttling or OOM. Check `df -h .`
-before large writes.
+Before builds, large reads or parallel jobs, run `python3 ~/.local/lib/dotfiles/resource_budget.py`
+on the execution host. Pass scheduler
+grants and use its worker count. Read `~/.agents/ENGINEERING.md` before long
+jobs. Reduce load after throttling or OOM. Check `df -h .` before large writes.
 
 ## Shared hosts and remote jobs
 
-Assume a fresh non-login shell: verify tools with `command -v`, source
-`.env_core`/`env.sh` when present, pass absolute quoted paths, keep scratch on
-the execution host and inputs read-only, propagate remote exit status, and never
-put secrets in argv.
+Fresh non-login shells need explicit tools, env files and absolute quoted paths.
+Keep scratch on the execution host and inputs read-only. Propagate remote status.
+Never put secrets in argv.
 
 ## RTK
 

@@ -40,6 +40,8 @@ fzf|fzf==0.76.0|fzf=fzf|all|yes||yes|no
 vivid|vivid==0.11.1|vivid=vivid|all|yes||yes|no
 ty|ty==1.4.0|ty=ty|all|yes||yes|no
 ruff|ruff==0.17.7|ruff=ruff|all|yes||yes|no
+maturin|maturin==1.16.0|maturin=maturin|all|yes||yes|no
+actionlint|actionlint==1.7.12|actionlint=actionlint|all|yes||yes|no
 uutils-coreutils|uutils-coreutils==0.13.0|coreutils=coreutils|linux,wsl|yes||yes|no
 parallel|parallel==20260922|env_parallel=env_parallel,env_parallel.ash=env_parallel.ash,env_parallel.dash=env_parallel.dash,env_parallel.mksh=env_parallel.mksh,env_parallel.pdksh=env_parallel.pdksh,niceload=niceload,parallel=parallel,parcat=parcat,parset=parset,parsort=parsort,sem=sem,sql=sql|linux,wsl|yes||yes|no
 watchexec|watchexec==2.9.1|watchexec=watchexec|linux,wsl|yes||yes|no

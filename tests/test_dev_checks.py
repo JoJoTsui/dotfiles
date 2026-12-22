@@ -67,6 +67,7 @@ class DevChecksTests(unittest.TestCase):
         self.tool("cargo")
         self.tool("cargo-fmt")
         self.tool("cargo-clippy")
+        self.tool("actionlint")
         (self.project / "Cargo.toml").touch()
         self.assertIn("shellcheck", self.invoke())
         self.assertIn("missing", self.invoke("status", "shell", code=127))
@@ -125,13 +126,20 @@ class DevChecksTests(unittest.TestCase):
         workspace.mkdir()
         (workspace / "Cargo.toml").touch()
         self.invoke("rust", workspace.name)
-        fmt, lint = self.calls()
+        fmt, check, test, lint = self.calls()
         self.assertEqual(fmt[0][1:], ["fmt", "--all", "--check"])
+        self.assertEqual(check[0][1], "check")
+        self.assertEqual(test[0][1], "test")
+        for command in (check, test):
+            self.assertTrue(
+                {"--offline", "--locked", "--workspace", "--all-targets"} <= set(command[0])
+            )
         self.assertEqual(lint[0][1], "clippy")
         self.assertTrue(
             {"--offline", "--locked", "--workspace", "--all-targets"} <= set(lint[0])
         )
-        for call in (fmt, lint):
+        self.assertEqual(lint[0][-3:], ["--", "-D", "warnings"])
+        for call in (fmt, check, test, lint):
             self.assertEqual(call[1:4], [str(workspace.resolve()), "0", "true"])
 
     def test_shell_requires_files_and_propagates_formatter_failure(self):
@@ -149,6 +157,14 @@ class DevChecksTests(unittest.TestCase):
         self.assertIn("-d", fmt[0])
         self.assertNotIn("-w", fmt[0])
         self.assertEqual(fmt[0][-1], str(script))
+
+    def test_github_actions_runs_actionlint_for_selected_workflows(self):
+        self.tool("actionlint")
+        workflow = self.project / "workflow.yml"
+        workflow.touch()
+        self.invoke("github-actions", workflow.name)
+        [call] = self.calls()
+        self.assertEqual(call[0][1:], [str(workflow)])
 
     def test_parse_checks_validate_each_path_without_running_the_scripts(self):
         for language, binary, extension, good, bad in (
