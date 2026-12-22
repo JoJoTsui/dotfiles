@@ -237,6 +237,9 @@ console.log(JSON.stringify({ok: true}));
         for slug in ("claude-opus-5-5", "claude-fable-5-2", "gemini-4-neon",
                      "pstack-models.mdc"):
             self.assertNotIn(slug, text)
+        self.assertIn("use **unslop**", text)
+        self.assertIn("only when the active client", text)
+        self.assertNotIn("Before commit → `/deslop` from the `cursor-team-kit`", text)
 
     def test_typescript_best_practices_omits_paths_from_the_frontmatter(self):
         # Upstream scopes the skill with a paths: frontmatter line. Claude
