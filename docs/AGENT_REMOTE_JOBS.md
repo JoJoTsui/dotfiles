@@ -26,9 +26,19 @@ shows how far the mounts differ in speed, and the
 [pod limits section](../dot_local/share/dotfiles/t9k-automation/README.md#pod-limits)
 shows the memory ceiling a container runs under.
 
+- For T9K, use the managed `~/.local/bin/t9k-run-job` launcher and managed
+  Python for quota checks. Verify `kubectl` on the submitting host.
 - Verify the environment: `command -v` the tools you need, then source
   `.env_core` or the project's `env.sh` when present. A non-login shell does not
   do it for you.
+- A T9K worker starts with a fresh home. Set `DOTFILES_JOB_ENV_ROOT` in the
+  project `env.sh` only when a compatible managed environment exists on a
+  persistent mount. If the submission host uses the legacy symlink layout, set
+  `DOTFILES_JOB_LINK_HOME` to the mounted `deployment/legacy/link-home.sh`.
+  The worker runs it with `--links-only --skip-privileged` before sourcing
+  `.env_core`, which skips system-owned changes and interactive sudo. Keep CPU
+  and memory requests small and set limits from the measured peak plus a small
+  margin.
 - Pass environment over `ssh` explicitly. Quote absolute paths: an unquoted `~`
   can expand on the remote shell, while a double-quoted command still evaluates
   variables. Do not put secrets in argv; read them on the remote side.

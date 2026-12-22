@@ -13,7 +13,11 @@ limit and reduce the request or wait; do not override it with `--force` or
 
 ## Prepare and submit
 
-1. Map each path to the worker image or a [mounted PVC](#launcher-defaults).
+1. Use the managed `~/.local/bin/t9k-run-job` launcher from the T9K profile.
+   It uses managed Python under `DOTFILES_COMMON_BIN` or `~/.pixi/bin` for
+   quota checks and the host-provided `kubectl` for the cluster API. Verify both
+   with `command -v` before submission. Map each path to the worker image or a
+   [mounted PVC](#launcher-defaults).
    Check the script (`-s`), existing working directory (`-w`), environment,
    inputs and a fresh output directory. Follow symlink targets too. A path
    available only on the submitting pod, including its `/tmp`, will be missing.
@@ -135,13 +139,25 @@ notebook pod.
 
 With `-s`, the launcher runs `bash PATH` in the worker. Use a script for
 setup and quoting. The inline `-c` option splits its command on spaces.
-Assume a fresh home, a non-login shell and no activated environment; the
+Assume a fresh home, a non-login shell and no activated environment. The
 submitter's `$HOME`, `/tmp` and shell state are not present. Pass the script,
 working directory, inputs and a fresh output directory as absolute paths
 visible in the worker under mounted PVCs or the image (see
 [launcher defaults](#launcher-defaults)). Set up the runtime inside
-`worker.sh`. Source a trusted worker `~/.env_core` or project `env.sh` when
-present. Use a mounted environment compatible with
+`worker.sh`. Source the project `env.sh` first when present. To reproduce the
+notebook host's managed CLI environment, set `DOTFILES_JOB_ENV_ROOT` in that
+file to a persistent PVC directory prepared for the worker image. The script
+sets `HOME`, `PIXI_HOME`, `DOTFILES_COMMON_BIN` and `PATH` from that root, then
+checks every tool named by `DOTFILES_JOB_REQUIRED_TOOLS`. To restore the
+submission host's link-based layout, also set `DOTFILES_JOB_LINK_HOME` to the
+mounted `deployment/legacy/link-home.sh`. The script runs it with
+`--links-only --skip-privileged` before sourcing the linked `.env_core`. Set
+`DOTFILES_JOB_LINK_SOURCE` when the live tree is not the parent of that script,
+and use `DOTFILES_JOB_LINK_GROUPS` to select a smaller manifest group. This
+creates only user-owned links. It skips `/etc` links, runtime installers and
+other steps that can require sudo, even when sudo is installed. Pre-stage those
+requirements in the worker image or persistent environment instead of waiting
+for a password. Use a mounted environment compatible with
 the image or an explicit interpreter in the image. Check that the
 interpreter's symlink target and required libraries exist there. Keep scratch
 files on the worker, and write anything that must survive a reboot to a
@@ -159,8 +175,39 @@ input=${1:?missing input path}
 out=${2:?missing output path}
 [[ $root = /* && $PWD -ef $root ]] || { echo "Check -w and JOB_ROOT" >&2; exit 1; }
 [[ $input = /* && $out = /* ]] || { echo "Use absolute worker paths" >&2; exit 1; }
-if [[ -f $HOME/.env_core ]]; then source "$HOME/.env_core"; fi
 if [[ -f $root/env.sh ]]; then source "$root/env.sh"; fi
+if [[ -n ${DOTFILES_JOB_ENV_ROOT:-} ]]; then
+    mkdir -p "$DOTFILES_JOB_ENV_ROOT/home"
+    export HOME="$DOTFILES_JOB_ENV_ROOT/home"
+    export XDG_CONFIG_HOME="$HOME/.config"
+    export XDG_DATA_HOME="$HOME/.local/share"
+    export XDG_STATE_HOME="$HOME/.local/state"
+    export XDG_CACHE_HOME="$HOME/.cache"
+    export PIXI_HOME="$DOTFILES_JOB_ENV_ROOT/.pixi"
+    export DOTFILES_COMMON_BIN="$PIXI_HOME/bin"
+    export PATH="$DOTFILES_COMMON_BIN:$PATH"
+    if [[ -n ${DOTFILES_JOB_LINK_HOME:-} ]]; then
+        link_home=$DOTFILES_JOB_LINK_HOME
+        [[ -f $link_home && -r $link_home ]] || {
+            echo "Missing link-home script: $link_home" >&2
+            exit 1
+        }
+        link_args=(--links-only --skip-privileged --home "$HOME")
+        if [[ -n ${DOTFILES_JOB_LINK_SOURCE:-} ]]; then
+            link_args+=(--source "$DOTFILES_JOB_LINK_SOURCE")
+        fi
+        if [[ -n ${DOTFILES_JOB_LINK_GROUPS:-} ]]; then
+            link_args+=(--groups "$DOTFILES_JOB_LINK_GROUPS")
+        fi
+        bash "$link_home" "${link_args[@]}"
+    fi
+    if [[ -f $HOME/.env_core ]]; then source "$HOME/.env_core"; fi
+    for tool in ${DOTFILES_JOB_REQUIRED_TOOLS:-}; do
+        command -v "$tool" >/dev/null || { echo "Missing managed tool: $tool" >&2; exit 1; }
+    done
+elif [[ -f $HOME/.env_core ]]; then
+    source "$HOME/.env_core"
+fi
 python="$root/.venv/bin/python"
 [[ -x $python ]] || { echo "Missing runtime: $python" >&2; exit 1; }
 for file in "$root/task.py" "$input"; do
@@ -248,11 +295,15 @@ readings. It then stayed flat for 11 minutes while page cache refilled from
 17.6 GiB to 29.5 GiB. A counter that keeps climbing means the container is at
 its ceiling.
 
-A job pod takes its ceiling from `--mem-limit` and `--cpu-limit`. `/dev/shm`
-is memory-backed, so `--shm 16Gi` leaves 84 GiB of the default 100Gi limit for
-the process. Project `aim-xzy` caps requests and limits at 128 CPUs and 384 GiB
-of memory, with 10 pods, 5 shared GPUs and 4 dedicated GPUs in total. The
-launcher checks that before it submits.
+A job pod takes its ceiling from `--mem-limit` and `--cpu-limit`. The launcher
+defaults to a 500m CPU request, a 500Mi memory request, a 4 CPU limit, a 16Gi
+memory limit and a 4Gi memory-backed `/dev/shm` for GPU jobs. Size limits from a
+measured peak plus a small margin. Keep requests small so the scheduler can
+place the job, and raise limits only to the largest value the workload needs.
+The launcher rejects requests or `/dev/shm` that exceed their limits. Project
+`aim-xzy` caps requests and limits at 128 CPUs and 384 GiB of memory, with 10
+pods, 5 shared GPUs and 4 dedicated GPUs in total. The launcher checks that
+before it submits.
 
 An out-of-memory kill shows as `OOMKilled` in the container's terminated
 reason. The exit code alone is not enough. Two project jobs killed for memory
@@ -313,8 +364,9 @@ only when the user authorizes cleanup.
 The launcher creates a single-worker TensorStack
 `batch.tensorstack.dev/v1beta1` `PyTorchTrainingJob` on queue `a40` at priority
 0. It uses the T9K Torch 2.5.0 image, requests 500m CPU and 500Mi memory, and
-limits them to 20 CPU and 100Gi. Size limits for the workload. The default is
-one shared GPU (`nvidia.com/gpu.shared`) with a 16Gi memory-backed `/dev/shm`.
+limits them to 4 CPU and 16Gi. The default is one shared GPU
+(`nvidia.com/gpu.shared`) with a 4Gi memory-backed `/dev/shm`. Set larger
+limits only after measuring the workload and checking the quota output.
 Select the shared-memory size with `--shm`. It counts against Pod memory.
 Use `--help` for overrides.
 

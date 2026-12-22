@@ -29,8 +29,8 @@ GPU=1
 GPU_MODE="shared"
 CPU_REQUEST="500m"
 MEM_REQUEST="500Mi"
-CPU_LIMIT="20"
-MEM_LIMIT="100Gi"
+CPU_LIMIT="4"
+MEM_LIMIT="16Gi"
 SHM=""
 QUEUE="a40"
 PRIORITY="0"
@@ -60,9 +60,9 @@ Core:
 Resources:
   -g, --gpu N            GPUs to request (default 1, 0 for CPU-only)
       --standalone-gpu   Use nvidia.com/gpu instead of nvidia.com/gpu.shared
-      --shm SIZE         /dev/shm sizeLimit (default 16Gi for GPU jobs, 0 = off)
-      --cpu-limit V      limits.cpu (default 20)
-      --mem-limit V      limits.memory (default 100Gi)
+      --shm SIZE         /dev/shm sizeLimit (default 4Gi for GPU jobs, 0 = off)
+      --cpu-limit V      limits.cpu (default 4)
+      --mem-limit V      limits.memory (default 16Gi)
       --cpu-request V    requests.cpu (default 500m)
       --mem-request V    requests.memory (default 500Mi)
   -q, --queue NAME       t9k scheduler queue (default a40)
@@ -147,7 +147,7 @@ if [[ -n "$SCRIPT" ]]; then
 fi
 
 if [[ -z "$SHM" ]]; then
-  if [[ "$GPU" != 0 ]]; then SHM="16Gi"; else SHM="0"; fi
+  if [[ "$GPU" != 0 ]]; then SHM="4Gi"; else SHM="0"; fi
 fi
 
 GPU_KEY="nvidia.com/gpu.shared"
@@ -273,11 +273,11 @@ quota_check() {
   local pjson
   pjson=$("${K[@]}" get projects.tensorstack.dev "$PROJECT" -o json) \
     || die "cannot read project $PROJECT for quota check"
-  python3 - "$pjson" "$CPU_REQUEST" "$MEM_REQUEST" "$CPU_LIMIT" "$MEM_LIMIT" \
-              "$GPU" "$GPU_KEY" <<'PY'
+  "$PYTHON3" - "$pjson" "$CPU_REQUEST" "$MEM_REQUEST" "$CPU_LIMIT" "$MEM_LIMIT" \
+              "$SHM" "$GPU" "$GPU_KEY" <<'PY'
 import json, re, sys
 
-(pjson, cpu_req, mem_req, cpu_lim, mem_lim, gpu, gpu_key) = sys.argv[1:8]
+(pjson, cpu_req, mem_req, cpu_lim, mem_lim, shm, gpu, gpu_key) = sys.argv[1:9]
 gpu = int(gpu)
 
 def cpu_m(s):
@@ -307,6 +307,16 @@ proj = json.loads(pjson)
 q = (proj.get('status') or {}).get('resourceQuota') or {}
 hard = q.get('hard') or {}
 used = q.get('used') or {}
+
+if cpu_m(cpu_req) > cpu_m(cpu_lim):
+    print(f'resource error: cpu request {cpu_req} exceeds limit {cpu_lim}')
+    sys.exit(2)
+if mem_b(mem_req) > mem_b(mem_lim):
+    print(f'resource error: memory request {mem_req} exceeds limit {mem_lim}')
+    sys.exit(2)
+if shm != '0' and mem_b(shm) > mem_b(mem_lim):
+    print(f'resource error: /dev/shm {shm} exceeds memory limit {mem_lim}')
+    sys.exit(2)
 
 rows = []
 def add(label, key, new, conv, fmt):
@@ -338,8 +348,6 @@ if over:
 PY
 }
 
-K=(kubectl --kubeconfig "$KUBECONFIG_FILE")
-
 # Render completely before sending a manifest to the API.
 rendered=$(manifest)
 if [[ "$PRINT_ONLY" == "1" ]]; then
@@ -347,9 +355,18 @@ if [[ "$PRINT_ONLY" == "1" ]]; then
   exit 0
 fi
 
-command -v kubectl >/dev/null || die "kubectl is required on the T9K host"
+if [[ -n ${T9K_KUBECTL:-} ]]; then
+  KUBECTL_BIN="$T9K_KUBECTL"
+else
+  KUBECTL_BIN="$(command -v kubectl || true)"
+fi
+[ -x "$KUBECTL_BIN" ] || die "kubectl is required on the T9K host"
+K=("$KUBECTL_BIN" --kubeconfig "$KUBECONFIG_FILE")
 if [[ "$QUOTA_CHECK" == "1" ]]; then
-  command -v python3 >/dev/null || die "python3 is required for the quota check"
+  PYTHON3="${DOTFILES_COMMON_BIN:-}/python3"
+  if [[ ! -x "$PYTHON3" ]]; then PYTHON3="${PIXI_HOME:-$HOME/.pixi}/bin/python3"; fi
+  if [[ ! -x "$PYTHON3" ]]; then PYTHON3="$(command -v python3 || true)"; fi
+  [ -x "$PYTHON3" ] || die "managed Python or python3 is required for the quota check"
 fi
 
 # The pod API is internal even when the account proxies external traffic.

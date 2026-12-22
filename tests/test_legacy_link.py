@@ -125,6 +125,24 @@ class LegacyLinkTests(unittest.TestCase):
                 self.run_link(*arguments, "--agent-services", "--restore")
                 self.assertFalse(log.exists())
 
+    def test_skip_privileged_links_only_ignores_system_and_never_calls_sudo(self):
+        log = self.preparation_fixture()
+        self.make_source_file("bash.bashrc", "system source\n")
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        marker = self.root / "sudo-called"
+        (fake_bin / "sudo").write_text(f"#!/bin/sh\ntouch {marker}\nexit 99\n")
+        (fake_bin / "sudo").chmod(0o755)
+        self.env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+
+        result = self.run_link("--system", "--skip-privileged")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+        self.assertFalse(log.exists())
+        self.assertTrue((self.home / ".env_core").is_symlink())
+        self.assertIn("--system ignored", result.stderr)
+
     def test_simulated_and_partial_links_never_prepare(self):
         log = self.preparation_fixture()
         self.env["HOME"] = str(self.root / "unrelated-home")

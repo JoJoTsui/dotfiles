@@ -84,9 +84,16 @@ training, a cluster job, a large build or another long operation.
 1. Create a persistent run directory. Record the command, non-secret
   environment summary, resource snapshot, start time, stdout, stderr, PID or
    job name, and expected artifacts.
-2. Submit T9K work with the documented dry run, then use `t9k-run-job --no-wait`.
+2. Submit T9K work with the managed `~/.local/bin/t9k-run-job` launcher. Run
+   `--print` and the server-side dry run before `t9k-run-job --no-wait`.
    Read `~/.local/share/dotfiles/t9k-automation/README.md` for paths, quota,
-   status, logs and artifact checks. Keep the job and logs until verification.
+   worker environment, status, logs and artifact checks. A worker has a fresh
+   home. Set `DOTFILES_JOB_ENV_ROOT` in the project `env.sh` only when a
+   compatible managed environment exists on a persistent mount.
+   When the submission host depends on legacy home symlinks, set
+   `DOTFILES_JOB_LINK_HOME` to its mounted `deployment/legacy/link-home.sh`.
+   The worker runs `--links-only --skip-privileged` before loading `.env_core`,
+   so user-owned CLI links return without an interactive sudo step.
 3. Run local work detached with a process supervisor such as
    `systemd-run --user` when available, or a task-owned process group with
    redirected logs.
@@ -110,6 +117,9 @@ training, a cluster job, a large build or another long operation.
   a build, large read, training job or parallel work. Pass scheduler CPU
   and memory grants when they exist. Use `child_parallelism` and
   `usable_memory_bytes` to set worker and batch limits.
+- Keep scheduler requests small. Set T9K limits from the measured peak plus a
+  small margin. Do not use project maximums as defaults because large limits
+  can queue behind jobs that need the resources.
 - Keep `cgroup_memory_unreclaimable_bytes` plus the new work's peak below 80%
   of `cgroup_memory_limit_bytes`. Stop and report when
   `cgroup_memory_headroom_bytes` is below 10% of the limit. Reduce workers,

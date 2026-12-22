@@ -330,6 +330,12 @@ prepare_shell() { :; }
             with self.subTest(arguments=arguments, enabled=enabled):
                 self.assertIs(self.plan(*arguments, env=environment)["t9kJobs"], enabled)
 
+    def test_t9k_profile_exposes_managed_job_setup_clis(self):
+        plan = self.plan("--profile", "t9k")
+        for command in ("uv", "python3", "micromamba", "watchexec"):
+            with self.subTest(command=command):
+                self.assertIn(command, plan["tools"])
+
     def test_t9k_submit_requires_server_admission_for_the_rendered_job(self):
         kubectl = self.guards / "kubectl"
         kubectl.write_text("""#!/bin/sh
@@ -383,12 +389,35 @@ esac
                 self.assertEqual(result.returncode, 0, result.stderr)
                 if mode == "print":
                     self.assertIn('name: "admission-smoke"', result.stdout)
+                    self.assertIn('cpu: "4"', result.stdout)
+                    self.assertIn('memory: "16Gi"', result.stdout)
                 elif mode == "preview":
                     self.assertIn("fixture preview", result.stdout)
                 else:
                     self.assertEqual((fixture / "preview").read_bytes(), (fixture / "created").read_bytes())
                     self.assertNotIn("fixture preview", result.stdout)
                     self.assertIn("submitted admission-test/admission-smoke", result.stdout)
+
+        invalid = self.root / "invalid-resource"
+        invalid.mkdir()
+        result = subprocess.run(
+            ["bash", script, "-n", "invalid-resource", "-p", "admission-test",
+             "-c", "printf ok", "-g", "0", "--cpu-request", "5",
+             "--cpu-limit", "4", "--dry-run"],
+            env=dict(self.env, T9K_FIXTURE=str(invalid), T9K_FIXTURE_MODE="invalid"),
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("resource error: cpu request 5 exceeds limit 4", result.stdout)
+        self.assertFalse((invalid / "preview").exists())
+
+        gpu_print = subprocess.run(
+            ["bash", script, "-n", "gpu-default", "-p", "admission-test",
+             "-c", "printf ok", "-g", "1", "--print"],
+            env=self.env, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(gpu_print.returncode, 0, gpu_print.stderr)
+        self.assertIn('sizeLimit: "4Gi"', gpu_print.stdout)
 
     def test_explicit_cli_target_overrides_conflicting_inherited_presets(self):
         environment = dict(self.env, DOTFILES_CLASS="t9k", DOTFILES_PROFILE="linux-workstation")

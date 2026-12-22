@@ -33,6 +33,7 @@ DRY_RUN=false
 STRICT=false
 SYSTEM=false
 LINKS_ONLY=false
+SKIP_PRIVILEGED=false
 AGENT_SERVICES_FLAG=--agent-services
 RESTORE=false
 RUN_STAMP=$(date +%Y%m%d-%H%M%S)
@@ -72,6 +73,9 @@ Options:
   --check         report link state; exit 1 when selected links need changes
   --list          list selected manifest entries and exit
   --system        also relink /etc/bash.bashrc through sudo (legacy hosts)
+  --skip-privileged
+                  skip system-owned links and preparation that may need sudo;
+                  implies --links-only and never prompts for a password
   --strict        fail if any selected source path is missing
   --links-only    only relink; skip environment and agent-stack preparation
   --agent-services     prepare Codex and OpenCode services (default for full account links)
@@ -140,6 +144,10 @@ while [ "$#" -gt 0 ]; do
         --links-only)
             LINKS_ONLY=true
             ;;
+        --skip-privileged)
+            SKIP_PRIVILEGED=true
+            LINKS_ONLY=true
+            ;;
         --agent-services|--no-agent-services)
             AGENT_SERVICES_FLAG=$1
             ;;
@@ -188,6 +196,11 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+
+if [ "$SKIP_PRIVILEGED" = true ] && [ "$SYSTEM" = true ]; then
+    log_warn "--system ignored because --skip-privileged was requested"
+    SYSTEM=false
+fi
 
 [ -n "$TARGET_HOME" ] || usage_error "HOME is not set; pass --home"
 [ -f "$MANIFEST" ] || die "manifest not found: $MANIFEST"

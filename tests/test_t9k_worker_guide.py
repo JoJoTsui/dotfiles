@@ -2,6 +2,7 @@
 
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,11 @@ class WorkerGuideTests(unittest.TestCase):
             "import os, sys\n"
             "from pathlib import Path\n"
             "assert os.environ['TASK_ENV'] == 'ready'\n"
+            "if os.environ.get('DOTFILES_JOB_LINK_HOME'):\n"
+            "    assert os.environ['LINK_ENV'] == 'linked'\n"
             "assert Path(sys.prefix) == Path.cwd() / '.venv'\n"
+            "if os.environ.get('DOTFILES_JOB_ENV_ROOT'):\n"
+            "    assert Path.home() == Path(os.environ['DOTFILES_JOB_ENV_ROOT']) / 'home'\n"
             "assert sys.argv[1::2] == ['--input', '--out']\n"
             "(Path(sys.argv[4]) / 'result.tsv').write_bytes(Path(sys.argv[2]).read_bytes())\n"
         )
@@ -103,6 +108,45 @@ class WorkerGuideTests(unittest.TestCase):
         self.run_worker(
             ["bash", self.script, self.input, out], self.project, expected=27
         )
+
+    def test_managed_worker_environment_uses_a_persistent_root(self):
+        managed = self.project / "managed environment"
+        (managed / ".pixi/bin").mkdir(parents=True)
+        (managed / ".pixi/bin/python3").symlink_to(self.project / ".venv/bin/python")
+        (self.project / "env.sh").write_text(
+            f"export TASK_ENV=ready\n"
+            f"export DOTFILES_JOB_ENV_ROOT={shlex.quote(str(managed))}\n"
+            "export DOTFILES_JOB_REQUIRED_TOOLS=python3\n"
+        )
+        out = self.project / "runs/managed"
+        self.run_worker(["bash", self.script, self.input, out], self.project)
+        self.assertEqual((out / "result.tsv").read_bytes(), self.input.read_bytes())
+
+    def test_worker_relinks_managed_home_without_privileged_setup(self):
+        managed = self.project / "managed environment"
+        (managed / ".pixi/bin").mkdir(parents=True)
+        (managed / ".pixi/bin/python3").symlink_to(self.project / ".venv/bin/python")
+        live = managed / "live"
+        checkout = live / "dotfiles"
+        (checkout / "deployment/legacy").mkdir(parents=True)
+        for name in ("link-home.sh", "home-links.tsv"):
+            shutil.copy2(SOURCE / "deployment/legacy" / name, checkout / "deployment/legacy" / name)
+        (live / ".env_core").write_text("export LINK_ENV=linked\n")
+        (live / ".pixi").symlink_to(managed / ".pixi")
+        (self.project / "env.sh").write_text(
+            f"export TASK_ENV=ready\n"
+            f"export DOTFILES_JOB_ENV_ROOT={shlex.quote(str(managed))}\n"
+            f"export DOTFILES_JOB_LINK_HOME={shlex.quote(str(checkout / 'deployment/legacy/link-home.sh'))}\n"
+            "export DOTFILES_JOB_REQUIRED_TOOLS=python3\n"
+        )
+        out = self.project / "runs/linked"
+
+        self.run_worker(["bash", self.script, self.input, out], self.project)
+
+        home = managed / "home"
+        self.assertTrue((home / ".env_core").is_symlink())
+        self.assertTrue((home / ".pixi").is_symlink())
+        self.assertEqual((out / "result.tsv").read_bytes(), self.input.read_bytes())
 
     def test_wrong_workdir_missing_input_and_missing_runtime_stop_before_output(self):
         out = self.project / "runs/new"

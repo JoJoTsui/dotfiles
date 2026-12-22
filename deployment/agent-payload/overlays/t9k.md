@@ -7,11 +7,19 @@ allows. Report a quota limit and get the user's authorization before using
 `--force` or `--skip-quota-check`.
 
 A submitted job runs in a fresh non-login worker with its own `$HOME`, `/tmp`
-and shell state. Check `--print` for absolute worker paths under mounted PVCs
-such as `/t9k/mnt/...`, set up the environment in the job script from a
-trusted `~/.env_core`, project `env.sh`, or a mounted venv or conda
-environment, link only missing prerequisites and verify paths, tools and
-limits before starting work. Run the server-side dry-run before submitting.
+and shell state. Use the managed `~/.local/bin/t9k-run-job` launcher and its
+managed Python for quota checks. Check `--print` for absolute worker paths
+under mounted PVCs such as `/t9k/mnt/...`. Set `DOTFILES_JOB_ENV_ROOT` in the
+project's `env.sh` when a persistent managed CLI environment was prepared for
+the worker image. The worker script then sets `HOME`, `PIXI_HOME`,
+`DOTFILES_COMMON_BIN` and `PATH` and verifies `DOTFILES_JOB_REQUIRED_TOOLS`.
+Set `DOTFILES_JOB_LINK_HOME` to the mounted legacy `link-home.sh` when the
+submission host uses that symlink layout. The worker runs it with
+`--links-only --skip-privileged` before sourcing `.env_core`, so it restores
+user-owned CLI links without attempting `/etc` changes or an interactive sudo.
+Source a trusted worker `.env_core` only after that root is selected. Link only
+missing prerequisites and verify paths, tools and limits before starting work.
+Run the server-side dry-run before submitting.
 Use shared A40 or A100 GPUs for GPU jobs, sample GPU utilization during
 execution, and verify exit codes, terminal status and PVC artifacts.
 
@@ -25,7 +33,10 @@ The host can reboot at any time and kills every process in the pod. Only
 only for scratch you can lose, back it up to a mount at every checkpoint, and
 always duplicate long-running work on a persistent mount.
 
-Every pod has a hard cgroup memory ceiling, and page cache counts against it.
+Keep CPU and memory requests small. Set limits from the measured peak plus a
+small margin. Do not use project maximums as defaults because large limits can
+queue behind jobs that need the resources. Every pod has a hard cgroup memory
+ceiling, and page cache counts against it.
 Run `python3 "$HOME/.local/lib/dotfiles/resource_budget.py"` before a build or
 a large read, and stop when `cgroup_memory_headroom_bytes` is under 10 percent
 of `cgroup_memory_limit_bytes`. See "Pod limits" in the README.

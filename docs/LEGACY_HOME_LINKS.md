@@ -164,6 +164,22 @@ previews the transfer, and `--check`/`--list` never run it. A prefix the user
 cannot write is installed through `sudo`, exactly like the `--system` Bash rc
 action. See [legacy apply](LEGACY_APPLY.md) for the installer's own deployment.
 
+Workers can use `--skip-privileged` for the same user-owned link pass without
+ever waiting for sudo. It implies `--links-only`, ignores `--system`, and skips
+the DeepSomatic installer and account preparation. Use it for a fresh worker
+home whose links should point into a trusted mounted live tree:
+
+```bash
+bash deployment/legacy/link-home.sh \
+  --source /mounted/live \
+  --home /mounted/job-env/home \
+  --skip-privileged
+```
+
+The worker must pre-stage any system-owned files or installers in its image or
+persistent environment. The relinker never receives a password and never
+attempts an interactive sudo call in this mode.
+
 ## System Bash opt-in
 
 `--system` sets the `/etc/bash.bashrc` link to `<source>/bash.bashrc` via `sudo`.
