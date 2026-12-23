@@ -120,10 +120,14 @@ peak RSS and end-to-end timing before adopting them.
 
 ## Tool installation
 
-Project locks come first. For a bioinformatics CLI without a project lock,
-prefer Pixi global with the `conda-forge` and `bioconda` channels. Select the
-newest compatible release available for the target. Record the exact package
-specification and verify the installed version with the executable.
+Project locks come first. For a repository with `pyproject.toml`, follow
+`~/.agents/ENGINEERING.md` and keep Python in the main worktree's uv-managed
+`.venv`. For a repository with `pixi.toml` or `[tool.pixi]`, use its main
+Pixi manifest for native libraries and command-line tools. For a bioinformatics
+CLI without a project lock, prefer Pixi global with the `conda-forge` and
+`bioconda` channels. Select the newest compatible release available for the
+target. Record the exact package specification and verify the installed version
+with the executable.
 
 If Pixi lacks the desired version, use a verified upstream binary with a
 published checksum. You can also use a language-native installer such as Cargo
@@ -133,11 +137,13 @@ verify the resulting executable. For TGV 0.5.0, the cross-target fallback is
 Do not overwrite device-owned binaries or bypass deployment authority.
 
 Keep Python libraries in project environments. Keep Rust library dependencies
-in `Cargo.lock`. Use global Pixi environments for command-line tools.
+in `Cargo.lock`. Use global Pixi environments only for standalone command-line
+tools that are not owned by a project manifest.
 
 ## Isolated tools
 
-When a project lacks an environment, check for an existing matching
+When a skill script needs an isolated environment outside a repository, check
+for an existing matching
 `~/.venvs/kdense-<name>/bin/python` or the configured `KDENSE_VENV_ROOT`.
 The optional profiles are `intervals`, `figures`, `transformers` (CPU) and
 `atac`. The existing `research` profile includes Scanpy, AnnData and

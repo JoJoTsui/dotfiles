@@ -67,7 +67,9 @@ bytes are not rewritten.
 
 From the checkout on a Unix host with Python 3 and `uv`, request only the
 profiles you need. Bootstrap and reboot preparation never install these environments.
-With no options the [helper](../deployment/kdense/ensure_envs.sh) retains its
+These are skill-owned standalone environments. They do not replace a
+repository's uv-managed `.venv` or its Pixi manifest. With no options the
+[helper](../deployment/kdense/ensure_envs.sh) retains its
 original selection of `research,scvelo,arboreto`. The four other profiles are
 opt-in. Each uses an independent `~/.venvs/kdense-<name>` directory.
 

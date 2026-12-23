@@ -118,6 +118,58 @@ class DevChecksTests(unittest.TestCase):
         argv = self.calls()[-1][0]
         self.assertEqual(argv[argv.index("--python") + 1], str(venv))
 
+    def test_python_worktree_reuses_the_main_worktree_environment(self):
+        main = self.home / "main repository"
+        main.mkdir()
+        (main / "pyproject.toml").write_text(
+            "[project]\nname = 'worktree-fixture'\nversion = '0.1.0'\n"
+        )
+        subprocess.run(["git", "init", str(main)], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(main), "config", "user.email", "test@example.invalid"],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(main), "config", "user.name", "Test"], check=True
+        )
+        subprocess.run(["git", "-C", str(main), "add", "pyproject.toml"], check=True)
+        subprocess.run(
+            ["git", "-C", str(main), "commit", "-m", "fixture"],
+            check=True,
+            capture_output=True,
+        )
+        worktree = self.home / "task worktree"
+        subprocess.run(
+            ["git", "-C", str(main), "worktree", "add", "--detach", str(worktree)],
+            check=True,
+            capture_output=True,
+        )
+        venv_bin = main / ".venv/bin"
+        self.tool("ruff", venv_bin)
+        self.tool("ty", venv_bin)
+        (main / ".venv/pyvenv.cfg").parent.mkdir(parents=True, exist_ok=True)
+        (main / ".venv/pyvenv.cfg").touch()
+        source = worktree / "sample.py"
+        source.touch()
+        environment = dict(self.env)
+        environment["PATH"] = os.pathsep.join((str(self.tools), os.defpath))
+        result = subprocess.run(
+            [sys.executable, str(COMMAND), "python"],
+            cwd=worktree,
+            env=environment,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lint, fmt, types = self.calls()
+        for call in (lint, fmt, types):
+            self.assertTrue(call[0][0].startswith(str(main / ".venv/bin")))
+        self.assertEqual(
+            types[0][types[0].index("--python") + 1], str(main / ".venv")
+        )
+
     def test_rust_checks_use_the_selected_workspace_and_the_existing_lock(self):
         self.tool("cargo")
         self.tool("cargo-fmt")

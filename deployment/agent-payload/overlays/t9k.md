@@ -23,6 +23,19 @@ Run the server-side dry-run before submitting.
 Use shared A40 or A100 GPUs for GPU jobs, sample GPU utilization during
 execution, and verify exit codes, terminal status and PVC artifacts.
 
+For Python jobs, prepare the environment from the repository's main worktree.
+For a `pyproject.toml` project, use `uv sync --locked` and pass its absolute
+`.venv` as `DOTFILES_JOB_VENV`. A Pixi-only Python project can omit that
+variable and run through its Pixi manifest. When the project also has
+`pixi.toml`, run `pixi install --manifest-path <main>/pixi.toml --locked` and
+pass that manifest as `DOTFILES_JOB_PIXI_MANIFEST`. When Pixi is configured by
+`[tool.pixi]` in `pyproject.toml`, pass the main `pyproject.toml` path instead.
+A mixed uv and Pixi project must pass both environment variables. Use the
+manifest for missing binaries or system libraries. The worker must keep the uv
+interpreter first for Python and use `pixi run --manifest-path ... --locked`
+for Pixi tools. Do not use a sibling worktree environment, `/opt/conda`, or an
+image Python as a fallback.
+
 The mounts differ by tens of times in I/O speed. Put the working directory,
 checkpoints and I/O-heavy inputs on the SSD mount `/t9k/mnt/joey`, and copy
 what a teammate needs to the shared `/t9k/mnt/WorkSpace`. See "Storage on the

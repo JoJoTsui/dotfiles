@@ -29,7 +29,13 @@ class WorkerGuideTests(unittest.TestCase):
         base = Path(temporary.name)
         self.home = base / "fresh worker"
         self.home.mkdir()
-        self.project = base / "mounted project"
+        self.main_project = base / "mounted main project"
+        self.main_project.mkdir()
+        (self.main_project / "pyproject.toml").write_text(
+            "[project]\nname = 'worker-fixture'\nversion = '0.1.0'\n"
+        )
+        venv.EnvBuilder(symlinks=True).create(self.main_project / ".venv")
+        self.project = base / "mounted project worktree"
         (self.project / "runs").mkdir(parents=True)
         (self.project / "data").mkdir()
         self.input = self.project / "data/input.tsv"
@@ -43,13 +49,14 @@ class WorkerGuideTests(unittest.TestCase):
             "assert os.environ['TASK_ENV'] == 'ready'\n"
             "if os.environ.get('DOTFILES_JOB_LINK_HOME'):\n"
             "    assert os.environ['LINK_ENV'] == 'linked'\n"
-            "assert Path(sys.prefix) == Path.cwd() / '.venv'\n"
+            f"assert Path(sys.prefix) == Path({str(self.main_project / '.venv')!r})\n"
+            f"assert os.environ['UV_PROJECT_ENVIRONMENT'] == {str(self.main_project / '.venv')!r}\n"
+            f"assert os.environ['VIRTUAL_ENV'] == {str(self.main_project / '.venv')!r}\n"
             "if os.environ.get('DOTFILES_JOB_ENV_ROOT'):\n"
             "    assert Path.home() == Path(os.environ['DOTFILES_JOB_ENV_ROOT']) / 'home'\n"
             "assert sys.argv[1::2] == ['--input', '--out']\n"
             "(Path(sys.argv[4]) / 'result.tsv').write_bytes(Path(sys.argv[2]).read_bytes())\n"
         )
-        venv.EnvBuilder(symlinks=True).create(self.project / ".venv")
 
     def test_printed_job_runs_in_a_clean_worker(self):
         submitter = self.home.parent / "submitter"
@@ -57,9 +64,9 @@ class WorkerGuideTests(unittest.TestCase):
         launcher.parent.mkdir(parents=True)
         shutil.copyfile(LAUNCHER, launcher)
         launcher.chmod(0o755)
-        preview = example("Prepare and submit").replace(
-            "/t9k/mnt/joey/project", str(self.project)
-        )
+        preview = example("Prepare and submit")
+        preview = preview.replace("/t9k/mnt/joey/project-main", str(self.main_project))
+        preview = preview.replace("/t9k/mnt/joey/project-worktree", str(self.project))
         self.assertIn("--print", preview)
         self.assertNotIn("--dry-run", preview)
         manifest = subprocess.run(
@@ -74,6 +81,14 @@ class WorkerGuideTests(unittest.TestCase):
         self.assertRegex(
             manifest, rf'name: "JOB_ROOT"\s+value: "{re.escape(str(self.project))}"'
         )
+        self.assertRegex(
+            manifest,
+            rf'name: "DOTFILES_JOB_MAIN_ROOT"\s+value: "{re.escape(str(self.main_project))}"',
+        )
+        self.assertRegex(
+            manifest,
+            rf'name: "DOTFILES_JOB_VENV"\s+value: "{re.escape(str(self.main_project / ".venv"))}"',
+        )
         self.assertNotIn("nvidia.com/gpu", manifest)
         command = [
             json.loads(arg)
@@ -86,6 +101,12 @@ class WorkerGuideTests(unittest.TestCase):
         self.assertEqual((out / "result.tsv").read_bytes(), self.input.read_bytes())
         self.run_worker(command, self.project, expected=1)
 
+    def test_worker_guide_selects_uv_and_pixi_without_conda_fallback(self):
+        worker = example("Worker environment and links")
+        self.assertIn("DOTFILES_JOB_PIXI_MANIFEST", worker)
+        self.assertIn("pixi run --manifest-path", worker)
+        self.assertIn("refusing conda/image fallback", worker)
+
     def run_worker(self, command, cwd, expected=0):
         run = subprocess.run(
             command,
@@ -93,6 +114,8 @@ class WorkerGuideTests(unittest.TestCase):
                 "HOME": str(self.home),
                 "PATH": "/usr/bin:/bin",
                 "JOB_ROOT": str(self.project),
+                "DOTFILES_JOB_MAIN_ROOT": str(self.main_project),
+                "DOTFILES_JOB_VENV": str(self.main_project / ".venv"),
             },
             cwd=cwd,
             capture_output=True,
@@ -112,7 +135,7 @@ class WorkerGuideTests(unittest.TestCase):
     def test_managed_worker_environment_uses_a_persistent_root(self):
         managed = self.project / "managed environment"
         (managed / ".pixi/bin").mkdir(parents=True)
-        (managed / ".pixi/bin/python3").symlink_to(self.project / ".venv/bin/python")
+        (managed / ".pixi/bin/python3").symlink_to(self.main_project / ".venv/bin/python")
         (self.project / "env.sh").write_text(
             f"export TASK_ENV=ready\n"
             f"export DOTFILES_JOB_ENV_ROOT={shlex.quote(str(managed))}\n"
@@ -125,7 +148,7 @@ class WorkerGuideTests(unittest.TestCase):
     def test_worker_relinks_managed_home_without_privileged_setup(self):
         managed = self.project / "managed environment"
         (managed / ".pixi/bin").mkdir(parents=True)
-        (managed / ".pixi/bin/python3").symlink_to(self.project / ".venv/bin/python")
+        (managed / ".pixi/bin/python3").symlink_to(self.main_project / ".venv/bin/python")
         live = managed / "live"
         checkout = live / "dotfiles"
         (checkout / "deployment/legacy").mkdir(parents=True)
@@ -157,6 +180,6 @@ class WorkerGuideTests(unittest.TestCase):
             self.project,
             expected=1,
         )
-        (self.project / ".venv").rename(self.project / "unmounted")
+        (self.main_project / ".venv").rename(self.main_project / "unmounted")
         self.run_worker(command, self.project, expected=1)
         self.assertFalse(out.exists())

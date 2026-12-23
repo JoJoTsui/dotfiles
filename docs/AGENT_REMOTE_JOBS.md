@@ -31,6 +31,18 @@ shows the memory ceiling a container runs under.
 - Verify the environment: `command -v` the tools you need, then source
   `.env_core` or the project's `env.sh` when present. A non-login shell does not
   do it for you.
+- Every repository chooses its project manager from its main-worktree manifest.
+  A `pyproject.toml` project uses one uv-managed `.venv`, created with
+  `uv sync --locked` and shared by sibling worktrees through
+  `UV_PROJECT_ENVIRONMENT`. A `pixi.toml` project or a `pyproject.toml` with
+  `[tool.pixi]` uses `pixi run --manifest-path "$pixi_manifest" --locked ...`,
+  where `pixi_manifest` is the main worktree's Pixi manifest. When both are
+  present, uv remains the Python runtime and Pixi supplies missing binaries
+  and system libraries. Pass `DOTFILES_JOB_MAIN_ROOT`,
+  `DOTFILES_JOB_VENV` when uv is present, and `DOTFILES_JOB_PIXI_MANIFEST`
+  when Pixi is used. Pixi binaries are exposed through `pixi run` or its shell
+  hook, not copied into `.venv`. Keep Pixi `site-packages` out of the uv
+  interpreter. Do not fall back to `/opt/conda` or the image's Python.
 - A T9K worker starts with a fresh home. Set `DOTFILES_JOB_ENV_ROOT` in the
   project `env.sh` only when a compatible managed environment exists on a
   persistent mount. If the submission host uses the legacy symlink layout, set

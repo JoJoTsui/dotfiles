@@ -17,7 +17,7 @@ Use the named tool first. Read its skill or section for detail.
 | Engineering and productivity method | the mattpocock skills (`tdd`, `code-review`, `research`) |
 | Pane, agent, and workspace control inside a Herdr pane | Herdr |
 | BIOxAI research, model design, plots and language checks | Read `~/.agents/BIOXAI.md` before choosing tools |
-| Python, Rust, jobs and memory | Read `~/.agents/ENGINEERING.md` |
+| Python, Rust, jobs and memory | Read `~/.agents/ENGINEERING.md`, including the combined uv/Pixi procedure |
 | Cross-client requests and replies | Read `~/.agents/COLLABORATION.md` before a handoff |
 | Worktrees | Worktrunk (`wt`) |
 | Shell output | RTK |

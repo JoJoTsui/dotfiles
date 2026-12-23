@@ -74,6 +74,27 @@ runs an agent in its own worktree in a new Zellij pane.
 zellij run -- wt switch --create fix-auth-bug -x claude -- 'Extend the session timeout.'
 ```
 
+## Python environments across worktrees
+
+For a repository with `pyproject.toml`, keep one uv-managed `.venv` in the
+main worktree. Create or update it there with `uv sync --locked`. A task
+worktree must reuse that environment instead of creating its own. Resolve the
+main worktree with `git worktree list --porcelain`, export its absolute
+`.venv` path as `UV_PROJECT_ENVIRONMENT`, and run checks with
+`uv run --project "$main_worktree" --locked ...`.
+
+When the repository also has `pixi.toml` or `[tool.pixi]` in `pyproject.toml`,
+keep Pixi's `.pixi` environment in the main worktree too. Run non-Python tools
+with `pixi run --manifest-path "$main_worktree/pixi.toml" --locked ...` or the
+main `pyproject.toml` path. For a mixed command, invoke the uv interpreter by
+absolute path through Pixi so the Python runtime remains the shared uv
+environment. Pixi binaries become available through the Pixi process
+environment and remain outside `.venv`. An interactive Bash shell can use
+`eval "$(pixi shell-hook --manifest-path "$main_worktree/pixi.toml" --locked)"`
+followed by `export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"`. Do not merge
+Pixi `site-packages` into the uv interpreter. Do not create manager
+environments inside task worktrees.
+
 ## Before changing this
 
 Read [agent payloads](AGENT_PAYLOAD.md) before changing the skill rows or the

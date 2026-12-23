@@ -44,16 +44,25 @@ limit and reduce the request or wait; do not override it with `--force` or
    retrying. Escalate quota or permission failures before overriding a check.
 
 For a CPU task, run this preview in Bash on the submitting pod. Replace
-`project` with the worker's mounted project root. The example uses the
-`worker.sh` below, an existing `runs/` directory and a project virtual
-environment. Launcher flags go before `--` and script arguments follow it.
+`project_main` and `project_worktree` with the worker's mounted main worktree
+and task worktree. Prepare `project_main/.venv` from its `pyproject.toml` with
+`uv sync --locked` before submission. The example uses the `worker.sh` below
+and an existing `runs/` directory. Launcher flags go before `--` and script
+arguments follow it.
 
 ```bash
 name="task-$(date -u +%Y%m%d-%H%M%S)"
-project="/t9k/mnt/joey/project"
-job=("$HOME/.local/bin/t9k-run-job" -n "$name" -s "$project/worker.sh"
-     -w "$project" --env "JOB_ROOT=$project" -g 0 --cpu-limit 2 --mem-limit 4Gi)
-args=(-- "$project/data/input.tsv" "$project/runs/$name")
+project_main="/t9k/mnt/joey/project-main"
+project_worktree="/t9k/mnt/joey/project-worktree"
+job=("$HOME/.local/bin/t9k-run-job" -n "$name" -s "$project_worktree/worker.sh"
+     -w "$project_worktree" --env "JOB_ROOT=$project_worktree"
+     --env "DOTFILES_JOB_MAIN_ROOT=$project_main"
+     --env "DOTFILES_JOB_VENV=$project_main/.venv"
+     # Add --env "DOTFILES_JOB_PIXI_MANIFEST=$project_main/pixi.toml"
+     # or --env "DOTFILES_JOB_PIXI_MANIFEST=$project_main/pyproject.toml"
+     # when Pixi is configured for tools or system libraries.
+     -g 0 --cpu-limit 2 --mem-limit 4Gi)
+args=(-- "$project_worktree/data/input.tsv" "$project_worktree/runs/$name")
 "${job[@]}" --print "${args[@]}"
 ```
 
@@ -157,11 +166,14 @@ and use `DOTFILES_JOB_LINK_GROUPS` to select a smaller manifest group. This
 creates only user-owned links. It skips `/etc` links, runtime installers and
 other steps that can require sudo, even when sudo is installed. Pre-stage those
 requirements in the worker image or persistent environment instead of waiting
-for a password. Use a mounted environment compatible with
-the image or an explicit interpreter in the image. Check that the
-interpreter's symlink target and required libraries exist there. Keep scratch
-files on the worker, and write anything that must survive a reboot to a
-mounted PVC.
+for a password. For a project with `pyproject.toml`, use the mounted
+uv-managed environment selected below and check that its interpreter's
+symlink target and required libraries exist in the worker image. A Pixi-only
+project runs its Python through the mounted Pixi manifest. If both manifests
+are present, use Pixi for missing binaries or system libraries while keeping
+the uv interpreter as the Python runtime. Do not substitute `/opt/conda` or
+the image's Python. Keep scratch files on the worker, and write anything that
+must survive a reboot to a mounted PVC.
 
 This example expects `task.py` to accept `--input` and `--out`. Add the
 project's required imports and version checks before creating the output
@@ -202,23 +214,99 @@ if [[ -n ${DOTFILES_JOB_ENV_ROOT:-} ]]; then
         bash "$link_home" "${link_args[@]}"
     fi
     if [[ -f $HOME/.env_core ]]; then source "$HOME/.env_core"; fi
-    for tool in ${DOTFILES_JOB_REQUIRED_TOOLS:-}; do
-        command -v "$tool" >/dev/null || { echo "Missing managed tool: $tool" >&2; exit 1; }
-    done
 elif [[ -f $HOME/.env_core ]]; then
     source "$HOME/.env_core"
 fi
-python="$root/.venv/bin/python"
-[[ -x $python ]] || { echo "Missing runtime: $python" >&2; exit 1; }
+main_root=${DOTFILES_JOB_MAIN_ROOT:-$root}
+[[ $main_root = /* ]] || { echo "DOTFILES_JOB_MAIN_ROOT must be absolute: $main_root" >&2; exit 1; }
+pixi_manifest=${DOTFILES_JOB_PIXI_MANIFEST:-}
+if [[ -z $pixi_manifest && -f $main_root/pixi.toml ]]; then
+    pixi_manifest=$main_root/pixi.toml
+fi
+if [[ -n $pixi_manifest ]]; then
+    [[ $pixi_manifest = /* && -f $pixi_manifest ]] || {
+        echo "Missing Pixi manifest: $pixi_manifest" >&2
+        exit 1
+    }
+    command -v pixi >/dev/null || {
+        echo "Missing Pixi for project manifest: $pixi_manifest" >&2
+        exit 1
+    }
+fi
+venv=${DOTFILES_JOB_VENV:-}
+python=
+if [[ -n $venv ]]; then
+    [[ -f $main_root/pyproject.toml ]] || {
+        echo "DOTFILES_JOB_VENV requires main worktree pyproject.toml: $main_root" >&2
+        exit 1
+    }
+    [[ $venv = /* ]] || { echo "DOTFILES_JOB_VENV must be absolute: $venv" >&2; exit 1; }
+    python="$venv/bin/python"
+    [[ -x $python ]] || {
+        echo "Missing uv-managed runtime: $python; refusing conda/image fallback" >&2
+        exit 1
+    }
+    case "$python" in
+        /opt/conda/*) echo "Refusing conda runtime: $python" >&2; exit 1 ;;
+    esac
+elif [[ -z $pixi_manifest ]]; then
+    echo "Set DOTFILES_JOB_VENV for uv or DOTFILES_JOB_PIXI_MANIFEST for Pixi" >&2
+    exit 1
+fi
 for file in "$root/task.py" "$input"; do
     [[ -f $file && -r $file ]] || { echo "Unreadable file: $file" >&2; exit 1; }
 done
-export PATH="$root/.venv/bin:$PATH"
-printf 'workdir=%s input=%s output=%s\n' "$PWD" "$input" "$out"
-"$python" -c 'import sys; print(sys.executable, sys.version)'
+if [[ -n $python ]]; then
+    export UV_PROJECT_ENVIRONMENT="$venv"
+    export VIRTUAL_ENV="$venv"
+    export PATH="$venv/bin:$PATH"
+fi
+for tool in ${DOTFILES_JOB_REQUIRED_TOOLS:-}; do
+    if [[ -n ${DOTFILES_COMMON_BIN:-} && -x $DOTFILES_COMMON_BIN/$tool ]]; then
+        continue
+    fi
+    if [[ -n $python && -x $venv/bin/$tool ]]; then
+        continue
+    fi
+    if [[ -n $pixi_manifest ]]; then
+        pixi run --manifest-path "$pixi_manifest" --locked bash -lc \
+            'command -v "$1" >/dev/null' _ "$tool" && continue
+        echo "Missing Pixi project tool: $tool" >&2
+        exit 1
+    fi
+    tool_path=$(command -v "$tool" || true)
+    case "$tool_path" in
+        /opt/conda/*) tool_path= ;;
+    esac
+    if [[ -n $tool_path ]]; then
+        continue
+    fi
+    [[ -n $tool_path ]] || { echo "Missing project tool: $tool" >&2; exit 1; }
+done
+runtime=${python:-"pixi run python"}
+printf 'workdir=%s main_root=%s runtime=%s pixi_manifest=%s input=%s output=%s\n' "$PWD" "$main_root" "$runtime" "${pixi_manifest:-none}" "$input" "$out"
+if [[ -n $python ]]; then
+    if [[ -n $pixi_manifest ]]; then
+        pixi run --manifest-path "$pixi_manifest" --locked -x "$python" \
+            -c 'import sys; print(sys.executable, sys.version)'
+    else
+        "$python" -c 'import sys; print(sys.executable, sys.version)'
+    fi
+else
+    pixi run --manifest-path "$pixi_manifest" --locked python \
+        -c 'import sys; print(sys.executable, sys.version)'
+fi
 df -h -- "$(dirname "$out")"
 mkdir -- "$out"
-exec "$python" "$root/task.py" --input "$input" --out "$out"
+if [[ -n $python ]]; then
+    if [[ -n $pixi_manifest ]]; then
+        exec pixi run --manifest-path "$pixi_manifest" --locked -x "$python" \
+            "$root/task.py" --input "$input" --out "$out"
+    fi
+    exec "$python" "$root/task.py" --input "$input" --out "$out"
+fi
+exec pixi run --manifest-path "$pixi_manifest" --locked python \
+    "$root/task.py" --input "$input" --out "$out"
 ```
 
 Before builds or parallel work, run the resource probe with the worker's

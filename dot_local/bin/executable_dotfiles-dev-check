@@ -20,6 +20,34 @@ TOOLS = {
 }
 
 
+def main_worktree(root):
+    """Return the repository's primary worktree or root when Git is absent."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "worktree", "list", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return root
+    for line in result.stdout.splitlines():
+        if line.startswith("worktree "):
+            return Path(line.removeprefix("worktree ")).resolve()
+    return root
+
+
+def python_environment(root):
+    """Resolve the shared Python environment for the current worktree."""
+    primary = main_worktree(root)
+    configured = os.environ.get("UV_PROJECT_ENVIRONMENT")
+    if configured:
+        path = Path(configured).expanduser()
+        return path if path.is_absolute() else primary / path
+    return primary / ".venv"
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="dotfiles-dev-check",
@@ -40,7 +68,12 @@ def main():
 
     tools = {}
     missing = False
-    venv = Path.cwd() / ".venv"
+    project_root = Path.cwd()
+    primary = main_worktree(project_root)
+    venv = python_environment(project_root)
+    managed_python = bool(os.environ.get("UV_PROJECT_ENVIRONMENT")) or (
+        primary / "pyproject.toml"
+    ).is_file()
     languages = (args.paths or TOOLS) if status else [args.language]
     for language in languages:
         for name in TOOLS[language]:
@@ -49,7 +82,9 @@ def main():
                 path = shutil.which(
                     name, path=str(venv / ("Scripts" if os.name == "nt" else "bin"))
                 )
-            found = path or shutil.which(name)
+                if not managed_python:
+                    path = path or shutil.which(name)
+            found = path
             if status:
                 print(f"{language:10} {name:13} {found or 'missing'}")
             if found:
@@ -67,6 +102,10 @@ def main():
     env = os.environ.copy()
     root = Path.cwd()
     if args.language == "python":
+        if managed_python:
+            env.pop("CONDA_PREFIX", None)
+            env["UV_PROJECT_ENVIRONMENT"] = str(venv)
+            env["VIRTUAL_ENV"] = str(venv)
         targets = paths or ["."]
         interpreter = ["--python", str(venv)] if (venv / "pyvenv.cfg").is_file() else []
         # Pixi can export the prefix of a non-Python launcher. ty treats it as a Python environment.

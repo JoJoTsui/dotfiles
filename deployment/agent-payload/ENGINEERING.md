@@ -4,11 +4,60 @@ Follow the project's manifest, lockfile, supported toolchain and tests first.
 This guide records the shared engineering defaults for 2026. A project rule
 wins when it is more specific.
 
+## Project environments
+
+Apply this selection in every repository. Inspect the manifests in the main
+worktree before choosing a runtime.
+
+### Agent procedure for combined uv and Pixi projects
+
+When a repository uses both managers, follow these steps in order.
+
+1. Resolve the main worktree with `git worktree list --porcelain`. Set
+   `main_worktree` to its absolute path, `UV_PROJECT_ENVIRONMENT` to
+   `$main_worktree/.venv`, and `pixi_manifest` to the main `pixi.toml` or the
+   main `pyproject.toml` containing `[tool.pixi]`.
+2. Prepare both environments from the main worktree only.
+   ```bash
+   export UV_PROJECT_ENVIRONMENT="$main_worktree/.venv"
+   uv sync --project "$main_worktree" --locked
+   pixi install --manifest-path "$pixi_manifest" --locked
+   ```
+   A sibling worktree never creates `.venv` or `.pixi`.
+3. Run Python with the uv interpreter. Run a command that needs Pixi tools or
+   libraries through Pixi while preserving that interpreter.
+   ```bash
+   pixi run --manifest-path "$pixi_manifest" --locked -x \
+     "$UV_PROJECT_ENVIRONMENT/bin/python" path/to/script.py
+   ```
+4. For an interactive Bash shell, evaluate
+   `pixi shell-hook --manifest-path "$pixi_manifest" --locked`, then prepend
+   `$UV_PROJECT_ENVIRONMENT/bin` to `PATH`. Verify `command -v python` and
+   `python -c 'import sys; print(sys.executable)'` before running work.
+5. Install Python packages into the uv project. Declare compiled libraries and
+   non-Python executables in Pixi. Keep Pixi `site-packages` out of
+   `PYTHONPATH`. A package available only through Pixi means the whole program
+   runs with Pixi's Python.
+6. For a remote job, mount the main worktree and pass `DOTFILES_JOB_MAIN_ROOT`.
+   Pass `DOTFILES_JOB_VENV` when uv owns Python. Pass
+   `DOTFILES_JOB_PIXI_MANIFEST` when Pixi supplies tools or system libraries.
+   The worker must use the uv interpreter through `pixi run -x` when both managers
+   are present. Missing project environments fail setup. `/opt/conda` and
+   image Python are never fallback runtimes.
+
 ## Python
 
 - Keep project metadata and tool settings in `pyproject.toml`. Keep dependencies
   in the project's lockfile. Use `uv run --locked` in checks that must not
   change the lock, and use the project's environment for imports and tests.
+- A `pyproject.toml` project uses uv as its Python environment manager. Let that
+  manifest own the Python
+  environment. Resolve the main worktree with `git worktree list --porcelain`,
+  set `UV_PROJECT_ENVIRONMENT` to its absolute `.venv` path, and use
+  `uv run --project "$main_worktree" --locked ...`. Do not create a separate
+  `.venv` in an agent worktree. If the main worktree, manifest or required
+  environment is unavailable, stop and report it instead of selecting a
+  system Python or an untracked conda environment.
 - Use Ruff for formatting and linting. Use the project's type checker, such as
   `ty`, mypy or pyright. Type and validate data at I/O boundaries, then keep
   internal functions narrow and typed.
@@ -33,6 +82,11 @@ wins when it is more specific.
 - Run `cargo fmt --check`, `cargo check`, `cargo test` and `cargo clippy` with
   the project's feature and target set. CI may deny warnings. Do not suppress a
   lint without a local reason and a narrow scope.
+- Keep one Rust toolchain owner. Follow `rust-toolchain.toml` and rustup when
+  the project declares them. When the project declares Rust and native
+  libraries in Pixi, run Cargo through
+  `pixi run --manifest-path "$pixi_manifest" --locked` and do not mix an
+  unrelated rustup compiler into that command.
 - Return `Result` for recoverable failures and validate external data once at
   the boundary. Do not use `unwrap` or `expect` for input, network or file
   errors. Borrow slices and strings where ownership is not required. Remove
@@ -58,6 +112,16 @@ wins when it is more specific.
   clean project environment, and test the import and public API. Test every
   supported interpreter and platform. Use the `abi3` feature only when the
   supported Python API and minimum version justify it.
+- In a mixed PyO3 project, keep Python and maturin in the uv venv. Let Pixi
+  provide Cargo, C libraries and other native build tools. Run maturin through
+  Pixi with the uv executable path when the build needs those tools.
+  ```bash
+  pixi run --manifest-path "$pixi_manifest" --locked -x \
+    "$UV_PROJECT_ENVIRONMENT/bin/maturin" build --release
+  ```
+- Pixi binaries remain in Pixi's environment. Expose them with `pixi run` or
+  `pixi shell-hook`; do not copy them into `.venv`. Do not add Pixi's
+  `site-packages` to the uv interpreter's `PYTHONPATH`.
 - Treat free-threaded Python as a separate compatibility target. Test it with
   the matching PyO3 configuration before publishing a wheel for that target.
 
@@ -68,7 +132,10 @@ wins when it is more specific.
   the project's locked test command separately, such as `uv run --locked pytest`.
 - Run `dotfiles-dev-check rust` for rustfmt, offline locked Cargo check and
   test, and Clippy with warnings denied. Install `rust-analyzer` for editor
-  checks. Do not report static checks as test results.
+  checks. If Pixi owns the Rust toolchain, run
+  `pixi run --manifest-path "$pixi_manifest" --locked -x dotfiles-dev-check rust`
+  so Cargo and its native libraries come from the project environment. Do not
+  report static checks as test results.
 - Run `dotfiles-dev-check github-actions` on GitHub workflow files when the
   managed actionlint tool is available. Keep action references pinned by
   commit, use the project's lockfiles, and retain artifact checksums or counts
@@ -94,6 +161,13 @@ training, a cluster job, a large build or another long operation.
    `DOTFILES_JOB_LINK_HOME` to its mounted `deployment/legacy/link-home.sh`.
    The worker runs `--links-only --skip-privileged` before loading `.env_core`,
    so user-owned CLI links return without an interactive sudo step.
+   Python jobs must mount the main worktree and pass its absolute path as
+   `DOTFILES_JOB_MAIN_ROOT`. When `pyproject.toml` is present, also pass its
+   uv-managed `.venv` as `DOTFILES_JOB_VENV` and run that interpreter. When a
+   Pixi manifest supplies missing binaries, pass it as
+   `DOTFILES_JOB_PIXI_MANIFEST` and use `pixi run --manifest-path ... --locked`.
+   A missing project environment is a failed setup. Never fall back to
+   `/opt/conda` or an image Python.
 3. Run local work detached with a process supervisor such as
    `systemd-run --user` when available, or a task-owned process group with
    redirected logs.

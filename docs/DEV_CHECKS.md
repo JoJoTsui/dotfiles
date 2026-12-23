@@ -4,8 +4,9 @@ Run `dotfiles-dev-check` at the project root. With no arguments it lists
 available tools and marks missing ones. `status` and `--plan` only resolve
 paths. They never start project tools or install packages.
 
-Read `~/.agents/ENGINEERING.md` for Python typing, PyO3 and maturin, Rust
-extension builds, long-running jobs, memory limits and CI reporting rules.
+Read `~/.agents/ENGINEERING.md` for Python typing, uv and Pixi environment
+selection, PyO3 and maturin, Rust extension builds, long-running jobs, memory
+limits and CI reporting rules.
 
 ```bash
 dotfiles-dev-check
@@ -27,8 +28,8 @@ before the corresponding compiler or component is installed.
 
 | Target | Checks and scope |
 | --- | --- |
-| `python [PATH ...]` | [Ruff lint](https://docs.astral.sh/ruff/linter/), [format check](https://docs.astral.sh/ruff/formatter/) and [ty](https://docs.astral.sh/ty/). Defaults to the current directory. Honors project configuration with automatic fixes disabled. Prefers the project's `.venv` tools and passes its interpreter environment to ty. |
-| `rust [WORKSPACE]` | [rustfmt](https://github.com/rust-lang/rustfmt) checks all packages, then Cargo checks and tests all workspace targets with the existing lockfile and offline dependencies. [Clippy](https://doc.rust-lang.org/stable/clippy/usage.html) runs with warnings denied. Run in a directory with `Cargo.toml` or pass that directory. |
+| `python [PATH ...]` | [Ruff lint](https://docs.astral.sh/ruff/linter/), [format check](https://docs.astral.sh/ruff/formatter/) and [ty](https://docs.astral.sh/ty/). Defaults to the current directory. Honors project configuration with automatic fixes disabled. For a Git worktree, prefers the main worktree's uv-managed `.venv` and passes its interpreter environment to ty. Follow `~/.agents/ENGINEERING.md` to run missing project binaries through Pixi. |
+| `rust [WORKSPACE]` | [rustfmt](https://github.com/rust-lang/rustfmt) checks all packages, then Cargo checks and tests all workspace targets with the existing lockfile and offline dependencies. [Clippy](https://doc.rust-lang.org/stable/clippy/usage.html) runs with warnings denied. Run in a directory with `Cargo.toml` or pass that directory. If Pixi owns the toolchain, run this command through the project's Pixi manifest. |
 | `shell FILE ...` | [ShellCheck](https://github.com/koalaman/shellcheck) and [shfmt](https://github.com/mvdan/sh) in diff mode for POSIX shell and Bash files. Use the intended shebang. For Bash 3.2 compatibility, also exercise the script under that interpreter. |
 | `nu FILE ...` | [nu-check](https://www.nushell.sh/commands/docs/nu-check.html) in a clean Nu process. Check modules separately with `nu-check --as-module`. |
 | `javascript FILE ...` | [Bun syntax check](https://bun.com/docs/cli/build) with `--no-bundle --target=bun` per file, which parses without executing. Keep the project's existing formatter and linter. |
