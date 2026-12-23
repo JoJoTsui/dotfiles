@@ -165,6 +165,7 @@ class CatppuccinSourceTests(unittest.TestCase):
     def test_agent_themes_have_explicit_selections_and_files(self):
         codex = load_toml("deployment/client-settings/codex.toml")
         self.assertEqual(codex["tui"]["theme"], "catppuccin-mocha")
+        self.assertEqual(codex["tui"]["resume_cwd"], "session")
         self.assertIn('"theme": "custom:catppuccin-mocha"',
                       text("deployment/client-settings/claude-settings.json.tmpl"))
         self.assertEqual(load_json("dot_claude/themes/catppuccin-mocha.json")["base"], "dark")

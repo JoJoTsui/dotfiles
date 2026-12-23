@@ -5992,6 +5992,7 @@ args = ["serve", "--mcp"]
 
 [tui]
 theme = "catppuccin-mocha"
+resume_cwd = "session"
 status_line = [
     "model-with-reasoning",
     "current-dir",
