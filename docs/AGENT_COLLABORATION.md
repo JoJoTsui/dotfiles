@@ -5,6 +5,9 @@ For an interactive request and a two-way task example, see the
 `~/.agents/COLLABORATION.md`. Give DSH that path explicitly. It has no
 managed instruction block of its own.
 
+Herdr remains the default. See [Orca setup and migration checks](ORCA.md)
+before transferring a Run to Orca.
+
 The shared instructions let any installed client start another one for a bounded
 task. The rules follow current provider guidance rather than a role playbook.
 

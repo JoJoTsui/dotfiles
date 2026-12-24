@@ -1,0 +1,4 @@
+# component|provider|target|token|channel|version|channel-url|asset|evidence|probe
+orca|github-tag|linux-x86_64|x64|stable|latest|https://github.com/stablyai/orca/releases/latest|https://github.com/stablyai/orca/releases/download/v{version}/orca-server-linux-x64.tar.gz|sha256-catalog;https://github.com/stablyai/orca/releases/download/v{version}/orca-server-sha256sums.txt;orca-server-linux-x64.tar.gz|{version}
+orca|github-listing|macos-aarch64|arm64|stable|latest|https://github.com/stablyai/orca/releases/latest|https://github.com/stablyai/orca/releases/download/v{version}/orca-macos-arm64.dmg|github-listing|{version}
+orca|github-tag|windows-x86_64|x64|stable|latest|https://github.com/stablyai/orca/releases/latest|https://github.com/stablyai/orca/releases/download/v{version}/orca-windows-setup.exe|github-listing|{version}
