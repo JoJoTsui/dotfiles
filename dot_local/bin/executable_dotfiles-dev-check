@@ -77,13 +77,14 @@ def main():
     languages = (args.paths or TOOLS) if status else [args.language]
     for language in languages:
         for name in TOOLS[language]:
-            path = None
             if language == "python":
                 path = shutil.which(
                     name, path=str(venv / ("Scripts" if os.name == "nt" else "bin"))
                 )
                 if not managed_python:
                     path = path or shutil.which(name)
+            else:
+                path = shutil.which(name)
             found = path
             if status:
                 print(f"{language:10} {name:13} {found or 'missing'}")
