@@ -30,6 +30,9 @@ magpie.env.*
 /dot_local/share/dotfiles/proxy/secrets/
 /.session-resume/
 
+# Per-repository Herdr coordination state
+.herdr/
+
 .netrc
 .npmrc
 dot_netrc

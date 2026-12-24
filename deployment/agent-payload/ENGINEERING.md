@@ -20,7 +20,7 @@ When a repository uses both managers, follow these steps in order.
 2. Prepare both environments from the main worktree only.
    ```bash
    export UV_PROJECT_ENVIRONMENT="$main_worktree/.venv"
-   uv sync --project "$main_worktree" --locked
+   uv sync --locked --project "$main_worktree"
    pixi install --manifest-path "$pixi_manifest" --locked
    ```
    A sibling worktree never creates `.venv` or `.pixi`.
@@ -56,8 +56,8 @@ When a repository uses both managers, follow these steps in order.
   set `UV_PROJECT_ENVIRONMENT` to its absolute `.venv` path, and use
   `uv run --project "$main_worktree" --locked ...`. Do not create a separate
   `.venv` in an agent worktree. If the main worktree, manifest or required
-  environment is unavailable, stop and report it instead of selecting a
-  system Python or an untracked conda environment.
+  environment is unavailable, stop and report it
+  instead of selecting a system Python or an untracked conda environment.
 - Use Ruff for formatting and linting. Use the project's type checker, such as
   `ty`, mypy or pyright. Type and validate data at I/O boundaries, then keep
   internal functions narrow and typed.
@@ -166,8 +166,8 @@ training, a cluster job, a large build or another long operation.
    uv-managed `.venv` as `DOTFILES_JOB_VENV` and run that interpreter. When a
    Pixi manifest supplies missing binaries, pass it as
    `DOTFILES_JOB_PIXI_MANIFEST` and use `pixi run --manifest-path ... --locked`.
-   A missing project environment is a failed setup. Never fall back to
-   `/opt/conda` or an image Python.
+   A missing project environment is a failed setup.
+   Never fall back to `/opt/conda` or an image Python.
 3. Run local work detached with a process supervisor such as
    `systemd-run --user` when available, or a task-owned process group with
    redirected logs.

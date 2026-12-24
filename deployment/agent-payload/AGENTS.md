@@ -18,7 +18,7 @@ Use the named tool first. Read its skill or section for detail.
 | Pane, agent, and workspace control inside a Herdr pane | Herdr |
 | BIOxAI research, model design, plots and language checks | Read `~/.agents/BIOXAI.md` before choosing tools |
 | Python, Rust, jobs and memory | Read `~/.agents/ENGINEERING.md`, including the combined uv/Pixi procedure |
-| Cross-client requests and replies | Read `~/.agents/COLLABORATION.md` before a handoff |
+| Cross-client, Herdr and Orca handoffs | Read `~/.agents/COLLABORATION.md` before delegation |
 | Worktrees | Worktrunk (`wt`) |
 | Shell output | RTK |
 
@@ -115,8 +115,7 @@ skill's own prerequisites first — deploying instructions never activates them.
 
 ## Cross-agent delegation
 
-For bounded delegated work, choose a client whose model or tooling fits. Use
-its installed noninteractive command and check its help for supported options.
+Choose a client suited to the task. Check its noninteractive CLI help.
 
 Prefix Codex with `with-proxy` where the host requires it. Confirm offered
 routes with `opencode models` / `pi --list-models` / `qoder --list-models`
@@ -126,7 +125,7 @@ checkpoints, planning and hard failures.
 Keep a worker no stronger than its parent through model inheritance or a
 verified route. A new process can have a different configured default.
 If uncertain, do not delegate. Only read-only supervision may use a stronger
-route. See `~/.agents/COLLABORATION.md` for client choices.
+route. Review reports and evidence. Never read Worker transcripts.
 
 Rules: delegate only when context is separable (parallel research,
 clean-interface components, blackbox verification) — never split sequential

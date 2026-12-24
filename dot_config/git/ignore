@@ -1,5 +1,8 @@
 # Global gitignore (core.excludesFile default location)
 
+# Per-repository Herdr state and Worker reports
+.herdr/
+
 # Compiled Python files
 *.pyc
 
