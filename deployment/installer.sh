@@ -316,6 +316,11 @@ installer_retire_common_launchers() {
         done
         IFS=$saved_ifs
     done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
+    # Mihomo is installed by the common stage outside the Pixi catalog, so its
+    # owned launcher is not retired with stale catalog commands.
+    if [ "$DEPLOY_PLATFORM" != windows ]; then
+        exposed="$exposed mihomo "
+    fi
     for candidate in "$HOME/.local/bin"/*; do
         [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
         command=${candidate##*/}

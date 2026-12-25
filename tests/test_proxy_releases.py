@@ -251,7 +251,7 @@ release_download() {
             f"source '{self.source}/deployment/installers-common.sh'\n"
             "DEPLOY_PIXI=/usr/bin/true\n"
             "export XDG_CONFIG_HOME=\"$HOME/.config\" XDG_STATE_HOME=\"$HOME/.local/state\"\n"
-            "export PIXI_HOME=\"$HOME/.pixi\" DOTFILES_COMMON_BIN=\"$HOME/.local/bin\"\n"
+            "export PIXI_HOME=\"$HOME/.pixi\" DOTFILES_COMMON_BIN=\"$HOME/.pixi/bin\"\n"
             "prepare_pixi_concurrency() { :; }\n"
             "common_python_spec() { printf 'python==3.13.0'; }\n"
             "deploy_version_overrides() { :; }\n"
@@ -305,7 +305,7 @@ release_download() {
 class CommonBinaryTests(ProxyReleaseHarness, unittest.TestCase):
     def test_common_install_exposes_the_binary_without_configuring_a_proxy(self):
         asset, _, _ = self.fixture.release("9.9.9")
-        result = self.run_common("install_common\n")
+        result = self.run_common("install_common\ninstaller_retire_common_launchers\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("mihomo: accepted 9.9.9 (github-listing)", result.stdout)
         self.assertEqual(self.installed_version(), "9.9.9")

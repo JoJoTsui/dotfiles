@@ -73,7 +73,9 @@ install_common() {
     fi
     DEPLOY_STEP=install-common.verify-exposure
     if [ "$DEPLOY_PLATFORM" != windows ]; then
-        [ -x "$DOTFILES_COMMON_BIN/mihomo" ] || fail 'required common command missing: mihomo'
+        # The launcher lives beside the other native common launchers; on
+        # Linux and WSL DOTFILES_COMMON_BIN points at the Pixi bin directory.
+        [ -x "$HOME/.local/bin/mihomo" ] || fail 'required common command missing: mihomo'
     fi
     local environment specifications mappings targets t9k bundle enabled agent_tool mapping saved_ifs
     while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
