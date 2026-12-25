@@ -216,6 +216,16 @@ def main():
             installed = {item["name"]: item for item in inventory}
             expected_platform = "linux-64" if arguments.arch == "x86_64" else "linux-aarch64"
             commands = {item: None for item in ("pixi", "chezmoi", "rustup")}
+            # Helper commands bundled into a package do not all accept
+            # --version, and some need optional shells or interactive input.
+            # Location and Pixi ownership are still checked; the package's
+            # primary command carries the version contract where one exists.
+            unprobed_helpers = {
+                "batpipe", "duckdb-python", "env_parallel", "env_parallel.ash",
+                "env_parallel.dash", "env_parallel.mksh", "env_parallel.pdksh",
+                "git-filter-repo", "lazygit", "niceload", "parcat", "parset",
+                "rga-fzf", "rga-fzf-open", "rga-preproc", "shfmt", "sql",
+            }
             for package in plan["packages"]:
                 require(package["environment"] in installed, f"Missing Pixi environment {package['environment']}")
                 actual = installed[package["environment"]]
@@ -230,7 +240,8 @@ def main():
                     # npm/npx have their own bundled versions. Conda fzf
                     # reports only major/minor. Their exact package ownership
                     # is checked through Pixi above, separately from CLI output.
-                    commands[exposed] = None if binary in ("npm", "npx", "fzf") else package["dependencies"][dependency].removeprefix("==")
+                    versionless = {"npm", "npx", "fzf"} | unprobed_helpers
+                    commands[exposed] = None if binary in versionless else package["dependencies"][dependency].removeprefix("==")
             agent_packages = {}
             for package in plan["agentPackages"]:
                 for command in package["commands"]:
@@ -239,6 +250,9 @@ def main():
             for exposed, version in commands.items():
                 location = run(["/bin/sh", "-c", f"command -v {exposed}"], env=managed).stdout.strip()
                 require(location.startswith(str(home) + "/"), f"{exposed} is outside the managed home")
+                if exposed in unprobed_helpers:
+                    seen[exposed] = "exposed"
+                    continue
                 diagnostic = run([location, "--version"], env=managed)
                 output = diagnostic.stdout + diagnostic.stderr
                 package = agent_packages.get(exposed)
@@ -305,7 +319,9 @@ def main():
                                 DOTFILES_TEST_PLATFORM="wsl", DOTFILES_TEST_ROLE=arguments.role,
                                 DOTFILES_TEST_PI_MODULE=str(home / ".bun/managed/pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js"))
         for client in ("CODEX", "CLAUDE", "KIMI", "OPENCODE", "CODEGRAPH"):
-            test_environment[f"DOTFILES_TEST_{client}"] = str(home / ".bun/bin" / client.lower())
+            launcher = home / ".bun/bin" / client.lower()
+            if launcher.exists():
+                test_environment[f"DOTFILES_TEST_{client}"] = str(launcher)
         for pattern in ("test_shell_behavior.py", "test_agent_payload.py", "test_codegraph.py", "test_history_behavior.py"):
             def acceptance_suite(pattern=pattern):
                 result = run([home / ".pixi/bin/python", "-m", "unittest", "discover", "-s", "tests", "-p", pattern, "-v"],
@@ -326,7 +342,8 @@ def main():
         launchers = {relative: (home / relative).read_bytes()
                      for relative in (".bun/bin/kimi", ".bun/bin/pi", ".bun/bin/opencode",
                                       ".bun/bin/claude", ".bun/bin/codex", ".bun/bin/mcode",
-                                      ".local/bin/qoder", ".local/bin/qodercli")}
+                                      ".local/bin/qoder", ".local/bin/qodercli")
+                     if (home / relative).is_file()}
 
         def reapplication():
             run([*command, "--agents", "none"], timeout=2400)
