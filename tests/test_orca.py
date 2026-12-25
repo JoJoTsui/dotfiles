@@ -1,5 +1,6 @@
 """Exercise the standalone installer and worker launcher without network."""
 import hashlib
+import json
 import os
 import platform
 import shlex
@@ -11,6 +12,8 @@ import unittest
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1]
+POWERSHELL = os.environ.get("DOTFILES_TEST_POWERSHELL") or shutil.which("pwsh") or shutil.which("powershell")
+CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 
 
 class ReleaseTests(unittest.TestCase):
@@ -34,6 +37,17 @@ class OrcaTests(unittest.TestCase):
         self.home = Path(temporary.name)
         self.env = dict(os.environ, HOME=str(self.home), DEPLOY_HOME=str(self.home),
                         PATH=f"{self.home}:{os.environ['PATH']}")
+        for name in ("WSL_DISTRO_NAME", "WSL_INTEROP", "DEPLOY_PLATFORM"):
+            self.env.pop(name, None)
+        uname = self.home / "uname"
+        uname.write_text("""#!/bin/sh
+case "$1" in
+    -s) echo Linux ;;
+    -r) echo generic ;;
+    -m) echo x86_64 ;;
+esac
+""")
+        uname.chmod(0o755)
         self.launcher = self.home / ".local/bin/orca-ide"
         curl = self.home / "curl"
         curl.write_text("""#!/bin/bash
@@ -64,9 +78,10 @@ esac
             archive.add(program, arcname="server/bin/orca-ide")
         self.env.update(VERSION=version, DIGEST=hashlib.sha256(package.read_bytes()).hexdigest())
 
-    def invoke(self, action, *args, success=True):
+    def invoke(self, action, *args, success=True, env=None):
         result = subprocess.run(["bash", SOURCE / "deployment/orca.sh", action, *args],
-                                env=self.env, text=True, capture_output=True, timeout=20, check=False)
+                                env=env or self.env, text=True, capture_output=True, timeout=20,
+                                check=False)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result.stdout if success else result.stderr
 
@@ -121,6 +136,41 @@ esac
         self.invoke("install", success=False)
         self.assertEqual(self.launcher.read_text(), "device-owned")
 
+    def test_wsl_refuses_standalone_install_and_checks_desktop_bridge(self):
+        env = {k: v for k, v in self.env.items()
+               if k not in ("WSL_DISTRO_NAME", "WSL_INTEROP", "DEPLOY_PLATFORM")}
+        env.update(HOME=str(self.home), DEPLOY_HOME=str(self.home),
+                   PATH=f"{self.home}:{os.environ['PATH']}")
+        uname = self.home / "uname"
+        uname.write_text("""#!/bin/sh
+case "$1" in
+    -s) echo Linux ;;
+    -r) echo 6.6.87.2-microsoft-standard-WSL2 ;;
+    -m) echo x86_64 ;;
+esac
+""")
+        uname.chmod(0o755)
+        for action in ("install", "update"):
+            with self.subTest(action=action):
+                self.assertIn("Orca desktop WSL CLI bridge",
+                              self.invoke(action, success=False, env=env))
+        self.assertFalse((self.home / ".local").exists())
+        self.assertFalse((self.home / "download").exists())
+        self.assertIn("not registered",
+                      self.invoke("status", success=False, env=env))
+
+        launcher = self.home / ".local/bin/orca-ide"
+        bridge = self.home / ".local/share/orca/orca-wsl-bridge.ps1"
+        launcher.parent.mkdir(parents=True)
+        bridge.parent.mkdir(parents=True)
+        launcher.write_text("#!/bin/sh\n# Orca managed WSL CLI launcher\nexit 0\n")
+        launcher.chmod(0o755)
+        bridge.write_text("# Orca managed WSL CLI PowerShell bridge\n")
+        self.assertIn("orca wsl-cli", self.invoke("status", env=env))
+        bridge.write_text("device-owned\n")
+        self.assertIn("preserving unmanaged",
+                      self.invoke("status", success=False, env=env))
+
 
 class StateTests(unittest.TestCase):
     def test_project_state_is_ignored_in_another_repository(self):
@@ -153,6 +203,11 @@ class WorkerTests(unittest.TestCase):
             stub = self.home / name
             stub.write_text("""#!/bin/bash
 { printf '%q ' "${0##*/}" "$@"; echo; } >> "$HOME/calls"
+if [ "${0##*/}" = dotfiles-magpie ] && [ "$1" = status ]; then
+    if [ -n "${MAGPIE_STATUS_OUT:-}" ]; then printf '%s\\n' "$MAGPIE_STATUS_OUT"; fi
+    if [ "${MAGPIE_STATUS_FAIL:-0}" = 1 ]; then exit 1; fi
+    exit 0
+fi
 case "$1 $2" in
     "terminal create") echo "$CREATE_REPLY" ;;
     "terminal wait") echo "$WAIT_REPLY" ;;
@@ -195,6 +250,26 @@ if [ "$FAIL" = "$1 $2" ]; then exit 1; fi
                 self.assertFalse(self.worker("--start", *args, success=False))
                 self.assertEqual(self.calls, [])
 
+    def test_preflight_accepts_healthy_worker_route_when_full_status_fails(self):
+        output = "\n".join((
+            "gateway|http://127.0.0.1:3425|answers",
+            "group|workhorse|minimax-cn/MiniMax-M3.1-Flash:max",
+            "wiring|pi|group/workhorse",
+            "route|auto-gpt-6-1-sol|not published as auto/gpt-6.1-sol",
+        ))
+        self.worker("--start", "task_demo", "pi", MAGPIE_STATUS_FAIL="1",
+                    MAGPIE_STATUS_OUT=output)
+        self.assertIn(["dotfiles-magpie", "status"], self.calls)
+        for broken in (
+            output.replace("|answers", "|does not answer"),
+            output.replace("group|workhorse|minimax-cn/MiniMax-M3.1-Flash:max",
+                           "group|workhorse|missing"),
+            output.replace("wiring|pi|group/workhorse", "wiring|pi|drift"),
+        ):
+            with self.subTest(output=broken):
+                self.worker("--start", "task_demo", "pi", success=False,
+                            MAGPIE_STATUS_FAIL="1", MAGPIE_STATUS_OUT=broken)
+
     @unittest.skipUnless(shutil.which("jq"), "jq required for terminal dispatch")
     def test_explicit_terminal_routes_preview_and_dispatch(self):
         wait = [self.cli, "terminal", "wait", "--terminal", "term_123", "--for", "tui-idle",
@@ -235,3 +310,148 @@ if [ "$FAIL" = "$1 $2" ]; then exit 1; fi
                 actions = [call[2] for call in self.calls
                            if call[1] == "terminal" or call[1:3] == ["orchestration", "worker-start"]]
                 self.assertEqual(actions, expected)
+
+
+@unittest.skipUnless(platform.system() == "Windows" and POWERSHELL and CSC.exists(),
+                     "native Windows Orca adapter")
+class WindowsAdapterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tools = tempfile.TemporaryDirectory(prefix="dotfiles-orca-tools-")
+        cls.cli = Path(cls.tools.name) / "orca.exe"
+        source = Path(cls.tools.name) / "orca.cs"
+        source.write_text("""using System;
+class Program {
+    static int Main(string[] args) {
+        string version = Environment.GetEnvironmentVariable("ORCA_FAKE_VERSION") ?? "1.2.3";
+        if (args.Length == 1 && args[0] == "--version") {
+            Console.WriteLine("orca " + version);
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "serve" && args[1] == "--help") return 0;
+        return 2;
+    }
+}
+""")
+        built = subprocess.run([str(CSC), "/nologo", f"/out:{cls.cli}", str(source)],
+                               capture_output=True, text=True, timeout=60, check=False)
+        if built.returncode:
+            raise RuntimeError(built.stdout + built.stderr)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tools.cleanup()
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="dotfiles-orca-win-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / "home"
+        self.local = self.root / "local"
+        self.home.mkdir()
+        self.local.mkdir()
+        self.install_dir = self.root / "Orca Install"
+        self.log = self.root / "setup.log"
+        self.env = os.environ.copy()
+        self.env.update(HOME=str(self.home), USERPROFILE=str(self.home),
+                        LOCALAPPDATA=str(self.local),
+                        PROCESSOR_ARCHITECTURE="AMD64",
+                        FIXTURE_CLI=str(self.cli), FIXTURE_LOG=str(self.log),
+                        FIXTURE_VERSION="1.2.3", FIXTURE_DIGEST=hashlib.sha256(b"installer").hexdigest(),
+                        ORCA_FAKE_VERSION="1.2.3")
+        self.env.pop("PROCESSOR_ARCHITEW6432", None)
+
+    def harness(self):
+        fixture = self.root / "fixture"
+        (fixture / "orca").mkdir(parents=True)
+        shutil.copy2(SOURCE / "deployment/orca.ps1", fixture / "orca.ps1")
+        shutil.copy2(SOURCE / "deployment/orca/releases.tsv", fixture / "orca/releases.tsv")
+        (fixture / "windows-releases.ps1").write_text("""function Read-ReleasePolicy([string]$Path) { return @() }
+function Get-ReleaseRow($Rows, [string]$Component, [string]$Target) { return [pscustomobject]@{} }
+function Get-ReleasePolicyVersion($Row) { return $env:FIXTURE_VERSION }
+function Get-ReleaseCandidate($Row, [string]$Version) {
+    return [pscustomobject]@{
+        status = 'cold'; reason = ''
+        artifact = 'https://example.invalid/orca-windows-setup.exe'
+        digest = $env:FIXTURE_DIGEST
+    }
+}
+function Save-ReleaseDownload([string]$Url, [string]$Destination) {
+    [IO.File]::WriteAllBytes($Destination, [Text.Encoding]::UTF8.GetBytes('installer'))
+}
+function Test-ReleaseVersionAdvances([string]$Candidate, [string]$Accepted) {
+    return ($Candidate -cne $Accepted)
+}
+""")
+        script = fixture / "run.ps1"
+        script.write_text("""$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+function Get-AuthenticodeSignature([string]$FilePath) {
+    return [pscustomobject]@{ Status = 'Valid' }
+}
+function Start-Process {
+    param([string]$FilePath, [string]$ArgumentList, [switch]$Wait, [switch]$PassThru)
+    [IO.File]::AppendAllText($env:FIXTURE_LOG, $ArgumentList + "`n")
+    $prefix = '/S /D='
+    if (-not $ArgumentList.StartsWith($prefix, [StringComparison]::Ordinal)) {
+        throw "unexpected setup arguments: $ArgumentList"
+    }
+    $installDir = $ArgumentList.Substring($prefix.Length)
+    $dest = Join-Path $installDir 'resources/bin/orca.exe'
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest)) | Out-Null
+    [IO.File]::Copy($env:FIXTURE_CLI, $dest, $true)
+    return [pscustomobject]@{ ExitCode = 0 }
+}
+& (Join-Path $PSScriptRoot 'orca.ps1') -Action $env:FIXTURE_ACTION -InstallDir $env:FIXTURE_INSTALL_DIR
+""")
+        return script
+
+    def run_adapter(self, action, *extra, env=None, script=None):
+        environment = dict(self.env)
+        if env:
+            environment.update(env)
+        arguments = [POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                     str(script or SOURCE / "deployment/orca.ps1"), "-Action", action,
+                     "-InstallDir", str(self.install_dir), *extra]
+        return subprocess.run(arguments, env=environment, cwd=SOURCE, capture_output=True,
+                              text=True, timeout=60, check=False)
+
+    def test_silent_install_records_and_reuses_the_verified_cli(self):
+        fixture = self.harness()
+        installed = self.run_adapter("install", script=fixture,
+                                     env={"FIXTURE_ACTION": "install",
+                                          "FIXTURE_INSTALL_DIR": str(self.install_dir)})
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["/S /D=" + str(self.install_dir)])
+        self.assertIn("Orca 1.2.3", installed.stdout)
+        record = json.loads((self.home / ".local/state/dotfiles/orca-installation.json").read_text(encoding="utf-8-sig"))
+        self.assertEqual(record["version"], "1.2.3")
+        self.assertEqual(record["cli"], str(self.install_dir / "resources/bin/orca.exe"))
+        self.assertEqual(record["sha256"], self.env["FIXTURE_DIGEST"])
+
+        checked = self.run_adapter("status", script=fixture,
+                                   env={"FIXTURE_ACTION": "status",
+                                        "FIXTURE_INSTALL_DIR": str(self.install_dir)})
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertIn("Orca 1.2.3", checked.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), ["/S /D=" + str(self.install_dir)])
+
+    def test_preserves_unrecorded_directory_and_rejects_oversized_path(self):
+        self.install_dir.mkdir()
+        marker = self.install_dir / "device-owned"
+        marker.write_text("keep")
+        result = self.run_adapter("install")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("preserving existing files", result.stderr)
+        self.assertEqual(marker.read_text(), "keep")
+        self.assertFalse(self.log.exists())
+
+        long_dir = self.root / ("x" * 60)
+        result = subprocess.run([POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                                 str(SOURCE / "deployment/orca.ps1"), "-Action", "install",
+                                 "-InstallDir", str(long_dir)],
+                                env=self.env, cwd=SOURCE, capture_output=True, text=True,
+                                timeout=60, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("at most 79 characters", result.stderr)
+        self.assertFalse(long_dir.exists())

@@ -12,6 +12,32 @@ fail() {
     exit 1
 }
 
+# The gateway and Workhorse group are the Worker preconditions, not every
+# optional gateway route in the full status result.
+magpie_preflight() {
+    local output status=0 route line rest gateway_ok=false group_ok=false wired=false
+    output=$(dotfiles-magpie status 2>/dev/null) || status=$?
+    if [ "$status" -eq 0 ]; then return 0; fi
+    case "$agent" in
+        claude) route='wiring|claude|group/workhorse' ;;
+        pi) route='wiring|pi|group/workhorse' ;;
+        opencode) route='wiring|opencode|group/advisor' ;;
+        mcode) route='wiring|minimax-code|group/workhorse' ;;
+        codex-magpie) route='wiring|codex|group/advisor' ;;
+        *) return 1 ;;
+    esac
+    while IFS= read -r line; do
+        case "$line" in
+            gateway\|*\|answers) gateway_ok=true ;;
+            group\|workhorse\|*)
+                rest=${line#group|workhorse|}
+                if [ -n "$rest" ] && [ "$rest" != missing ]; then group_ok=true; fi ;;
+        esac
+        if [ "$line" = "$route" ]; then wired=true; fi
+    done <<< "$output"
+    [ "$gateway_ok" = true ] && [ "$group_ok" = true ] && [ "$wired" = true ]
+}
+
 start=false
 if [ "${1:-}" = --start ]; then
     start=true
@@ -43,7 +69,9 @@ esac
 case "$OSTYPE" in linux*) cli=orca-ide ;; *) cli=orca ;; esac
 
 if $start; then
-    if [ "$agent" != codex ]; then dotfiles-magpie status >/dev/null; fi
+    if [ "$agent" != codex ]; then
+        magpie_preflight || fail 'Magpie gateway or the selected Workhorse route is not ready'
+    fi
     "$cli" status --json >/dev/null
     "$cli" orchestration run-list --json >/dev/null
     "$cli" skills get orchestration --full >/dev/null

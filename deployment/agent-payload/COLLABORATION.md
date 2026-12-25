@@ -111,9 +111,11 @@ Use REPORT.md instead if assigned. Record out-of-scope findings in
 ## 5. Orca compatibility
 
 Switch only after verifying the runtime, orchestration availability and
-Magpie routes. Keep Herdr active if checks fail. On Linux use `orca-ide`
-in place of `orca`. Verify `orca status --json`, then require
-`orca orchestration run-list --json` to succeed. Read
+Magpie routes. Keep Herdr active if checks fail. On Linux and WSL use
+`orca-ide` in place of `orca`; in WSL that command is the bridge registered by
+the Windows Orca desktop, not a standalone server. Verify
+`orca status --json`, then require `orca orchestration run-list --json` to
+succeed. Read
 `orca skills get orchestration --full` before a Run. For supported clients:
 
 ```bash

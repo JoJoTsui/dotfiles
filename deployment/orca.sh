@@ -17,12 +17,38 @@ case "$action" in
     *) fail 'usage: orca.sh {install|update|status}' ;;
 esac
 [ "$#" -le 1 ] || fail 'unexpected arguments'
-component=orca
+platform=''
 case "$(uname -s)" in
-    Linux) DEPLOY_PLATFORM=linux; command_name=orca-ide; entry=bin/orca-ide ;;
-    Darwin) DEPLOY_PLATFORM=macos; command_name=orca; entry=Orca.app/Contents/Resources/bin/orca ;;
+    Linux)
+        case "$(uname -r)" in
+            *[Mm][Ii][Cc][Rr][Oo][Ss][Oo][Ff][Tt]*) platform=wsl ;;
+            *) if [ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]; then platform=wsl; else platform=linux; fi ;;
+        esac ;;
+    Darwin) platform=macos ;;
     *) fail 'use x64 Linux, Apple silicon macOS, or deployment/orca.ps1 for x64 Windows' ;;
 esac
+case "$platform" in
+    wsl)
+        launcher="$DEPLOY_HOME/.local/bin/orca-ide"
+        bridge="$DEPLOY_HOME/.local/share/orca/orca-wsl-bridge.ps1"
+        [ "$action" = status ] ||
+            fail 'WSL uses the Orca desktop WSL CLI bridge; register it in Orca Settings -> General -> Orca CLI'
+        [ -f "$launcher" ] && [ ! -L "$launcher" ] && [ -x "$launcher" ] ||
+            fail "WSL CLI is not registered at $launcher; register it from Orca Settings -> General -> Orca CLI"
+        [ -f "$bridge" ] && [ ! -L "$bridge" ] ||
+            fail "WSL CLI bridge is missing at $bridge; register it from Orca Settings -> General -> Orca CLI"
+        grep -Fxq '# Orca managed WSL CLI launcher' "$launcher" ||
+            fail "preserving unmanaged $launcher"
+        grep -Fxq '# Orca managed WSL CLI PowerShell bridge' "$bridge" ||
+            fail "preserving unmanaged $bridge"
+        printf 'orca wsl-cli (%s)\n' "$launcher"
+        exit 0
+        ;;
+    linux) DEPLOY_PLATFORM=linux; command_name=orca-ide; entry=bin/orca-ide ;;
+    macos) DEPLOY_PLATFORM=macos; command_name=orca; entry=Orca.app/Contents/Resources/bin/orca ;;
+    *) fail 'use x64 Linux, Apple silicon macOS, or deployment/orca.ps1 for x64 Windows' ;;
+esac
+component=orca
 DEPLOY_ARCH=$(uname -m)
 target=$(release_target)
 validate_release_catalog "$RELEASE_CATALOG"

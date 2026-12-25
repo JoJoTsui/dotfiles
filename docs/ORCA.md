@@ -9,6 +9,10 @@ Status checks the local installation. Missing asset evidence stops an update.
 
 ## Headless Linux x86_64 and Apple Silicon macOS
 
+The standalone Linux server bundle is for a Linux host, not WSL. WSL uses the
+Windows Orca desktop and its WSL CLI bridge; `deployment/orca.sh` refuses
+standalone WSL installs and updates so it cannot replace that launcher.
+
 Run from this repository as the account owner, with `~/.local/bin` on PATH.
 
 ```bash
@@ -33,7 +37,7 @@ candidate and records the accepted release in
   `~/.local/share/dotfiles/orca/current/Orca.app`. Launch it with `open`
   and use the bundled `orca` CLI through `~/.local/bin/orca`.
 
-## Native Windows x86_64
+## Native Windows x86_64 GUI
 
 ```powershell
 .\deployment\orca.ps1 -Action install
@@ -41,12 +45,43 @@ candidate and records the accepted release in
 .\deployment\orca.ps1 -Action update
 ```
 
-The adapter checks the matching release digest and Authenticode signature,
-starts interactive setup and probes the bundled CLI under
-`%LOCALAPPDATA%\Programs\orca\resources\bin\orca.exe`. It records acceptance in
-`%USERPROFILE%\.local\state\dotfiles\orca-installation.json`. It does not
-change PATH or wire a Windows Magpie gateway. Native Windows and macOS checks
-are pending.
+The adapter resolves the stable release, checks the matching release digest and
+Authenticode signature, and runs silent setup into
+`%LOCALAPPDATA%\Programs\Orca` by default. Pass `-InstallDir` to select another
+absolute directory up to 79 characters long without a semicolon. It probes the
+bundled CLI under `<InstallDir>\resources\bin\orca.exe` and records acceptance in
+`%USERPROFILE%\.local\state\dotfiles\orca-installation.json`. It preserves an
+existing unrecorded installation or directory and does not wire a Windows
+Magpie gateway; Orca manages its own CLI registration and PATH entry.
+
+## Windows GUI WSL CLI and integrated agents
+
+Use a WSL 2 distro as the Orca host so git, worktrees, terminals, and the
+Magpie-wired agents run in Linux. In the Windows app, add `Ubuntu` under
+Settings -> Remote Orca servers -> WSL hosts. Then register the WSL CLI under
+Settings -> General -> Orca CLI -> WSL shell command. Orca writes
+`~/.local/bin/orca-ide` and `~/.local/share/orca/orca-wsl-bridge.ps1` inside
+WSL; this bridge invokes the Windows Orca CLI with the WSL working directory.
+Run `bash deployment/orca.sh status` in WSL to check that Orca-managed pair.
+Do not install the standalone Linux server in WSL.
+
+Keep the WSL dotfiles deployment current before opening Orca. Its full apply
+installs the agent CLIs, wires them to Magpie, and keeps `~/.local/bin` on the
+login PATH used by Orca detection. Orca may add its own hooks to
+`~/.claude` and `~/.codex`; dotfiles preserves device-owned keys during client
+settings merges. Check the runtime and then install the Orca skills from WSL:
+
+```bash
+orca-ide status --json
+orca-ide orchestration run-list --json
+orca-ide skills install --skill orca-cli --skill orchestration
+```
+
+Use `deployment/orca/worker.sh` from the task worktree for explicit Worker
+dispatch after those checks pass. Its start preflight requires the answering
+gateway, listed `workhorse` group, and selected agent wiring, not unrelated
+optional route findings. Keep the Windows local host out of the Magpie paths:
+it has no Magpie gateway wiring.
 
 ## Using Magpie
 
