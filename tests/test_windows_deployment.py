@@ -2093,6 +2093,17 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertIn('DOTFILES_MIRROR', result.stderr)
         self.assertFalse(self.home.exists())
 
+    def test_apply_only_accepts_catalog_rows_with_empty_optional_columns(self):
+        # Most client-settings rows leave the optional-bundle column empty.
+        # Their path preflight must not treat that selector as a relative path.
+        chezmoi = os.environ.get('DOTFILES_TEST_CHEZMOI') or shutil.which('chezmoi')
+        if not chezmoi:
+            self.skipTest('actual source apply needs Chezmoi')
+        result = self.deploy('-ApplyOnly', env=dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.home / '.env_core').is_file())
+        self.assertTrue((self.home / '.config/dotfiles/windows-env.ps1').is_file())
+
     def test_apply_only_copies_native_discovery_and_preserves_device_content(self):
         chezmoi = os.environ.get('DOTFILES_TEST_CHEZMOI') or shutil.which('chezmoi')
         if not chezmoi:

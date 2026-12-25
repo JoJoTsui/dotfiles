@@ -263,7 +263,10 @@ function Assert-OwnedState {
 }
 function Assert-ClientSettingsPaths {
     foreach ($row in (Get-SelectedClientSettings)) {
-        foreach ($part in $row.columns) { Assert-Relative $part }
+        # Only the source, target, and policy columns are relative paths. The
+        # optional bundle column is empty for most rows, and the owner and
+        # enabled columns are selectors, not paths.
+        foreach ($index in @(1, 2, 3)) { Assert-Relative ([string]$row.columns[$index]) }
         Assert-SafePath (Join-Path $Source "deployment/client-settings/$($row.columns[1])") -SourcePath
         Assert-SafePath (Get-ClientSettingsDestination $row)
         Assert-SafePath (Join-Path $TargetHome ".local/state/dotfiles/client-settings/$($row.columns[3]).json")
