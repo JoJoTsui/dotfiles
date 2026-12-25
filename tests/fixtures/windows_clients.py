@@ -35,8 +35,10 @@ def verify_clients(case, source, environment):
     verify_pi_discovery(case, overrides['DOTFILES_TEST_NODE'], overrides['DOTFILES_TEST_PI_MODULE'],
                         environment, expected)
     verify_opencode_discovery(case, overrides['DOTFILES_TEST_OPENCODE'], environment, expected)
-    verify_command_catalogs(case, {name: overrides['DOTFILES_TEST_' + name.upper()] for name in ('claude', 'kimi')},
-                            environment, expected, disabled)
+    catalogs = {'claude': overrides['DOTFILES_TEST_CLAUDE']}
+    if Path(overrides['DOTFILES_TEST_KIMI']).is_file():
+        catalogs['kimi'] = overrides['DOTFILES_TEST_KIMI']
+    verify_command_catalogs(case, catalogs, environment, expected, disabled)
     pi_script = """
 const {createBashTool,SettingsManager}=await import(process.argv[1]);
 const settings=SettingsManager.create(process.cwd(),process.env.PI_CODING_AGENT_DIR);
@@ -97,6 +99,8 @@ console.log(JSON.stringify({shellPath:settings.getShellPath(),result}));
                   f"trusted project keys: {sorted(projects)}; project: {project}; resolved: {resolved}")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for client in ('kimi', 'opencode'):
+        if not Path(overrides['DOTFILES_TEST_' + client.upper()]).is_file():
+            continue
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
             port = listener.getsockname()[1]

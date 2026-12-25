@@ -438,9 +438,11 @@ class CodeGraphTests(unittest.TestCase):
 
     def test_pinned_clients_discover_and_connect_the_managed_mcp_without_model_requests(self):
         binaries = {name: os.environ.get("DOTFILES_TEST_" + name.upper())
-                    for name in ("codegraph", "codex", "claude", "kimi", "opencode")}
-        if not all(binaries.values()):
-            self.skipTest("requires pinned CodeGraph and all four MCP clients")
+                    for name in ("codegraph", "codex", "claude", "opencode", "kimi")}
+        required = ("codegraph", "codex", "claude", "opencode")
+        if not all(binaries[name] for name in required):
+            self.skipTest("requires pinned CodeGraph and the enabled MCP clients")
+        binaries = {name: binary for name, binary in binaries.items() if binary}
         self.assertEqual(self.deploy().returncode, 0)
         project = self.root / "unindexed-client-project"
         project.mkdir()
@@ -469,6 +471,8 @@ class CodeGraphTests(unittest.TestCase):
         self.assertIn("User config", claude.stdout)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         for client in ("kimi", "opencode"):
+            if client not in binaries:
+                continue
             with self.subTest(client=client):
                 endpoint = "/api/v1/mcp/servers" if client == "kimi" else "/api/mcp"
                 with socket.socket() as listener:

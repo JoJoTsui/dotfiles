@@ -1012,8 +1012,9 @@ class AgentPayloadTests(unittest.TestCase):
 
     def test_pinned_claude_and_kimi_advertise_manual_and_automatic_skill_commands(self):
         binaries = {name: os.environ.get("DOTFILES_TEST_" + name.upper()) for name in ("claude", "kimi")}
-        if not all(binaries.values()):
-            self.skipTest("requires both pinned Claude and Kimi CLIs")
+        binaries = {name: binary for name, binary in binaries.items() if binary}
+        if not binaries:
+            self.skipTest("requires a pinned Claude or Kimi CLI")
         result = self.deploy()
         self.assertEqual(result.returncode, 0, result.stderr)
         verify_command_catalogs(self, binaries, self.diagnostic_env(), self.expected_skills, self.disabled_skills)
