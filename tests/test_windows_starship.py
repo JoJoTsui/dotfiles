@@ -31,7 +31,7 @@ class WindowsStarshipTests(unittest.TestCase):
         self.env.update(USERPROFILE=str(runtime), HOME=str(runtime), LOCALAPPDATA=str(runtime / "local"),
                         APPDATA=str(runtime / "roaming"), DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library"))
 
-    def apply(self, bundles):
+    def apply(self, bundles, error=None):
         assert POWERSHELL and CHEZMOI
         result = subprocess.run(
             [POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -39,6 +39,10 @@ class WindowsStarshipTests(unittest.TestCase):
              "-Bundles", bundles, "-Agents", "none"],
             cwd=self.root, env=dict(self.env, DOTFILES_CHEZMOI_BIN=CHEZMOI), capture_output=True,
             text=True, check=False, timeout=180)
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+            return result.stderr
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
@@ -50,8 +54,73 @@ class WindowsStarshipTests(unittest.TestCase):
         self.assertTrue((self.home / ".config/dotfiles/starship/start.ps1").is_file())
         self.assertTrue((self.home / ".local/state/dotfiles/clink/default_settings").is_file())
         self.assertFalse((self.home / ".orca/settings.json").exists())
-        for path in (self.home / "AppData/Local/Packages").glob("Microsoft.WindowsTerminal*/LocalState/settings.json"):
-            self.assertNotIn("(Starship)", path.read_text(encoding="utf-8-sig"))
+        paths = (self.home / "AppData/Local/Packages").glob("Microsoft.WindowsTerminal*/LocalState/settings.json")
+        self.assertEqual(list(paths), [])
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_malformed_terminal_profiles_are_preserved(self):
+        terminal = self.home / "AppData/Local/Microsoft/Windows Terminal/settings.json"
+        terminal.parent.mkdir(parents=True)
+        original = b'{"profiles": "personal-value"}'
+        terminal.write_bytes(original)
+        diagnostic = self.apply("desktop", error="Windows Terminal profiles must be an object")
+        self.assertNotIn("personal-value", diagnostic)
+        self.assertEqual(terminal.read_bytes(), original)
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_non_desktop_only_connects_unconfigured_nushell_profiles(self):
+        local = self.home / "AppData/Local"
+        untouched = local / "Microsoft/Windows Terminal/settings.json"
+        untouched.parent.mkdir(parents=True)
+        original = b'{\n  // keep this comment\n  "copyOnSelect": true,\n}\n'
+        untouched.write_bytes(original)
+        terminal = local / "Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json"
+        terminal.parent.mkdir(parents=True)
+        custom = {"source": "nu", "commandline": "nu --config custom.nu"}
+        terminal.write_text(json.dumps({"profiles": {"list": [{"source": "nu"}, custom]}}))
+        self.apply("none")
+        self.assertEqual(untouched.read_bytes(), original)
+        launcher = self.home / ".local/bin/dotfiles-shell.cmd"
+        self.assertEqual(json.loads(terminal.read_text(encoding="utf-8-sig")),
+                         {"profiles": {"list": [{"source": "nu", "commandline": f'"{launcher}"'}, custom]}})
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_desktop_seeds_portable_defaults_once(self):
+        path = self.home / "AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json"
+        backups = self.home / ".local/state/dotfiles/backups/windows-terminal"
+        self.env["ProgramFiles"] = str(self.root / "programs")
+        self.env["ProgramW6432"] = self.env["ProgramFiles"]
+        self.env["ProgramFiles(x86)"] = str(self.root / "programs-x86")
+        self.apply("desktop")
+        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+        self.assertEqual(settings["theme"], "Catppuccin Mocha")
+        self.assertEqual(settings["copyFormatting"], "none")
+        self.assertFalse(settings["copyOnSelect"])
+        self.assertEqual(settings["defaultInputScope"], "alphanumericHalfWidth")
+        self.assertEqual(settings["profiles"]["defaults"], {
+            "colorScheme": "Catppuccin Mocha", "font": {"face": "CaskaydiaMono Nerd Font Mono"},
+            "opacity": 65, "useAcrylic": True,
+        })
+        self.assertEqual(settings["defaultProfile"], "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}")
+        self.assertNotIn("initialRows", settings)
+        self.assertNotIn("initialCols", settings)
+        self.assertEqual([row["name"] for row in settings["schemes"]], ["Catppuccin Mocha"])
+        self.assertEqual([row["name"] for row in settings["themes"]], ["Catppuccin Mocha"])
+        before = path.read_bytes()
+        self.apply("desktop")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse(backups.exists())
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_fresh_terminal_keeps_the_generated_powershell_core_default(self):
+        pwsh = self.home / ".dotnet/tools/pwsh.exe"
+        pwsh.parent.mkdir(parents=True)
+        pwsh.write_bytes(b"fixture")
+        self.apply("desktop")
+        path = self.home / "AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json"
+        settings = json.loads(path.read_bytes())
+        self.assertEqual(settings["defaultProfile"], "{574e775e-4f2a-5b96-ac1e-a2962a402336}")
+        self.assertNotIn(settings["defaultProfile"], [row["guid"] for row in settings["profiles"]["list"]])
 
     @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
     def test_percent_in_home_uses_available_short_cache_path(self):
@@ -70,7 +139,11 @@ class WindowsStarshipTests(unittest.TestCase):
         device = {"name": "Personal", "guid": "{1137420c-2cb0-4bff-a71f-88e3a48ea49d}",
                   "commandline": "powershell.exe -NoExit"}
         terminal.parent.mkdir(parents=True)
-        terminal.write_text(json.dumps({"defaultProfile": device["guid"], "profiles": {"list": [device]}}))
+        defaults = {"font": {"size": 16}, "colorScheme": "Nord", "opacity": 90, "useAcrylic": False}
+        initial = {"defaultProfile": device["guid"], "profiles": {"defaults": defaults, "list": [device]},
+                   "theme": "dark", "copyOnSelect": True, "copyFormatting": "all", "initialRows": 83}
+        original = json.dumps(initial).encode()
+        terminal.write_bytes(original)
         personal = self.home / "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"
         personal.parent.mkdir(parents=True)
         personal.write_text("Write-Output 'device profile'\n")
@@ -86,7 +159,11 @@ class WindowsStarshipTests(unittest.TestCase):
         settings = json.loads(terminal.read_text(encoding="utf-8-sig"))
         profiles = settings["profiles"]["list"]
         self.assertIn(device, profiles)
-        self.assertEqual(settings["defaultProfile"], device["guid"])
+        for key in ("defaultProfile", "theme", "copyOnSelect", "copyFormatting", "initialRows"):
+            self.assertEqual(settings[key], initial[key])
+        self.assertEqual(settings["profiles"]["defaults"],
+                         dict(defaults, font={"face": "CaskaydiaMono Nerd Font Mono", "size": 16}))
+        self.assertTrue(all(row["colorScheme"] == "Catppuccin Mocha" for row in profiles[1:]))
         for key, shell in (("ctrl+shift+1", "powershell"), ("ctrl+shift+2", "cmd")):
             bindings = [row for row in settings.get("keybindings", []) if row["keys"] == key]
             self.assertEqual(len(bindings), 1, key)
@@ -101,9 +178,14 @@ class WindowsStarshipTests(unittest.TestCase):
             self.assertEqual(sum(str(launcher) in row["commandline"] for row in profiles), int(expected))
         self.assertFalse((self.home / ".local/share/dotfiles/clink").exists())
         profiles[-1]["font"] = {"size": 17}
-        terminal.write_text(json.dumps(settings), encoding="utf-8")
+        profiles[-1]["colorScheme"] = "Nord"
+        settings["profiles"]["defaults"]["font"]["face"] = "Device Font"
+        customized = ("// device comment\n" + json.dumps(settings)).encode()
+        terminal.write_bytes(customized)
         self.apply("desktop")
-        self.assertEqual(json.loads(terminal.read_text(encoding="utf-8-sig")), settings)
+        self.assertEqual(terminal.read_bytes(), customized)
+        backups = self.home / ".local/state/dotfiles/backups/windows-terminal"
+        self.assertEqual([p.read_bytes() for p in backups.glob("*.json")], [original])
         self.assertEqual(personal.read_text(), "Write-Output 'device profile'\n")
         self.assertEqual(clink.read_text(), "-- device prompt\n")
         self.assertEqual(orca.read_text(), device_orca)
@@ -122,6 +204,7 @@ class WindowsStarshipTests(unittest.TestCase):
 
         self.apply("desktop")
         stable_settings = json.loads(stable.read_text(encoding="utf-8-sig"))
+        self.assertNotIn("defaultProfile", stable_settings)
         self.assertEqual(stable_settings["keybindings"], personal)
         self.assertFalse(stable_settings.get("actions"))
         preview_settings = json.loads(preview.read_text(encoding="utf-8-sig"))

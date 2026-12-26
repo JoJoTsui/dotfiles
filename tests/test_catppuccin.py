@@ -147,14 +147,9 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertEqual(scheme["selectionBackground"], MOCHA["surface2"].upper())
         self.assertEqual(theme["name"], "Catppuccin Mocha")
         self.assertEqual(theme["window"]["applicationTheme"], "dark")
-        windows = text("deployment/windows.ps1")
-        self.assertIn("Merge-WindowsTerminalSettings", windows)
-        # The merge walks the settings object, so the profile defaults are
-        # reached through their properties rather than a dotted path.
-        self.assertIn("PSObject.Properties['profiles']", windows)
-        self.assertIn("PSObject.Properties['defaults']", windows)
-        self.assertIn("'colorScheme' 'Catppuccin Mocha'", windows)
-        self.assertIn("Microsoft.WindowsTerminal_8wekyb3d8bbwe", windows)
+        settings = load_json("deployment/windows-terminal/settings.json")
+        self.assertEqual(settings["theme"], theme["name"])
+        self.assertEqual(settings["profiles"]["defaults"]["colorScheme"], scheme["name"])
 
     def test_herdr_custom_theme_uses_mocha_roles(self):
         theme = load_toml("dot_config/herdr/config.toml")["theme"]

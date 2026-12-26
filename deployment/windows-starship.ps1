@@ -93,7 +93,6 @@ function Write-WindowsStarshipLaunchers {
         @{ id = '{a96cbc08-c157-4bb5-81e2-fc615f1281e0}'; name = 'Command Prompt (Starship)'
            file = 'cmd'; digit = 2; exe = $ps; flags = ''; args = ' -Clink "' + $clink.target + '\' + $clink.entry + '"' }
     )
-    $profiles = @()
     foreach ($shell in $shells) {
         $launcher = Join-Path $TargetHome ('.local/bin/dotfiles-' + $shell.file + '.cmd')
         $marker = "@echo off`r`nrem Managed by dotfiles: Starship`r`n"
@@ -109,27 +108,23 @@ function Write-WindowsStarshipLaunchers {
         if ($shell.file -eq 'pwsh' -and -not (Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue)) {
             continue
         }
-        $profiles += [pscustomobject]@{
-            guid = $shell.id; name = $shell.name
-            commandline = '"%SystemRoot%\System32\cmd.exe" /d /v:off /c ""' + $launcher + '""'
-        }
+        $shell.commandline = '"%SystemRoot%\System32\cmd.exe" /d /v:off /c ""' + $launcher + '""'
+        $shell
     }
-    if ($selectedBundles -notcontains 'desktop') { return }
-    foreach ($target in (Get-WindowsTerminalSettingsPaths)) {
-        Update-WindowsTerminalSettings $target {
-            param($settings)
-            $terminal = $settings.profiles
-            $property = $terminal.PSObject.Properties['list']
-            $list = @()
-            if ($null -ne $property) { $list = @($property.Value) }
-            foreach ($entry in $profiles) {
-                $match = @($list | Where-Object { $_.PSObject.Properties['guid'] -and $_.guid -eq $entry.guid })
-                if (-not $match.Count) { $list += $entry }
-            }
-            Set-WindowsTerminalProperty $terminal 'list' $list
-            foreach ($shell in $shells) {
-                if ($shell.ContainsKey('digit')) { Add-WindowsStarshipShortcut $settings $shell }
+}
+
+function Add-WindowsStarshipProfiles($Settings, $Shells, [string]$ColorScheme) {
+    $list = @()
+    if ($Settings.profiles.PSObject.Properties['list']) { $list = @($Settings.profiles.list) }
+    foreach ($shell in $Shells) {
+        $match = @($list | Where-Object { $_.PSObject.Properties['guid'] -and $_.guid -eq $shell.id })
+        if (-not $match.Count) {
+            $list += [pscustomobject]@{
+                guid = $shell.id; name = $shell.name
+                commandline = $shell.commandline; colorScheme = $ColorScheme
             }
         }
+        if ($shell.ContainsKey('digit')) { Add-WindowsStarshipShortcut $Settings $shell }
     }
+    Set-WindowsTerminalProperty $Settings.profiles 'list' $list
 }

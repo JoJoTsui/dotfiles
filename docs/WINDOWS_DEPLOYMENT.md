@@ -65,10 +65,33 @@ a missing-default `shellPath`, preserving an explicit device choice.
 Under `%USERPROFILE%\.local\bin`, run `dotfiles-powershell.cmd`,
 `dotfiles-pwsh.cmd` (with PowerShell 7 installed), or `dotfiles-cmd.cmd`.
 A full install supplies portable Clink for CMD. The `desktop` bundle adds
-Windows Terminal profiles and the [Mocha color scheme](CATPPUCCIN.md).
+[Starship profiles and shortcuts](WINDOWS_STARSHIP.md) and the
+[Mocha color scheme](CATPPUCCIN.md).
 It also seeds the portable Orca terminal theme when no settings file exists.
 Orca installation, [SSH discovery and WSL 2 pairing](ORCA.md#ssh-and-wsl-hosts-in-the-windows-app)
 use the separate Orca adapter.
+
+### Windows Terminal
+
+Only native Windows reads [the shared settings](../deployment/windows-terminal/settings.json).
+The `desktop` bundle fills missing preferences in Stable, Preview and unpackaged
+Terminal settings under `%LOCALAPPDATA%`. When none exist, it seeds Stable
+with [Terminal's first-run profile](https://github.com/microsoft/terminal/blob/v1.25.3131.0/src/cascadia/TerminalSettingsModel/CascadiaSettingsSerialization.cpp#L271-L292).
+It looks for PowerShell Core in the standard Program Files, Store, .NET tool
+and Scoop locations and falls back to Windows PowerShell. Existing files
+keep their choice, including an omitted `defaultProfile`.
+New defaults use CaskaydiaMono Nerd Font Mono, acrylic at 65% opacity,
+half-width alphanumeric input and plain-text copying with automatic copy on
+selection off. New Starship profiles use Catppuccin Mocha.
+The font must be installed separately. Windows may list it as
+`CaskaydiaMono NFM`.
+
+Each edition keeps its default shell, window size, profile order, explicit
+colors, font choices and custom shortcuts. A changed file gets a private
+backup in `%USERPROFILE%\.local\state\dotfiles\backups\windows-terminal`
+before the adapter writes JSON. An unchanged file keeps its comments and
+timestamp. Without `desktop`, only an existing generated Nu profile with no
+command line gets the managed shell launcher.
 
 All managed shells can use [Yazi previews](YAZI.md). Native Windows reads
 the merged Yazi files, flavor and Office previewer from

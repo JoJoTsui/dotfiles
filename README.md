@@ -46,8 +46,9 @@ for the adapter contract and isolated verification.
 Native Windows uses `./bootstrap.ps1 -Profile windows-workstation` from
 PowerShell 5.1 or newer. It provides Nushell, Git Bash and
 [Starship launchers for PowerShell and CMD](docs/WINDOWS_STARSHIP.md).
-See [Windows deployment](docs/WINDOWS_DEPLOYMENT.md) for native paths and
-[Orca on Windows](docs/ORCA.md#ssh-and-wsl-hosts-in-the-windows-app) to set up
+The `desktop` bundle manages [Windows Terminal](docs/WINDOWS_DEPLOYMENT.md#windows-terminal)
+on native Windows. See
+[Orca on Windows](docs/ORCA.md#ssh-and-wsl-hosts-in-the-windows-app) for
 remote SSH projects and local WSL 2 hosts.
 
 Use `--apply-only` for configuration validation. Follow the

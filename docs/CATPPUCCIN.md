@@ -41,7 +41,9 @@ the [bundle catalog](../deployment/bundles.tsv) supports it.
 | --- | --- |
 | Bash, Zsh, Nushell, Git Bash | [Starship](../dot_config/starship.toml) prompt. Nu also loads its [syntax and menu palette](../dot_config/nushell/catppuccin_mocha.nu) beside `config.nu` in XDG, Windows and macOS discovery directories. |
 | Windows PowerShell, PowerShell 7, CMD | [Managed launchers](WINDOWS_STARSHIP.md) load Starship and the shared terminal defaults. PSReadLine and Clink supply input highlighting. |
-| Windows Terminal, Ghostty, Orca | Windows `desktop` configures Windows Terminal and seeds [Orca's portable preferences](ORCA.md#catppuccin-terminal-colors) for a new file. Ghostty receives the scheme on macOS. |
+| Windows Terminal | Native Windows `desktop` adds the [shared appearance and copy defaults](WINDOWS_DEPLOYMENT.md#windows-terminal) and Mocha for new Starship profiles. |
+| Orca | Windows `desktop` seeds [Orca's portable preferences](ORCA.md#catppuccin-terminal-colors) for a new file. |
+| Ghostty | macOS receives the Mocha scheme. |
 | Fish, tcsh | Linux and WSL `developer` install interactive Starship hooks. Fish uses its built-in Mocha variant. The tcsh startup file is created only if neither `.tcshrc` nor `.cshrc` already supplies it. |
 | Yazi, bat, bat-extras, delta, Helix | [Yazi](YAZI.md) includes a flavor and syntax theme. Bat, delta and Helix select Mocha. Bat-based commands inherit the same syntax palette. |
 | Git, lazygit, GitUI | Git colors branches, status, grep and diffs. `~/.config/git/local.conf` loads last. The [lazygit theme](../deployment/client-settings/lazygit-settings.yml) is a base on macOS and Windows so an XDG override still wins. Linux and WSL seed a missing GitUI `theme.ron`. |
