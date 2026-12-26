@@ -44,6 +44,12 @@ also gates the skill and its CLI. Set the switch back to `yes` to restore the
 skill and its updates. See the
 [skill catalog](../deployment/skills.tsv) and [selection guide](SKILL_REVIEW.md).
 
+The `desktop` selection follows the bundle on Windows and macOS workstations.
+Use [`ego-lite`](EGO_LITE.md#agent-skills) there to check the GUI and load its
+bundled browser guide. Requesting the skill or tag through `DOTFILES_SKILLS`
+cannot enable it elsewhere. Targeted agent updates leave desktop skill
+membership unchanged.
+
 - Ask for `show-me` explicitly for quick visual explanations, or use
   `/show-me` in Claude Code. Open its HTML output in the host browser.
 - Ask for `humanizer` or `humanizer-zh` for prose editing. Preserve the

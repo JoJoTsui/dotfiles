@@ -1,6 +1,7 @@
-"""Ego Lite on native desktops. Check the launcher without opening a browser."""
+"""Ego Lite on native desktops. Every deployment uses an offline skill library."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -11,7 +12,10 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+from fixtures.skills import STATIC_LIBRARY, assert_skill_copies
+
 SOURCE = Path(__file__).resolve().parents[1]
+WINDOWS = sys.platform == "win32"
 with patch.object(
     sys, "path", [str(SOURCE / "dot_local/lib/dotfiles"), str(SOURCE), *sys.path]
 ):
@@ -96,3 +100,215 @@ class LauncherTests(unittest.TestCase):
                 with self.subTest(value=value), self.assertRaises(ValueError):
                     self.invoke("open")
             self.assertEqual(launch.call_count, 3)
+
+
+class DesktopTests(unittest.TestCase):
+    def setUp(self):
+        self.chezmoi = (
+            os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi") or ""
+        )
+        if not self.chezmoi:
+            self.skipTest("requires Chezmoi")
+        temp = tempfile.TemporaryDirectory(prefix="ego-desktop-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.home = self.root / "home with spaces"
+        self.library = self.root / "library"
+        shutil.copytree(STATIC_LIBRARY, self.library)
+        shutil.copytree(
+            SOURCE / "deployment/skill-overlays/ego-lite", self.library / "ego-lite"
+        )
+
+    def environment(self):
+        runtime = self.root / "runtime"
+        runtime.mkdir(exist_ok=True)
+        env = {
+            key: os.environ[key]
+            for key in (
+                "PATH",
+                "SystemRoot",
+                "ComSpec",
+                "PATHEXT",
+                "ProgramFiles",
+                "ProgramFiles(x86)",
+                "WINDIR",
+                "TEMP",
+                "TMP",
+                "PROCESSOR_ARCHITECTURE",
+            )
+            if key in os.environ
+        }
+        env.update(
+            HOME=str(runtime),
+            USERPROFILE=str(runtime),
+            APPDATA=str(runtime / "roaming"),
+            LOCALAPPDATA=str(runtime / "local"),
+            DOTFILES_CHEZMOI_BIN=self.chezmoi,
+            DOTFILES_SKILLS_DIR=str(self.library),
+        )
+        return env
+
+    def apply(
+        self, platform, role="workstation", bundles="desktop", arch="x86_64", skills=""
+    ):
+        env = dict(self.environment(), DOTFILES_SKILLS=skills)
+        if WINDOWS:
+            cmd = [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                SOURCE / "bootstrap.ps1",
+                "-TargetHome",
+                self.home,
+                "-Role",
+                role,
+                "-Bundles",
+                bundles,
+                "-Agents",
+                "none",
+                "-ApplyOnly",
+            ]
+        else:
+            cmd = [
+                "bash",
+                SOURCE / "bootstrap.sh",
+                "--platform",
+                platform,
+                "--role",
+                role,
+                "--home",
+                self.home,
+                "--bundles",
+                bundles,
+                "--arch",
+                arch,
+                "--agents",
+                "none",
+                "--apply-only",
+            ]
+        result = subprocess.run(
+            cmd,
+            check=False,
+            cwd=SOURCE,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_desktop_config_and_skill_preserve_device_and_browser_files(self):
+        browser = self.home / ".agents/skills/ego-browser/SKILL.md"
+        browser.parent.mkdir(parents=True)
+        browser.write_bytes(b"app-owned")
+        platform = "windows" if WINDOWS else "macos"
+        self.apply(platform)
+        launcher = self.home / ".local/bin/dotfiles-ego-lite"
+        self.assertEqual(launcher.is_file(), not WINDOWS)
+        self.assertEqual(launcher.with_suffix(".cmd").is_file(), WINDOWS)
+        for path in ("ego_native.py", "ego_lite.py"):
+            self.assertTrue((self.home / ".local/lib/dotfiles" / path).is_file())
+        self.assertFalse((self.home / "Applications/ego lite.app").exists())
+        config = self.home / ".config/dotfiles/ego-lite.json"
+        self.assertEqual(json.loads(config.read_text())["settings"], "ego://settings")
+        custom = b'{"open": "https://example.org/"}'
+        config.write_bytes(custom)
+        self.apply(platform, arch="x86_64" if WINDOWS else "aarch64")
+        assert_skill_copies(
+            self,
+            self.home,
+            self.library,
+            ("ego-lite/SKILL.md", "ego-lite/agents/openai.yaml"),
+        )
+        self.assertEqual(config.read_bytes(), custom)
+        self.apply(platform, bundles="none")
+        for root in (".agents/skills", ".claude/skills", ".minimax/skills"):
+            self.assertFalse((self.home / root / "ego-lite").exists())
+        self.assertEqual(browser.read_bytes(), b"app-owned")
+        self.assertEqual(config.read_bytes(), custom)
+
+    def test_skill_names_cannot_enable_the_browser_outside_native_desktops(self):
+        native = "windows" if WINDOWS else "macos"
+        cases = [(native, "remote-compute", "desktop"), (native, "workstation", "none")]
+        if not WINDOWS:
+            cases.extend(
+                [("wsl", "workstation", "desktop"), ("linux", "workstation", "desktop")]
+            )
+        for platform, role, bundles in cases:
+            with self.subTest(platform=platform, role=role, bundles=bundles):
+                self.home = self.root / f"{platform}-{role}-{bundles}"
+                self.apply(platform, role, bundles, skills="desktop,ego-lite")
+                for path in (
+                    ".local/bin/dotfiles-ego-lite",
+                    ".local/bin/dotfiles-ego-lite.cmd",
+                    ".local/lib/dotfiles/ego_lite.py",
+                    ".local/lib/dotfiles/ego_native.py",
+                    ".config/dotfiles/ego-lite.json",
+                    ".agents/skills/ego-lite",
+                ):
+                    self.assertFalse((self.home / path).exists(), path)
+
+    def test_agent_update_leaves_desktop_membership_unchanged(self):
+        existing = self.home / ".agents/skills/ego-lite/SKILL.md"
+        existing.parent.mkdir(parents=True)
+        existing.write_bytes(b"previous desktop version")
+        inventory = self.home / ".local/state/dotfiles/managed-skills.tsv"
+        inventory.parent.mkdir(parents=True)
+        inventory.write_bytes(b"ego-lite|.agents/skills\n")
+        env = dict(
+            self.environment(), DEPLOY_HOME=str(self.home), DOTFILES_BUNDLES="desktop"
+        )
+        if WINDOWS:
+            cmd = [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                """
+$ErrorActionPreference = 'Stop'
+$Source = $PWD.Path
+$TargetHome = $env:DEPLOY_HOME
+$roots = @{state = (Join-Path $TargetHome '.local/state')}
+$selection = @{role = 'workstation'}
+$selectedBundles = @('desktop')
+function Read-Catalog($Name) {
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $Source $Name))) {
+        if ($line -and -not $line.StartsWith('#')) { @{columns = $line.Split('|')} }
+    }
+}
+. ./deployment/windows.ps1
+$script:TargetedUpdate = $true
+Import-SkillLibrary
+Copy-AgentSkills
+""",
+            ]
+        else:
+            cmd = [
+                "bash",
+                "-ec",
+                """
+export HOME="$DEPLOY_HOME" XDG_STATE_HOME="$DEPLOY_HOME/.local/state" TMPDIR="$DEPLOY_HOME"
+DEPLOY_SOURCE=$PWD DEPLOY_PLATFORM=macos DEPLOY_PROFILE=macos-workstation
+DEPLOY_TARGET_AGENTS=pi PAYLOAD_SKILLS_DIR=$DOTFILES_SKILLS_DIR
+fail() { echo "$*" >&2; exit 1; }
+bundle_selected() { [ "$1" = desktop ]; }
+source deployment/skills.sh
+source deployment/payload.sh
+deploy_agent_skills
+""",
+            ]
+        result = subprocess.run(
+            cmd,
+            check=False,
+            cwd=SOURCE,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(existing.read_bytes(), b"previous desktop version")
+        self.assertIn("ego-lite|.agents/skills", inventory.read_text())
+        self.assertFalse((self.home / ".claude/skills/ego-lite").exists())
+        self.assertTrue((self.home / ".claude/skills/tdd/SKILL.md").is_file())

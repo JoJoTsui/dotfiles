@@ -478,10 +478,14 @@ function Get-SkillSelections {
     }
     return $map
 }
-function Test-SkillSelected([string]$Name, $Selections) {
+function Test-SkillSelected([string]$Name, $Selections, [switch]$KeepExisting) {
     if (-not $Selections.ContainsKey($Name)) { return $false }
     if ($script:SkillEnabled.ContainsKey($Name) -and $script:SkillEnabled[$Name] -eq 'no') { return $false }
     if ($Selections[$Name] -eq 'auto') { return $true }
+    if ($Selections[$Name] -eq 'desktop') {
+        if ($script:TargetedUpdate) { return $KeepExisting.IsPresent }
+        return ($selectedBundles -contains 'desktop' -and $selection.role -eq 'workstation')
+    }
     $requested = ",$env:DOTFILES_SKILLS,"
     return ($requested -like "*,$($Selections[$Name]),*" -or $requested -like "*,$Name,*")
 }
@@ -719,7 +723,7 @@ function Complete-SkillInventory {
             [Console]::Error.WriteLine("dotfiles: preserved skill $name in $root; the deployment does not own that root")
             $kept += $row; continue
         }
-        if ($selections.ContainsKey($name) -and (Test-SkillSelected $name $selections)) { $kept += $row; continue }
+        if (Test-SkillSelected $name $selections -KeepExisting) { $kept += $row; continue }
         $path = Join-Path $TargetHome "$root/$name"
         if (-not (Test-SkillPath $path)) { continue }
         if (Test-GeneratedSkill $name $root) {
@@ -862,20 +866,10 @@ function Import-SkillLibrary {
     }
     if (-not $pins.Count) { Stop-Deployment "empty skill lock: $lockRelative" }
     $selected = @()
+    $selections = Get-SkillSelections
     foreach ($row in (Read-Catalog 'deployment/skills.tsv')) {
         $name = [string]$row.columns[0]
-        if (-not $name -or $name.StartsWith('#')) { continue }
-        $skillSelection = if ($row.columns.Count -gt 5) { [string]$row.columns[5] } else { '' }
-        if (-not $skillSelection) { $skillSelection = 'auto' }
-        $skillEnabled = if ($row.columns.Count -gt 6) { [string]$row.columns[6] } else { '' }
-        if (-not $skillEnabled) { $skillEnabled = 'yes' }
-        if ($skillEnabled -notin @('yes', 'no')) { Stop-Deployment "invalid skill enabled switch: $name" }
-        if ($skillEnabled -eq 'no' -or -not (Test-ProviderToolEnabled $name)) { continue }
-        # Tagged skills are not deployed automatically; a host asks for them.
-        if ($skillSelection -ne 'auto') {
-            $requested = ",$env:DOTFILES_SKILLS,"
-            if ($requested -notlike "*,$skillSelection,*" -and $requested -notlike "*,$name,*") { continue }
-        }
+        if (-not (Test-SkillSelected $name $selections)) { continue }
         $locked = $pins[$name]
         if (-not $locked -or $locked[1] -ne $row.columns[1] -or $locked[2] -ne $row.columns[2]) { Stop-Deployment "skill lock source mismatch: $name" }
         $selected += ,$row

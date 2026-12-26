@@ -96,7 +96,7 @@ desktop bundle and its legacy launcher is ignored, so selecting `desktop` does
 not install Firefox. Existing device installations remain untouched.
 
 On Windows x64 or macOS, select `desktop` on a workstation to get
-[Ego Lite](EGO_LITE.md) launch settings.
+[Ego Lite](EGO_LITE.md) launch settings and the `ego-lite` agent skill.
 Run `dotfiles-ego-lite status` to find an existing app. Only
 `dotfiles-ego-lite install` requests the GUI installer.
 

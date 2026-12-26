@@ -713,7 +713,7 @@ prune_managed_skills() {
             continue
         fi
         selection=$(skill_catalog_selection "$name")
-        if [ -n "$selection" ] && skill_selected "$name" "$selection"; then
+        if [ -n "$selection" ] && skill_selected "$name" "$selection" keep-existing; then
             # The skill is still part of the profile, so the deployment keeps
             # managing it.
             printf '%s|%s\n' "$name" "$root" >> "$kept"

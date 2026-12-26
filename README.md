@@ -51,7 +51,7 @@ on native Windows and [Orca preferences](docs/ORCA.md#catppuccin-terminal-colors
 on Windows, macOS and Linux workstations. See
 [Orca on Windows](docs/ORCA.md#ssh-and-wsl-hosts-in-the-windows-app) for
 remote SSH projects and local WSL 2 hosts. Windows and macOS workstations
-also get the [Ego Lite launcher and shortcuts](docs/EGO_LITE.md).
+also get the [Ego Lite launcher, shortcuts and companion skill](docs/EGO_LITE.md).
 Install the GUI separately with `dotfiles-ego-lite install`.
 
 Use `--apply-only` for configuration validation. Follow the

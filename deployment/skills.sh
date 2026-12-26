@@ -155,13 +155,21 @@ skill_catalog_enabled() {
     [ "$common_switch" != no ]
 }
 
-# A skill is deployed when it is enabled and automatic, or when the host asks
-# for it by tag or name. The Lark skills are tagged: they are not deployed
-# unless a host asks for them.
 skill_selected() {
     local name=$1 selection=$2 requested
     skill_catalog_enabled "$name" || return 1
     [ "$selection" = auto ] && return 0
+    if [ "$selection" = desktop ]; then
+        if [ -n "${DEPLOY_TARGET_AGENTS:-}" ]; then
+            [ "${3:-}" = keep-existing ]
+            return
+        fi
+        case "${DEPLOY_PROFILE:-}" in
+            macos-workstation|windows-workstation) bundle_selected desktop ;;
+            *) return 1 ;;
+        esac
+        return
+    fi
     [ -n "${DOTFILES_SKILLS:-}" ] || return 1
     requested=",${DOTFILES_SKILLS},"
     case "$requested" in

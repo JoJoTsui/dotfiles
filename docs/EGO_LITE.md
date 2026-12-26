@@ -1,9 +1,9 @@
 # Ego Lite on Windows and macOS
 
 Select the `desktop` bundle on a Windows x64, Intel Mac or Apple silicon
-workstation. It adds the launcher and its startup file. Linux, WSL and
-remote-compute hosts skip them. Keep your other bundle names when adding
-`desktop` to an existing deployment.
+workstation. It adds the launcher, its startup file and the `ego-lite`
+companion skill. Linux, WSL and remote-compute hosts skip them. Keep your
+other bundle names when adding `desktop` to an existing deployment.
 
 ## Install or reuse the app
 
@@ -53,3 +53,17 @@ These settings affect launches through this command. The browser keeps its
 own [preferences](https://lite.ego.app/changelog), profiles, sign-ins, history
 and sync choices. The deployment leaves those files and the default browser
 alone.
+
+## Agent skills
+
+Ask for `ego-lite` explicitly. The [companion](../deployment/skill-overlays/ego-lite/SKILL.md)
+uses `dotfiles-ego-lite guide` to run the installed app's `ego-browser skill`.
+The [catalog lock](../deployment/skills.lock.tsv) pins the companion's
+upstream resources. The [browser's entry skill](https://github.com/citrolabs/ego-lite/blob/v2.3.0/docs/ego-browser-skill-command.md)
+keeps its separate name, `ego-browser`. The deployment does not claim or
+prune that copy, register an MCP server or grant site access.
+
+The [shared skill library](AGENT_PAYLOAD.md#ownership-and-recovery) also
+publishes the companion to the Claude and MiniMax skill folders. A full
+apply without `desktop` prunes managed companion copies. Existing browser
+data, startup choices and the installed app remain on the device.

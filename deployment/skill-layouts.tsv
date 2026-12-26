@@ -60,6 +60,12 @@ archify-figures|archify/schemas/workflow.schema.json|schemas/workflow.schema.jso
 archify-figures|archify/schemas/common.schema.json|schemas/common.schema.json|upstream
 archify-figures|archify/examples/agent-tool-call.workflow.json|examples/agent-tool-call.workflow.json|upstream
 archify-figures|archify/renderers/workflow/README.md|references/workflow-renderer.md|upstream
+ego-lite|SKILL.md|SKILL.md|repo
+ego-lite|agents/openai.yaml|agents/openai.yaml|repo
+ego-lite|LICENSE|LICENSE|repo
+ego-lite|assets/composer-icon.png|assets/composer-icon.png|upstream
+ego-lite|assets/logo.png|assets/logo.png|upstream
+ego-lite|references/clearing-state.md|references/clearing-state.md|upstream
 graphify|skill-agents.md|SKILL.md
 graphify|skills/agents/references|references
 guizang-ppt-skill|SKILL.md|SKILL.md
