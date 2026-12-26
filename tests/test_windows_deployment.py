@@ -1995,7 +1995,7 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertEqual(plan["profile"], "windows-remote-compute")
         self.assertEqual(plan["mirror"], "tuna")
         self.assertEqual(plan["settings"]["primaryShell"], "nu")
-        self.assertEqual(plan["settings"]["secondaryShells"], ["git-bash"])
+        self.assertEqual(plan["settings"]["secondaryShells"], ["git-bash", "powershell", "pwsh", "cmd"])
         self.assertFalse(plan["settings"]["systemChanges"])
         self.assertFalse(plan["settings"]["loginShellChanges"])
         for tool in ("pixi", "bun", "atuin", "rtk", "nu", "uv", "zoxide", "tspin", "hx", "jq", "pi", "opencode", "claude", "codex", "mcode", "codegraph"):
@@ -2197,6 +2197,7 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertRegex(exceptions['bun']['sha256'], r'^[a-f0-9]{64}$')
         self.assertEqual(exceptions['atuin']['version'], windows_assets()['atuin']['version'])
         self.assertIn('git-bash', exceptions)
+        self.assertEqual(exceptions['clink']['entry'], 'clink_x64.exe')
         self.assertTrue({'ya', 'yazi', '7z', 'pdftoppm', 'ffmpeg', 'ffprobe', 'chafa',
                          'resvg', 'magick', 'jq'}.issubset(plan['tools']))
         for item in exceptions.values():

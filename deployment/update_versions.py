@@ -54,7 +54,7 @@ MANAGER_ROW_RE = re.compile(
 WINDOWS_ASSETS = {
     "pixi": "pixi", "chezmoi": "chezmoi", "rustup": "rustup",
     "bun": "bun", "atuin": "atuin", "git-bash": "git-bash",
-    "helix": "helix", "jq": "jq",
+    "helix": "helix", "jq": "jq", "clink": "clink",
 }
 
 
@@ -517,7 +517,7 @@ def check(root: Path) -> dict[str, int]:
         raise VersionError(f"cannot read Windows asset catalog: {error}") from error
     assets = {item.get("name"): item for item in assets_list if isinstance(item, dict)}
     if set(assets) != set(WINDOWS_ASSETS):
-        raise VersionError("Windows asset catalog must contain exactly the eight declared managed exceptions")
+        raise VersionError("Windows asset catalog must contain exactly the declared managed exceptions")
     for name, asset in assets.items():
         if not isinstance(asset.get("url"), str) or not asset["url"].startswith("https://"):
             raise VersionError(f"Windows asset {name} must use HTTPS")

@@ -675,7 +675,10 @@ try {
                 gatewayReason = 'the Windows adapter installs the CLI; it does not wire the model gateway, the providers, or the clients'
                 reason = $magpie.reason
             }
-            settings = [ordered]@{ mode = 'copy'; primaryShell = 'nu'; secondaryShells = @('git-bash'); systemChanges = $false; loginShellChanges = $false }
+            settings = [ordered]@{
+                mode = 'copy'; primaryShell = 'nu'; secondaryShells = @('git-bash', 'powershell', 'pwsh', 'cmd')
+                systemChanges = $false; loginShellChanges = $false
+            }
         }
         $result | ConvertTo-Json -Depth 12
         exit 0
@@ -684,6 +687,9 @@ try {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and -not $EntryParameters.ContainsKey('TargetHome')) { Stop-Deployment 'foreign rendering requires an explicitly isolated TargetHome' }
     $script:InitialPath = $env:PATH
     $script:Step = 'validate-state'
+    if ($steps.Contains('apply-source')) {
+        . (Join-Path $Source 'deployment/windows-starship.ps1')
+    }
     if ($script:ReleaseUpdateScope) {
         # A manager-scoped update validates only the manager and receipt paths
         # it can write. Unrelated device state is not this run's guard, so an

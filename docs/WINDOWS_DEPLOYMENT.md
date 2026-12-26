@@ -15,13 +15,14 @@ The platform is native Windows; its host role defaults to workstation. Explicit
 profile/component selections override environment selections and conflicts fail
 before writing. Windows ARM, Unix-only bundles, relative homes, source-as-home,
 and symlink/reparse write paths are rejected. Use `bootstrap.sh` inside WSL for
-the complete Nushell/Bash/Zsh environment. Native Windows supplies Nushell and
-PortableGit's Git Bash. Ordinary deployment changes neither system PATH, account
+the complete Nushell/Bash/Zsh environment. Native Windows supplies Nushell,
+PortableGit's Git Bash and [Starship launchers for PowerShell and CMD](WINDOWS_STARSHIP.md).
+Ordinary deployment changes neither system PATH, account
 login shell, registry, Known Folder registration, nor driver/toolchain settings.
 
 When upgrading an existing Windows install, run a full bootstrap with your
 usual profile and bundles before the next `dotfiles-agents update`. This
-installs the preview tools and refreshes the shared Git Bash
+installs the preview tools and Clink and refreshes the shared Git Bash
 environment. `-ApplyOnly` refreshes the configuration without installing
 the new tools. A targeted agent update [checks the existing shell
 environment](AGENT_INSTALLATION.md#updating-a-client-cli) and preserves it
@@ -61,6 +62,10 @@ paths. Managed Git Bash is on PATH after Pixi; Pixi remains the exposed Git owne
 Kimi and Claude receive supported Git Bash environment overrides. Pi receives
 a missing-default `shellPath`, preserving an explicit device choice.
 
+Under `%USERPROFILE%\.local\bin`, run `dotfiles-powershell.cmd`,
+`dotfiles-pwsh.cmd` (with PowerShell 7 installed), or `dotfiles-cmd.cmd`.
+A full install supplies portable Clink for CMD. The `desktop` bundle adds
+Windows Terminal profiles and the [Mocha color scheme](CATPPUCCIN.md).
 Orca installation, [SSH discovery and WSL 2 pairing](ORCA.md#ssh-and-wsl-hosts-in-the-windows-app)
 use the separate Orca adapter.
 

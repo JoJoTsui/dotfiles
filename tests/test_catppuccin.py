@@ -72,6 +72,8 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertEqual(starship["palette"], "catppuccin_mocha")
         self.assertEqual(starship["palettes"][starship["palette"]], MOCHA)
         self.assertIn("bg:mauve", starship["shell"]["style"])
+        for shell in ("powershell", "pwsh", "cmd"):
+            self.assertTrue(starship["shell"][f"{shell}_indicator"])
 
     def test_shell_and_cli_theme_assets_use_the_official_palette(self):
         nu = text("dot_config/nushell/catppuccin_mocha.nu")

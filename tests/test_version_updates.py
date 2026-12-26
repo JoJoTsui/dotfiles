@@ -69,7 +69,7 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertEqual(counts["commonEnvironments"], 76)
         self.assertEqual(counts["commonPins"], 77)
         self.assertEqual(counts["bundlePins"], 43)
-        self.assertEqual(counts["windowsAssets"], 8)
+        self.assertEqual(counts["windowsAssets"], 9)
         self.assertEqual(common_versions(SOURCE)["codex"], agent_rows(SOURCE)["codex"]["version"])
 
     def test_node_engine_ranges_cover_supported_npm_forms_and_reject_unknown_syntax(self):
@@ -467,7 +467,7 @@ class VersionUpdateTests(unittest.TestCase):
         assets = json.loads((self.root / "deployment/windows-assets.json").read_text())
         pixi = next(asset for asset in assets if asset["name"] == "pixi")
         self.assertEqual(pixi["version"], "0.82.0")
-        self.assertEqual(check(self.root)["windowsAssets"], 8)
+        self.assertEqual(check(self.root)["windowsAssets"], 9)
 
     def test_invalid_candidate_does_not_change_source_files(self):
         original = (self.root / "deployment/common-tools.tsv").read_bytes()

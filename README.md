@@ -44,8 +44,8 @@ simulated homes. See [the deployment boundary](docs/DEPLOYMENT_BOUNDARY.md)
 for the adapter contract and isolated verification.
 
 Native Windows uses `./bootstrap.ps1 -Profile windows-workstation` from
-PowerShell 5.1 or newer. Its managed shells are Nushell and PortableGit's Git
-Bash. WSL supplies the full trio.
+PowerShell 5.1 or newer. It provides Nushell, Git Bash and
+[Starship launchers for PowerShell and CMD](docs/WINDOWS_STARSHIP.md).
 See [Windows deployment](docs/WINDOWS_DEPLOYMENT.md) for native paths and
 [Orca on Windows](docs/ORCA.md#ssh-and-wsl-hosts-in-the-windows-app) to set up
 remote SSH projects and local WSL 2 hosts.

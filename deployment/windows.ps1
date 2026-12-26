@@ -346,10 +346,10 @@ function Invoke-Tool([string]$Executable, [string[]]$Arguments, [switch]$Quiet, 
     if (-not $Quiet) { [Console]::Out.Write($output) }
     return $output
 }
-function Write-Utf8([string]$Path, [string]$Text) {
+function Write-Utf8([string]$Path, [string]$Text, [switch]$Bom) {
     Assert-SafePath $Path
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
-    [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($Bom.IsPresent))
 }
 function Test-PrivateAcl([string]$Path, $DesiredAcl) {
     # The deployment writes one protected DACL that grants the current account
@@ -1295,7 +1295,8 @@ if (!$env:NPM_CONFIG_GLOBALCONFIG -and !(Test-Path -LiteralPath (Join-Path $env:
         $environmentScript += "`n"
     }
     $environmentScript += '$dotfilesInheritedPath = $env:PATH; $env:PATH = @((Join-Path $env:BUN_INSTALL ''bin''), (Join-Path $env:HOME ''.local/bin''), (Join-Path $env:PIXI_HOME ''bin''), (Join-Path $env:CARGO_HOME ''bin''), (Join-Path $env:XDG_DATA_HOME ''dotfiles/git-bash/bin'')) -join '';''; $env:PATH += '';'' + $dotfilesInheritedPath; Remove-Variable dotfilesInheritedPath' + "`n"
-    Write-Utf8 (Join-Path $roots.config 'dotfiles/windows-env.ps1') $environmentScript
+    # Windows PowerShell 5.1 needs the BOM to read non-ASCII home paths.
+    Write-Utf8 (Join-Path $roots.config 'dotfiles/windows-env.ps1') $environmentScript -Bom
     $literalConfig = (Join-Path $roots.config 'dotfiles/windows-env.ps1').Replace("'", "''")
     Write-Utf8 (Join-Path $TargetHome '.local/bin/dotfiles-shell.ps1') (". '$literalConfig'`n" + '& (Join-Path $env:PIXI_HOME ''bin/nu.exe'') @args; exit $LASTEXITCODE' + "`n")
     Write-Utf8 (Join-Path $TargetHome '.local/bin/dotfiles-history.ps1') (". '$literalConfig'`n" + '& (Join-Path $env:PIXI_HOME ''bin/python.exe'') (Join-Path $env:HOME ''.local/lib/dotfiles/history.py'') @args; exit $LASTEXITCODE' + "`n")
@@ -1303,11 +1304,21 @@ if (!$env:NPM_CONFIG_GLOBALCONFIG -and !(Test-Path -LiteralPath (Join-Path $env:
     foreach ($name in @('dotfiles-shell', 'dotfiles-history', 'dotfiles-git-bash')) {
         Write-Utf8 (Join-Path $TargetHome ".local/bin/$name.cmd") ("@echo off`r`npowershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File `"%~dp0$name.ps1`" %*`r`nexit /b %errorlevel%`r`n")
     }
+    Write-WindowsStarshipLaunchers
     # The managed shell exists now, so the terminal can start it.
     Set-WindowsTerminalManagedShell
 }
 function Set-ChezmoiArguments([string]$ConfigDirectory = (Join-Path $roots.config 'chezmoi')) {
-    $script:ChezmoiArguments = @('--source', $Source, '--destination', $TargetHome, '--config', (Join-Path $ConfigDirectory 'chezmoi.toml'), '--cache', (Join-Path $roots.cache 'chezmoi'), '--persistent-state', (Join-Path $ConfigDirectory 'chezmoistate.boltdb'), '--no-tty', '--force')
+    $cacheRoot = $roots.cache
+    # Chezmoi 2.73.3 parses this path as a URL. Use the same directory's
+    # short name when an unescaped percent would break its HTTP cache.
+    if ($cacheRoot.Contains('%')) {
+        $cacheRoot = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($cacheRoot).ShortPath
+        if (-not $cacheRoot -or $cacheRoot.Contains('%')) {
+            Stop-Deployment 'Chezmoi needs a cache path without % or a Windows short name'
+        }
+    }
+    $script:ChezmoiArguments = @('--source', $Source, '--destination', $TargetHome, '--config', (Join-Path $ConfigDirectory 'chezmoi.toml'), '--cache', (Join-Path $cacheRoot 'chezmoi'), '--persistent-state', (Join-Path $ConfigDirectory 'chezmoistate.boltdb'), '--no-tty', '--force')
 }
 function Initialize-Chezmoi {
     Invoke-Tool $script:Chezmoi (@($script:ChezmoiArguments) + @('init', '--data=false')) -Quiet | Out-Null
@@ -2247,6 +2258,7 @@ function Install-Common {
     $script:Step = 'install-common.pixi-sync'
     Invoke-Tool $script:Pixi @('global', 'sync') -Quiet | Out-Null
     foreach ($name in @('bun', 'atuin', 'git-bash', 'helix', 'jq', 'rustup')) { Install-Asset $name }
+    Install-WindowsStarshipClink
     Copy-RegularTree (Join-Path $roots.bun 'bin/bun.exe') (Join-Path $roots.pixi 'bin/bun.exe')
     Copy-RegularTree (Join-Path $roots.data 'dotfiles/helix/hx.exe') (Join-Path $roots.pixi 'bin/hx.exe')
     $env:HELIX_RUNTIME = Join-Path $roots.data 'dotfiles/helix/runtime'

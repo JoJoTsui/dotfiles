@@ -170,6 +170,9 @@ min_time_to_notify = 45000
 [shell]
 bash_indicator = ''
 nu_indicator = ''
+powershell_indicator = 'PS'
+pwsh_indicator = 'pwsh'
+cmd_indicator = 'CMD'
 unknown_indicator = '*'
 style = "bg:mauve fg:crust"
 format = '[ $indicator]($style)'

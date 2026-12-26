@@ -1,0 +1,11 @@
+clink.autoupdate = off
+color.input = sgr 38;2;205;214;244
+color.cmd = sgr 38;2;137;180;250
+color.executable = sgr 38;2;137;180;250
+color.arg = sgr 38;2;166;227;161
+color.flag = sgr 38;2;250;179;135
+color.cmdsep = sgr 38;2;148;226;213
+color.cmdredir = sgr 38;2;148;226;213
+color.suggestion = sgr 38;2;127;132;156
+color.selection = sgr 38;2;205;214;244;48;2;88;91;112
+color.unrecognized = sgr 38;2;243;139;168
