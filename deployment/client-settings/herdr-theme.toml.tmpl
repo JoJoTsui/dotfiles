@@ -1,0 +1,2 @@
+{{- $settings := include "dot_config/herdr/config.toml" | fromToml -}}
+{{ dict "theme" $settings.theme | toToml }}

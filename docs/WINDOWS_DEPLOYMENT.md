@@ -66,6 +66,7 @@ Under `%USERPROFILE%\.local\bin`, run `dotfiles-powershell.cmd`,
 `dotfiles-pwsh.cmd` (with PowerShell 7 installed), or `dotfiles-cmd.cmd`.
 A full install supplies portable Clink for CMD. The `desktop` bundle adds
 Windows Terminal profiles and the [Mocha color scheme](CATPPUCCIN.md).
+It also seeds the portable Orca terminal theme when no settings file exists.
 Orca installation, [SSH discovery and WSL 2 pairing](ORCA.md#ssh-and-wsl-hosts-in-the-windows-app)
 use the separate Orca adapter.
 

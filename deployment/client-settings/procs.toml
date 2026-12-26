@@ -1,0 +1,25 @@
+# Procs requires columns even for a style-only config. Keep its default layout.
+columns = [
+  { kind = "Pid", style = "Yellow", numeric_search = true, align = "Left" },
+  { kind = "User", style = "Green", nonnumeric_search = true, align = "Left" },
+  { kind = "Separator", style = "BrightBlack", align = "Left" },
+  { kind = "Tty", style = "White", align = "Left" },
+  { kind = "UsageCpu", style = "ByPercentage", align = "Right" },
+  { kind = "UsageMem", style = "ByPercentage", align = "Right" },
+  { kind = "CpuTime", style = "Cyan", align = "Left" },
+  { kind = "MultiSlot", style = "ByUnit", align = "Right" },
+  { kind = "Separator", style = "BrightBlack", align = "Left" },
+  { kind = "Command", style = "White", nonnumeric_search = true, align = "Left" },
+]
+
+[style]
+header = "Magenta"
+unit = "Blue"
+tree = "Cyan"
+
+[style.by_percentage]
+color_000 = "Blue"
+color_025 = "Green"
+color_050 = "Yellow"
+color_075 = "Red"
+color_100 = "BrightRed"

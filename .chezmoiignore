@@ -44,12 +44,25 @@ clash
 .config/yazi/yazi.toml
 .config/lazygit/config.yml
 .config/lsd/config.yaml
+.config/lsd/colors.yaml
+.config/bottom/bottom.toml
+.config/fastfetch/config.jsonc
+.config/tealdeer/config.toml
+.config/navi/config.yaml
+.config/procs/config.toml
+{{- if or (lstat (joinPath .chezmoi.homeDir ".lesskey")) (lstat (joinPath .chezmoi.homeDir "_lesskey")) }}
+# The XDG path takes precedence over a personal pager keymap.
+.config/lesskey
+{{- end }}
 .pi/agent/settings.json
 .pi/agent/themes/catppuccin-mocha.json
 .pi/agent/models-store.json
 # Magpie owns Pi's model catalog: it generates the provider block and the
 # group model entry from the routing group the deployment selects.
 .pi/agent/models.json
+{{- if or (not (has "desktop" .bundles)) (ne .platform "windows") }}
+.orca
+{{- end }}
 # The Ghostty configuration follows the platform where the deployment manages
 # the terminal; the XDG path is the one Ghostty reads.
 {{- if ne .platform "macos" }}
@@ -58,14 +71,22 @@ clash
 # Optional developer/bio payloads accompany their selected bundle.
 {{- if not (has "developer" .bundles) }}
 .config/herdr
-.config/zellij
-.config/gitui
 .config/fish
 .config/nvim
+.tcshrc
+{{- else if lstat (joinPath .chezmoi.homeDir ".cshrc") }}
+# Tcsh falls back to .cshrc. Do not hide that device startup file.
+.tcshrc
 {{- end }}
-{{- if not (has "developer-portable" .bundles) }}
-.config/lazygit
-.config/lsd
+{{- if not (has .platform (list "linux" "wsl")) }}
+.config/gitui
+.config/zellij
+{{- else if and (not (has "developer" .bundles)) (lstat (joinPath .chezmoi.homeDir ".config/zellij/config.kdl")) }}
+# Keep an existing layout when only the common tools are selected.
+.config/zellij
+{{- end }}
+{{- if ne .platform "windows" }}
+.config/dotfiles/windows-terminal-env.ps1
 {{- end }}
 {{- if not (has "bio" .bundles) }}
 .local/bin/fetchChromSizes

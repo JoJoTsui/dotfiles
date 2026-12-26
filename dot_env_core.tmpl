@@ -12,13 +12,14 @@ if command -v cygpath >/dev/null 2>&1; then
     _dotfiles_native_home=$(cygpath -m "$HOME")
 fi
 {{ end -}}
-{{- $defaults := .sharedShell.defaults -}}
+{{- $defaults := concat .sharedShell.defaults .sharedShell.terminalDefaults -}}
 {{- range $name, $key := .mirrorEnv -}}
 {{- if and (hasKey (index $.mirrors $.mirror) $key) (or (ne $.platform "windows") (not (contains "BREW_" $name))) -}}
 {{- $defaults = append $defaults (dict "name" $name "mirror" $key) -}}
 {{- end -}}
 {{- end -}}
 {{- if eq .platform "windows" -}}{{- $defaults = concat $defaults .sharedShell.windowsDefaults -}}{{- end -}}
+{{- if eq .platform "macos" -}}{{- $defaults = concat $defaults .sharedShell.macosDefaults -}}{{- end -}}
 {{- if (get . "t9kJobs") -}}
 {{- $kept := list -}}
 {{- range $entry := $defaults -}}{{- if not (get $entry "skipOnT9k") -}}{{- $kept = append $kept $entry -}}{{- end -}}{{- end -}}

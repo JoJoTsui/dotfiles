@@ -26,5 +26,12 @@ json|zed-settings.json|.config/zed/settings.json|zed-settings|desktop|-|yes
 toml|helix-settings.toml|.config/helix/config.toml|helix-settings||-|yes
 toml|yazi.toml|.config/yazi/yazi.toml|yazi||-|yes
 toml|yazi-theme.toml|.config/yazi/theme.toml|yazi-theme||-|yes
-yaml|lazygit-settings.yml|.config/lazygit/config.yml|lazygit-settings|developer-portable|-|yes
-yaml|lsd-settings.yaml|.config/lsd/config.yaml|lsd-settings|developer-portable|-|yes
+yaml|lazygit-settings.yml|.config/lazygit/config.yml|lazygit-settings||-|yes
+yaml|lsd-settings.yaml|.config/lsd/config.yaml|lsd-settings||-|yes
+yaml|lsd-colors.yaml|.config/lsd/colors.yaml|lsd-colors||-|yes
+toml|herdr-theme.toml.tmpl|.config/herdr/config.toml|herdr-theme||-|yes
+toml|bottom.toml|.config/bottom/bottom.toml|bottom||-|yes
+jsonc|fastfetch.jsonc|.config/fastfetch/config.jsonc|fastfetch|developer|-|yes
+toml|tealdeer.toml|.config/tealdeer/config.toml|tealdeer|developer|-|yes
+yaml|navi.yaml|.config/navi/config.yaml|navi|developer|-|yes
+toml|procs.toml|.config/procs/config.toml|procs|developer|-|yes

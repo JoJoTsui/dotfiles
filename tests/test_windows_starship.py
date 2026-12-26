@@ -49,6 +49,7 @@ class WindowsStarshipTests(unittest.TestCase):
         self.assertTrue((self.home / ".config/starship.toml").is_file())
         self.assertTrue((self.home / ".config/dotfiles/starship/start.ps1").is_file())
         self.assertTrue((self.home / ".local/state/dotfiles/clink/default_settings").is_file())
+        self.assertFalse((self.home / ".orca/settings.json").exists())
         for path in (self.home / "AppData/Local/Packages").glob("Microsoft.WindowsTerminal*/LocalState/settings.json"):
             self.assertNotIn("(Starship)", path.read_text(encoding="utf-8-sig"))
 
@@ -78,6 +79,10 @@ class WindowsStarshipTests(unittest.TestCase):
         clink.write_text("-- device prompt\n")
 
         self.apply("desktop")
+        orca = self.home / ".orca/settings.json"
+        self.assertEqual(json.loads(orca.read_text())["terminal.darkTheme"], "Catppuccin Mocha")
+        device_orca = '{\n  // local preference\n  "terminal.darkTheme": "Nord",\n}\n'
+        orca.write_text(device_orca)
         settings = json.loads(terminal.read_text(encoding="utf-8-sig"))
         profiles = settings["profiles"]["list"]
         self.assertIn(device, profiles)
@@ -94,6 +99,7 @@ class WindowsStarshipTests(unittest.TestCase):
         self.assertEqual(json.loads(terminal.read_text(encoding="utf-8-sig")), settings)
         self.assertEqual(personal.read_text(), "Write-Output 'device profile'\n")
         self.assertEqual(clink.read_text(), "-- device prompt\n")
+        self.assertEqual(orca.read_text(), device_orca)
 
     def test_clink_checks_archive_members_and_running_version_before_reuse(self):
         release = next(row for row in json.loads((SOURCE / "deployment/windows-assets.json").read_text())

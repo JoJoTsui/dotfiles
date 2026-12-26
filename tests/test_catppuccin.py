@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -51,7 +52,11 @@ def load_toml(relative):
 
 class CatppuccinSourceTests(unittest.TestCase):
     def test_shared_shell_terminal_and_prompt_are_mocha(self):
-        defaults = {entry["name"]: entry for entry in load_toml(".chezmoidata.toml")["sharedShell"]["defaults"]}
+        defaults = {entry["name"]: entry for entry in load_toml(".chezmoidata.toml")["sharedShell"]["terminalDefaults"]}
+        self.assertEqual(defaults["RIPGREP_CONFIG_PATH"]["suffix"], "ripgrep/mocha")
+        self.assertEqual(defaults["GLAMOUR_STYLE"]["suffix"], "glamour/mocha.json")
+        self.assertEqual(defaults["GLOW_STYLE"]["suffix"], defaults["GLAMOUR_STYLE"]["suffix"])
+        self.assertEqual(len(defaults["JQ_COLORS"]["value"].split(":")), 8)
         self.assertEqual(defaults["BAT_THEME"]["value"], "Catppuccin Mocha")
         self.assertEqual(defaults["BAT_CONFIG_DIR"]["suffix"], "bat")
         self.assertEqual(defaults["TAILSPIN_THEME"]["suffix"], "tailspin/theme.toml")
@@ -72,7 +77,7 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertEqual(starship["palette"], "catppuccin_mocha")
         self.assertEqual(starship["palettes"][starship["palette"]], MOCHA)
         self.assertIn("bg:mauve", starship["shell"]["style"])
-        for shell in ("powershell", "pwsh", "cmd"):
+        for shell in ("powershell", "pwsh", "cmd", "fish", "tcsh", "zsh"):
             self.assertTrue(starship["shell"][f"{shell}_indicator"])
 
     def test_shell_and_cli_theme_assets_use_the_official_palette(self):
@@ -98,7 +103,7 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertIn("syntax-theme = Catppuccin Mocha", delta)
         self.assertIn("features = catppuccin-mocha", text("dot_gitconfig"))
         self.assertIn("theme: custom", text("deployment/client-settings/lsd-settings.yaml"))
-        lsd_colors = text("dot_config/lsd/colors.yaml")
+        lsd_colors = text("deployment/client-settings/lsd-colors.yaml")
         self.assertIn('user: "#cba6f7"', lsd_colors)
         self.assertIn('default: "#cdd6f4"', lsd_colors)
         tailspin = load_toml("dot_config/tailspin/theme.toml")
@@ -124,7 +129,7 @@ class CatppuccinSourceTests(unittest.TestCase):
         self.assertIn("markedBaseCommitFgColor:\n      - '#1e1e2e'", lazygit)
         self.assertIn(MOCHA["surface0"], lazygit)
         self.assertIn(MOCHA["mauve"], lazygit)
-        gitui = text("dot_config/gitui/theme.ron")
+        gitui = text("dot_config/gitui/create_theme.ron")
         self.assertIn(f'selection_bg: Some("{MOCHA["surface2"]}")', gitui)
         self.assertIn(f'command_fg: Some("{MOCHA["text"]}")', gitui)
         self.assertIn("fish_config theme choose catppuccin-mocha --color-theme=dark",
@@ -237,6 +242,16 @@ class CatppuccinSourceTests(unittest.TestCase):
             colors = {value.lower() for value in _hex_values(load_json(relative))}
             self.assertTrue(colors <= allowed, (relative, sorted(colors - allowed)))
 
+    def test_terminal_styles_use_the_shared_palette(self):
+        for path, style in (
+            ("bottom", load_toml("deployment/client-settings/bottom.toml")["styles"]),
+            ("glamour", load_json("dot_config/glamour/mocha.json")),
+            ("fastfetch", load_json("deployment/client-settings/fastfetch.jsonc")),
+        ):
+            colors = set(_hex_values(style))
+            self.assertIn(MOCHA["mauve"], colors, path)
+            self.assertLessEqual(colors, set(MOCHA.values()), path)
+
     def test_agent_highlights_assign_the_same_roles_to_mocha_colors(self):
         pi = load_json("deployment/client-settings/pi-theme.json")
         pi_colors = {key: pi["vars"].get(value, value) for key, value in pi["colors"].items()}
@@ -261,7 +276,7 @@ def _hex_values(value):
     elif isinstance(value, list):
         for item in value:
             yield from _hex_values(item)
-    elif isinstance(value, str) and value.startswith("#"):
+    elif isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         yield value
 
 
@@ -288,10 +303,10 @@ class CatppuccinDeploymentTests(unittest.TestCase):
             "DOTFILES_CHEZMOI_BIN": CHEZMOI,
         }
 
-    def deploy(self, bundles="developer,developer-portable,desktop"):
+    def deploy(self, bundles="developer,developer-portable,desktop", platform="linux", arch="x86_64"):
         result = subprocess.run(
             ["/bin/bash", str(SOURCE / "bootstrap.sh"), "--home", str(self.home),
-             "--class", "linux", "--arch", "x86_64", "--apply-only", "--bundles", bundles],
+             "--platform", platform, "--arch", arch, "--apply-only", "--bundles", bundles],
             env=self.env, capture_output=True, text=True, timeout=90, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -462,21 +477,148 @@ class CatppuccinDeploymentTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), "dark")
 
-    def test_optional_editor_and_developer_themes_stay_inside_their_bundles(self):
+    def test_macos_native_nu_loads_the_palette_and_lazygit_defaults_on_both_architectures(self):
+        for arch in ("x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                self.home = self.root / f"mac {arch}"
+                self.home.mkdir()
+                self.deploy(bundles="none", platform="macos", arch=arch)
+                support = self.home / "Library/Application Support"
+                native = support / "nushell"
+                self.assertTrue((native / "catppuccin_mocha.nu").is_file())
+                self.assertTrue((self.home / ".config/yazi/yazi.toml").is_file())
+                self.assertFalse((self.home / ".config/gitui/theme.ron").exists())
+                self.assertFalse((self.home / ".config/zellij/config.kdl").exists())
+                command = '[$env.LG_BASE_CONFIG_FILE $env.config.color_config.string] | to json'
+                output = subprocess.check_output(
+                    [NU, "--config", str(native / "config.nu"), "--env-config", str(native / "env.nu"), "-c", command],
+                    env=dict(self.env, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config")),
+                    text=True, timeout=30)
+                lazygit, style = json.loads(output)
+                self.assertEqual(Path(lazygit), support / "lazygit/config.yml")
+                self.assertIn(MOCHA["mauve"], Path(lazygit).read_text())
+                self.assertIn(style, MOCHA.values())
+
+    def test_common_palette_preserves_existing_pane_layouts_and_colors(self):
+        files = {
+            ".lesskey": "#env\nLESS = -i\n",
+            ".config/herdr/config.toml": '[theme]\nname = "nord"\n',
+            ".config/zellij/config.kdl": 'theme "nord"\n',
+            ".config/gitui/theme.ron": '(command_fg: Some("Blue"))\n',
+            ".config/lsd/colors.yaml": 'user: "#000000"\n',
+        }
+        for relative, content in files.items():
+            path = self.home / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        self.deploy(bundles="none")
+        self.assertFalse((self.home / ".config/lesskey").exists())
+        for relative, content in files.items():
+            if relative.endswith(".yaml"):
+                self.assertIn("#000000", (self.home / relative).read_text())
+            else:
+                self.assertEqual((self.home / relative).read_text(), content)
+
+    def test_switching_to_a_named_theme_releases_only_unchanged_defaults(self):
+        self.deploy(bundles="none")
+        bottom = self.home / ".config/bottom/bottom.toml"
+        edited = bottom.read_text().replace("[styles]", '[styles]\ntheme = "nord"')
+        bottom.write_text(edited.replace('selected_border_colour = "#cba6f7"', 'selected_border_colour = "#123456"'))
+        herdr = self.home / ".config/herdr/config.toml"
+        edited = re.sub(r'\bname = "catppuccin"', 'name = "nord"', herdr.read_text())
+        self.assertEqual(tomllib.loads(edited)["theme"]["name"], "nord")
+        herdr.write_text(edited)
+        self.deploy(bundles="none")
+        styles = tomllib.loads(bottom.read_text())["styles"]
+        self.assertEqual(styles, {"theme": "nord", "widgets": {"selected_border_colour": "#123456"}})
+        self.assertEqual(tomllib.loads(herdr.read_text())["theme"], {"name": "nord"})
+
+    def test_developer_terminal_settings_work_with_installed_tools(self):
+        self.deploy(bundles="developer")
+        for relative in (
+            ".tcshrc", ".config/fish/conf.d/dotfiles-terminal.fish", ".config/fastfetch/config.jsonc",
+            ".config/tealdeer/config.toml", ".config/navi/config.yaml", ".config/procs/config.toml",
+        ):
+            self.assertTrue((self.home / relative).is_file(), relative)
+        page = self.home / "sample.md"
+        page.write_text("# demo\n\n> A description.\n\n- Try this command:\n\n`demo {{value}}`\n")
+        for tool, arguments, expected in (
+            ("fastfetch", ["--structure", "os", "--logo", "none", "--pipe", "false"], "38;2;203;166;247"),
+            ("tldr", ["--no-auto-update", "--color", "always", "-f", str(page)], "38;2;166;227;161"),
+            ("procs", ["--color", "always", "--pager", "disable", "dotfiles-no-such-process"], "\x1b[35mPID"),
+            ("tcsh", ["-c", "echo noninteractive"], "noninteractive"),
+        ):
+            binary = shutil.which(tool)
+            if binary:
+                with self.subTest(tool=tool):
+                    result = subprocess.run([binary, *arguments], env=self.env, cwd=self.home, capture_output=True,
+                                            text=True, timeout=20, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(expected, result.stdout)
+
+    def test_common_tools_get_their_themes_without_optional_bundles(self):
         self.deploy(bundles="none")
         for relative in (
             ".config/zed/settings.json", ".config/fish/conf.d/catppuccin-mocha.fish",
             ".config/nvim/after/plugin/catppuccin-mocha.lua",
-            ".config/lazygit/config.yml", ".config/lsd/config.yaml", ".config/lsd/colors.yaml",
-            ".config/gitui/theme.ron",
+            ".config/fastfetch/config.jsonc", ".config/tealdeer/config.toml", ".config/navi/config.yaml",
+            ".config/procs/config.toml", ".tcshrc",
         ):
             self.assertFalse((self.home / relative).exists(), relative)
         for relative in (
             ".config/yazi/theme.toml", ".config/yazi/yazi.toml",
+            ".config/bottom/bottom.toml", ".config/glamour/mocha.json", ".config/ripgrep/mocha",
             ".config/yazi/flavors/catppuccin-mocha.yazi/flavor.toml",
             ".config/yazi/plugins/dotfiles-office.yazi/main.lua",
+            ".config/lazygit/config.yml", ".config/lsd/config.yaml", ".config/lsd/colors.yaml",
+            ".config/gitui/theme.ron", ".config/lesskey",
         ):
             self.assertTrue((self.home / relative).is_file(), relative)
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("script"), "needs util-linux script")
+    def test_pager_colors_terminal_output_and_preserves_git_options(self):
+        pager = shutil.which("less")
+        if not pager or int(subprocess.check_output([pager, "--version"]).split()[1]) < 710:
+            self.skipTest("needs the managed less pager")
+        self.deploy(bundles="none")
+        sample = self.home / "sample"
+        sample.write_text("one line\n")
+        env = dict(self.env, PATH=f"{Path(pager).parent}:{self.env['PATH']}", LESS="FRX")
+        # Git's F flag exits on a short file without waiting for a keystroke.
+        screen = subprocess.check_output(
+            ["script", "-qec", "less -N sample", "/dev/null"], cwd=self.home, env=env,
+            stdin=subprocess.DEVNULL, timeout=10)
+        self.assertIn(b"\x1b[34m1", screen)
+        self.assertEqual(subprocess.check_output([pager, "-N", sample], env=env, timeout=10), sample.read_bytes())
+
+    def test_shell_palette_reaches_the_tools_and_leaves_pipes_plain(self):
+        self.deploy(bundles="none")
+        variables = ["JQ_COLORS", "EZA_COLORS", "RIPGREP_CONFIG_PATH", "GLAMOUR_STYLE", "GLOW_STYLE"]
+        values = subprocess.check_output(
+            ["/bin/sh", "-c", '. "$HOME/.env_core"; printf "%s\\n" ' + " ".join(f'"${name}"' for name in variables)],
+            env=self.env, text=True).splitlines()
+        self.assertEqual(json.loads(self.nu("[" + " ".join(f"$env.{name}" for name in variables) + "] | to json")), values)
+        env = dict(self.env, **dict(zip(variables, values)))
+        for var in ("GLAMOUR_STYLE", "GLOW_STYLE", "RIPGREP_CONFIG_PATH"):
+            self.assertTrue(Path(env[var]).is_file(), var)
+        for tool, flags, data, color in (
+            ("jq", ["-C", "."], '{"key":"value"}', "38;2;137;180;250"),
+            ("rg", ["--color=always", "needle"], "needle", "38;2;243;139;168"),
+            ("eza", ["--color=always", "-ld", str(self.home)], "", "38;2;148;226;213"),
+        ):
+            binary = shutil.which(tool)
+            if not binary:
+                continue
+            with self.subTest(tool=tool):
+                result = subprocess.run([binary, *flags], input=data, env=env, capture_output=True, text=True,
+                                        timeout=10, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(color, result.stdout)
+                plain = subprocess.check_output([binary, *flags[1:]], input=data, env=env, text=True, timeout=10)
+                self.assertNotIn("\x1b", plain)
+        self.assertEqual(subprocess.check_output(
+            ["/bin/sh", "-c", '. "$HOME/.env_core"; printf "%s" "$RIPGREP_CONFIG_PATH"'],
+            env=dict(env, RIPGREP_CONFIG_PATH="/device/colors"), text=True), "/device/colors")
 
     def test_commandcode_migrates_only_the_auto_theme_to_dark(self):
         settings = self.home / ".commandcode/config.json"
@@ -535,6 +677,7 @@ class CatppuccinDeploymentTests(unittest.TestCase):
             ".dsh-tui/theme.json": '{"theme":"device-theme","deviceSetting":true}\n',
             ".config/zed/settings.json": '{"theme":"device-theme","deviceSetting":true}\n',
             ".config/helix/config.toml": 'theme = "device-theme"\n[editor]\nline-number = "relative"\n',
+            ".config/bottom/bottom.toml": '[styles]\ntheme = "nord"\n[flags]\nbasic = true\n',
             ".config/yazi/theme.toml": (
                 '[flavor]\ndark = "device-theme"\nlight = "device-light"\n[manager]\nshow_hidden = true\n'),
             ".config/yazi/yazi.toml": (
@@ -576,6 +719,8 @@ class CatppuccinDeploymentTests(unittest.TestCase):
         self.assertEqual(yazi["flavor"]["dark"], "device-theme")
         self.assertEqual(yazi["flavor"]["light"], "device-light")
         self.assertTrue(yazi["manager"]["show_hidden"])
+        bottom = tomllib.loads((self.home / ".config/bottom/bottom.toml").read_text())
+        self.assertEqual(bottom, {"styles": {"theme": "nord"}, "flags": {"basic": True}})
         yazi_config = tomllib.loads((self.home / ".config/yazi/yazi.toml").read_text())
         self.assertEqual(yazi_config["preview"]["wrap"], "no")
         self.assertEqual(yazi_config["plugin"]["prepend_previewers"], [{"url": "*.mine", "run": "mine"}])

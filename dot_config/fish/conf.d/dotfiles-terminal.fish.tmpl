@@ -1,0 +1,16 @@
+if status is-interactive
+    set -q XDG_CONFIG_HOME; or set -gx XDG_CONFIG_HOME "$HOME/.config"
+{{- range .sharedShell.terminalDefaults }}
+{{- if get . "base" }}
+    set -q {{ .name }}; or set -gx {{ .name }} "${{ .base }}/{{ .suffix }}"
+{{- else }}
+    set -q {{ .name }}; or set -gx {{ .name }} '{{ .value }}'
+{{- end }}
+{{- end }}
+    if not set -q LS_COLORS; and type -q vivid
+        set -gx LS_COLORS (vivid generate catppuccin-mocha)
+    end
+    if type -q starship
+        starship init fish | source
+    end
+end

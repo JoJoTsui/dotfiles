@@ -1,0 +1,16 @@
+if ( $?prompt ) then
+    if ( ! $?XDG_CONFIG_HOME ) setenv XDG_CONFIG_HOME "$HOME/.config"
+{{- range .sharedShell.terminalDefaults }}
+{{- if get . "base" }}
+    if ( ! $?{{ .name }} ) setenv {{ .name }} "${{ .base }}/{{ .suffix }}"
+{{- else }}
+    if ( ! $?{{ .name }} ) setenv {{ .name }} '{{ .value }}'
+{{- end }}
+{{- end }}
+    if ( ! $?LS_COLORS ) then
+        where vivid >& /dev/null
+        if ( $status == 0 ) setenv LS_COLORS "`vivid generate catppuccin-mocha`"
+    endif
+    where starship >& /dev/null
+    if ( $status == 0 ) eval `starship init tcsh`
+endif

@@ -756,7 +756,7 @@ $TargetHome = $env:DOTFILES_TEST_TARGET_HOME
 function Stop-Deployment([string]$Message) { throw $Message }
 $Source = $env:DOTFILES_TEST_SOURCE
 $TargetHome = $env:DOTFILES_TEST_TARGET_HOME
-$roots = @{ appData = (Join-Path $TargetHome 'AppData/Roaming') }
+$roots = @{ appData = (Join-Path $TargetHome 'AppData/Roaming'); localAppData = (Join-Path $TargetHome 'AppData/Local') }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $Source $Relative))) {
@@ -784,6 +784,7 @@ $roots = @{
     cache = (Join-Path $TargetHome '.cache')
     state = (Join-Path $TargetHome '.local/state')
     appData = (Join-Path $TargetHome 'AppData/Roaming')
+    localAppData = (Join-Path $TargetHome 'AppData/Local')
 }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
@@ -1578,6 +1579,7 @@ $roots = @{
     cache = (Join-Path $TargetHome '.cache')
     state = (Join-Path $TargetHome '.local/state')
     appData = (Join-Path $TargetHome 'AppData/Roaming')
+    localAppData = (Join-Path $TargetHome 'AppData/Local')
 }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
@@ -1661,6 +1663,7 @@ $roots = @{
     cache = (Join-Path $TargetHome '.cache')
     state = (Join-Path $TargetHome '.local/state')
     appData = (Join-Path $TargetHome 'AppData/Roaming')
+    localAppData = (Join-Path $TargetHome 'AppData/Local')
 }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
@@ -2103,13 +2106,33 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.home / '.env_core').is_file())
         self.assertTrue((self.home / '.config/dotfiles/windows-env.ps1').is_file())
+        self.assertTrue((self.home / '.config/lesskey').is_file())
         roaming = self.home / 'AppData/Roaming'
         for relative in (
+            'nushell/catppuccin_mocha.nu', 'bottom/bottom.toml', 'lsd/config.yaml', 'lsd/colors.yaml',
             'yazi/config/yazi.toml', 'yazi/config/theme.toml', 'yazi/config/flavors/catppuccin-mocha.yazi/flavor.toml',
             'yazi/config/plugins/dotfiles-office.yazi/main.lua', 'yazi/config/plugins/dotfiles-office.yazi/preview.py',
         ):
             self.assertTrue((roaming / relative).is_file(), relative)
         self.assertIn('dotfiles-office', (roaming / 'yazi/config/yazi.toml').read_text())
+        script = self.root / 'check-shared-environment.ps1'
+        script.write_text(r"""
+$ErrorActionPreference = 'Stop'
+. (Join-Path $env:TEST_HOME '.config/dotfiles/windows-env.ps1')
+@($env:YAZI_FILE_ONE, $env:RIPGREP_CONFIG_PATH, $env:BAT_THEME, $env:JQ_COLORS, $env:GLAMOUR_STYLE, $env:LG_BASE_CONFIG_FILE) | ConvertTo-Json
+""")
+        env = dict(self.env, TEST_HOME=str(self.home), BAT_THEME='device-theme')
+        for key in ('YAZI_FILE_ONE', 'JQ_COLORS', 'RIPGREP_CONFIG_PATH', 'GLAMOUR_STYLE', 'LG_BASE_CONFIG_FILE'):
+            env.pop(key, None)
+        values = json.loads(subprocess.check_output(
+            [POWERSHELL, '-NoProfile', '-NonInteractive', '-File', str(script)],
+            cwd=self.root, env=env, text=True, timeout=20))
+        self.assertEqual(Path(values[0]), self.home / '.local/share/dotfiles/git-bash/usr/bin/file.exe')
+        self.assertEqual(Path(values[1]), self.home / '.config/ripgrep/mocha')
+        self.assertEqual(values[2], 'device-theme')
+        self.assertIn('38;2;137;180;250', values[3])
+        self.assertEqual(Path(values[4]), self.home / '.config/glamour/mocha.json')
+        self.assertEqual(Path(values[5]), self.home / 'AppData/Local/lazygit/config.yml')
 
     def test_apply_only_copies_native_discovery_and_preserves_device_content(self):
         chezmoi = os.environ.get('DOTFILES_TEST_CHEZMOI') or shutil.which('chezmoi')
@@ -2584,7 +2607,7 @@ Install-MagpieCli
 function Stop-Deployment([string]$Message) { throw $Message }
 $TargetHome = $env:DOTFILES_TEST_TARGET_HOME
 $Source = $env:DOTFILES_TEST_SOURCE
-$roots = @{ appData = (Join-Path $TargetHome 'AppData/Roaming') }
+$roots = @{ appData = (Join-Path $TargetHome 'AppData/Roaming'); localAppData = (Join-Path $TargetHome 'AppData/Local') }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $Source $Relative))) {
@@ -2750,6 +2773,9 @@ else { Assert-OwnedState }
                 _, _, target, policy = fields[:4]
                 target = {
                     '.config/helix/config.toml': 'AppData/Roaming/helix/config.toml',
+                    '.config/bottom/bottom.toml': 'AppData/Roaming/bottom/bottom.toml',
+                    '.config/lsd/config.yaml': 'AppData/Roaming/lsd/config.yaml',
+                    '.config/lsd/colors.yaml': 'AppData/Roaming/lsd/colors.yaml',
                     '.config/yazi/theme.toml': 'AppData/Roaming/yazi/config/theme.toml',
                     '.config/yazi/yazi.toml': 'AppData/Roaming/yazi/config/yazi.toml',
                     '.config/lazygit/config.yml': 'AppData/Local/lazygit/config.yml',

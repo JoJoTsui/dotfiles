@@ -41,6 +41,7 @@ function Get-SelectedClientSettings {
         $enabled = if ($row.columns.Count -gt 6 -and $row.columns[6]) { [string]$row.columns[6] } else { 'yes' }
         if ($enabled -notin @('yes', 'no')) { Stop-Deployment "invalid client settings enabled switch '$enabled'" }
         if ($enabled -eq 'no') { continue }
+        if ($row.columns[3] -eq 'herdr-theme') { continue }
         if ($bundle) {
             if ($bundle -notin @('bio', 'bio-extra', 'gpu', 'desktop', 'developer', 'developer-portable')) {
                 Stop-Deployment "unknown client settings bundle: $bundle"
@@ -57,6 +58,9 @@ function Get-SelectedClientSettings {
 function Get-ClientSettingsDestination($Row) {
     switch ([string]$Row.columns[2]) {
         '.config/helix/config.toml' { return (Join-Path $roots.appData 'helix/config.toml') }
+        '.config/bottom/bottom.toml' { return (Join-Path $roots.appData 'bottom/bottom.toml') }
+        '.config/lsd/config.yaml' { return (Join-Path $roots.appData 'lsd/config.yaml') }
+        '.config/lsd/colors.yaml' { return (Join-Path $roots.appData 'lsd/colors.yaml') }
         '.config/yazi/theme.toml' { return (Join-Path $roots.appData 'yazi/config/theme.toml') }
         '.config/yazi/yazi.toml' { return (Join-Path $roots.appData 'yazi/config/yazi.toml') }
         '.config/lazygit/config.yml' { return (Join-Path $roots.localAppData 'lazygit/config.yml') }
@@ -1271,9 +1275,6 @@ function Copy-NativeConfiguration {
             Copy-RegularTree (Join-Path $roots.config "yazi/$file") (Join-Path $roots.appData "yazi/config/$file")
         }
     }
-    if ($selectedBundles -contains 'developer') {
-        Copy-RegularTree (Join-Path $roots.config 'gitui/theme.ron') (Join-Path $roots.appData 'gitui/theme.ron')
-    }
     if ($selectedBundles -contains 'desktop') { Merge-WindowsTerminalSettings }
     $environmentScript = "# Process-scoped managed Windows roots.`n"
     foreach ($name in $DeviceEnvironment.Keys) {
@@ -1295,6 +1296,7 @@ if (!$env:NPM_CONFIG_GLOBALCONFIG -and !(Test-Path -LiteralPath (Join-Path $env:
         $environmentScript += "`n"
     }
     $environmentScript += '$dotfilesInheritedPath = $env:PATH; $env:PATH = @((Join-Path $env:BUN_INSTALL ''bin''), (Join-Path $env:HOME ''.local/bin''), (Join-Path $env:PIXI_HOME ''bin''), (Join-Path $env:CARGO_HOME ''bin''), (Join-Path $env:XDG_DATA_HOME ''dotfiles/git-bash/bin'')) -join '';''; $env:PATH += '';'' + $dotfilesInheritedPath; Remove-Variable dotfilesInheritedPath' + "`n"
+    $environmentScript += '. (Join-Path $env:XDG_CONFIG_HOME ''dotfiles/windows-terminal-env.ps1'')' + "`n"
     # Windows PowerShell 5.1 needs the BOM to read non-ASCII home paths.
     Write-Utf8 (Join-Path $roots.config 'dotfiles/windows-env.ps1') $environmentScript -Bom
     $literalConfig = (Join-Path $roots.config 'dotfiles/windows-env.ps1').Replace("'", "''")

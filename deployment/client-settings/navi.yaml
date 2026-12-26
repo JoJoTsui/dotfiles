@@ -1,0 +1,7 @@
+style:
+  tag:
+    color: magenta
+  comment:
+    color: cyan
+  snippet:
+    color: white

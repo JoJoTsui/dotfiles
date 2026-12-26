@@ -52,6 +52,30 @@
 [include]
     path = ~/.config/git/catppuccin.gitconfig
 
+[color "status"]
+    added = "#a6e3a1"
+    changed = "#f9e2af"
+    untracked = "#f38ba8"
+    unmerged = "#fab387"
+    branch = "#cba6f7" bold
+
+[color "branch"]
+    current = "#cba6f7" bold
+    local = "#cdd6f4"
+    remote = "#89b4fa"
+    upstream = "#94e2d5"
+
+[color "diff"]
+    meta = "#cba6f7" bold
+    frag = "#89b4fa"
+    old = "#f38ba8"
+    new = "#a6e3a1"
+
+[color "grep"]
+    filename = "#89b4fa"
+    linenumber = "#94e2d5"
+    match = "#f38ba8" bold
+
 # Unmanaged device settings override these defaults. Missing includes are safe.
 [include]
     path = ~/.config/git/local.conf

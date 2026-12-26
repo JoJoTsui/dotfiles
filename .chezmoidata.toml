@@ -36,6 +36,14 @@ defaults = [
   { name = "RCLONE_CONFIG_PVC_PORT", value = "23331", skipOnT9k = true },
   { name = "RCLONE_CONFIG_PVC_KEY_FILE", base = "HOME", suffix = ".ssh/id_ed25519", skipOnT9k = true },
   { name = "RCLONE_CONFIG_PVC_KNOWN_HOSTS_FILE", base = "HOME", suffix = ".ssh/known_hosts", skipOnT9k = true },
+]
+terminalDefaults = [
+  { name = "RIPGREP_CONFIG_PATH", base = "XDG_CONFIG_HOME", suffix = "ripgrep/mocha" },
+  { name = "GLAMOUR_STYLE", base = "XDG_CONFIG_HOME", suffix = "glamour/mocha.json" },
+  { name = "GLOW_STYLE", base = "XDG_CONFIG_HOME", suffix = "glamour/mocha.json" },
+  # null, false, true, numbers, strings, arrays, objects, keys
+  { name = "JQ_COLORS", value = "38;2;108;112;134:38;2;243;139;168:38;2;166;227;161:38;2;250;179;135:38;2;166;227;161:38;2;205;214;244:38;2;205;214;244:38;2;137;180;250" },
+  { name = "EZA_COLORS", value = "ur=38;2;166;227;161:uw=38;2;249;226;175:ux=38;2;235;160;172:gr=38;2;166;227;161:gw=38;2;249;226;175:gx=38;2;235;160;172:tr=38;2;166;227;161:tw=38;2;249;226;175:tx=38;2;235;160;172:uu=38;2;203;166;247:gu=38;2;180;190;254:da=38;2;148;226;213:sn=38;2;250;179;135:hd=38;2;137;180;250" },
   { name = "BAT_THEME", value = "Catppuccin Mocha" },
   { name = "BAT_CONFIG_DIR", base = "XDG_CONFIG_HOME", suffix = "bat" },
   { name = "TAILSPIN_THEME", base = "XDG_CONFIG_HOME", suffix = "tailspin/theme.toml" },
@@ -45,10 +53,14 @@ defaults = [
 windowsDefaults = [
   { name = "APPDATA", base = "HOME", suffix = "AppData/Roaming" },
   { name = "LOCALAPPDATA", base = "HOME", suffix = "AppData/Local" },
+  { name = "LG_BASE_CONFIG_FILE", base = "LOCALAPPDATA", suffix = "lazygit/config.yml" },
   { name = "KIMI_SHELL_PATH", base = "XDG_DATA_HOME", suffix = "dotfiles/git-bash/bin/bash.exe" },
   { name = "CLAUDE_CODE_GIT_BASH_PATH", base = "XDG_DATA_HOME", suffix = "dotfiles/git-bash/bin/bash.exe" },
   { name = "HELIX_RUNTIME", base = "XDG_DATA_HOME", suffix = "dotfiles/helix/runtime" },
   { name = "YAZI_FILE_ONE", base = "XDG_DATA_HOME", suffix = "dotfiles/git-bash/usr/bin/file.exe" },
+]
+macosDefaults = [
+  { name = "LG_BASE_CONFIG_FILE", base = "HOME", suffix = "Library/Application Support/lazygit/config.yml" },
 ]
 # The managed PATH entries. The order lists below decide which directory wins:
 # the first one wins. macOS resolves the managed launcher directory before the

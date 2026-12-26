@@ -42,7 +42,8 @@ class MacOSProfileTests(unittest.TestCase):
         result = self.deploy("--apply-only", "--arch", "aarch64")
         self.assertEqual(result.returncode, 0, result.stderr)
         native = self.home / "Library/Application Support"
-        for filename in ("env.nu", "config.nu", "proxy.nu", "rclone.nu", "zoxide.nu", "micromamba.nu", "direnv.nu"):
+        for filename in ("env.nu", "config.nu", "catppuccin_mocha.nu", "proxy.nu", "rclone.nu",
+                         "zoxide.nu", "micromamba.nu", "direnv.nu"):
             copied = native / "nushell" / filename
             self.assertTrue(copied.is_file(), str(copied))
             self.assertFalse(copied.is_symlink())
@@ -54,9 +55,13 @@ class MacOSProfileTests(unittest.TestCase):
     def test_native_discovery_symlinks_fail_before_any_source_application(self):
         if not self.chezmoi:
             self.skipTest("actual source application requires chezmoi")
-        for relative in ("Library", "Library/Application Support/nushell",
-                         "Library/Application Support/pip/pip.conf",
-                         ".local/share/nushell/vendor"):
+        for relative, stage in (
+            ("Library", "client-settings"),
+            ("Library/Application Support/lazygit", "client-settings"),
+            ("Library/Application Support/nushell", "macos-discovery"),
+            ("Library/Application Support/pip/pip.conf", "macos-discovery"),
+            (".local/share/nushell/vendor", "macos-discovery"),
+        ):
             with self.subTest(relative=relative):
                 self.home = self.root / relative.replace("/", "-")
                 target = self.home / relative
@@ -65,7 +70,7 @@ class MacOSProfileTests(unittest.TestCase):
                 result = self.deploy("--apply-only")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("symlink", result.stderr)
-                self.assertIn("apply-source.macos-discovery", result.stderr)
+                self.assertIn(f"apply-source.{stage}", result.stderr)
                 self.assertFalse((self.home / ".env_core").exists())
                 self.assertEqual(list(self.original.iterdir()), [])
 

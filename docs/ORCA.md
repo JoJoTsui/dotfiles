@@ -1,7 +1,8 @@
 # Orca installation and handoff
 
 Herdr remains the default until the operator switches a Run to Orca.
-Install the app separately, then
+On Windows the `desktop` bundle seeds [terminal colors](#catppuccin-terminal-colors)
+only when Orca has no settings file. Install the app separately, then
 [register SSH and WSL hosts](#ssh-and-wsl-hosts-in-the-windows-app) in the app.
 The standalone installers use the
 [release catalog](../deployment/orca/releases.tsv) and the publisher's
@@ -110,6 +111,24 @@ WSL 1 distro, or a distro absent from Orca. It checks the local
 and WSL distro ID. A saved host can be disconnected. Confirm endpoint changes
 and test a terminal on each selected host in the app. The CLI cannot approve
 these steps, and a stopped desktop may omit SSH labels from its inventory.
+
+## Catppuccin terminal colors
+
+On Windows the `desktop` bundle seeds [Mocha defaults](../dot_orca/create_settings.json)
+for a new Orca settings file. Existing files stay byte-for-byte intact.
+In **Settings → Terminal** choose **Catppuccin Mocha**. For a separate light
+palette, choose **Catppuccin Latte**. If **Settings → General** shows a
+`settings.json` footer, you can also merge these keys into
+[`~/.orca/settings.json`](https://orca.dev/docs/settings#settings-file).
+Orca is rolling out that file gradually. Without the footer, use the UI.
+
+```json
+{
+  "terminal.darkTheme": "Catppuccin Mocha",
+  "terminal.separateLightTheme": true,
+  "terminal.lightTheme": "Catppuccin Latte"
+}
+```
 
 ## Windows GUI WSL CLI and integrated agents
 

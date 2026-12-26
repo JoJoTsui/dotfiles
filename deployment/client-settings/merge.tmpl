@@ -20,6 +20,17 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- define "release-palette" -}}
+{{- $live := index . 0 -}}
+{{- range $name, $old := index . 1 -}}
+{{- $value := get $live $name -}}
+{{- if deepEqual $value $old -}}
+{{- $_ := unset $live $name -}}
+{{- else if and (kindIs "map" $value) (kindIs "map" $old) -}}
+{{- template "release-palette" (list $value $old) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- define "client-redact-baseline" -}}
 {{- range $key, $value := . -}}
 {{- if regexMatch "(?i)(api_?key|auth_?token|authorization|password|secret|token)$" $key -}}
@@ -139,6 +150,20 @@
 {{- $old := "" -}}
 {{- $stat := lstat $baseline -}}
 {{- if $stat -}}{{- $old = include $baseline -}}{{- $previous = fromJson $old -}}{{- end -}}
+{{- /* Custom colours can override a named theme. Retire only unchanged
+       palette values recorded by an earlier apply, including on Windows. */ -}}
+{{- $palette := "" -}}
+{{- if and (eq $policy "bottom") (kindIs "map" (get $host "styles")) (hasKey $host.styles "theme") -}}
+{{- $palette = "styles" -}}
+{{- else if and (eq $policy "herdr-theme") (kindIs "map" (get $host "theme")) (hasKey $host.theme "name") (ne $host.theme.name "catppuccin") -}}
+{{- $palette = "theme" -}}
+{{- end -}}
+{{- if $palette -}}
+{{- if kindIs "map" (get $previous $palette) -}}
+{{- template "release-palette" (list (get $host $palette) (get $previous $palette)) -}}
+{{- end -}}
+{{- $_ := unset $desired $palette -}}
+{{- end -}}
 {{- if or (eq $output "batch") (eq $output "baseline") -}}
 {{- $defaults := deepCopy $desired -}}
 {{- template "client-redact-baseline" $defaults -}}

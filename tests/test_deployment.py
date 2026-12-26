@@ -904,7 +904,8 @@ deactivate
         self.assertEqual(list(self.original_home.iterdir()), [])
 
     def test_privileged_options_reject_a_simulated_home_before_writing(self):
-        result = self.deploy("--platform", "linux", "--system-config", "--login-shell")
+        # A forced Linux target on WSL exercises the foreign-platform guard instead.
+        result = self.deploy("--system-config", "--login-shell")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot target a simulated or different home", result.stderr)
         self.assertNotIn("forbidden external command", result.stderr)
