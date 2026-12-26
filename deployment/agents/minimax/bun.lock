@@ -5,7 +5,7 @@
     "": {
       "name": "dotfiles-managed-minimax",
       "dependencies": {
-        "@minimax-ai/code": "0.8.8",
+        "@minimax-ai/code": "0.9.2",
         "better-sqlite3": "12.11.1",
       },
     },
@@ -36,7 +36,7 @@
 
     "@mariozechner/clipboard-win32-x64-msvc": ["@mariozechner/clipboard-win32-x64-msvc@0.3.9", "", { "os": "win32", "cpu": "x64" }, "sha512-ihQC3EufqEY81vhXBgVBtK4prL+wc62zJsSvxrgz7K1hsdt6OObz6v9p3Rn1OG3GJksTTKMJF0u/guMISHPhSA=="],
 
-    "@minimax-ai/code": ["@minimax-ai/code@0.8.8", "", { "dependencies": { "@mariozechner/clipboard": "0.3.9", "@trycua/cua-driver": "0.47.9", "@ubjs/node": "0.31.0-3", "@vscode/ripgrep": "1.18.0" }, "optionalDependencies": { "better-sqlite3": "12.11.1" }, "bin": { "mcode": "cli.js", "mcode-tools": "mcode-tools.js" } }, "sha512-S6AI8FhqqpqEVqmvBzNmJHWh8Vo2CatWR+egqkSX9sJnEA6UhrpFaqb40OqDPryWu6jqtjO1TLRxMeVmNDCFjw=="],
+    "@minimax-ai/code": ["@minimax-ai/code@0.9.2", "", { "dependencies": { "@mariozechner/clipboard": "0.3.9", "@trycua/cua-driver": "0.47.9", "@ubjs/node": "0.31.0-3", "@vscode/ripgrep": "1.18.0" }, "optionalDependencies": { "better-sqlite3": "12.11.1" }, "bin": { "mcode": "cli.js", "mcode-tools": "mcode-tools.js" } }, "sha512-+dzAssHGD1a425Tp01BcrjjBrxN6mko5agXBIVaOrBBhqtkt18iCd45uncJkmUddvMYHWnpLJR/iPoBkCm5YIA=="],
 
     "@trycua/cua-driver": ["@trycua/cua-driver@0.47.9", "", { "dependencies": { "@ubjs/core": "0.31.0-3", "@ubjs/node": "0.31.0-3" }, "optionalDependencies": { "@trycua/cua-driver-darwin-arm64": "0.47.9", "@trycua/cua-driver-darwin-x64": "0.47.9", "@trycua/cua-driver-linux-arm64-gnu": "0.47.9", "@trycua/cua-driver-linux-x64-gnu": "0.47.9", "@trycua/cua-driver-win32-arm64-msvc": "0.47.9", "@trycua/cua-driver-win32-x64-msvc": "0.47.9" } }, "sha512-yJsR0lTfP+nDv4sFiSOm0k00uMetzc4Q1WogeipgtmVx2ht4oWJtBBF9BwzAvX0oMZZ5EndUS0GcL5x9VkC7fA=="],
 
@@ -140,7 +140,7 @@
 
     "napi-build-utils": ["napi-build-utils@2.0.0", "", {}, "sha512-GEbrYkbfF7MoNaoh2iGG84Mnf/WZfB0GdGEsM8wz7Expx/LlWf5U8t9nvJKXSp3qr5IsEbK04cBGhol/KwOsWA=="],
 
-    "node-abi": ["node-abi@3.104.0", "", { "dependencies": { "semver": "^7.3.5" } }, "sha512-J2lVAHTQ8v1J7hl2k1eX70d/Fm+HE1EyUes2dOew59JgBlAW6NB7DABI8kdrgRPehhepJd18p1ivekA8BF7AOg=="],
+    "node-abi": ["node-abi@3.107.0", "", { "dependencies": { "semver": "^7.3.5" } }, "sha512-9rVZaxaRpY989jQiFYX0MApfv+WClSEQRf3iVk0fDCRmXLvhDhs8JxY0pW7YZZTkuTFeTpteCUAYWnx23w4IBA=="],
 
     "once": ["once@1.4.0", "", { "dependencies": { "wrappy": "1" } }, "sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w=="],
 

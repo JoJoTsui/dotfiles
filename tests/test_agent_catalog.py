@@ -78,14 +78,16 @@ class ProviderCatalogTests(unittest.TestCase):
 
     def test_the_dsh_agents_are_pinned_bun_projects_without_a_herdr_kind(self):
         records = {record[0]: record for record in self.catalog_records()}
-        for name, package, version, commands, minimum in (
-                ("dsh", "@deepseek-ai/dsh", "0.3.0-rc.2", "dsh", "24.9.0"),
-                ("dsh-tui", "@deepseek-harness-tui/dsh-tui", "0.21.2", "dsh-tui,dst", "22.19.0")):
+        for name, package, commands, minimum in (
+                ("dsh", "@deepseek-ai/dsh", "dsh", "24.9.0"),
+                ("dsh-tui", "@deepseek-harness-tui/dsh-tui", "dsh-tui,dst", "22.19.0")):
             with self.subTest(agent=name):
                 record = records[name]
+                manifest = SOURCE / f"deployment/agents/{name}/package.json"
+                dependencies = json.loads(manifest.read_text(encoding="utf-8"))["dependencies"]
                 self.assertEqual(record[1], "bun")
                 self.assertEqual(record[2], package)
-                self.assertEqual(record[4], version)
+                self.assertEqual(record[4], dependencies[package])
                 self.assertEqual(record[5], "exact")
                 self.assertEqual(record[6], commands)
                 self.assertEqual(record[7], "all")
@@ -93,7 +95,6 @@ class ProviderCatalogTests(unittest.TestCase):
                 self.assertEqual(record[10], "-")
                 self.assertEqual(record[11], minimum)
                 self.assertTrue((SOURCE / record[13]).is_file())
-                self.assertTrue((SOURCE / f"deployment/agents/{name}/package.json").is_file())
 
     def test_codex_keeps_the_bun_provider_with_a_parallel_pixi_copy(self):
         codex = next(record for record in self.catalog_records()

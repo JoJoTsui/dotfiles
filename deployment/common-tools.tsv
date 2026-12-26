@@ -10,7 +10,7 @@
 uv|uv==0.13.15|uv=uv,uvx=uvx|all|yes||yes|no
 bun|bun==1.4.2|bun=bun,bunx=bunx|unix|yes||yes|no
 nodejs|nodejs==26.15.0|node=node|all|yes||yes|no
-codex|codex==0.177.4|codex=codex|all|yes||yes|no
+codex|codex==0.180.0|codex=codex|all|yes||yes|no
 nushell|nushell==0.117.0|nu=nu|all|yes||yes|no
 bash|bash==5.3|bash=bash|linux,wsl|yes||yes|no
 zsh|zsh==5.9.2|zsh=zsh|unix|yes||yes|no

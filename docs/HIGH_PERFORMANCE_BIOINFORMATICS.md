@@ -37,11 +37,10 @@ its API/dependency changes as a separate tested migration; the older pin does
 not make a newer library's feature or benchmark immediately applicable.
 [Core requirements](../deployment/kdense/requirements-core.txt),
 [interval requirements](../deployment/kdense/requirements-intervals.txt),
-[skill lock](../deployment/skills.lock.tsv). The fast-anything package pin is
-1.8.1, while the CLI observed during this review reports 3.0.0; verify the
-interface and benchmark evidence against the version in each execution
-environment rather than silently replacing either one.
-[fast-anything provider pin](../deployment/agents/providers.tsv).
+[skill lock](../deployment/skills.lock.tsv). At the time of this review, the
+catalog pinned fast-anything 1.8.1 and the installed CLI reported 3.0.0.
+Check the [current provider pin](../deployment/agents/providers.tsv) and the
+installed version before applying the benchmark results to another environment.
 
 ### CLI pins and installation
 

@@ -182,6 +182,8 @@ console.log(JSON.stringify({ok: true}));
                 self.assertRegex(pins[name][3], r"^[a-f0-9]{40}$")
 
     def test_fast_anything_skill_pairs_with_the_bun_cli(self):
+        from deployment.update_versions import parse_bun_lock
+
         # The skill and its CLI ship together: the skill is automatic, and
         # the provider catalog installs the CLI from a frozen Bun project on
         # every run (selection=always, like CodeGraph), never through npm.
@@ -192,13 +194,14 @@ console.log(JSON.stringify({ok: true}));
                 fields = line.split("|")
                 rows[fields[0]] = fields
         row = rows["fast-anything"]
-        self.assertEqual(row[1:7], ["bun", "@el4cteo/fast-anything", "-", "1.8.1", "exact", "fast-anything"])
-        self.assertEqual(row[9], "always")
+        package = "@el4cteo/fast-anything"
         project = SOURCE / "deployment/agents/fast-anything"
-        self.assertTrue((project / "package.json").is_file())
-        self.assertIn('"@el4cteo/fast-anything": "1.8.1"',
-                      (project / "package.json").read_text())
-        self.assertIn("@el4cteo/fast-anything@1.8.1", (project / "bun.lock").read_text())
+        manifest = json.loads((project / "package.json").read_text(encoding="utf-8"))
+        version = manifest["dependencies"][package]
+        self.assertEqual(row[1:7], ["bun", package, "-", version, "exact", "fast-anything"])
+        self.assertEqual(row[9], "always")
+        lock = parse_bun_lock(project / "bun.lock")
+        self.assertEqual(lock["packages"][package][0], f"{package}@{version}")
 
     def test_setup_pstack_reports_the_magpie_mapping(self):
         overlay = SOURCE / "deployment/skill-overlays/setup-pstack/SKILL.md"
@@ -598,4 +601,5 @@ class SkillSelectionTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(SOURCE))
     unittest.main()

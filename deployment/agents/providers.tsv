@@ -40,22 +40,22 @@
 kimi|homebrew|kimi-code|formula|2.4.1|floor|kimi|macos|1|selectable|kimi|-|-|-|-|no
 kimi|bun|@moonshot-ai/kimi-code|-|2.10.0|exact|kimi|all|2|selectable|kimi|22.19.0|@moonshot-ai/kimi-code|deployment/agents/kimi/bun.lock|-|no
 pi|homebrew|pi-coding-agent|formula|1.5.2|floor|pi|macos|1|selectable|pi|-|-|-|-|yes
-pi|bun|@earendil-works/pi-coding-agent|-|1.10.0|exact|pi|all|2|selectable|pi|22.19.0|-|deployment/agents/pi/bun.lock|-|yes
+pi|bun|@earendil-works/pi-coding-agent|-|1.12.0|exact|pi|all|2|selectable|pi|22.19.0|-|deployment/agents/pi/bun.lock|-|yes
 opencode|homebrew|opencode-v2|formula|2.2.5|floor|opencode,opencode2|macos|1|selectable|opencode|-|-|-|-|yes
-opencode|bun|@opencode/cli|-|2.5.1|exact|opencode,opencode2|all|2|selectable|opencode|22.0.0|@opencode/cli|deployment/agents/opencode/bun.lock|-|yes
+opencode|bun|@opencode/cli|-|2.6.7|exact|opencode,opencode2|all|2|selectable|opencode|22.0.0|@opencode/cli|deployment/agents/opencode/bun.lock|-|yes
 claude|homebrew|claude-code|cask|2.1.325|floor|claude|macos|1|selectable|claude|-|-|-|-|yes
-claude|bun|@anthropic-ai/claude-code|-|2.1.347|exact|claude|all|2|selectable|claude|22.0.0|@anthropic-ai/claude-code|deployment/agents/claude/bun.lock|-|yes
+claude|bun|@anthropic-ai/claude-code|-|2.1.358|exact|claude|all|2|selectable|claude|22.0.0|@anthropic-ai/claude-code|deployment/agents/claude/bun.lock|-|yes
 codex|homebrew|codex|cask|0.169.0|floor|codex|macos|1|selectable|codex|-|-|-|codex-cli {version}|yes
-codex|bun|@openai/codex|-|0.177.4|exact|codex|all|2|selectable|codex|16.0.0|-|deployment/agents/codex/bun.lock|-|yes
-minimax|bun|@minimax-ai/code|-|0.8.8|exact|mcode|all|1|selectable|-|22.19.0|better-sqlite3|deployment/agents/minimax/bun.lock|-|yes
+codex|bun|@openai/codex|-|0.180.0|exact|codex|all|2|selectable|codex|16.0.0|-|deployment/agents/codex/bun.lock|-|yes
+minimax|bun|@minimax-ai/code|-|0.9.2|exact|mcode|all|1|selectable|-|22.19.0|better-sqlite3|deployment/agents/minimax/bun.lock|-|yes
 codegraph|bun|@colbymchenry/codegraph|-|1.6.7|exact|codegraph|all|1|always|-|24.0.0|-|deployment/agents/codegraph/bun.lock|-|yes
-fast-anything|bun|@el4cteo/fast-anything|-|1.8.1|exact|fast-anything|all|1|always|-|18.0.0|-|deployment/agents/fast-anything/bun.lock|-|yes
-pnpm|bun|pnpm|-|12.21.0|exact|pnpm|all|1|always|-|18.0.0|pnpm|deployment/agents/pnpm/bun.lock|-|yes
+fast-anything|bun|@el4cteo/fast-anything|-|4.0.1|exact|fast-anything|all|1|always|-|18.0.0|-|deployment/agents/fast-anything/bun.lock|-|yes
+pnpm|bun|pnpm|-|12.30.1|exact|pnpm|all|1|always|-|18.0.0|pnpm|deployment/agents/pnpm/bun.lock|-|yes
 qoder|native|qodercli|-|1.1.82|exact|qoder,qodercli|all|1|selectable|qodercli|-|-|https://qoder-ide.oss-accelerate.aliyuncs.com/qodercli/channels|{version}|no
 # dsh and commandcode pin @opentelemetry/api to 1.9.1 by manifest
 # override: their OpenTelemetry stacks peer-require <1.10.0, so an
 # unconstrained resolve hoists 1.10.0 and Bun warns on every install.
 # Remove the overrides when both stacks peer-allow the resolved API.
-dsh|bun|@deepseek-ai/dsh|-|0.3.0-rc.2|exact|dsh|all|1|selectable|-|24.9.0|-|deployment/agents/dsh/bun.lock|-|yes
-dsh-tui|bun|@deepseek-harness-tui/dsh-tui|-|0.21.2|exact|dsh-tui,dst|all|1|selectable|-|22.19.0|-|deployment/agents/dsh-tui/bun.lock|-|yes
+dsh|bun|@deepseek-ai/dsh|-|0.3.0-rc.4|exact|dsh|all|1|selectable|-|24.9.0|-|deployment/agents/dsh/bun.lock|-|yes
+dsh-tui|bun|@deepseek-harness-tui/dsh-tui|-|0.21.4|exact|dsh-tui,dst|all|1|selectable|-|22.19.0|-|deployment/agents/dsh-tui/bun.lock|-|yes
 commandcode|bun|command-code|-|1.96.2|exact|commandcode,command-code,cmdc|all|1|selectable|-|22.0.0|-|deployment/agents/commandcode/bun.lock|-|no
