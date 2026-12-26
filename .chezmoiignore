@@ -86,6 +86,18 @@ clash
 {{- if ne .platform "windows" }}
 .config/dotfiles/windows-terminal-env.ps1
 {{- end }}
+{{- $ego := and (has "desktop" .bundles) (eq .role "workstation") (has .platform (list "macos" "windows")) }}
+{{- if not $ego }}
+.config/dotfiles/ego-lite.json
+.local/lib/dotfiles/ego_lite.py
+.local/lib/dotfiles/ego_native.py
+{{- end }}
+{{- if not (and $ego (eq .platform "macos")) }}
+.local/bin/dotfiles-ego-lite
+{{- end }}
+{{- if not (and $ego (eq .platform "windows")) }}
+.local/bin/dotfiles-ego-lite.cmd
+{{- end }}
 {{- if not (has "bio" .bundles) }}
 .local/bin/fetchChromSizes
 {{- end }}

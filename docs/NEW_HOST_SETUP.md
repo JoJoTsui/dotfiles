@@ -95,6 +95,11 @@ capabilities that must be configured separately. Firefox is not part of the
 desktop bundle and its legacy launcher is ignored, so selecting `desktop` does
 not install Firefox. Existing device installations remain untouched.
 
+On Windows x64 or macOS, select `desktop` on a workstation to get
+[Ego Lite](EGO_LITE.md) launch settings.
+Run `dotfiles-ego-lite status` to find an existing app. Only
+`dotfiles-ego-lite install` requests the GUI installer.
+
 Use `--apply-only` to apply and validate files without installing tools or
 agents. Normal bootstrap installs pinned common tools and selected agents.
 `--agents-only` is for a host with [compatible Bun and Node runtimes](AGENT_INSTALLATION.md).

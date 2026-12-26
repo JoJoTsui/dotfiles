@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 -EsB "${0%/*}/../lib/dotfiles/ego_lite.py" "$@"

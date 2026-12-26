@@ -50,7 +50,9 @@ The `desktop` bundle manages [Windows Terminal](docs/WINDOWS_DEPLOYMENT.md#windo
 on native Windows and [Orca preferences](docs/ORCA.md#catppuccin-terminal-colors)
 on Windows, macOS and Linux workstations. See
 [Orca on Windows](docs/ORCA.md#ssh-and-wsl-hosts-in-the-windows-app) for
-remote SSH projects and local WSL 2 hosts.
+remote SSH projects and local WSL 2 hosts. Windows and macOS workstations
+also get the [Ego Lite launcher and shortcuts](docs/EGO_LITE.md).
+Install the GUI separately with `dotfiles-ego-lite install`.
 
 Use `--apply-only` for configuration validation. Follow the
 [new-host setup guide](docs/NEW_HOST_SETUP.md) for installation, activation,
