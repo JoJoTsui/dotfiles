@@ -47,7 +47,8 @@ candidate and records the accepted release in
 
 The adapter resolves the stable release, checks the matching release digest and
 Authenticode signature, and runs silent setup into
-`%LOCALAPPDATA%\Programs\Orca` by default. Pass `-InstallDir` to select another
+`%LOCALAPPDATA%\Programs\Orca` by default. A dropped installer download is
+retried up to three times. Pass `-InstallDir` to select another
 absolute directory up to 79 characters long without a semicolon. It probes the
 bundled CLI under `<InstallDir>\resources\bin\orca.exe` and records acceptance in
 `%USERPROFILE%\.local\state\dotfiles\orca-installation.json`. It preserves an
@@ -74,8 +75,13 @@ settings merges. Check the runtime and then install the Orca skills from WSL:
 ```bash
 orca-ide status --json
 orca-ide orchestration run-list --json
-orca-ide skills install --skill orca-cli --skill orchestration
+orca-ide skills get orchestration --full >/dev/null
 ```
+
+The WSL bridge forwards the Windows CLI, so `orca-ide skills install` refuses
+there. Install bundled Orca skills from the Orca desktop UI on the host that
+runs the agents; the guide query above reads the bundled guide without writing
+one.
 
 Use `deployment/orca/worker.sh` from the task worktree for explicit Worker
 dispatch after those checks pass. Its start preflight requires the answering
