@@ -53,6 +53,9 @@ paths. Managed Git Bash is on PATH after Pixi; Pixi remains the exposed Git owne
 Kimi and Claude receive supported Git Bash environment overrides. Pi receives
 a missing-default `shellPath`, preserving an explicit device choice.
 
+Orca installation, [SSH discovery and WSL 2 pairing](ORCA.md#ssh-and-wsl-hosts-in-the-windows-app)
+use the separate Orca adapter.
+
 Pixi owns the supported common environments, including RTK, uv, Nushell,
 Tailspin, less, zoxide and Node. Pixi and Chezmoi themselves are resolved from
 the shared release policy (`deployment/releases.tsv`): the deployment reads the

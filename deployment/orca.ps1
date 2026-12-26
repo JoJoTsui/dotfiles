@@ -2,14 +2,23 @@
 # the bundled CLI.
 [CmdletBinding()]
 param(
-    [ValidateSet('install', 'update', 'status')]
+    [ValidateSet('install', 'update', 'status', 'hosts')]
     [string]$Action = 'install',
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs/Orca')
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs/Orca'),
+    [string]$HostsFile,
+    [switch]$Configure,
+    [switch]$RequireRegistered
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
 function Stop-Deployment([string]$Message) { throw ('dotfiles: orca: ' + $Message) }
+if ($Action -ne 'hosts' -and ($HostsFile -or $Configure -or $RequireRegistered)) {
+    Stop-Deployment 'host options require -Action hosts'
+}
+if (($Configure -or $RequireRegistered) -and -not $HostsFile) {
+    Stop-Deployment '-Configure and -RequireRegistered need an explicit -HostsFile'
+}
 function Test-ReparsePath([string]$Path) {
     return (([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) -ne 0)
 }
@@ -48,6 +57,7 @@ function Confirm-Orca([string]$Version) {
     & $cli serve --help *> $null
     if ($LASTEXITCODE) { Stop-Deployment 'bundled CLI failed its serve probe' }
     Write-Output "Orca $Version ($cli)"
+    if ($Action -ne 'hosts') { Write-Output 'Check SSH and WSL support with deployment/orca.ps1 -Action hosts' }
 }
 function Save-OrcaDownload([string]$Url, [string]$Destination) {
     $attempt = 1
@@ -71,8 +81,14 @@ if (Test-Path -LiteralPath $state) {
     $accepted = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
     if ($accepted.component -cne 'orca' -or $accepted.cli -ne $cli) { Stop-Deployment 'invalid installation record' }
     Confirm-Orca $accepted.version
+    if ($Action -eq 'hosts') {
+        . (Join-Path $PSScriptRoot 'orca/hosts.ps1')
+        Invoke-OrcaHosts -Cli $cli -HostsFile $HostsFile `
+            -Configure:$Configure -RequireRegistered:$RequireRegistered
+        return
+    }
     if ($Action -ne 'update') { return }
-} elseif ($Action -eq 'status' -or (Test-Path -LiteralPath $cli) -or (Test-Path -LiteralPath $InstallDir)) {
+} elseif ($Action -in @('status', 'hosts') -or (Test-Path -LiteralPath $cli) -or (Test-Path -LiteralPath $InstallDir)) {
     Stop-Deployment 'no managed installation found, preserving existing files'
 }
 

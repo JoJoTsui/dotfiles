@@ -1,7 +1,9 @@
 # Orca installation and handoff
 
 Herdr remains the default until the operator switches a Run to Orca.
-A normal dotfiles apply leaves Orca alone. The standalone adapters use the
+Install the app separately, then
+[register SSH and WSL hosts](#ssh-and-wsl-hosts-in-the-windows-app) in the app.
+The standalone installers use the
 [release catalog](../deployment/orca/releases.tsv) and the publisher's
 [latest stable release](https://github.com/stablyai/orca/releases/latest).
 Install reuses a healthy managed version. Update checks the stable channel.
@@ -55,11 +57,63 @@ bundled CLI under `<InstallDir>\resources\bin\orca.exe` and records acceptance i
 existing unrecorded installation or directory and does not wire a Windows
 Magpie gateway; Orca manages its own CLI registration and PATH entry.
 
+## SSH and WSL hosts in the Windows app
+
+Open the managed Windows app. From PowerShell run
+`.\deployment\orca.ps1 -Action hosts` to check the bundled CLI, availability of
+`ssh.exe` and `wsl.exe`, installed WSL 2 distros and Orca's host counts.
+This check leaves the profile untouched. It does not start a distro, run
+OpenSSH, inspect keys, contact remote servers or approve a connection.
+
+For repeatable checks, keep a UTF-8 file on the Windows device, outside Git.
+Use one pipe-delimited row per desired host. Replace these examples with
+your own Windows OpenSSH alias, new SSH endpoint and distro name.
+
+```text
+ssh|existing-alias
+ssh|lab|lab.example.invalid|alice|22
+wsl|Ubuntu
+```
+
+```powershell
+$targets = Join-Path $env:USERPROFILE '.config\dotfiles\orca-hosts.tsv'
+.\deployment\orca.ps1 -Action hosts -HostsFile $targets
+.\deployment\orca.ps1 -Action hosts -HostsFile $targets -Configure
+```
+
+Only `-Configure` with five-field SSH rows writes files. Those rows replace
+the managed alias list in `%USERPROFILE%\.ssh\dotfiles-orca.conf`. Use unique
+aliases and keep keys, passwords, jump hosts and other SSH options out of
+the targets file. An existing alias needs only the two-field form. If
+`%USERPROFILE%\.ssh\config` is missing, the adapter creates it with
+`Include dotfiles-orca.conf`. For an existing config, add that line once
+before the first `Host` or `Match` block. The adapter preserves the file.
+
+1. For [SSH](https://orca.dev/docs/ssh), use **Settings → SSH → Sync
+   ~/.ssh/config** or restart Orca. Use **Restore removed hosts** for an alias
+   previously removed in Orca. Confirm the destination and verify its host
+   key before connecting. Orca sets up its server on the first connection.
+2. For [WSL](https://orca.dev/docs/wsl-hosts), open **Settings → Remote Orca
+   servers → WSL hosts**. Enable **WSL distros as hosts** if needed. Choose
+   **Add WSL distro** and select the local WSL 2 distribution. **Start and add**
+   starts a stopped distro. This step authorizes Orca to install and start
+   its Linux server. Choose that host when opening the Linux project.
+3. While the app is running, check registrations again.
+
+```powershell
+.\deployment\orca.ps1 -Action hosts -HostsFile $targets -RequireRegistered
+```
+
+This returns a failure for a missing or ambiguous SSH label, a missing or
+WSL 1 distro, or a distro absent from Orca. It checks the local
+[`orca host list --json`](https://orca.dev/docs/cli/reference) by SSH label
+and WSL distro ID. A saved host can be disconnected. Confirm endpoint changes
+and test a terminal on each selected host in the app. The CLI cannot approve
+these steps, and a stopped desktop may omit SSH labels from its inventory.
+
 ## Windows GUI WSL CLI and integrated agents
 
-Use a WSL 2 distro as the Orca host so git, worktrees, terminals, and the
-Magpie-wired agents run in Linux. In the Windows app, add `Ubuntu` under
-Settings -> Remote Orca servers -> WSL hosts. Then register the WSL CLI under
+After adding the WSL host, register the separate WSL CLI bridge under
 Settings -> General -> Orca CLI -> WSL shell command. Orca writes
 `~/.local/bin/orca-ide` and `~/.local/share/orca/orca-wsl-bridge.ps1` inside
 WSL; this bridge invokes the Windows Orca CLI with the WSL working directory.

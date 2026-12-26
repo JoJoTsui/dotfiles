@@ -329,6 +329,10 @@ class Program {
             return 0;
         }
         if (args.Length == 2 && args[0] == "serve" && args[1] == "--help") return 0;
+        if (args.Length == 3 && args[0] == "host" && args[1] == "list" && args[2] == "--json") {
+            Console.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_HOSTS"));
+            return 0;
+        }
         return 2;
     }
 }
@@ -453,6 +457,151 @@ function Start-Process {
         self.assertEqual(marker.read_text(), "failed")
         self.assertIn("Orca 1.2.3", installed.stdout)
         self.assertTrue((self.install_dir / "resources/bin/orca.exe").exists())
+
+    def host_fixture(self):
+        cli = self.install_dir / "resources/bin/orca.exe"
+        cli.parent.mkdir(parents=True)
+        shutil.copy2(self.cli, cli)
+        receipt = self.home / ".local/state/dotfiles/orca-installation.json"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text(json.dumps({"component": "orca", "version": "1.2.3", "cli": str(cli)}))
+        wrapper = self.root / "probe.ps1"
+        wrapper.write_text(r"""param($Action, $InstallDir, $HostsFile, [switch]$Configure, [switch]$RequireRegistered)
+$ErrorActionPreference = 'Stop'
+function Get-ItemProperty {
+    param($Path, $Name, $ErrorAction)
+    if ($Path -ne 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\*') { throw 'unexpected registry read' }
+    [pscustomobject]@{ DistributionName = 'Ubuntu'; Version = 2 }
+    [pscustomobject]@{ DistributionName = 'Legacy'; Version = 1 }
+    [pscustomobject]@{ DistributionName = 'docker-desktop'; Version = 2 }
+}
+& $env:FIXTURE_ADAPTER @PSBoundParameters
+""")
+        self.env["FIXTURE_ADAPTER"] = str(SOURCE / "deployment/orca.ps1")
+        self.env["FIXTURE_HOSTS"] = json.dumps({"ok": True, "result": {"hosts": [
+            {"kind": "local", "id": "local", "name": "this machine"},
+            {"kind": "ssh", "id": "ssh-1", "name": "gpu", "connected": False},
+            {"kind": "environment", "id": "wsl:ubuntu", "name": "renamed"},
+            {"kind": "environment", "id": "another", "name": "private-host"},
+        ]}})
+        return wrapper
+
+    def test_host_inventory_checks_local_registrations_without_connecting(self):
+        wrapper = self.host_fixture()
+        summary = self.run_adapter("hosts", script=wrapper)
+        self.assertEqual(summary.returncode, 0, summary.stdout + summary.stderr)
+        self.assertIn("1 SSH and 1 local WSL hosts", summary.stdout)
+        self.assertNotIn("gpu", summary.stdout)
+        self.assertNotIn("private-host", summary.stdout)
+        hosts = self.root / "hosts.tsv"
+        hosts.write_text("ssh|gpu\nwsl|Ubuntu\n")
+        result = self.run_adapter("hosts", "-HostsFile", str(hosts), "-RequireRegistered", script=wrapper)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("SSH gpu: registered", result.stdout)
+        self.assertIn("WSL Ubuntu: registered", result.stdout)
+        self.assertIn("WSL 2 distros: 1", result.stdout)
+        self.assertNotIn("private-host", result.stdout + result.stderr)
+        self.assertFalse((self.home / ".ssh").exists())
+        hosts.write_text("ssh|private-host\nwsl|Legacy\nwsl|Missing\n")
+        missing = self.run_adapter("hosts", "-HostsFile", str(hosts), "-RequireRegistered", script=wrapper)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("SSH private-host: pending", missing.stdout)
+        self.assertIn("WSL Legacy: requires WSL 2", missing.stdout)
+        self.assertIn("WSL Missing: not installed", missing.stdout)
+        self.assertIn("Add WSL distro", missing.stdout)
+
+        inventory = json.loads(self.env["FIXTURE_HOSTS"])
+        inventory["result"]["hosts"].append({"kind": "ssh", "id": "ssh-2", "name": "GPU"})
+        hosts.write_text("ssh|gpu\n")
+        duplicate = self.run_adapter("hosts", "-HostsFile", str(hosts), "-RequireRegistered",
+                                     script=wrapper, env={"FIXTURE_HOSTS": json.dumps(inventory)})
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertIn("SSH gpu: ambiguous name", duplicate.stdout)
+
+    def test_hosts_publish_only_explicit_ssh_aliases_and_preserve_device_files(self):
+        wrapper = self.host_fixture()
+        hosts = self.root / "host choices.tsv"
+        hosts.write_text("# Windows desktop\nssh|gpu\nssh|remote|remote.example.invalid|worker|2222\nwsl|Ubuntu\n")
+        ssh = self.home / ".ssh"
+        dry = self.run_adapter("hosts", "-HostsFile", str(hosts), script=wrapper)
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        self.assertFalse(ssh.exists())
+        args = ("hosts", "-HostsFile", str(hosts), "-Configure")
+        configured = self.run_adapter(*args, script=wrapper)
+        self.assertEqual(configured.returncode, 0, configured.stdout + configured.stderr)
+        self.assertEqual((ssh / "config").read_text().strip(), "Include dotfiles-orca.conf")
+        fragment = ssh / "dotfiles-orca.conf"
+        content = fragment.read_bytes()
+        self.assertIn("Host remote\n    HostName remote.example.invalid\n    User worker\n    Port 2222",
+                      fragment.read_text())
+        self.assertNotIn("Host gpu", fragment.read_text())
+        self.assertIn("SSH remote: pending", configured.stdout)
+        stamp = fragment.stat().st_mtime_ns
+        device = b"Host local-box\r\n    HostName managed.elsewhere.invalid\r\n"
+        (ssh / "config").write_bytes(device)
+        repeat = self.run_adapter(*args, script=wrapper)
+        self.assertEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)
+        self.assertIn("Include dotfiles-orca.conf", repeat.stdout)
+        self.assertEqual((ssh / "config").read_bytes(), device)
+        self.assertEqual((fragment.read_bytes(), fragment.stat().st_mtime_ns), (content, stamp))
+        hosts.write_text("ssh|remote|other.example.invalid|worker|22\n")
+        updated = self.run_adapter(*args, script=wrapper)
+        self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
+        self.assertIn("HostName other.example.invalid", fragment.read_text())
+        self.assertEqual((ssh / "config").read_bytes(), device)
+        fragment.write_bytes(device)
+        refused = self.run_adapter(*args, script=wrapper)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(fragment.read_bytes(), device)
+
+    def test_hosts_require_a_managed_cli_and_valid_inventory_before_writes(self):
+        hosts = self.root / "hosts.tsv"
+        hosts.write_text("ssh|gpu|gpu.example.invalid|user|22\n")
+        args = ("hosts", "-HostsFile", str(hosts), "-Configure")
+        absent = self.run_adapter(*args)
+        self.assertNotEqual(absent.returncode, 0)
+        self.assertIn("no managed installation", absent.stderr)
+        self.assertFalse(self.install_dir.exists())
+        wrapper = self.host_fixture()
+        invalid = self.run_adapter(*args, script=wrapper, env={"FIXTURE_HOSTS": "private-invalid-output"})
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("cannot read the local Orca host list", invalid.stderr)
+        self.assertNotIn("private-invalid-output", invalid.stdout + invalid.stderr)
+        self.assertFalse((self.home / ".ssh").exists())
+
+    def test_hosts_do_not_write_through_an_ssh_directory_junction(self):
+        wrapper = self.host_fixture()
+        hosts = self.root / "hosts.tsv"
+        hosts.write_text("ssh|gpu|gpu.example.invalid|user|22\n")
+        junction = ("New-Item -ItemType Junction -Path (Join-Path $env:USERPROFILE '.ssh') "
+                    "-Value $env:LOCALAPPDATA -ErrorAction Stop | Out-Null")
+        subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", junction],
+                       env=self.env, check=True, timeout=30)
+        try:
+            refused = self.run_adapter("hosts", "-HostsFile", str(hosts), "-Configure", script=wrapper)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("reparse point", refused.stderr)
+            self.assertFalse((self.local / "config").exists())
+            self.assertFalse((self.local / "dotfiles-orca.conf").exists())
+        finally:
+            (self.home / ".ssh").rmdir()
+
+    def test_hosts_validate_all_rows_before_publishing(self):
+        wrapper = self.host_fixture()
+        hosts = self.root / "hosts.tsv"
+        for invalid in ("ssh|bad*|node|user|22", "ssh|test|bad address|user|22",
+                        "ssh|test|node|user|65536", "ssh|GPU", "wsl|--exec", "ProxyCommand whoami"):
+            with self.subTest(row=invalid):
+                hosts.write_text(f"ssh|gpu|gpu.example.invalid|user|22\n{invalid}\n")
+                result = self.run_adapter("hosts", "-HostsFile", str(hosts), "-Configure", script=wrapper)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("line 2", result.stderr)
+                self.assertNotIn(invalid, result.stdout + result.stderr)
+                self.assertFalse((self.home / ".ssh").exists())
+        missing = self.run_adapter("hosts", "-Configure", script=wrapper)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("HostsFile", missing.stderr)
+        self.assertFalse((self.home / ".ssh").exists())
 
     def test_preserves_unrecorded_directory_and_rejects_oversized_path(self):
         self.install_dir.mkdir()
