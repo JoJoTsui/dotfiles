@@ -49,6 +49,21 @@ function Confirm-Orca([string]$Version) {
     if ($LASTEXITCODE) { Stop-Deployment 'bundled CLI failed its serve probe' }
     Write-Output "Orca $Version ($cli)"
 }
+function Save-OrcaDownload([string]$Url, [string]$Destination) {
+    $attempt = 1
+    while ($true) {
+        try {
+            if ([IO.File]::Exists($Destination)) { Remove-Item -LiteralPath $Destination -Force }
+            Save-ReleaseDownload $Url $Destination
+            return
+        } catch {
+            if ([IO.File]::Exists($Destination)) { Remove-Item -LiteralPath $Destination -Force }
+            if ($attempt -ge 3) { throw }
+            $attempt += 1
+            Start-Sleep -Seconds 2
+        }
+    }
+}
 
 $accepted = $null
 if (Test-Path -LiteralPath $state) {
@@ -68,7 +83,7 @@ $asset = Get-ReleaseCandidate $row $version
 if ($asset.status -ne 'cold') { Stop-Deployment $asset.reason }
 $installer = Join-Path ([IO.Path]::GetTempPath()) ("orca-" + [guid]::NewGuid() + ".exe")
 try {
-    Save-ReleaseDownload $asset.artifact $installer
+    Save-OrcaDownload $asset.artifact $installer
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
     if ($actual -cne $asset.digest) { Stop-Deployment 'installer SHA-256 mismatch' }
     if ((Get-AuthenticodeSignature -FilePath $installer).Status -ne 'Valid') {

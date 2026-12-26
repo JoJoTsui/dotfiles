@@ -377,6 +377,11 @@ function Get-ReleaseCandidate($Row, [string]$Version) {
     }
 }
 function Save-ReleaseDownload([string]$Url, [string]$Destination) {
+    if ($env:FIXTURE_FAIL_DOWNLOAD -eq '1' -and -not [IO.File]::Exists($env:FIXTURE_DOWNLOAD_MARKER)) {
+        [IO.File]::WriteAllText($env:FIXTURE_DOWNLOAD_MARKER, 'failed')
+        [IO.File]::WriteAllBytes($Destination, [Text.Encoding]::UTF8.GetBytes('partial'))
+        throw 'simulated transport EOF'
+    }
     [IO.File]::WriteAllBytes($Destination, [Text.Encoding]::UTF8.GetBytes('installer'))
 }
 function Test-ReleaseVersionAdvances([string]$Candidate, [string]$Accepted) {
@@ -435,6 +440,19 @@ function Start-Process {
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertIn("Orca 1.2.3", checked.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ["/S /D=" + str(self.install_dir)])
+
+    def test_retries_an_interrupted_installer_download(self):
+        fixture = self.harness()
+        marker = self.root / "download-failed"
+        installed = self.run_adapter("install", script=fixture,
+                                     env={"FIXTURE_ACTION": "install",
+                                          "FIXTURE_FAIL_DOWNLOAD": "1",
+                                          "FIXTURE_DOWNLOAD_MARKER": str(marker),
+                                          "FIXTURE_INSTALL_DIR": str(self.install_dir)})
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        self.assertEqual(marker.read_text(), "failed")
+        self.assertIn("Orca 1.2.3", installed.stdout)
+        self.assertTrue((self.install_dir / "resources/bin/orca.exe").exists())
 
     def test_preserves_unrecorded_directory_and_rejects_oversized_path(self):
         self.install_dir.mkdir()
