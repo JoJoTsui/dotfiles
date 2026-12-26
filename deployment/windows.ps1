@@ -58,6 +58,7 @@ function Get-ClientSettingsDestination($Row) {
     switch ([string]$Row.columns[2]) {
         '.config/helix/config.toml' { return (Join-Path $roots.appData 'helix/config.toml') }
         '.config/yazi/theme.toml' { return (Join-Path $roots.appData 'yazi/config/theme.toml') }
+        '.config/yazi/yazi.toml' { return (Join-Path $roots.appData 'yazi/config/yazi.toml') }
         '.config/lazygit/config.yml' { return (Join-Path $roots.localAppData 'lazygit/config.yml') }
         '.config/zed/settings.json' { return (Join-Path $roots.appData 'Zed/settings.json') }
         default { return (Join-Path $TargetHome $Row.columns[2]) }
@@ -1264,8 +1265,13 @@ function Copy-NativeConfiguration {
     }
     Copy-RegularTree (Join-Path $roots.config 'uv/uv.toml') (Join-Path $roots.appData 'uv/uv.toml')
     Copy-RegularTree (Join-Path $roots.config 'pip/pip.conf') (Join-Path $roots.appData 'pip/pip.ini')
+    foreach ($folder in @('flavors/catppuccin-mocha.yazi', 'plugins/dotfiles-office.yazi')) {
+        foreach ($item in (Get-ChildItem -LiteralPath (Join-Path $Source "dot_config/yazi/$folder") -File)) {
+            $file = "$folder/$($item.Name)"
+            Copy-RegularTree (Join-Path $roots.config "yazi/$file") (Join-Path $roots.appData "yazi/config/$file")
+        }
+    }
     if ($selectedBundles -contains 'developer') {
-        Copy-RegularTree (Join-Path $roots.config 'yazi/flavors') (Join-Path $roots.appData 'yazi/config/flavors')
         Copy-RegularTree (Join-Path $roots.config 'gitui/theme.ron') (Join-Path $roots.appData 'gitui/theme.ron')
     }
     if ($selectedBundles -contains 'desktop') { Merge-WindowsTerminalSettings }

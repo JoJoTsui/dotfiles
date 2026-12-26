@@ -202,6 +202,10 @@ class BundleTests(unittest.TestCase):
                         self.assertEqual(plan["bundlePackages"], [])
                         self.assertTrue(optional_tools.isdisjoint(plan["tools"]))
                         self.assertLessEqual(former_portable, set(plan["tools"]))
+                        self.assertLessEqual({"ya", "yazi", "7z", "pdftoppm", "ffmpeg", "ffprobe",
+                                              "chafa", "resvg", "magick", "jq"}, set(plan["tools"]))
+                        if platform in ("linux", "wsl"):
+                            self.assertIn("file", plan["tools"])
                         self.assertEqual("herdr" in plan["tools"], platform != "windows")
                         self.assertEqual({"sk", "sk-tmux"}.issubset(plan["tools"]), platform != "windows")
                         if platform in ("linux", "wsl"):

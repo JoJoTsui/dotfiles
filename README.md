@@ -125,6 +125,9 @@ Nushell is the preferred interactive shell. Set `DOTFILES_SECONDARY_SHELL=1`
 to keep the account shell during login. For agent sessions, shell overrides,
 and completion recovery, see [shared shell settings](docs/SHARED_SHELL_SETTINGS.md).
 
+[Yazi](docs/YAZI.md) and its preview tools are common across all platforms.
+Run `ya env` in the terminal where you use Yazi to diagnose a missing preview.
+
 Use `logs --print file.log` for unpaged output. Atuin owns Ctrl-R, and optional
 unified utilities use `coreutils <command>`. System package-source changes
 remain explicit host administration.

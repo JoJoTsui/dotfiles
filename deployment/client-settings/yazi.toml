@@ -1,0 +1,9 @@
+[preview]
+wrap = "yes"
+
+[plugin]
+prepend_previewers = [
+    { url = "local://*.{docx,xlsx,pptx,odt,ods,odp}", run = "dotfiles-office" },
+    { mime = "application/{xml,*+xml,yaml,toml,sql}", run = "code" },
+    { mime = "application/*+json", run = "json" },
+]

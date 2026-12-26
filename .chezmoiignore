@@ -41,6 +41,7 @@ clash
 .dsh-tui/theme.json
 .config/helix/config.toml
 .config/yazi/theme.toml
+.config/yazi/yazi.toml
 .config/lazygit/config.yml
 .config/lsd/config.yaml
 .pi/agent/settings.json
@@ -58,7 +59,6 @@ clash
 {{- if not (has "developer" .bundles) }}
 .config/herdr
 .config/zellij
-.config/yazi
 .config/gitui
 .config/fish
 .config/nvim

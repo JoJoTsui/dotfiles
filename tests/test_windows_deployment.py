@@ -2103,6 +2103,13 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.home / '.env_core').is_file())
         self.assertTrue((self.home / '.config/dotfiles/windows-env.ps1').is_file())
+        roaming = self.home / 'AppData/Roaming'
+        for relative in (
+            'yazi/config/yazi.toml', 'yazi/config/theme.toml', 'yazi/config/flavors/catppuccin-mocha.yazi/flavor.toml',
+            'yazi/config/plugins/dotfiles-office.yazi/main.lua', 'yazi/config/plugins/dotfiles-office.yazi/preview.py',
+        ):
+            self.assertTrue((roaming / relative).is_file(), relative)
+        self.assertIn('dotfiles-office', (roaming / 'yazi/config/yazi.toml').read_text())
 
     def test_apply_only_copies_native_discovery_and_preserves_device_content(self):
         chezmoi = os.environ.get('DOTFILES_TEST_CHEZMOI') or shutil.which('chezmoi')
@@ -2190,6 +2197,8 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertRegex(exceptions['bun']['sha256'], r'^[a-f0-9]{64}$')
         self.assertEqual(exceptions['atuin']['version'], windows_assets()['atuin']['version'])
         self.assertIn('git-bash', exceptions)
+        self.assertTrue({'ya', 'yazi', '7z', 'pdftoppm', 'ffmpeg', 'ffprobe', 'chafa',
+                         'resvg', 'magick', 'jq'}.issubset(plan['tools']))
         for item in exceptions.values():
             self.assertTrue(item['url'].startswith('https://'))
             self.assertEqual(len(item['sha256']), 64)
@@ -2741,6 +2750,7 @@ else { Assert-OwnedState }
                 target = {
                     '.config/helix/config.toml': 'AppData/Roaming/helix/config.toml',
                     '.config/yazi/theme.toml': 'AppData/Roaming/yazi/config/theme.toml',
+                    '.config/yazi/yazi.toml': 'AppData/Roaming/yazi/config/yazi.toml',
                     '.config/lazygit/config.yml': 'AppData/Local/lazygit/config.yml',
                     '.config/zed/settings.json': 'AppData/Roaming/Zed/settings.json',
                 }.get(target, target)

@@ -464,11 +464,17 @@ class CatppuccinDeploymentTests(unittest.TestCase):
         self.deploy(bundles="none")
         for relative in (
             ".config/zed/settings.json", ".config/fish/conf.d/catppuccin-mocha.fish",
-            ".config/nvim/after/plugin/catppuccin-mocha.lua", ".config/yazi/theme.toml",
+            ".config/nvim/after/plugin/catppuccin-mocha.lua",
             ".config/lazygit/config.yml", ".config/lsd/config.yaml", ".config/lsd/colors.yaml",
             ".config/gitui/theme.ron",
         ):
             self.assertFalse((self.home / relative).exists(), relative)
+        for relative in (
+            ".config/yazi/theme.toml", ".config/yazi/yazi.toml",
+            ".config/yazi/flavors/catppuccin-mocha.yazi/flavor.toml",
+            ".config/yazi/plugins/dotfiles-office.yazi/main.lua",
+        ):
+            self.assertTrue((self.home / relative).is_file(), relative)
 
     def test_commandcode_migrates_only_the_auto_theme_to_dark(self):
         settings = self.home / ".commandcode/config.json"
@@ -529,6 +535,8 @@ class CatppuccinDeploymentTests(unittest.TestCase):
             ".config/helix/config.toml": 'theme = "device-theme"\n[editor]\nline-number = "relative"\n',
             ".config/yazi/theme.toml": (
                 '[flavor]\ndark = "device-theme"\nlight = "device-light"\n[manager]\nshow_hidden = true\n'),
+            ".config/yazi/yazi.toml": (
+                '[preview]\nwrap = "no"\n[plugin]\nprepend_previewers = [{ url = "*.mine", run = "mine" }]\n'),
             ".config/lazygit/config.yml": (
                 'gui:\n  theme:\n    selectedLineBgColor: ["#000000"]\n'
                 '  expandFocusedSidePanel: true\n'),
@@ -566,6 +574,9 @@ class CatppuccinDeploymentTests(unittest.TestCase):
         self.assertEqual(yazi["flavor"]["dark"], "device-theme")
         self.assertEqual(yazi["flavor"]["light"], "device-light")
         self.assertTrue(yazi["manager"]["show_hidden"])
+        yazi_config = tomllib.loads((self.home / ".config/yazi/yazi.toml").read_text())
+        self.assertEqual(yazi_config["preview"]["wrap"], "no")
+        self.assertEqual(yazi_config["plugin"]["prepend_previewers"], [{"url": "*.mine", "run": "mine"}])
         lazygit = (self.home / ".config/lazygit/config.yml").read_text()
         self.assertIn("#000000", lazygit)
         self.assertIn("expandFocusedSidePanel: true", lazygit)

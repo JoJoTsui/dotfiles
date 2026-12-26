@@ -27,7 +27,6 @@ developer|fastfetch|fastfetch==2.69.0|fastfetch=fastfetch|conda-forge|all
 developer|fish|fish==4.9.3|fish=fish|conda-forge|all
 developer|gsutil|gsutil==5.36|gsutil=gsutil|conda-forge|all
 developer|hexyl|hexyl==0.17.0|hexyl=hexyl|conda-forge|all
-developer|imagemagick|imagemagick==7.1.2_31|magick=magick,magick-script=magick-script|conda-forge|all
 developer|inetutils|inetutils==2.8|telnet=telnet|conda-forge|all
 developer|jaq|jaq==3.1.1|jaq=jaq|conda-forge|all
 developer|lftp|lftp==4.9.3|lftp=lftp|conda-forge|all
@@ -37,7 +36,6 @@ developer|navi|navi==2.24.0|navi=navi|conda-forge|all
 developer|nvim|nvim==0.12.6|nvim=nvim|conda-forge|all
 developer|ouch|ouch==0.8.3|ouch=ouch|conda-forge|all
 developer|procs|procs==0.14.12|procs=procs|conda-forge|all
-developer|resvg|resvg==0.47.0|resvg=resvg|conda-forge|all
 developer|socat|socat==1.8.1.3|socat=socat|conda-forge|all
 developer|tcsh|tcsh==6.24.16|tcsh=tcsh|conda-forge|all
 developer|tealdeer|tealdeer==1.9.1|tldr=tldr|conda-forge|all

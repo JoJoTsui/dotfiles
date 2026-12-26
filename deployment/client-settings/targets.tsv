@@ -24,6 +24,7 @@ json|minimax-tui-settings.json|.minimax/tui/tui-settings.json|minimax-tui-settin
 json|dsh-tui-theme.json|.dsh-tui/theme.json|dsh-tui-theme||dsh-tui|yes
 json|zed-settings.json|.config/zed/settings.json|zed-settings|desktop|-|yes
 toml|helix-settings.toml|.config/helix/config.toml|helix-settings||-|yes
-toml|yazi-theme.toml|.config/yazi/theme.toml|yazi-theme|developer|-|yes
+toml|yazi.toml|.config/yazi/yazi.toml|yazi||-|yes
+toml|yazi-theme.toml|.config/yazi/theme.toml|yazi-theme||-|yes
 yaml|lazygit-settings.yml|.config/lazygit/config.yml|lazygit-settings|developer-portable|-|yes
 yaml|lsd-settings.yaml|.config/lsd/config.yaml|lsd-settings|developer-portable|-|yes

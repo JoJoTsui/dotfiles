@@ -19,6 +19,14 @@ the complete Nushell/Bash/Zsh environment. Native Windows supplies Nushell and
 PortableGit's Git Bash. Ordinary deployment changes neither system PATH, account
 login shell, registry, Known Folder registration, nor driver/toolchain settings.
 
+When upgrading an existing Windows install, run a full bootstrap with your
+usual profile and bundles before the next `dotfiles-agents update`. This
+installs the preview tools and refreshes the shared Git Bash
+environment. `-ApplyOnly` refreshes the configuration without installing
+the new tools. A targeted agent update [checks the existing shell
+environment](AGENT_INSTALLATION.md#updating-a-client-cli) and preserves it
+if it differs from the managed version.
+
 The deployment needs no elevation. Every write lands inside the selected home,
 and the copy mode keeps plain files where Windows would otherwise need
 Developer Mode for symlinks. The boundary refuses a symlinked target instead
@@ -55,6 +63,12 @@ a missing-default `shellPath`, preserving an explicit device choice.
 
 Orca installation, [SSH discovery and WSL 2 pairing](ORCA.md#ssh-and-wsl-hosts-in-the-windows-app)
 use the separate Orca adapter.
+
+All managed shells can use [Yazi previews](YAZI.md). Native Windows reads
+the merged Yazi files, flavor and Office previewer from
+`%APPDATA%\yazi\config`. The managed shell defaults point `YAZI_FILE_ONE`
+at PortableGit's `usr\bin\file.exe` without putting all of Git's Unix
+utilities ahead of the Windows commands on PATH.
 
 Pixi owns the supported common environments, including RTK, uv, Nushell,
 Tailspin, less, zoxide and Node. Pixi and Chezmoi themselves are resolved from

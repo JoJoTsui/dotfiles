@@ -60,7 +60,15 @@ jless|jless==0.9.0|jless=jless|linux,wsl|yes||yes|no
 ripgrep-all|ripgrep-all==0.10.10|rga=rga,rga-fzf=rga-fzf,rga-fzf-open=rga-fzf-open,rga-preproc=rga-preproc|linux,wsl|yes||yes|no
 aria2|aria2==1.37.0|aria2c=aria2c|linux,wsl|yes||yes|no
 rsync|rsync==3.5.2|rsync=rsync|linux,wsl|yes||yes|no
-yazi|yazi==26.9.1|ya=ya,yazi=yazi|linux,wsl|yes||yes|no
+yazi|yazi==26.9.1|ya=ya,yazi=yazi|all|yes||yes|no
+# Yazi uses the system file command on macOS and PortableGit's file.exe on Windows.
+file|file==5.48|file=file|linux,wsl|yes||yes|no
+7zip|7zip==26.06|7z=7z|all|yes||yes|no
+poppler|poppler==26.12.0|pdftoppm=pdftoppm,pdftotext=pdftotext|all|yes||yes|no
+ffmpeg|ffmpeg==9.1.0|ffmpeg=ffmpeg,ffprobe=ffprobe|all|yes||yes|no
+chafa|chafa==1.18.3|chafa=chafa|all|yes||yes|no
+imagemagick|imagemagick==7.1.2_31|magick=magick,magick-script=magick-script|all|yes||yes|no
+resvg|resvg==0.47.0|resvg=resvg|all|yes||yes|no
 curl|curl==8.24.0|curl=curl|linux,wsl|yes|bio-extra|yes|no
 wget|wget==1.25.0|wget=wget|linux,wsl|yes||yes|no
 dua-cli|dua-cli==3.0.0|dua=dua|linux,wsl|yes||yes|no
