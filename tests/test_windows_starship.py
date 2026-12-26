@@ -31,12 +31,12 @@ class WindowsStarshipTests(unittest.TestCase):
         self.env.update(USERPROFILE=str(runtime), HOME=str(runtime), LOCALAPPDATA=str(runtime / "local"),
                         APPDATA=str(runtime / "roaming"), DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library"))
 
-    def apply(self, bundles, error=None):
+    def apply(self, bundles, error=None, role="workstation"):
         assert POWERSHELL and CHEZMOI
         result = subprocess.run(
             [POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
              "-File", str(SOURCE / "bootstrap.ps1"), "-TargetHome", str(self.home), "-ApplyOnly",
-             "-Bundles", bundles, "-Agents", "none"],
+             "-Bundles", bundles, "-Agents", "none", "-Role", role],
             cwd=self.root, env=dict(self.env, DOTFILES_CHEZMOI_BIN=CHEZMOI), capture_output=True,
             text=True, check=False, timeout=180)
         if error:
@@ -56,6 +56,12 @@ class WindowsStarshipTests(unittest.TestCase):
         self.assertFalse((self.home / ".orca/settings.json").exists())
         paths = (self.home / "AppData/Local/Packages").glob("Microsoft.WindowsTerminal*/LocalState/settings.json")
         self.assertEqual(list(paths), [])
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_remote_compute_skips_orca_desktop_settings(self):
+        self.apply("desktop", role="remote-compute")
+        self.assertFalse((self.home / ".orca").exists())
+        self.assertFalse((self.home / ".local/state/dotfiles/client-settings/orca-settings.json").exists())
 
     @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
     def test_malformed_terminal_profiles_are_preserved(self):
@@ -154,8 +160,12 @@ class WindowsStarshipTests(unittest.TestCase):
         self.apply("desktop")
         orca = self.home / ".orca/settings.json"
         self.assertEqual(json.loads(orca.read_text())["terminal.darkTheme"], "Catppuccin Mocha")
+        baseline = self.home / ".local/state/dotfiles/client-settings/orca-settings.json"
+        defaults_orca = orca.read_bytes()
+        self.assertEqual(baseline.read_bytes(), defaults_orca)
         device_orca = '{\n  // local preference\n  "terminal.darkTheme": "Nord",\n}\n'
         orca.write_text(device_orca)
+        before_orca = orca.stat().st_mtime_ns
         settings = json.loads(terminal.read_text(encoding="utf-8-sig"))
         profiles = settings["profiles"]["list"]
         self.assertIn(device, profiles)
@@ -189,6 +199,8 @@ class WindowsStarshipTests(unittest.TestCase):
         self.assertEqual(personal.read_text(), "Write-Output 'device profile'\n")
         self.assertEqual(clink.read_text(), "-- device prompt\n")
         self.assertEqual(orca.read_text(), device_orca)
+        self.assertEqual(orca.stat().st_mtime_ns, before_orca)
+        self.assertEqual(baseline.read_bytes(), defaults_orca)
 
     @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
     def test_desktop_preserves_personal_terminal_shortcuts(self):

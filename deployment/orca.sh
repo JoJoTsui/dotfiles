@@ -17,6 +17,16 @@ case "$action" in
     *) fail 'usage: orca.sh {install|update|status}' ;;
 esac
 [ "$#" -le 1 ] || fail 'unexpected arguments'
+
+cli_version() {
+    local exe=$1 text
+    [ -f "$exe" ] && [ -x "$exe" ] && [ ! -L "$exe" ] || return 1
+    text=$("$exe" --version 2>/dev/null) || return 1
+    text=${text%$'\r'}
+    [[ $text =~ ^([Oo]rca(-ide)?[[:blank:]]+)?v?([0-9]+\.[0-9]+\.[0-9]+)$ ]] || return 1
+    printf '%s' "${BASH_REMATCH[3]}"
+}
+
 platform=''
 case "$(uname -s)" in
     Linux)
@@ -41,7 +51,8 @@ case "$platform" in
             fail "preserving unmanaged $launcher"
         grep -Fxq '# Orca managed WSL CLI PowerShell bridge' "$bridge" ||
             fail "preserving unmanaged $bridge"
-        printf 'orca wsl-cli (%s)\n' "$launcher"
+        version=$(cli_version "$launcher") || fail 'cannot read the WSL CLI version'
+        printf 'orca wsl-cli %s (%s)\n' "$version" "$launcher"
         exit 0
         ;;
     linux) DEPLOY_PLATFORM=linux; command_name=orca-ide; entry=bin/orca-ide ;;
@@ -68,13 +79,21 @@ verify_sha256() {
     [ "$(release_sha256 "$1")" = "$2" ] || fail 'publisher SHA-256 mismatch'
 }
 
+desktop_version() {
+    local app="$1/Orca.app" version
+    [ ! -L "$app" ] && [ -f "$app/Contents/Info.plist" ] || return 1
+    codesign --verify --deep --strict "$app" 2>/dev/null || return 1
+    version=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2>/dev/null) || return 1
+    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    printf '%s' "$version"
+}
+
 probe() {
-    local exe=$1 diagnostic
-    [ -x "$exe" ] && [ ! -L "$exe" ] || return 1
-    diagnostic=$("$exe" --version) || return 1
-    release_probe_matches "$2" "$diagnostic" "$RELEASE_ROW_PROBE" ||
-        { printf 'Unexpected Orca CLI version: %.100s\n' "$diagnostic" >&2; return 1; }
-    "$exe" serve --help >/dev/null
+    local exe=$1 observed
+    observed=$(cli_version "$exe") || { printf 'Cannot read Orca CLI version\n' >&2; return 1; }
+    release_probe_matches "$2" "$observed" "$RELEASE_ROW_PROBE" ||
+        { printf 'Orca CLI version %s differs from expected %s\n' "$observed" "$2" >&2; return 1; }
+    "$exe" serve --help >/dev/null 2>&1
 }
 
 write_launcher() {
@@ -111,20 +130,42 @@ fi
 
 release_record_read "$component" "$target"
 occupied=0 live=0
+expected=$RELEASE_RECORD_VERSION
 if [ -e "$payload" ]; then
     occupied=1
     $RELEASE_RECORD_FOUND && [ -d "$payload" ] || fail "preserving unmanaged $payload"
+    if [ "$platform" = macos ]; then
+        expected=$(desktop_version "$payload") || fail 'cannot verify the macOS desktop version and signature'
+        if [ "$expected" != "$RELEASE_RECORD_VERSION" ]; then
+            release_version_advances "$expected" "$RELEASE_RECORD_VERSION" ||
+                fail "desktop $expected is older than recorded $RELEASE_RECORD_VERSION"
+        fi
+    fi
     if [ -f "$payload/$entry" ] && [ ! -L "$payload/$entry" ] &&
         [ "$(release_sha256 "$payload/$entry")" = "$RELEASE_RECORD_LEAF" ] &&
-        probe "$payload/$entry" "$RELEASE_RECORD_VERSION"; then live=1; fi
+        probe "$payload/$entry" "$expected"; then live=1; fi
 fi
-if [ "$action" = status ]; then
+if [ "$action" = status ] || [ "$expected" != "$RELEASE_RECORD_VERSION" ]; then
+    if [ "$expected" != "$RELEASE_RECORD_VERSION" ] && [ "$live" != 1 ]; then
+        fail "preserving desktop $expected with unverified bundled CLI (recorded $RELEASE_RECORD_VERSION)"
+    fi
+    if [ "$action" != status ] && [ ! -x "$launcher" ]; then write_launcher; fi
     [ "$live" = 1 ] && [ -x "$launcher" ] || fail 'installation is missing or unhealthy'
-    printf '%s %s (%s)\n' "$component" "$RELEASE_RECORD_VERSION" "$launcher"
-    exit 0
+    if [ "$platform" = macos ]; then
+        printf 'orca macos desktop %s bundled-cli %s (recorded %s, %s)\n' \
+            "$expected" "$expected" "$RELEASE_RECORD_VERSION" "$launcher"
+    else
+        printf 'orca linux-server cli %s (%s)\n' "$expected" "$launcher"
+    fi
+    [ "$action" = update ] || exit 0
 fi
 
-release_plan "$component" "$live" "$RELEASE_RECORD_VERSION" "$live" "$occupied"
+release_plan "$component" "$live" "$expected" "$live" "$occupied"
+if [ "$expected" != "$RELEASE_RECORD_VERSION" ] && [ "$RELEASE_STATUS" != unavailable ] &&
+    ! release_version_advances "$RELEASE_VERSION" "$expected"; then
+    printf 'Preserving newer desktop %s\n' "$expected"
+    exit 0
+fi
 case "$RELEASE_STATUS" in
     reuse) write_launcher; printf 'Reusing %s %s\n' "$component" "$RELEASE_VERSION"; exit 0 ;;
     cold|update|repair) ;;
@@ -155,7 +196,8 @@ case "$DEPLOY_PLATFORM" in
         ditto "$mounted/Orca.app" "$candidate/Orca.app"
         hdiutil detach "$mounted" >/dev/null
         mounted=''
-        codesign --verify --deep --strict "$candidate/Orca.app"
+        desktop=$(desktop_version "$candidate") || fail 'cannot verify the macOS desktop version and signature'
+        [ "$desktop" = "$RELEASE_VERSION" ] || fail "desktop $desktop differs from release $RELEASE_VERSION"
         ;;
 esac
 probe "$candidate/$entry" "$RELEASE_VERSION" || fail 'candidate probe failed'

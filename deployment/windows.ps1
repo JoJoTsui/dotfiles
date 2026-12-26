@@ -48,6 +48,7 @@ function Get-SelectedClientSettings {
             }
             if ($bundle -notin $selectedBundles) { continue }
         }
+        if ($row.columns[3] -eq 'orca-settings' -and $selection.role -ne 'workstation') { continue }
         if ($row.columns[3] -eq 'codegraph-mcp' -and -not $codegraphEnabled) { continue }
         if (-not $script:TargetedUpdate) { $row; continue }
         if ($row.columns[3] -notin $script:TargetedPolicies) { continue }

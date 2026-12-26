@@ -42,7 +42,7 @@ the [bundle catalog](../deployment/bundles.tsv) supports it.
 | Bash, Zsh, Nushell, Git Bash | [Starship](../dot_config/starship.toml) prompt. Nu also loads its [syntax and menu palette](../dot_config/nushell/catppuccin_mocha.nu) beside `config.nu` in XDG, Windows and macOS discovery directories. |
 | Windows PowerShell, PowerShell 7, CMD | [Managed launchers](WINDOWS_STARSHIP.md) load Starship and the shared terminal defaults. PSReadLine and Clink supply input highlighting. |
 | Windows Terminal | Native Windows `desktop` adds the [shared appearance and copy defaults](WINDOWS_DEPLOYMENT.md#windows-terminal) and Mocha for new Starship profiles. |
-| Orca | Windows `desktop` seeds [Orca's portable preferences](ORCA.md#catppuccin-terminal-colors) for a new file. |
+| Orca | The `desktop` bundle manages [portable terminal preferences](ORCA.md#catppuccin-terminal-colors) on Windows, macOS and Linux workstations. WSL and server-only hosts skip them. |
 | Ghostty | macOS receives the Mocha scheme. |
 | Fish, tcsh | Linux and WSL `developer` install interactive Starship hooks. Fish uses its built-in Mocha variant. The tcsh startup file is created only if neither `.tcshrc` nor `.cshrc` already supplies it. |
 | Yazi, bat, bat-extras, delta, Helix | [Yazi](YAZI.md) includes a flavor and syntax theme. Bat, delta and Helix select Mocha. Bat-based commands inherit the same syntax palette. |

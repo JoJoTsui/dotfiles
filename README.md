@@ -47,7 +47,8 @@ Native Windows uses `./bootstrap.ps1 -Profile windows-workstation` from
 PowerShell 5.1 or newer. It provides Nushell, Git Bash and
 [Starship launchers for PowerShell and CMD](docs/WINDOWS_STARSHIP.md).
 The `desktop` bundle manages [Windows Terminal](docs/WINDOWS_DEPLOYMENT.md#windows-terminal)
-on native Windows. See
+on native Windows and [Orca preferences](docs/ORCA.md#catppuccin-terminal-colors)
+on Windows, macOS and Linux workstations. See
 [Orca on Windows](docs/ORCA.md#ssh-and-wsl-hosts-in-the-windows-app) for
 remote SSH projects and local WSL 2 hosts.
 

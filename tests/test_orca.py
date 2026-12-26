@@ -107,11 +107,14 @@ esac
                 self.assertFalse((self.home / ".local").exists())
 
     def test_install_offline_reuse_update_and_no_downgrade(self):
+        screen_reader = self.home / "orca"
+        screen_reader.write_text('#!/bin/sh\ntouch "$HOME/screen-reader-started"\nexit 1\n')
+        screen_reader.chmod(0o755)
         self.invoke("install")
         offline = self.home / "offline"
         offline.touch()
         self.assertIn("1.2.3", self.invoke("install"))
-        self.assertIn("1.2.3", self.invoke("status"))
+        self.assertIn("orca linux-server cli 1.2.3", self.invoke("status"))
         offline.unlink()
         self.bundle("1.2.4")
         self.invoke("update")
@@ -120,6 +123,7 @@ esac
         self.bundle("1.2.2")
         self.invoke("update")
         self.assertIn("1.2.4", self.invoke("status"))
+        self.assertFalse((self.home / "screen-reader-started").exists())
 
     def test_invalid_candidates_preserve_previous_installation(self):
         self.invoke("install")
@@ -135,6 +139,66 @@ esac
         self.launcher.write_text("device-owned")
         self.invoke("install", success=False)
         self.assertEqual(self.launcher.read_text(), "device-owned")
+
+    def test_macos_checks_desktop_and_bundled_cli_without_starting_gui(self):
+        import plistlib
+
+        contents = self.home / ".local/share/dotfiles/orca/current/Orca.app/Contents"
+        cli = contents / "Resources/bin/orca"
+        info = contents / "Info.plist"
+        receipt = self.home / ".local/state/dotfiles/installations.tsv"
+        for program, script in (
+            (self.home / "uname", 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac'),
+            (self.home / "codesign", 'test "$1" = --verify && test ! -e "$HOME/unsigned"'),
+            (contents / "MacOS/Orca", 'touch "$HOME/gui-launched"; exit 1'),
+            (self.home / ".local/bin/orca", '# Managed by dotfiles Orca installer.\nexit 0'),
+            (cli, 'case "$*" in --version) echo "$CLI_VERSION" ;; "serve --help") exit 0 ;; *) exit 2 ;; esac'),
+        ):
+            program.parent.mkdir(parents=True, exist_ok=True)
+            program.write_text("#!/bin/sh\n" + script + "\n")
+            program.chmod(0o755)
+        plutil = self.home / "plutil"
+        plutil.write_text("""#!/usr/bin/env python3
+import pathlib, plistlib, sys
+assert sys.argv[1:4] == ["-extract", "CFBundleShortVersionString", "raw"]
+print(plistlib.loads(pathlib.Path(sys.argv[-1]).read_bytes())[sys.argv[2]])
+""")
+        plutil.chmod(0o755)
+        leaf = hashlib.sha256(cli.read_bytes()).hexdigest()
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text("orca|github-listing|macos-aarch64|1.2.3|"
+                           "https://github.com/stablyai/orca/releases/download/v1.2.3/orca-macos-arm64.dmg|"
+                           f"sha256:{leaf}@https://example.invalid/digest|1.2.3|2026-11-01T00:00:00Z|{leaf}\n")
+        before = receipt.read_bytes()
+        self.env["CLI_VERSION"] = "1.2.3"
+        info.write_bytes(plistlib.dumps({"CFBundleShortVersionString": "1.2.3"}))
+        self.assertIn("orca macos desktop 1.2.3 bundled-cli 1.2.3", self.invoke("status"))
+
+        info.write_bytes(plistlib.dumps({"CFBundleShortVersionString": "1.2.4"}))
+        self.assertIn("CLI version 1.2.3 differs from expected 1.2.4", self.invoke("status", success=False))
+        self.env["CLI_VERSION"] = "1.2.4"
+        report = self.invoke("status")
+        self.assertIn("desktop 1.2.4 bundled-cli 1.2.4", report)
+        self.assertIn("recorded 1.2.3", report)
+        launcher = self.home / ".local/bin/orca"
+        launcher.unlink()
+        self.assertIn("missing or unhealthy", self.invoke("status", success=False))
+        self.assertFalse(launcher.exists())
+        self.assertIn("Preserving newer desktop 1.2.4", self.invoke("update"))
+        self.assertTrue(os.access(launcher, os.X_OK))
+        launcher.unlink()
+        (self.home / "offline").touch()
+        self.assertIn("1.2.4", self.invoke("install"))
+        self.assertEqual(subprocess.check_output([launcher, "--version"], env=self.env, text=True).strip(), "1.2.4")
+        self.assertEqual(hashlib.sha256(cli.read_bytes()).hexdigest(), leaf)
+        (self.home / "unsigned").touch()
+        self.invoke("status", success=False)
+        (self.home / "unsigned").unlink()
+        cli.write_text('#!/bin/sh\ntouch "$HOME/ran-replacement"\n')
+        self.invoke("status", success=False)
+        self.assertFalse((self.home / "ran-replacement").exists())
+        self.assertEqual(receipt.read_bytes(), before)
+        self.assertFalse((self.home / "gui-launched").exists())
 
     def test_wsl_refuses_standalone_install_and_checks_desktop_bridge(self):
         env = {k: v for k, v in self.env.items()
@@ -163,10 +227,22 @@ esac
         bridge = self.home / ".local/share/orca/orca-wsl-bridge.ps1"
         launcher.parent.mkdir(parents=True)
         bridge.parent.mkdir(parents=True)
-        launcher.write_text("#!/bin/sh\n# Orca managed WSL CLI launcher\nexit 0\n")
+        launcher.write_text("""#!/bin/sh
+# Orca managed WSL CLI launcher
+test "$*" = --version || exit 1
+echo "$TEST_VERSION"
+exit "$TEST_EXIT"
+""")
         launcher.chmod(0o755)
         bridge.write_text("# Orca managed WSL CLI PowerShell bridge\n")
-        self.assertIn("orca wsl-cli", self.invoke("status", env=env))
+        env.update(TEST_VERSION="1.4.323\r", TEST_EXIT="0")
+        self.assertIn("orca wsl-cli 1.4.323", self.invoke("status", env=env))
+        for output, code in (("private-output 1.4.323", "0"), ("", "0"), ("1.4.323", "1")):
+            with self.subTest(output=output, code=code):
+                env.update(TEST_VERSION=output, TEST_EXIT=code)
+                error = self.invoke("status", env=env, success=False)
+                self.assertIn("WSL CLI version", error)
+                self.assertNotIn("private-output", error)
         bridge.write_text("device-owned\n")
         self.assertIn("preserving unmanaged",
                       self.invoke("status", success=False, env=env))
@@ -362,7 +438,7 @@ class Program {
                         PROCESSOR_ARCHITECTURE="AMD64",
                         FIXTURE_CLI=str(self.cli), FIXTURE_LOG=str(self.log),
                         FIXTURE_VERSION="1.2.3", FIXTURE_DIGEST=hashlib.sha256(b"installer").hexdigest(),
-                        ORCA_FAKE_VERSION="1.2.3")
+                        ORCA_FAKE_VERSION="1.2.3", ORCA_GUI_VERSION="1.2.3")
         self.env.pop("PROCESSOR_ARCHITEW6432", None)
 
     def harness(self):
@@ -389,12 +465,19 @@ function Save-ReleaseDownload([string]$Url, [string]$Destination) {
     [IO.File]::WriteAllBytes($Destination, [Text.Encoding]::UTF8.GetBytes('installer'))
 }
 function Test-ReleaseVersionAdvances([string]$Candidate, [string]$Accepted) {
-    return ($Candidate -cne $Accepted)
+    return ([version]$Candidate -gt [version]$Accepted)
 }
 """)
         script = fixture / "run.ps1"
         script.write_text("""$ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+function Get-ItemProperty {
+    param($Path, $Name, $ErrorAction)
+    if ($env:FIXTURE_REGISTERED) {
+        [pscustomobject]@{ DisplayName = 'Orca'; DisplayIcon = (Join-Path $env:FIXTURE_INSTALL_DIR 'Orca.exe')
+                           DisplayVersion = $env:ORCA_FAKE_VERSION }
+    }
+}
 function Get-AuthenticodeSignature([string]$FilePath) {
     return [pscustomobject]@{ Status = 'Valid' }
 }
@@ -408,6 +491,7 @@ function Start-Process {
     $installDir = $ArgumentList.Substring($prefix.Length)
     $dest = Join-Path $installDir 'resources/bin/orca.exe'
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest)) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $installDir 'Orca.exe'), 'desktop')
     [IO.File]::Copy($env:FIXTURE_CLI, $dest, $true)
     return [pscustomobject]@{ ExitCode = 0 }
 }
@@ -443,6 +527,13 @@ function Start-Process {
                                         "FIXTURE_INSTALL_DIR": str(self.install_dir)})
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertIn("Orca 1.2.3", checked.stdout)
+        self.assertIn("desktop unverified", checked.stdout)
+        newer = self.run_adapter("update", script=fixture, env={
+            "FIXTURE_ACTION": "update", "FIXTURE_INSTALL_DIR": str(self.install_dir),
+            "FIXTURE_REGISTERED": "1", "ORCA_FAKE_VERSION": "1.2.5", "FIXTURE_VERSION": "1.2.4",
+        })
+        self.assertEqual(newer.returncode, 0, newer.stdout + newer.stderr)
+        self.assertIn("desktop 1.2.5", newer.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ["/S /D=" + str(self.install_dir)])
 
     def test_retries_an_interrupted_installer_download(self):
@@ -462,6 +553,7 @@ function Start-Process {
         cli = self.install_dir / "resources/bin/orca.exe"
         cli.parent.mkdir(parents=True)
         shutil.copy2(self.cli, cli)
+        (self.install_dir / "Orca.exe").write_text("desktop")
         receipt = self.home / ".local/state/dotfiles/orca-installation.json"
         receipt.parent.mkdir(parents=True)
         receipt.write_text(json.dumps({"component": "orca", "version": "1.2.3", "cli": str(cli)}))
@@ -470,6 +562,11 @@ function Start-Process {
 $ErrorActionPreference = 'Stop'
 function Get-ItemProperty {
     param($Path, $Name, $ErrorAction)
+    if ($Path -eq 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*') {
+        [pscustomobject]@{ DisplayName = 'Orca'; DisplayIcon = 'C:\Other\Orca.exe,0'; DisplayVersion = '9.9.9' }
+        [pscustomobject]@{ DisplayName = 'Orca'; DisplayIcon = "$InstallDir\Orca.exe,0"; DisplayVersion = $env:ORCA_GUI_VERSION }
+        return
+    }
     if ($Path -ne 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\*') { throw 'unexpected registry read' }
     [pscustomobject]@{ DistributionName = 'Ubuntu'; Version = 2 }
     [pscustomobject]@{ DistributionName = 'Legacy'; Version = 1 }
@@ -485,6 +582,31 @@ function Get-ItemProperty {
             {"kind": "environment", "id": "another", "name": "private-host"},
         ]}})
         return wrapper
+
+    def test_status_distinguishes_desktop_cli_and_receipt(self):
+        wrapper = self.host_fixture()
+        receipt = self.home / ".local/state/dotfiles/orca-installation.json"
+        original = receipt.read_bytes()
+        mismatch = self.run_adapter("status", script=wrapper, env={"ORCA_GUI_VERSION": "1.2.4"})
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("desktop 1.2.4", mismatch.stderr)
+        self.assertIn("CLI 1.2.3", mismatch.stderr)
+        newer = self.run_adapter("status", script=wrapper,
+                                 env={"ORCA_GUI_VERSION": "1.2.4", "ORCA_FAKE_VERSION": "1.2.4"})
+        self.assertEqual(newer.returncode, 0, newer.stderr)
+        self.assertIn("desktop 1.2.4", newer.stdout)
+        self.assertIn("CLI 1.2.4", newer.stdout)
+        self.assertIn("recorded 1.2.3", newer.stdout)
+        older = self.run_adapter("status", script=wrapper,
+                                 env={"ORCA_GUI_VERSION": "1.2.2", "ORCA_FAKE_VERSION": "1.2.2"})
+        self.assertNotEqual(older.returncode, 0)
+        self.assertIn("expected release 1.2.3", older.stderr)
+        (self.install_dir / "Orca.exe").unlink()
+        missing = self.run_adapter("status", script=wrapper)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("missing desktop", missing.stderr)
+        self.assertEqual(receipt.read_bytes(), original)
+        self.assertFalse(self.log.exists())
 
     def test_host_inventory_checks_local_registrations_without_connecting(self):
         wrapper = self.host_fixture()

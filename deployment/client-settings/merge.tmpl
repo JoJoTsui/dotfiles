@@ -111,7 +111,7 @@
 {{- if $exists -}}{{- $host = $live | fromYaml -}}{{- end -}}
 {{- else -}}
 {{- $desired = fromJsonc $desiredText -}}
-{{- if $exists -}}{{- $host = $live | fromJsonc -}}{{- end -}}
+{{- if and $exists (ne $policy "orca-settings") -}}{{- $host = $live | fromJsonc -}}{{- end -}}
 {{- end -}}
 {{- /* Native clients can spawn an .exe directly; .cmd wrappers are not a
        portable stdio MCP command. Keep this in the shared merge contract. */ -}}
@@ -177,6 +177,14 @@
 {{- end -}}
 {{- end -}}
 {{- if ne $output "baseline" -}}
+{{- $rendered := $live -}}
+{{- if eq $policy "orca-settings" -}}
+{{- $portable := trim (replace "\r\n" "\n" $live) -}}
+{{- $defaults := toPrettyJson $desired -}}
+{{- if or (not $exists) (and $stat (eq $portable (trim $old)) (ne $portable $defaults)) -}}
+{{- $rendered = $defaults -}}
+{{- end -}}
+{{- else -}}
 {{- template "client-defaults" (list $host $desired $previous) -}}
 {{- /* Qoder 1.1.97 rejects these two retired keys. Remove only the exact
       legacy managed colors; customized values remain device-owned. */ -}}
@@ -296,7 +304,6 @@
 {{- end -}}
 {{- end -}}
 {{- template "disabled-agent-integrations" $host -}}
-{{- $rendered := $live -}}
 {{- if eq $format "toml" -}}
 {{- /* Preserve device bytes and mtime when no settings changed: the gateway
        publishes configuration changes by restarting after a newer file. */ -}}
@@ -309,6 +316,7 @@
 {{- end -}}
 {{- else if not (and (eq $policy "codex-hooks") $exists (deepEqual $host (fromJsonc $live))) -}}
 {{- $rendered = toPrettyJson $host -}}
+{{- end -}}
 {{- end -}}
 {{- if ne $output "batch" -}}
 {{ $rendered }}

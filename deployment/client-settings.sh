@@ -50,10 +50,15 @@ client_settings_target_scope() {
     return 0
 }
 
-# CodeGraph MCP targets follow the codegraph tool switch in the provider
-# catalog. Disabling the tool leaves existing client configs untouched.
 client_settings_policy_enabled() {
     local policy=$1
+    if [ "$policy" = orca-settings ]; then
+        case "${DEPLOY_PLATFORM:-}:${DEPLOY_ROLE:-}" in
+            linux:workstation) [ ! -f "$DEPLOY_HOME/.local/share/dotfiles/orca/current/bin/orca-ide" ] || return 1 ;;
+            macos:workstation) ;;
+            *) return 1 ;;
+        esac
+    fi
     if [ "$policy" = codegraph-mcp ] && declare -F agent_enabled >/dev/null 2>&1; then
         agent_enabled codegraph || return 1
     fi

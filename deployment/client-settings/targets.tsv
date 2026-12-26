@@ -23,6 +23,7 @@ json|pi-models-store.json|.pi/agent/models-store.json|pi-models-store||pi|yes
 json|minimax-tui-settings.json|.minimax/tui/tui-settings.json|minimax-tui-settings||minimax|yes
 json|dsh-tui-theme.json|.dsh-tui/theme.json|dsh-tui-theme||dsh-tui|yes
 json|zed-settings.json|.config/zed/settings.json|zed-settings|desktop|-|yes
+jsonc|orca-settings.json|.orca/settings.json|orca-settings|desktop|-|yes
 toml|helix-settings.toml|.config/helix/config.toml|helix-settings||-|yes
 toml|yazi.toml|.config/yazi/yazi.toml|yazi||-|yes
 toml|yazi-theme.toml|.config/yazi/theme.toml|yazi-theme||-|yes

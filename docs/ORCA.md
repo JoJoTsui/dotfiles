@@ -1,9 +1,20 @@
 # Orca installation and handoff
 
 Herdr remains the default until the operator switches a Run to Orca.
-On Windows the `desktop` bundle seeds [terminal colors](#catppuccin-terminal-colors)
-only when Orca has no settings file. Install the app separately, then
-[register SSH and WSL hosts](#ssh-and-wsl-hosts-in-the-windows-app) in the app.
+Select the `desktop` bundle on a workstation to deploy
+[Orca terminal colors](#catppuccin-terminal-colors). The configuration step
+does not install Orca, start a runtime, register hosts or change the CLI.
+On Windows, [register SSH and WSL hosts](#ssh-and-wsl-hosts-in-the-windows-app)
+in the desktop app.
+
+| Target | Desktop preferences | Command checked by the installer |
+| --- | --- | --- |
+| Native Windows | `%USERPROFILE%\.orca\settings.json` | `resources\bin\orca.exe` inside the GUI installation |
+| macOS | `~/.orca/settings.json` | `orca` bundled with the Apple silicon app |
+| Linux workstation with a separate desktop app | `~/.orca/settings.json` | The Linux installer supplies only the x86_64 server |
+| Linux server or remote-compute role | No GUI settings | `orca-ide` in the managed Linux server bundle |
+| WSL | Windows owns the GUI settings | Orca's `orca-ide` bridge to Windows |
+
 The standalone installers use the
 [release catalog](../deployment/orca/releases.tsv) and the publisher's
 [latest stable release](https://github.com/stablyai/orca/releases/latest).
@@ -38,7 +49,17 @@ candidate and records the accepted release in
   The installer enables no service, pairing or remote access.
 - **macOS arm64** installs the signed app under
   `~/.local/share/dotfiles/orca/current/Orca.app`. Launch it with `open`
-  and use the bundled `orca` CLI through `~/.local/bin/orca`.
+  and use the bundled `orca` CLI through `~/.local/bin/orca`. Status checks
+  the signature, the app's `CFBundleShortVersionString` and the recorded CLI
+  digest before comparing the CLI version with the desktop release. A changed
+  CLI digest needs verification before the adapter can run that executable.
+
+For a [separately installed Linux desktop](https://orca.dev/docs/install),
+`deployment/orca.sh status` checks only the managed server. With the desktop
+open, compare [`orca-ide --version`](https://orca.dev/docs/cli/reference)
+with the local runtime's `result.runtime.appVersion` from
+`orca-ide status --environment local --json`. The server and desktop use the
+same command name. Check `command -v orca-ide` before interpreting the result.
 
 ## Native Windows x86_64 GUI
 
@@ -56,7 +77,16 @@ absolute directory up to 79 characters long without a semicolon. It probes the
 bundled CLI under `<InstallDir>\resources\bin\orca.exe` and records acceptance in
 `%USERPROFILE%\.local\state\dotfiles\orca-installation.json`. It preserves an
 existing unrecorded installation or directory and does not wire a Windows
-Magpie gateway; Orca manages its own CLI registration and PATH entry.
+Magpie gateway. Orca manages its own CLI registration and PATH entry.
+
+Status checks for the desktop executable and matches the Windows app
+registration to its path. The executable's product version can omit the
+release patch number. Status compares the registered release with the
+bundled CLI's `--version` and reports a mismatch. If registration is missing,
+it labels the desktop version unverified and requires the recorded CLI version.
+A matching newer pair stays in place even if the recorded version is older.
+Use the bundled CLI's `status --environment local --json` to inspect the
+running local app separately from an SSH or WSL environment.
 
 ## SSH and WSL hosts in the Windows app
 
@@ -114,21 +144,21 @@ these steps, and a stopped desktop may omit SSH labels from its inventory.
 
 ## Catppuccin terminal colors
 
-On Windows the `desktop` bundle seeds [Mocha defaults](../dot_orca/create_settings.json)
-for a new Orca settings file. Existing files stay byte-for-byte intact.
-In **Settings → Terminal** choose **Catppuccin Mocha**. For a separate light
-palette, choose **Catppuccin Latte**. If **Settings → General** shows a
-`settings.json` footer, you can also merge these keys into
-[`~/.orca/settings.json`](https://orca.dev/docs/settings#settings-file).
-Orca is rolling out that file gradually. Without the footer, use the UI.
+The `desktop` bundle applies [two preferences](../deployment/client-settings/orca-settings.json)
+on Windows, macOS and Linux workstations. New files select Catppuccin Mocha
+and use it for both appearances. The managed Linux server payload disables
+this desktop step. WSL and remote-compute profiles skip it too.
 
-```json
-{
-  "terminal.darkTheme": "Catppuccin Mocha",
-  "terminal.separateLightTheme": true,
-  "terminal.lightTheme": "Catppuccin Latte"
-}
-```
+The deployer stores only its own defaults in
+`~/.local/state/dotfiles/client-settings/orca-settings.json`. It can update
+an unchanged deployment. A file you edited, including JSONC comments, stays
+intact. Keybindings, SSH aliases, host registrations, credentials and
+workspace state stay on the device.
+
+Orca is rolling out [file-based settings](https://orca.dev/docs/settings#settings-file).
+When **Settings → General** has no `settings.json` footer, choose
+**Catppuccin Mocha** in **Settings → Terminal**. The installed release alone
+does not establish whether the app reads the file.
 
 ## Windows GUI WSL CLI and integrated agents
 
@@ -136,7 +166,9 @@ After adding the WSL host, register the separate WSL CLI bridge under
 Settings -> General -> Orca CLI -> WSL shell command. Orca writes
 `~/.local/bin/orca-ide` and `~/.local/share/orca/orca-wsl-bridge.ps1` inside
 WSL; this bridge invokes the Windows Orca CLI with the WSL working directory.
-Run `bash deployment/orca.sh status` in WSL to check that Orca-managed pair.
+Run `bash deployment/orca.sh status` in WSL to check the Orca-managed pair
+and see the CLI version. Compare it with the Windows desktop and bundled CLI
+reported by `.\deployment\orca.ps1 -Action status`.
 Do not install the standalone Linux server in WSL.
 
 Keep the WSL dotfiles deployment current before opening Orca. Its full apply
