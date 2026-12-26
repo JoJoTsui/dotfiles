@@ -87,6 +87,13 @@ class WindowsStarshipTests(unittest.TestCase):
         profiles = settings["profiles"]["list"]
         self.assertIn(device, profiles)
         self.assertEqual(settings["defaultProfile"], device["guid"])
+        for key, shell in (("ctrl+shift+1", "powershell"), ("ctrl+shift+2", "cmd")):
+            bindings = [row for row in settings.get("keybindings", []) if row["keys"] == key]
+            self.assertEqual(len(bindings), 1, key)
+            action, = (row for row in settings["actions"] if row.get("id") == bindings[0]["id"])
+            self.assertEqual(action["command"]["action"], "newTab")
+            target, = (row for row in profiles if row["guid"] == action["command"]["profile"])
+            self.assertIn(str(self.home / f".local/bin/dotfiles-{shell}.cmd"), target["commandline"])
         for name in ("powershell", "cmd", "pwsh"):
             launcher = self.home / f".local/bin/dotfiles-{name}.cmd"
             self.assertTrue(launcher.is_file(), launcher)
@@ -100,6 +107,26 @@ class WindowsStarshipTests(unittest.TestCase):
         self.assertEqual(personal.read_text(), "Write-Output 'device profile'\n")
         self.assertEqual(clink.read_text(), "-- device prompt\n")
         self.assertEqual(orca.read_text(), device_orca)
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_desktop_preserves_personal_terminal_shortcuts(self):
+        packages = self.home / "AppData/Local/Packages"
+        stable = packages / "Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json"
+        preview = packages / "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json"
+        personal = [{"keys": "shift+ctrl+1", "id": "Terminal.Paste"},
+                    {"keys": "ctrl+shift+2", "id": "unbound"}]
+        legacy = {"keys": "ctrl+shift+2", "command": "copy"}
+        for path, settings in ((stable, {"keybindings": personal}), (preview, {"actions": [legacy]})):
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(settings), encoding="utf-8")
+
+        self.apply("desktop")
+        stable_settings = json.loads(stable.read_text(encoding="utf-8-sig"))
+        self.assertEqual(stable_settings["keybindings"], personal)
+        self.assertFalse(stable_settings.get("actions"))
+        preview_settings = json.loads(preview.read_text(encoding="utf-8-sig"))
+        self.assertIn(legacy, preview_settings["actions"])
+        self.assertEqual([key["keys"] for key in preview_settings["keybindings"]], ["ctrl+shift+1"])
 
     def test_clink_checks_archive_members_and_running_version_before_reuse(self):
         release = next(row for row in json.loads((SOURCE / "deployment/windows-assets.json").read_text())

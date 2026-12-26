@@ -12,7 +12,16 @@ launchers under `%USERPROFILE%\.local\bin`.
 | Command Prompt (Starship) | `dotfiles-cmd.cmd` | Portable Clink on x64 Windows |
 
 The Windows plan lists supported launchers under `settings.secondaryShells`.
-With the `desktop` bundle, choose a profile from the Windows Terminal menu.
+With the `desktop` bundle, choose a profile from the Windows Terminal menu
+or press **Ctrl+Shift+1** for Windows PowerShell with Starship and
+**Ctrl+Shift+2** for Command Prompt with Starship. These shortcuts use the
+profile GUIDs, so changing the profile order leaves the targets intact.
+Existing custom shortcuts and explicit unbindings take precedence.
+
+Windows Terminal 1.25 and 1.26 can still show the original profile numbers
+in the new-tab menu. Press the shortcut and look for `PS` or `CMD` in the
+Starship prompt, or choose the entry labeled `(Starship)` from the menu.
+
 The PowerShell 7 profile appears when deployment detects `pwsh.exe`. Run the
 launcher directly if you installed PowerShell 7 later. For example, to open
 CMD from PowerShell without the desktop bundle, run

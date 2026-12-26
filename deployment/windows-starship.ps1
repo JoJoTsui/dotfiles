@@ -56,6 +56,28 @@ function Install-WindowsStarshipClink {
     }
 }
 
+function Add-WindowsStarshipShortcut($Settings, $Shell) {
+    $id = 'Dotfiles.Starship.' + $Shell.file
+    $key = 'ctrl+shift+' + $Shell.digit
+    $actions = @()
+    $bindings = @()
+    if ($Settings.PSObject.Properties['actions']) { $actions = @($Settings.actions) }
+    if ($Settings.PSObject.Properties['keybindings']) { $bindings = @($Settings.keybindings) }
+    # Older Terminal versions stored keys on actions. Explicit unbindings also count.
+    foreach ($item in ($actions + $bindings)) {
+        if ($item.PSObject.Properties['id'] -and $item.id -eq $id) { return }
+        if ($item.PSObject.Properties['keys']) {
+            foreach ($chord in $item.keys) {
+                if (($chord -replace '\s', '') -in @($key, ('shift+ctrl+' + $Shell.digit))) { return }
+            }
+        }
+    }
+    $action = [pscustomobject]@{ id = $id; command = @{ action = 'newTab'; profile = $Shell.id } }
+    $binding = [pscustomobject]@{ id = $id; keys = $key }
+    Set-WindowsTerminalProperty $Settings 'actions' ($actions + $action)
+    Set-WindowsTerminalProperty $Settings 'keybindings' ($bindings + $binding)
+}
+
 function Write-WindowsStarshipLaunchers {
     $script:Step = 'apply-source.windows-starship'
     $clink = Get-WindowsClinkAsset
@@ -65,11 +87,11 @@ function Write-WindowsStarshipLaunchers {
     $ps = '"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"'
     $shells = @(
         @{ id = '{8635f530-dd57-4451-a2fa-ee964d25b51a}'; name = 'Windows PowerShell (Starship)'
-           file = 'powershell'; exe = $ps; flags = '-NoExit'; args = '' }
+           file = 'powershell'; digit = 1; exe = $ps; flags = '-NoExit'; args = '' }
         @{ id = '{470ad0e3-db57-4c0a-99cf-4162e622fd24}'; name = 'PowerShell 7 (Starship)'
            file = 'pwsh'; exe = 'pwsh.exe'; flags = '-NoExit'; args = '' }
         @{ id = '{a96cbc08-c157-4bb5-81e2-fc615f1281e0}'; name = 'Command Prompt (Starship)'
-           file = 'cmd'; exe = $ps; flags = ''; args = ' -Clink "' + $clink.target + '\' + $clink.entry + '"' }
+           file = 'cmd'; digit = 2; exe = $ps; flags = ''; args = ' -Clink "' + $clink.target + '\' + $clink.entry + '"' }
     )
     $profiles = @()
     foreach ($shell in $shells) {
@@ -105,6 +127,9 @@ function Write-WindowsStarshipLaunchers {
                 if (-not $match.Count) { $list += $entry }
             }
             Set-WindowsTerminalProperty $terminal 'list' $list
+            foreach ($shell in $shells) {
+                if ($shell.ContainsKey('digit')) { Add-WindowsStarshipShortcut $settings $shell }
+            }
         }
     }
 }
