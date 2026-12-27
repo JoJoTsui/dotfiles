@@ -48,6 +48,8 @@ common_optional_selected() {
 # catalogs remain readable.
 common_row_enabled() {
     local enabled=${1:-yes}
+    if [ "${2:-}" = codex ] && { "${DEPLOY_WITHOUT_AGENTS:-false}" || "${DEPLOY_SKIP_PIXI_CODEX:-false}"; }; then return 1; fi
+    if [ "${3:-}" = yes ] && "${DEPLOY_WITHOUT_AGENTS:-false}"; then return 1; fi
     [ -n "$enabled" ] || enabled=yes
     case "$enabled" in
         yes) return 0 ;;
@@ -63,7 +65,7 @@ common_environment_enabled() {
     while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
         if [ "$environment" = "$want" ]; then
-            common_row_enabled "$enabled"
+            common_row_enabled "$enabled" "$environment" "$agent_tool"
             return
         fi
     done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
@@ -73,7 +75,7 @@ common_environment_enabled() {
 while IFS=$'|\r' read -r common_env common_specs common_exposed common_targets common_t9k common_bundle common_enabled common_agent_tool; do
     case "$common_env" in ''|\#*) continue ;; esac
     case "$common_agent_tool" in ''|yes|no) ;; *) fail "invalid common catalog agent-tool switch: $common_agent_tool" ;; esac
-    common_row_enabled "$common_enabled" || continue
+    common_row_enabled "$common_enabled" "$common_env" "$common_agent_tool" || continue
     common_t9k_excluded "$common_t9k" && continue
     common_optional_selected "$common_bundle" || continue
     if common_target_matches "$common_targets"; then
@@ -126,7 +128,7 @@ print_common_packages() {
     printf '['
     while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
-        common_row_enabled "$enabled" || continue
+        common_row_enabled "$enabled" "$environment" "$agent_tool" || continue
         common_t9k_excluded "$t9k" && continue
         common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue

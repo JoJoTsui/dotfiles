@@ -5,7 +5,8 @@ $script:TargetedRenderDirectory = ''
 $script:SkillLibrary = ''
 $script:Pixi = ''
 $script:Deployment = @{
-    starter = ''; runtime = @{}
+    starter = ''; runtime = @{}; withoutAgents = $false; incremental = $false; skipPixiCodex = $false
+    area = ''; paths = @(); policies = @()
 }
 # An explicit release update runs only the manager stage for its scope. The
 # bootstrap adapter validates and sets it; an empty scope is an ordinary run.
@@ -15,7 +16,7 @@ $script:TarIsGnu = $null
 
 function Test-AgentSelected($Row) {
     if ($Row.agent -in $selectedAgents) { return $true }
-    if ($script:Deployment.starter) { return $false }
+    if ($script:Deployment.starter -or $script:Deployment.withoutAgents) { return $false }
     if ($script:TargetedUpdate) {
         if ('dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh') { return $true }
         # Always-installed tools follow their own catalog switch on updates too.
@@ -25,7 +26,7 @@ function Test-AgentSelected($Row) {
 }
 
 function Test-CodegraphEnabled {
-    if ($script:Deployment.starter) { return $false }
+    if ($script:Deployment.starter -or $script:Deployment.withoutAgents -or $script:Deployment.area) { return $false }
     $providers = Join-Path $Source 'deployment/agents/providers.tsv'
     if (-not [IO.File]::Exists($providers)) { return $true }
     foreach ($line in [IO.File]::ReadAllLines($providers)) {
@@ -43,6 +44,8 @@ function Get-SelectedClientSettings {
     foreach ($row in (Read-Catalog 'deployment/client-settings/targets.tsv')) {
         $bundle = if ($row.columns.Count -gt 4) { [string]$row.columns[4] } else { '' }
         $owner = if ($row.columns.Count -gt 5 -and $row.columns[5]) { [string]$row.columns[5] } else { '-' }
+        if ($script:Deployment.withoutAgents -and $owner -ne '-') { continue }
+        if ($script:Deployment.area -and $row.columns[3] -notin $script:Deployment.policies) { continue }
         $enabled = if ($row.columns.Count -gt 6 -and $row.columns[6]) { [string]$row.columns[6] } else { 'yes' }
         if ($enabled -notin @('yes', 'no')) { Stop-Deployment "invalid client settings enabled switch '$enabled'" }
         if ($enabled -eq 'no') { continue }
@@ -200,24 +203,31 @@ function Assert-OwnedState {
         if (Test-ReparsePath $ancestor) { Stop-Deployment 'TargetHome parent is a symlink or reparse point' }
         $ancestor = [IO.Path]::GetDirectoryName($ancestor)
     }
-    if ($script:Deployment.starter) {
+    if ($script:Deployment.area -or $script:Deployment.starter) {
         $paths = @('.cache/chezmoi', '.cache/tmp', '.local/state/dotfiles')
         if (-not $env:DOTFILES_CHEZMOI_BIN) { $paths += '.local/bin/chezmoi.exe' }
-        $paths += @('.local/bin', '.bun/bin', '.cache/bun/install', '.cache/npm', '.local/state/dotfiles/agents.lock.tsv',
-            ".bun/managed/$($script:Deployment.starter)/node_modules")
-        if ($script:Deployment.runtime.needBash) { Assert-PortableGitLauncherPaths (Join-Path $roots.data 'dotfiles/git-bash') }
+        if ($script:Deployment.area) {
+            if ($script:Deployment.area -eq 'yazi') { Assert-SafePath (Join-Path $roots.appData 'yazi/config') }
+        } else {
+            $paths += @('.local/bin', '.bun/bin', '.cache/bun/install', '.cache/npm', '.local/state/dotfiles/agents.lock.tsv',
+                ".bun/managed/$($script:Deployment.starter)/node_modules")
+            if ($script:Deployment.runtime.needBash) { Assert-PortableGitLauncherPaths (Join-Path $roots.data 'dotfiles/git-bash') }
+        }
         foreach ($relative in $paths) { Assert-SafePath (Join-Path $TargetHome $relative) }
-        Assert-ClientSettingsPaths
+        if (-not $script:Deployment.area -or $script:Deployment.policies.Count) { Assert-ClientSettingsPaths }
         return
     }
     $managedPaths = @('.local', '.local/bin', '.local/share', '.local/state', '.local/run', '.config',
         '.config/chezmoi', '.config/dotfiles', '.cache', '.cache/tmp', '.pixi', '.pixi/bin',
-        '.bun', '.bun/bin', '.bun/managed', '.bun/install/global')
+        '.bun', '.bun/bin')
+    if (-not $script:Deployment.withoutAgents) { $managedPaths += @('.bun/managed', '.bun/install/global') }
     if (-not $script:TargetedUpdate) {
         $managedPaths += @('.local/lib', '.pixi/bin/pixi.exe', '.pixi/manifests', '.pixi/manifests/pixi-global.toml',
             '.cargo', '.cargo/bin', '.rustup', 'AppData', 'AppData/Roaming', 'AppData/Local', '.config/atuin',
-            '.config/atuin/config.toml', '.local/share/atuin', '.codex', '.claude', '.kimi-code', '.pi',
-            '.pi/agent', '.qoder', '.minimax', '.minimax-code', '.minimax-code-install-logs')
+            '.config/atuin/config.toml', '.local/share/atuin')
+        if (-not $script:Deployment.withoutAgents) {
+            $managedPaths += @('.codex', '.claude', '.kimi-code', '.pi', '.pi/agent', '.qoder', '.minimax', '.minimax-code', '.minimax-code-install-logs')
+        }
     } else {
         if ('qoder' -in $selectedAgents) { $managedPaths += '.qoder' }
         if ('minimax' -in $selectedAgents) {
@@ -237,7 +247,7 @@ function Assert-OwnedState {
         Assert-ClientSettingsPaths
         return
     }
-    if (-not $env:DOTFILES_SKILLS_DIR) {
+    if (-not $script:Deployment.withoutAgents -and -not $env:DOTFILES_SKILLS_DIR) {
         Assert-InstallerDirectory (Join-Path $TargetHome '.cache/dotfiles/skills')
     }
     foreach ($name in @('meta.db', 'history.db', 'records.db', 'key', 'session', 'host_id')) { Assert-SafePath (Join-Path -Path $TargetHome -ChildPath ".local/share/atuin/$name") }
@@ -253,6 +263,14 @@ function Assert-OwnedState {
             Assert-PortableGitLauncherPaths $assetPath
         } else { Assert-InstallerDirectory $assetPath }
     }
+    if (-not $script:Deployment.withoutAgents) { Assert-AgentPayloadPaths }
+    Assert-ClientSettingsPaths
+    foreach ($relative in @('nushell', 'uv', 'pip')) { Assert-SafePath (Join-Path $roots.appData $relative) }
+    foreach ($relative in @('nushell/env.nu', 'nushell/config.nu', 'nushell/proxy.nu', 'nushell/rclone.nu', 'nushell/zoxide.nu', 'nushell/direnv.nu', 'nushell/micromamba.nu', 'uv/uv.toml', 'pip/pip.ini')) {
+        Assert-SafePath (Join-Path $roots.appData $relative)
+    }
+}
+function Assert-AgentPayloadPaths {
     foreach ($row in (Read-Catalog 'deployment/agent-payload/targets.tsv')) {
         Assert-Relative $row.columns[1]; Assert-Relative $row.columns[2]
         $destination = Join-Path -Path $TargetHome -ChildPath ([string]$row.columns[2])
@@ -275,11 +293,6 @@ function Assert-OwnedState {
             continue
         }
         Assert-CopyTree (Join-Path $Source "deployment/agent-payload/$($row.columns[1])") $destination
-    }
-    Assert-ClientSettingsPaths
-    foreach ($relative in @('nushell', 'uv', 'pip')) { Assert-SafePath (Join-Path $roots.appData $relative) }
-    foreach ($relative in @('nushell/env.nu', 'nushell/config.nu', 'nushell/proxy.nu', 'nushell/rclone.nu', 'nushell/zoxide.nu', 'nushell/direnv.nu', 'nushell/micromamba.nu', 'uv/uv.toml', 'pip/pip.ini')) {
-        Assert-SafePath (Join-Path $roots.appData $relative)
     }
 }
 function Assert-ClientSettingsPaths {
@@ -1243,6 +1256,14 @@ function Merge-WindowsTerminalSettings($Settings, $StarshipShells) {
         Set-WindowsTerminalProperty $profile 'commandline' ('"' + $launcher + '"')
     }
 }
+function Copy-YaziConfiguration {
+    foreach ($folder in @('flavors/catppuccin-mocha.yazi', 'plugins/dotfiles-office.yazi')) {
+        foreach ($item in (Get-ChildItem -LiteralPath (Join-Path $Source "dot_config/yazi/$folder") -File)) {
+            $file = "$folder/$($item.Name)"
+            Copy-RegularTree (Join-Path $roots.config "yazi/$file") (Join-Path $roots.appData "yazi/config/$file")
+        }
+    }
+}
 function Copy-NativeConfiguration {
     $script:Step = 'apply-source.native-discovery'
     # A rendered config directory may also contain device history/plugins.
@@ -1253,12 +1274,7 @@ function Copy-NativeConfiguration {
     }
     Copy-RegularTree (Join-Path $roots.config 'uv/uv.toml') (Join-Path $roots.appData 'uv/uv.toml')
     Copy-RegularTree (Join-Path $roots.config 'pip/pip.conf') (Join-Path $roots.appData 'pip/pip.ini')
-    foreach ($folder in @('flavors/catppuccin-mocha.yazi', 'plugins/dotfiles-office.yazi')) {
-        foreach ($item in (Get-ChildItem -LiteralPath (Join-Path $Source "dot_config/yazi/$folder") -File)) {
-            $file = "$folder/$($item.Name)"
-            Copy-RegularTree (Join-Path $roots.config "yazi/$file") (Join-Path $roots.appData "yazi/config/$file")
-        }
-    }
+    Copy-YaziConfiguration
     $environmentScript = "# Process-scoped managed Windows roots.`n"
     foreach ($name in $DeviceEnvironment.Keys) {
         $literal = $DeviceEnvironment[$name].Replace("'", "''")
@@ -1425,13 +1441,21 @@ function Update-AgentCommonTools {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+function Update-DeploymentArea {
+    Set-ChezmoiArguments
+    Invoke-Tool $script:Chezmoi (@($script:ChezmoiArguments) + @('apply') + $script:Deployment.paths) -Quiet | Out-Null
+    if ($script:Deployment.policies.Count) { Merge-ClientSettings }
+    if ($script:Deployment.area -eq 'yazi') { Copy-YaziConfiguration }
+}
 function Apply-Source {
     $script:Step = 'apply-source'
     Set-ChezmoiArguments
-    Initialize-Chezmoi
+    if (-not $script:Deployment.incremental) { Initialize-Chezmoi }
     Invoke-Tool $script:Chezmoi (@($script:ChezmoiArguments) + @('apply')) -Quiet | Out-Null
-    Import-SkillLibrary
-    Copy-AgentPayload
+    if (-not $script:Deployment.withoutAgents) {
+        Import-SkillLibrary
+        Copy-AgentPayload
+    }
     Merge-ClientSettings
     Copy-NativeConfiguration
 }
@@ -2001,7 +2025,7 @@ function Restore-ManagedReleaseBackup([string]$Leaf, [string]$Digest) {
 function Initialize-DeploymentState([bool]$ReleaseOnly) {
     if ($ReleaseOnly) { return }
     $directories = @('.cache/tmp')
-    if (-not $script:Deployment.starter) {
+    if (-not $script:Deployment.area -and -not $script:Deployment.starter) {
         $directories += @('.local/bin', '.config/chezmoi', '.local/run')
     }
     foreach ($relative in $directories) {
@@ -2344,7 +2368,11 @@ function Install-Common {
     $script:Step = 'install-common.merge-manifest'
     Invoke-Tool $script:Pixi @('exec', '--spec', ('python==' + (Get-Pin 'python')), 'python', (Join-Path $Source 'deployment/merge_pixi.py'), (Join-Path $roots.config 'dotfiles/pixi-global.toml'), (Join-Path $roots.config 'dotfiles/pixi-bundles.toml'), (Join-Path $roots.pixi 'manifests/pixi-global.toml')) -Quiet | Out-Null
     $script:Step = 'install-common.pixi-sync'
-    Invoke-Tool $script:Pixi @('global', 'sync') -Quiet | Out-Null
+    if ($script:Deployment.withoutAgents -or $script:Deployment.skipPixiCodex) {
+        # The merged registry can retain agent and device-owned entries.
+        $names = @(@($packages) + @($bundlePackages) | ForEach-Object { $_.environment } | Select-Object -Unique)
+        if ($names.Count) { Invoke-Tool $script:Pixi (@('global', 'update') + $names) -Quiet | Out-Null }
+    } else { Invoke-Tool $script:Pixi @('global', 'sync') -Quiet | Out-Null }
     foreach ($name in @('bun', 'atuin', 'git-bash', 'helix', 'jq', 'rustup')) { Install-Asset $name }
     Install-WindowsStarshipClink
     Copy-RegularTree (Join-Path $roots.bun 'bin/bun.exe') (Join-Path $roots.pixi 'bin/bun.exe')

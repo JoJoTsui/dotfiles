@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from fixtures.skills import STATIC_LIBRARY
 SOURCE = Path(__file__).resolve().parents[1]
 WINDOWS = os.name == "nt"
 CHEZMOI = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+AGENT_TOOLS = {"codex", "worktrunk", "herdr", "graphify"}
 
 
 class BootstrapModes(unittest.TestCase):
@@ -146,12 +148,209 @@ class BootstrapModes(unittest.TestCase):
                 self.invoke("--starter", "opencode", "--plan", reject=True)
                 self.assertEqual(other.read_bytes(), b"device file")
 
-    def test_invalid_starter_modes_write_nothing(self):
+    def test_agent_free_full_plan_skips_even_the_independent_agent_tools(self):
+        normal = self.plan("--agents", "none")
+        self.assertIn("codex", {p["environment"] for p in normal["packages"]})
+        self.assertIn("codegraph", {p["name"] for p in normal["agentPackages"]})
+
+        plan = self.plan("--without-agents")
+        self.assertTrue(plan["withoutAgents"])
+        self.assertEqual(plan["agents"], [])
+        self.assertEqual(plan["agentPackages"], [])
+        common = {p["environment"] for p in plan["packages"]}
+        self.assertIn("starship", common)
+        self.assertFalse(common & AGENT_TOOLS)
+        self.assertIn("install-common", plan["steps"])
+        self.assertIn("prepare-shell", plan["steps"])
+        for step in plan["steps"]:
+            self.assertNotRegex(step, "agent|skill|magpie")
+        self.assertFalse(self.home.exists())
+
+    def test_invalid_modes_and_missing_incremental_state_write_nothing(self):
         for args in (
             ("--starter", "codex"),
             ("--starter", "pi,opencode"),
             ("--starter", "pi", "--agents", "all"),
+            ("--starter", "pi", "--skip-pixi-codex"),
+            ("--skip-pixi-codex", "--agent-update"),
+            ("--without-agents", "--agents", "pi"),
+            ("--area", "git"),
+            ("--incremental",),
         ):
             with self.subTest(args=args):
                 self.invoke("--plan", *args, reject=True)
                 self.assertFalse(self.home.exists())
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_skipping_the_pixi_fallback_preserves_the_codex_client_and_payload(self):
+        normal = self.plan("--agents", "codex")
+        reduced = self.plan("--agents", "codex", "--skip-pixi-codex")
+        self.assertTrue(reduced["skipPixiCodex"])
+        self.assertFalse(reduced["withoutAgents"])
+        for key in ("agents", "agentPackages", "steps"):
+            self.assertEqual(reduced[key], normal[key])
+        self.assertIn("codex", {row["name"] for row in reduced["agentPackages"]})
+        self.assertEqual(
+            reduced["packages"],
+            [p for p in normal["packages"] if p["environment"] != "codex"],
+        )
+        self.assertFalse(self.home.exists())
+        self.invoke("--agents", "codex", "--skip-pixi-codex", "--apply-only")
+        manifest = self.home / ".config/dotfiles/pixi-global.toml"
+        managed = tomllib.loads(manifest.read_text(encoding="utf-8-sig"))["envs"]
+        self.assertNotIn("codex", managed)
+        self.assertIn("graphify", managed)
+        self.assertTrue((self.home / ".codex/config.toml").is_file())
+        self.assertTrue((self.home / ".agents/skills/tdd/SKILL.md").is_file())
+        plan = self.plan("--incremental")
+        self.assertTrue(plan["skipPixiCodex"])
+        self.assertEqual(plan["packages"], reduced["packages"])
+        self.assertEqual(plan["agentPackages"], reduced["agentPackages"])
+        self.assertIn("codex", {p["environment"] for p in self.plan()["packages"]})
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_agent_free_reapply_keeps_the_profile_and_leaves_clients_untouched(self):
+        profile = "windows-remote-compute" if WINDOWS else "t9k"
+        self.env["DOTFILES_MIRROR"] = "upstream"
+        self.env["DOTFILES_SKILLS_DIR"] = str(self.home / "missing library")
+        self.env["KIMI_API_KEY"] = "unused-synthetic-input"
+        self.invoke(
+            "--without-agents",
+            "--apply-only",
+            "--profile",
+            profile,
+            "--bundles",
+            "developer-portable",
+        )
+        for relative in (
+            ".agents",
+            ".claude",
+            ".codex",
+            ".pi",
+            ".config/opencode",
+            ".local/bin/dotfiles-agents",
+            ".local/bin/dotfiles-agents.cmd",
+            ".local/state/dotfiles/managed-skills.tsv",
+        ):
+            self.assertFalse((self.home / relative).exists(), relative)
+        manifest = self.home / ".config/dotfiles/pixi-global.toml"
+        managed = tomllib.loads(manifest.read_text(encoding="utf-8-sig"))["envs"]
+        self.assertIn("starship", managed)
+        self.assertFalse(AGENT_TOOLS.intersection(managed))
+        self.assertNotIn(b"unused-synthetic-input", self.config.read_bytes())
+        config = self.config.read_bytes() + b"\n# preserved device comment\n"
+        self.config.write_bytes(config)
+        self.env.update(
+            DOTFILES_ROLE="workstation",
+            DOTFILES_BUNDLES="none",
+            DOTFILES_MIRROR="tuna",
+            DOTFILES_AGENTS="all",
+        )
+        restored = self.plan("--incremental")
+        self.assertTrue(restored["incremental"])
+        self.assertTrue(restored["withoutAgents"])
+        self.assertEqual(restored["role"], "remote-compute")
+        self.assertEqual(restored["bundles"], ["developer-portable"])
+        self.assertEqual(restored["mirror"], "upstream")
+        self.assertEqual(restored["agentPackages"], [])
+        if not WINDOWS:
+            self.assertTrue(restored["t9kJobs"])
+
+        sentinels = {
+            ".config/opencode/opencode.jsonc": b"{}",
+            ".agents/skills/manual/SKILL.md": b"keep",
+            ".local/state/dotfiles/managed-skills.tsv": b"manual|.agents/skills\n",
+        }
+        for relative, data in sentinels.items():
+            path = self.home / relative
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(data)
+        prompt = self.home / ".config/starship.toml"
+        expected = prompt.read_bytes()
+        prompt.unlink()
+        self.invoke("--incremental", "--apply-only")
+        self.assertEqual(prompt.read_bytes(), expected)
+        self.assertEqual(self.config.read_bytes(), config)
+        for relative, data in sentinels.items():
+            self.assertEqual((self.home / relative).read_bytes(), data)
+
+        self.env["DOTFILES_SKILLS_DIR"] = str(STATIC_LIBRARY)
+        self.invoke("--incremental", "--agents", "pi", "--apply-only")
+        restored = tomllib.loads(manifest.read_text(encoding="utf-8-sig"))["envs"]
+        self.assertIn("codex", restored)
+        self.assertTrue((self.home / ".pi/agent/settings.json").is_file())
+        self.assertTrue(self.plan("--incremental")["withoutAgents"])
+        self.assertEqual(self.config.read_bytes(), config)
+
+    def test_older_profile_loads_but_bad_or_overridden_selections_are_rejected(self):
+        platform = "windows" if WINDOWS else "linux"
+        self.config.parent.mkdir(parents=True)
+        saved = f"""mode = "copy"
+[data]
+    platform = "{platform}"
+    role = "remote-compute"
+    arch = "x86_64"
+    t9kJobs = false
+    mirror = "upstream"
+    bundles = ["desktop","developer-portable"]
+"""
+        self.config.write_text(saved)
+        plan = self.plan("--incremental")
+        self.assertEqual(plan["profile"], f"{platform}-remote-compute")
+        self.assertCountEqual(plan["bundles"], ["desktop", "developer-portable"])
+        if not WINDOWS:
+            self.assertFalse(plan["t9kJobs"])
+        self.invoke("--incremental", "--plan", "--role", "workstation", reject=True)
+        self.invoke("--incremental", "--plan", "--area", "../git", reject=True)
+        for invalid in (
+            saved.replace("desktop", "no-such-bundle"),
+            saved.replace("false", "unchecked"),
+            saved + 'role = "workstation"\n',
+            saved + 'agentSelection = "$(exit 0)"\n',
+        ):
+            self.config.write_text(invalid)
+            self.invoke("--incremental", "--plan", reject=True)
+        self.assertFalse((self.home / ".local").exists())
+
+    @unittest.skipUnless(CHEZMOI, "requires Chezmoi")
+    def test_scoped_refresh_repairs_only_the_requested_area(self):
+        self.invoke("--apply-only", "--agents", "pi")
+        self.env["DOTFILES_AGENTS"] = "all"
+        self.assertEqual(self.plan("--incremental")["agents"], ["pi"])
+        config = self.config.read_bytes()
+        yazi = self.home / (
+            "AppData/Roaming/yazi/config" if WINDOWS else ".config/yazi"
+        )
+        settings = yazi / "yazi.toml"
+        settings.write_text("[mgr]\nshow_hidden = true\n")
+        preview = yazi / "plugins/dotfiles-office.yazi/main.lua"
+        prompt = self.home / ".config/starship.toml"
+        git = self.home / ".gitconfig"
+        skill = self.home / ".agents/skills/tdd/SKILL.md"
+        skill.write_bytes(b"leave this copy alone")
+        original = {p: p.read_bytes() for p in (git, prompt, preview)}
+        for path in original:
+            path.unlink()
+        plan = self.plan("--incremental", "--area", "starship")
+        self.assertEqual(plan["area"], "starship")
+        self.assertEqual(plan["steps"], ["install-managers", "refresh-area"])
+        self.assertFalse(prompt.exists())
+        self.invoke("--incremental", "--area", "starship")
+        self.assertEqual(prompt.read_bytes(), original[prompt])
+        self.assertFalse(git.exists())
+        self.assertFalse(preview.exists())
+        self.invoke("--incremental", "--area", "git")
+        self.assertEqual(git.read_bytes(), original[git])
+        self.assertFalse(preview.exists())
+        self.invoke("--incremental", "--area", "yazi")
+        self.assertEqual(preview.read_bytes(), original[preview])
+        merged = tomllib.loads(settings.read_text(encoding="utf-8-sig"))
+        self.assertTrue(merged["mgr"]["show_hidden"])
+        self.assertEqual(merged["preview"]["wrap"], "yes")
+        self.assertEqual(skill.read_bytes(), b"leave this copy alone")
+        self.assertEqual(self.config.read_bytes(), config)
+
+        self.invoke("--incremental", "--without-agents", "--apply-only")
+        self.assertEqual(skill.read_bytes(), b"leave this copy alone")
+        self.assertEqual(self.plan("--incremental")["agents"], ["pi"])
+        self.assertEqual(self.config.read_bytes(), config)

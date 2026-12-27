@@ -35,6 +35,9 @@ client_settings_bundle_selected() {
 # agents; a full deployment keeps applying every enabled target.
 client_settings_target_scope() {
     local owner=$1 enabled=$2 policy=$3
+    if "${DEPLOY_WITHOUT_AGENTS:-false}" && { [ "$owner" != - ] || [ "$policy" = herdr-theme ]; }; then
+        return 1
+    fi
     case "$enabled" in
         ''|yes) ;;
         no) return 1 ;;

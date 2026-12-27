@@ -1,8 +1,11 @@
 # Native Windows deployment
 
 For a single configured client, run `.\bootstrap.ps1 -Starter pi` or
-`.\bootstrap.ps1 -Starter opencode`.
-Inside WSL use `bash bootstrap.sh` and the
+`.\bootstrap.ps1 -Starter opencode`. For a direct installation without
+clients or their settings, run `.\bootstrap.ps1 -WithoutAgents`.
+On an existing device, `.\bootstrap.ps1 -Incremental -Plan` shows the
+saved selection. See [reapplying a device](NEW_HOST_SETUP.md#reapply-this-device)
+for full and scoped refreshes. Inside WSL use `bash bootstrap.sh` and the
 distribution's own home.
 
 Run the user-scoped boundary from Windows PowerShell 5.1 or newer:

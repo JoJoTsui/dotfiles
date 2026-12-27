@@ -145,7 +145,7 @@ class ContractRecordTests(unittest.TestCase):
     def test_every_record_names_a_known_platform_fact_and_network_class(self):
         facts = {
             "source", "agents", "full", "update", "gateway", "proxy", "system", "login",
-            "starter", "targeted",
+            "starter", "targeted", "payload", "area",
         }
         for fields in self.records():
             stage, platforms, requires, network = fields[0], fields[2], fields[3], fields[4]

@@ -12,6 +12,10 @@ must meet the existing runtime requirements.
 On Windows the installer also finds or installs Git Bash for Pi.
 The client is available by its printed path without restarting the shell.
 
+For a full setup that skips all agent installation and settings, use
+`--without-agents` or `-WithoutAgents`. See [deployment scope](DEPLOYMENT_BOUNDARY.md#deployment-scope)
+for the distinction from the client selector below.
+
 Ordinary bootstrap installs the enabled agents declared in
 `deployment/agents/providers.tsv`. With the shipped switches that is pi,
 OpenCode, Claude Code, Codex, MiniMax Code, dsh, and dsh-tui through frozen Bun
@@ -43,6 +47,11 @@ Pixi binary under `$PIXI_HOME/bin` as the fallback. Use
 `dotfiles-agents update codex` to move both managed pins; `codex update` or a
 manual `bun install -g @openai/codex` changes only device-local Bun state and is
 not the repository update path.
+
+If conda-forge lacks that pin, add `--skip-pixi-codex` or `-SkipPixiCodex`.
+The installer leaves an existing Pixi Codex environment alone. A full
+deployment saves this choice. An incremental deployment accepts the same
+flag for one run and leaves the saved choice intact.
 
 The two DeepSeek Harness agents are ordinary managed agents. Their package
 pins, Node floors, exposed commands, and lockfiles come from

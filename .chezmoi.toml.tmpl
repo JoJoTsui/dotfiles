@@ -33,7 +33,7 @@
 {{- $mirror := env "DOTFILES_MIRROR" | default "tuna" -}}
 {{- if not (has $mirror (list "tuna" "upstream")) -}}{{- fail "invalid DOTFILES_MIRROR; use tuna or upstream" -}}{{- end -}}
 {{- $kimiKey := "REPLACE_ME" -}}
-{{- if ne (env "DOTFILES_STARTER") "1" -}}
+{{- if and (ne (env "DOTFILES_WITHOUT_AGENTS") "1") (ne (env "DOTFILES_STARTER") "1") -}}
 {{-   $kimiKey = env "KIMI_API_KEY" | default "REPLACE_ME" -}}
 {{- end -}}
 {{- $bundles := env "DOTFILES_BUNDLES" | default "none" -}}
@@ -69,4 +69,8 @@ sourceDir = {{ .chezmoi.sourceDir | quote }}
     mirror = {{ $mirror | quote }}
     kimiApiKey = {{ $kimiKey | quote }}
     bundles = {{ $selectedBundles | toJson }}
+    agentSelection = {{ env "DOTFILES_AGENT_SELECTION" | default "all" | quote }}
+    withoutAgents = {{ eq (env "DOTFILES_WITHOUT_AGENTS") "1" }}
+    skipPixiCodex = {{ eq (env "DOTFILES_SKIP_PIXI_CODEX") "1" }}
+    magpieEnabled = {{ eq (env "DOTFILES_MAGPIE_ENABLED") "1" }}
     mihomoSubscriptionUrl = {{ $mihomoSubscription | quote }}

@@ -93,6 +93,31 @@ class CliCatalogTests(unittest.TestCase):
 
 
 @unittest.skipUnless(tomllib, 'registry assertions require Python 3.11 or newer')
+class PixiSelectionTests(unittest.TestCase):
+    def test_partial_sync_leaves_agent_device_and_adopted_environments_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = root / 'pixi-global.toml'
+            registry.write_text('version = 1\n[envs.codex]\ndependencies = {codex = "==1"}\n[envs.device]\n')
+            providers = root / 'providers.tsv'
+            providers.write_text('uv|homebrew|1.0|1.0\n')
+            common = root / 'common.toml'
+            common.write_text('version = 1\n[envs.uv]\n[envs.ripgrep]\n')
+            bundle = root / 'bundle.toml'
+            bundle.write_text('version = 1\n[envs.gitui]\n')
+            for _ in range(2):
+                result = subprocess.run(
+                    [sys.executable, MERGE, '--print-selected', '--providers',
+                     providers, common, bundle, registry], check=False, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(set(result.stdout.splitlines()), {'ripgrep', 'gitui'})
+                envs = tomllib.loads(registry.read_text())['envs']
+                self.assertEqual(set(envs), {'codex', 'device', 'ripgrep', 'gitui'})
+                self.assertEqual(envs['codex']['dependencies'], {'codex': '==1'})
+
+
+@unittest.skipUnless(tomllib, 'registry assertions require Python 3.11 or newer')
 class CoreutilsRegistryMigrationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='dotfiles-coreutils-')

@@ -84,6 +84,20 @@ role they intend to use.
 
 ## Choose optional tools and agents
 
+To set up shells, tools and your chosen bundles while skipping agents, use
+`bash bootstrap.sh --without-agents` or `.\bootstrap.ps1 -WithoutAgents`.
+This skips client packages and settings, shared instructions and skills,
+Magpie, the Pixi Codex package and agent tools. Installed clients, including
+a starter, stay in place. The older `--agents none` / `-Agents none`
+selection still includes shared agent settings, tools and the Pixi Codex
+package.
+
+If conda-forge lacks the pinned Codex version for your platform, use
+`bash bootstrap.sh --skip-pixi-codex` or `.\bootstrap.ps1 -SkipPixiCodex`.
+This omits only the second copy supplied by Pixi. The selected Codex
+client, settings and skills still deploy. Add `--no-magpie` or `-NoMagpie`
+if you want to leave the gateway or its Windows CLI out of this setup.
+
 The public plan shows the default agent and tool selection. The
 `deployment/agents/providers.tsv` `enabled` switches control which agents belong
 to `all` (currently `kimi`, `qoder`, and `commandcode` are off); explicit names
@@ -162,6 +176,31 @@ account and privately backed-up encryption key. Import only the history files
 you select. Regular bootstrap does not read or import existing shell history,
 activate an account, or copy agent conversations. See
 [shared history](SHARED_HISTORY.md) for the formats and secret filtering.
+
+## Reapply this device
+
+Run from the checkout whose files you want to deploy. Preview with
+`bash bootstrap.sh --incremental --plan` or
+`.\bootstrap.ps1 -Incremental -Plan`, then choose the scope.
+
+| Scope | Linux, macOS or WSL | Windows PowerShell |
+| --- | --- | --- |
+| Packages and files for the saved selection | `bash bootstrap.sh --incremental` | `.\bootstrap.ps1 -Incremental` |
+| Same, skipping agents this time | `bash bootstrap.sh --incremental --without-agents` | `.\bootstrap.ps1 -Incremental -WithoutAgents` |
+| Skip only the Pixi Codex fallback this time | `bash bootstrap.sh --incremental --skip-pixi-codex` | `.\bootstrap.ps1 -Incremental -SkipPixiCodex` |
+| Managed files only | `bash bootstrap.sh --incremental --apply-only` | `.\bootstrap.ps1 -Incremental -ApplyOnly` |
+| One area only | `bash bootstrap.sh --incremental --area git` | `.\bootstrap.ps1 -Incremental -Area git` |
+
+An incremental run reuses the profile, bundles, agent selection and Pixi
+Codex choice saved by a previous source deployment. It can restore a
+missing file even if Git has no new commits. Use a full setup to change
+the saved choices. The starter alone does not save a deployment profile.
+
+Choose `git` for Git defaults, `starship` for the prompt configuration or
+`yazi` for settings, theme and preview files. Each requires Chezmoi and skips
+package reconciliation, agent settings and shell preparation. The Starship
+refresh leaves Windows Terminal profiles and keyboard shortcuts alone.
+For a single agent use the [agent updater](AGENT_INSTALLATION.md#updating-a-client-cli).
 
 ## Verify and update
 

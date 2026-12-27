@@ -1076,6 +1076,8 @@ deploy_proxy_select_us_node() {
 deploy_proxy_ensure() {
     local root binary profile port attempt secret region
     [ -n "$DEPLOY_PROXY_URL" ] && return 0
+    if [ "${DEPLOY_STEP:-}" = install-managers ] && [ "${DEPLOY_APPLY_ONLY:-}" = true ] &&
+        [ -n "${DOTFILES_CHEZMOI_BIN:-}" ]; then return 0; fi
     root=$(proxy_root)
     # A detected user client keeps its own routing and profile. Only reuse a
     # generic proxy when no such client is running; the subscription-missing
@@ -1090,9 +1092,9 @@ deploy_proxy_ensure() {
             fi
         done
     fi
-    # A starter can reuse a running route but must not
+    # A starter or area refresh can reuse a running route but must not
     # install Mihomo, read a subscription or launch a service.
-    if [ -n "${DEPLOY_STARTER:-}" ]; then return 0; fi
+    if [ -n "${DEPLOY_STARTER:-}${DEPLOY_AREA:-}" ]; then return 0; fi
     # A selected Mihomo update is owned by its named install stage. The
     # temporary route reuses a healthy external endpoint above or downloads
     # directly; it never installs the binary that the update is about to

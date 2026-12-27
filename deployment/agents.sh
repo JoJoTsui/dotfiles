@@ -422,6 +422,11 @@ validate_agent_catalog() {
 resolve_agent_selection() {
     local selection="${DOTFILES_AGENTS:-all}" requested canonical item name row
     local requested_agents=() normalized=()
+    if "${DEPLOY_WITHOUT_AGENTS:-false}" || [ -n "${DEPLOY_AREA:-}" ]; then
+        DEPLOY_ALWAYS_AGENTS=()
+        DEPLOY_AGENTS=()
+        return 0
+    fi
     if "$CLI_AGENTS_SET"; then selection=$CLI_AGENTS; fi
     if "${DEPLOY_AGENT_UPDATE:-false}" && [ "$selection" != all ]; then
         DEPLOY_AGENT_NAMES=("${DEPLOY_AGENT_ORDER[@]}")

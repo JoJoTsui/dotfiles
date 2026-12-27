@@ -35,6 +35,32 @@ session. Each resolves the same [stages](../deployment/stages.tsv).
 - `--starter pi` or `--starter opencode` selects one client, its runtime
   prerequisites and owned settings. It uses temporary Chezmoi data and
   keeps any existing device profile. The starter has no shared payload stage.
+- `--without-agents` excludes agents from a full or file-only run. The
+  source ignores agent files, the settings merger skips their targets and
+  no skill inventory is pruned. The common manifest excludes Codex and
+  `agent-tool=yes` rows. Pixi updates the selected environments by name so
+  unrelated entries in the device registry survive without being solved.
+- `--skip-pixi-codex` omits the parallel Codex environment from the
+  common package plan and updates only selected environments. The
+  provider catalog and client settings still follow the agent selection.
+- `--incremental` reads the generated `[data]` fields in
+  `~/.config/chezmoi/chezmoi.toml` before installing anything. It reuses
+  platform, role, architecture, mirror, T9K mode, bundles, agent policy
+  and the saved `skipPixiCodex` choice.
+  It leaves the file intact and applies the current source. Older profiles
+  without agent policy use the enabled client defaults with Magpie off.
+  Review the plan or use `--without-agents` on such devices.
+- `--incremental --area NAME` limits Chezmoi to the relative paths in
+  [areas.tsv](../deployment/areas.tsv) and applies only the listed merge
+  policies. Yazi also publishes its owned preview and theme files under
+  AppData on Windows. A missing profile, invalid selection or unknown
+  area stops the run before installation.
+
+Use `--agents` or `--without-agents` on an incremental run to change agent
+selection for that invocation. Choose one. A full source initialization
+saves the next default. Profile and bundle changes require that full setup.
+Account and system changes stay separate. See the
+[isolated command tests](../tests/test_bootstrap_modes.py).
 
 ## Verified releases and the installation record
 

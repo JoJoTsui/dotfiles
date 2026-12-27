@@ -16,7 +16,7 @@ DEPLOY_STAGE_CONTRACT="$DEPLOY_SOURCE/deployment/stages.tsv"
 # The finite vocabulary of run facts a stage can require. A stage names only
 # these facts, so an unknown fact is a contract error instead of a stage that
 # silently never runs. The native adapter accepts the same names.
-DEPLOY_STAGE_FACT_NAMES='source agents full update gateway proxy system login starter targeted'
+DEPLOY_STAGE_FACT_NAMES='source agents full update gateway proxy system login starter targeted area payload'
 
 # The Unix handler of every stage this adapter runs. The contract owns the
 # identifier, the order, and the network class; this map owns the shell
@@ -28,6 +28,7 @@ magpie-snapshot=snapshot_magpie_clients
 install-managers=install_managers
 install-starter-runtime=install_starter_runtime
 prepare-agent-update=prepare_agent_update
+refresh-area=refresh_area
 apply-source=apply_source
 apply-agent-skills=prepare_skill_library
 deploy-agent-skills=deploy_agent_skills
@@ -126,14 +127,17 @@ deploy_stage_requires_valid() {
 # The facts this run offers. The names are the shared vocabulary; the native
 # adapter maps its own mode onto the same names.
 deploy_stage_facts() {
-    if [ -n "${DEPLOY_STARTER:-}" ]; then
+    if [ -n "${DEPLOY_AREA:-}" ]; then
+        DEPLOY_STAGE_FACT_SET=area
+    elif [ -n "${DEPLOY_STARTER:-}" ]; then
         DEPLOY_STAGE_FACT_SET='starter targeted'
     elif [ -n "$DEPLOY_TARGET_AGENTS" ]; then
         DEPLOY_STAGE_FACT_SET='update targeted'
     else
         DEPLOY_STAGE_FACT_SET=source
+        if ! "${DEPLOY_WITHOUT_AGENTS:-false}"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET payload"; fi
     fi
-    if ! "$DEPLOY_APPLY_ONLY"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET agents"; fi
+    if ! "$DEPLOY_APPLY_ONLY" && ! "${DEPLOY_WITHOUT_AGENTS:-false}"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET agents"; fi
     if ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET full"; fi
     if "$DEPLOY_MAGPIE_SELECTED"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET gateway"; fi
     if "$DEPLOY_PROXY"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET proxy"; fi
@@ -202,7 +206,9 @@ deploy_stage_plan_has() {
 # every other stage stays customizable through its own required facts.
 deploy_stage_plan_check() {
     local required='install-managers' stage
-    if [ -n "${DEPLOY_STARTER:-}" ]; then
+    if [ -n "${DEPLOY_AREA:-}" ]; then
+        required="$required refresh-area"
+    elif [ -n "${DEPLOY_STARTER:-}" ]; then
         required="$required install-starter-runtime prepare-agent-update"
     elif [ -n "$DEPLOY_TARGET_AGENTS" ]; then
         required="$required prepare-agent-update update-agent-common-tools apply-agent-skills deploy-agent-skills"

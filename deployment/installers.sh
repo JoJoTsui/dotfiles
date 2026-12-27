@@ -108,17 +108,32 @@ prepare_pixi_concurrency() {
 # the device registry. Pixi owns installation and exposure after that merge.
 install_common() {
     DEPLOY_STEP=install-common.merge-manifest
-    local provider_arguments=() override_arguments=()
+    local provider_arguments=() merge=() selected=() names name
     prepare_pixi_concurrency
     if [ "$DEPLOY_PLATFORM" = macos ]; then provider_arguments=(--providers "$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv"); fi
     # The device override snapshot is the only version input the merge takes
     # besides the rendered desired manifests.
     DEPLOY_STEP=install-common.version-overrides
     deploy_version_overrides
-    override_arguments=(--overrides "$XDG_STATE_HOME/dotfiles/version-overrides.json")
-    "$DEPLOY_PIXI" exec ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} --spec "$(common_python_spec)" python "$DEPLOY_SOURCE/deployment/merge_pixi.py" ${provider_arguments[@]+"${provider_arguments[@]}"} ${override_arguments[@]+"${override_arguments[@]}"} "$XDG_CONFIG_HOME/dotfiles/pixi-global.toml" "$XDG_CONFIG_HOME/dotfiles/pixi-bundles.toml" "$PIXI_HOME/manifests/pixi-global.toml"
-    DEPLOY_STEP=install-common.pixi-sync
-    "$DEPLOY_PIXI" global sync ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"}
+    merge=("$DEPLOY_PIXI" exec ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} --spec "$(common_python_spec)" python
+        "$DEPLOY_SOURCE/deployment/merge_pixi.py" ${provider_arguments[@]+"${provider_arguments[@]}"}
+        --overrides "$XDG_STATE_HOME/dotfiles/version-overrides.json")
+    local manifests=("$XDG_CONFIG_HOME/dotfiles/pixi-global.toml" "$XDG_CONFIG_HOME/dotfiles/pixi-bundles.toml" "$PIXI_HOME/manifests/pixi-global.toml")
+    DEPLOY_STEP=install-common.merge-manifest
+    if "${DEPLOY_WITHOUT_AGENTS:-false}" || "${DEPLOY_SKIP_PIXI_CODEX:-false}"; then
+        # Sync would also solve agent packages preserved in a device registry.
+        names=$("${merge[@]}" --print-selected "${manifests[@]}")
+        while IFS= read -r name; do
+            case "$name" in ''|-*|*[!a-zA-Z0-9._-]*) fail 'invalid selected Pixi environment' ;; esac
+            selected+=("$name")
+        done <<< "$names"
+        DEPLOY_STEP=install-common.pixi-sync
+        "$DEPLOY_PIXI" global update ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} "${selected[@]}"
+    else
+        "${merge[@]}" "${manifests[@]}"
+        DEPLOY_STEP=install-common.pixi-sync
+        "$DEPLOY_PIXI" global sync ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"}
+    fi
     installer_expose_common
     DEPLOY_STEP=install-common.rustup
     install_rustup
@@ -138,7 +153,7 @@ install_common() {
     local environment specifications mappings targets t9k bundle enabled agent_tool mapping saved_ifs
     while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
-        common_row_enabled "$enabled" || continue
+        common_row_enabled "$enabled" "$environment" "$agent_tool" || continue
         common_t9k_excluded "$t9k" && continue
         common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue

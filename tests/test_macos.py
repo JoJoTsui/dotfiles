@@ -36,6 +36,21 @@ class MacOSProfileTests(unittest.TestCase):
                               env=dict(self.env, **({"DOTFILES_CHEZMOI_BIN": self.chezmoi} if self.chezmoi else {})),
                               cwd=SOURCE, capture_output=True, text=True, timeout=60)
 
+    def test_agent_free_apply_leaves_existing_worktrunk_hooks_alone(self):
+        if not self.chezmoi:
+            self.skipTest("actual source application requires chezmoi")
+        vendor = self.home / ".local/share/nushell/vendor/autoload/wt.nu"
+        native = self.home / "Library/Application Support/nushell/autoload/wt.nu"
+        for path in (vendor, native):
+            path.parent.mkdir(parents=True)
+        vendor.write_text("# previous generation\n")
+        native.write_text("# personal hook\n")
+        result = self.deploy("--apply-only", "--arch", "aarch64", "--without-agents")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(native.read_text(), "# personal hook\n")
+        self.assertEqual(vendor.read_text(), "# previous generation\n")
+        self.assertTrue((native.parent.parent / "config.nu").is_file())
+
     def test_macos_apply_places_regular_canonical_files_in_native_discovery_locations(self):
         if not self.chezmoi:
             self.skipTest("actual source application requires chezmoi")

@@ -75,6 +75,14 @@ class ProxyListenerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("selected=\n", result.stdout)
 
+    def test_config_with_a_local_manager_never_probes_the_network(self):
+        result = self.ensure_proxy(19090,
+            "DEPLOY_STEP=install-managers\nDEPLOY_APPLY_ONLY=true\n"
+            "DOTFILES_CHEZMOI_BIN=/local/bin/chezmoi\n"
+            'deploy_proxy_port_free() { touch "$HOME/probed"; return 0; }\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.home / "probed").exists())
+
     def test_starter_does_not_create_a_private_proxy(self):
         result = self.ensure_proxy(19090,
             "DEPLOY_STARTER=pi\n"

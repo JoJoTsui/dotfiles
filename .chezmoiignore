@@ -13,6 +13,29 @@ clash
 .git
 .gitignore
 .gitattributes
+{{- $omit := env "DOTFILES_WITHOUT_AGENTS" }}
+{{- if or (eq $omit "1") (and (not $omit) (get . "withoutAgents")) }}
+.claude
+.codex
+.dsh-tui
+.kimi-code
+.minimax
+.pi
+.config/opencode
+.config/herdr
+.config/dotfiles/magpie
+.local/share/dotfiles/magpie
+.local/bin/codex-herdr
+.local/bin/dotfiles-agent-health
+.local/bin/dotfiles-agents*
+.local/bin/dotfiles-codex-*
+.local/bin/dotfiles-handoff
+.local/bin/dotfiles-herdr-status
+.local/bin/dotfiles-magpie
+.local/bin/dotfiles-opencode
+.local/bin/magpie
+.local/bin/mcode-*
+{{- end }}
 # T9K jobs use a specific TensorStack project and its mounted service account.
 {{- if not (get . "t9kJobs") }}
 .local/bin/t9k-run-job

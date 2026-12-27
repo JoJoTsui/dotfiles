@@ -28,11 +28,16 @@ first and ask it to help with the remaining steps.
 | Install and configure only Pi | `bash bootstrap.sh --starter pi` | `.\bootstrap.ps1 -Starter pi` |
 | Install and configure only OpenCode | `bash bootstrap.sh --starter opencode` | `.\bootstrap.ps1 -Starter opencode` |
 | Full setup | `bash bootstrap.sh` | `.\bootstrap.ps1` |
+| Full setup with clients when Pixi lacks the Codex pin | `bash bootstrap.sh --skip-pixi-codex` | `.\bootstrap.ps1 -SkipPixiCodex` |
+| Full setup without agent packages or settings | `bash bootstrap.sh --without-agents` | `.\bootstrap.ps1 -WithoutAgents` |
+| Reapply this device's profile and bundles | `bash bootstrap.sh --incremental` | `.\bootstrap.ps1 -Incremental` |
+| Refresh only Yazi settings and previews | `bash bootstrap.sh --incremental --area yazi` | `.\bootstrap.ps1 -Incremental -Area yazi` |
 
 Append `--plan` or `-Plan` to preview any row without writing files. A
 starter prints the launcher path. Run it from the checkout and sign in to
-your chosen provider. See the [starter commands](docs/NEW_HOST_SETUP.md#start-with-one-client)
-for examples.
+your chosen provider. A new device still needs a full setup before its
+first incremental run. See [starter and incremental setup](docs/NEW_HOST_SETUP.md#start-with-one-client)
+for examples, including `git` and `starship` refreshes.
 
 For a full setup with clients and no [Magpie gateway](#model-gateway),
 add `--no-magpie`. On Windows `-NoMagpie` skips the Magpie CLI.
@@ -113,6 +118,12 @@ never enter git):
 | `role` | `DOTFILES_ROLE` | workstation |
 | `arch` | `DOTFILES_ARCH` | detected; x86_64/aarch64 |
 | `class` | `DOTFILES_CLASS` (legacy input) | compatibility metadata |
+| `t9kJobs` | `DOTFILES_T9K_JOBS` | enabled by the T9K preset |
+| `bundles` | `DOTFILES_BUNDLES` | no optional bundles |
+| `agentSelection` | `DOTFILES_AGENT_SELECTION` | bootstrap records the selected clients |
+| `withoutAgents` | `DOTFILES_WITHOUT_AGENTS` | bootstrap records `--without-agents` |
+| `skipPixiCodex` | `DOTFILES_SKIP_PIXI_CODEX` | bootstrap records `--skip-pixi-codex` |
+| `magpieEnabled` | `DOTFILES_MAGPIE_ENABLED` | bootstrap records whether the gateway or CLI was selected |
 | `proxyUrl` | `HTTP_PROXY_URL` | `http://127.0.0.1:7890`; static value for the vscode-server setting — the shell helpers probe the port instead |
 | `mirror` | `DOTFILES_MIRROR` | [`tuna` regional mirrors](docs/MIRRORS.md) or `upstream`. Ubuntu APT and WinGet use separate system commands |
 | `kimiApiKey` | `KIMI_API_KEY` | `REPLACE_ME` |

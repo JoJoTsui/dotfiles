@@ -1,0 +1,4 @@
+# area|Chezmoi targets relative to the selected home|client settings policies
+git|.gitconfig .config/git|
+starship|.config/starship.toml|
+yazi|.config/yazi|yazi yazi-theme

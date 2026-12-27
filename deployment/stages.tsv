@@ -21,6 +21,8 @@
 #   agents  the run installs client packages
 #   starter a first install of one client with its own runtime prerequisites
 #   targeted a starter or targeted repair renders just the selected clients
+#   payload the source apply includes shared agent instructions and skills
+#   area    the run refreshes one configuration area
 #   full    a full deployment: managers, common tools, and shell preparation
 #   update  a targeted agent repair
 #   gateway the Magpie gateway or CLI is selected
@@ -42,10 +44,11 @@ prepare-agent-update|25|all|targeted|local|the selected agent's local configurat
 update-agent-common-tools|26|all|update|direct|enabled common tools marked for agents are synced through Pixi
 apply-agent-skills|27|all|update|proxy|enabled agent skills and bundled CLIs are fetched from the reviewed lock
 deploy-agent-skills|28|all|update|local|enabled agent skills are copied into discovery roots and pruned
+refresh-area|29|all|area|local|apply only the selected configuration files and settings
 apply-source|30|all|source|local|the Unix source application is local; the native single stage fetches skill archives without the deployment proxy
-apply-source.skills|31|unix|source|proxy|skill clones and archive downloads
-apply-source.agent-payload|32|unix|source|local|the payload copy is local
-apply-source.skills-prune|33|unix|source|local|the skill prune only reads and writes local files
+apply-source.skills|31|unix|source,payload|proxy|skill clones and archive downloads
+apply-source.agent-payload|32|unix|source,payload|local|the payload copy is local
+apply-source.skills-prune|33|unix|source,payload|local|the skill prune only reads and writes local files
 apply-source.client-settings|34|unix|source|local|the settings merge is local
 apply-source.macos-discovery|35|unix|source|local|the configuration check is local
 install-installer-tools|40|unix|full|proxy|Homebrew packages are fetched from the Homebrew CDN

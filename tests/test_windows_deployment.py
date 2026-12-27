@@ -87,6 +87,34 @@ class WindowsBoundaryTests(unittest.TestCase):
                                str(SOURCE / "bootstrap.ps1"), "-TargetHome", str(self.home), *arguments],
                               cwd=SOURCE, env=env or self.env, capture_output=True, text=True, timeout=90)
 
+    def test_render_selectors_are_local_to_each_powershell_invocation(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("requires Chezmoi")
+        script = self.root / "caller.ps1"
+        script.write_text(r'''
+$env:DOTFILES_STARTER = 'caller'
+$env:DOTFILES_WITHOUT_AGENTS = '0'
+& ./bootstrap.ps1 -TargetHome $env:TEST_DEVICE -ApplyOnly -WithoutAgents
+$status = $LASTEXITCODE
+if ($env:DOTFILES_STARTER -ne 'caller' -or $env:DOTFILES_WITHOUT_AGENTS -ne '0' -or
+    $env:DOTFILES_AGENT_SELECTION -or $env:DOTFILES_MAGPIE_ENABLED -or
+    $env:DOTFILES_SKIP_PIXI_CODEX) { throw 'leaked render selector' }
+if ($env:EXPECT_FAILURE -and $status -eq 0) { throw 'expected a missing manager error' }
+if (-not $env:EXPECT_FAILURE -and $status -ne 0) { throw 'expected a successful apply' }
+exit 0
+''')
+        for failure in ("", "yes"):
+            with self.subTest(failure=failure):
+                manager = str(self.root / "missing") if failure else chezmoi
+                result = subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                    env=dict(self.env, DOTFILES_CHEZMOI_BIN=manager, TEST_DEVICE=str(self.home),
+                             EXPECT_FAILURE=failure),
+                    cwd=SOURCE, check=False, text=True, capture_output=True, timeout=90,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_windows_asset_loader_returns_scalar_metadata(self):
         script = self.root / "asset-loader.ps1"
         script.write_text(r'''function Stop-Deployment([string]$Message) { throw $Message }

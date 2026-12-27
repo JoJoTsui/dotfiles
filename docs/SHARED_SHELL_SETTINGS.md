@@ -83,7 +83,9 @@ Nu config uses adjacent owned resources, including the pinned zoxide adapter.
 Standalone startup works before package installation. After packages exist,
 `dotfiles-shell-prepare` generates native Starship/Pixi/fzf resources and
 prepares command completions under
-`XDG_DATA_HOME/nushell/vendor/autoload`. New resources are validated before
+`XDG_DATA_HOME/nushell/vendor/autoload`. It generates the Worktrunk hook
+when the managed `wt` exists. An agent-free run leaves any existing hook
+alone. New resources are validated before
 replacement, and symlinked startup state is rejected. A startup path is inside
 the home when it is spelled under the home or under its canonical spelling; an
 alias outside the home that resolves into it is refused, because the alias is

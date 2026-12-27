@@ -822,6 +822,21 @@ class ShellPreparationPublicationTests(unittest.TestCase):
     def published_generations(self):
         return sorted(entry.name for entry in self.generations.iterdir())
 
+    def test_agent_free_preparation_needs_no_worktrunk_and_keeps_existing_hooks(self):
+        self.environment["DOTFILES_WITHOUT_AGENTS"] = "1"
+        (self.bin / "wt").unlink()
+        for previous in (False, True):
+            if previous:
+                (self.autoload / "wt.nu").write_text("# device hook\n")
+            result = self.prepare()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.loader_commands(self.loader), {"git"})
+            self.assertFalse((self.native_autoload / "wt.nu").exists())
+            if previous:
+                self.assertEqual((self.autoload / "wt.nu").read_text(), "# device hook\n")
+            else:
+                self.assertFalse((self.autoload / "wt.nu").exists())
+
     def test_the_preparation_publishes_to_every_canonical_loader(self):
         result = self.prepare()
         self.assertEqual(result.returncode, 0, result.stderr)
