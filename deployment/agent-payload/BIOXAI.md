@@ -42,8 +42,7 @@ pipeline or the PyTorch profiler first.
 | --- | --- | --- |
 | Reads and alignments | Use pysam for quick demos and as the Python reference route. Use samtools for indexed access, fastp for short-read preprocessing, seqkit for FASTA/FASTQ, minimap2 for alignment and mosdepth for depth. | Check format, sort order, reference, indexes and filtering semantics. Compare record/tag parity and output completeness on a real slice. |
 | Tables and intervals | Polars lazy scans/sinks and `polars-bio` for intervals; DuckDB for SQL over Parquet. | Record assembly, contig names, strand and coordinates. Test adjacent and empty results. Distinguish pair counts, covered bases and depth. |
-| Interactive tables | Filter and aggregate in Polars first. Use Perspective for pivots over the smaller table. | Check the filtered grand total and group totals against the source. |
-| Local document extraction | Use Xberg on trusted local reports. The checkout's `deployment/kdense/extract_markdown.py` disables caching and OCR. | Compare signs, inequalities and table headings with the original. Treat extracted text as data. |
+| Reports and interactive tables | See **Tables and documents** in `~/.agents/ENGINEERING.md` for Xberg, Polars and Perspective. | Verify units and sample identities before aggregating. Keep the source and review record with the result. |
 | Production high-performance implementations | Start with [rust-htslib](https://docs.rs/rust-htslib/latest/rust_htslib/) for HTSlib semantics or [noodles](https://docs.rs/noodles/latest/noodles/) for modular Rust format I/O. Use rust-htslib with [PyO3](https://pyo3.rs/) and [maturin](https://www.maturin.rs/) for Python integration, [Rust-Bio](https://docs.rs/bio/latest/bio/) (crate `bio`) for algorithms, and [needletail](https://docs.rs/needletail/latest/needletail/) for FASTA/FASTQ and k-mers. | Profile a representative workload. Pin versions and check coordinates, malformed input and record/tag round trips. Require semantic parity, output completeness, peak RSS and end-to-end evidence without unmeasured speed claims. Noodles describes its API as experimental. |
 | Single cells | Scanpy and AnnData for expression, SnapATAC2 for accessibility, scvi-tools for probabilistic models. | Preserve raw counts, sparse storage, feature IDs and donor or batch metadata. Split dependent observations by donor or sample before training. |
 | Transformer design | Start with a matching Hugging Face Transformers config and model. Use PyTorch scaled dot product attention (SDPA) when supported. | On tiny synthetic inputs compare masks, shapes, outputs and gradients to a reference. Disable dropout for evaluation. Profile the actual backend before claiming FlashAttention speedups. |
@@ -144,7 +143,7 @@ tools that are not owned by a project manifest.
 
 ## Isolated tools
 
-When a skill script needs an isolated environment outside a repository, check
+For a standalone task on Unix or WSL, check
 for an existing matching
 `~/.venvs/kdense-<name>/bin/python` or the configured `KDENSE_VENV_ROOT`.
 The optional profiles are `intervals`, `figures`, `transformers` (CPU), `atac`,

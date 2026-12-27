@@ -3,6 +3,9 @@
 # fetched into staging before the agent payload copies them to discovery paths.
 # Bash 3.2-compatible.
 
+# Only this invocation's mktemp directory belongs to the EXIT trap.
+SKILL_STAGING_ROOT=''
+
 skill_refresh_check() {
     local marker age max_age
     case "${DOTFILES_SKILLS_REFRESH:-auto}" in
@@ -499,7 +502,7 @@ prepare_skill_library() {
     local catalog="$DEPLOY_SOURCE/deployment/skills.tsv"
     local lock=${DOTFILES_SKILLS_LOCK:-$DEPLOY_SOURCE/deployment/skills.lock.tsv}
     local cache name kind source ref path index state staged_state selection plan smoke group
-    local root="$TMPDIR/skills.$$"
+    local root
     validate_skill_catalog
     report_skill_cli_drift
     if [ -n "${DOTFILES_SKILLS_DIR:-}" ]; then
@@ -520,8 +523,9 @@ prepare_skill_library() {
         payload_safe_destination "$cache"
     fi
     validate_skill_cache_tree "$cache"
-    index="$root.index"
-    rm -rf "$root" "$index"
+    SKILL_STAGING_ROOT=$(mktemp -d "$TMPDIR/skills.XXXXXXXX") || fail 'cannot create skill staging directory'
+    root="$SKILL_STAGING_ROOT/library"
+    index="$SKILL_STAGING_ROOT/index"
     mkdir -p "$root" "$cache/git" "$cache/tarballs"
     skill_refresh_check
     SKILL_REFRESH_OK=1
@@ -568,8 +572,9 @@ prepare_skill_library() {
 }
 
 cleanup_skill_library() {
-    case "${PAYLOAD_SKILLS_DIR:-}" in
-        "$TMPDIR"/skills.*) rm -rf "$PAYLOAD_SKILLS_DIR" "$PAYLOAD_SKILLS_DIR.index" ;;
-    esac
+    if [ -n "$SKILL_STAGING_ROOT" ]; then
+        rm -rf -- "$SKILL_STAGING_ROOT"
+        SKILL_STAGING_ROOT=''
+    fi
     unset PAYLOAD_SKILLS_DIR
 }

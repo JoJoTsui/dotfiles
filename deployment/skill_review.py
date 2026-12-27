@@ -317,9 +317,13 @@ def inventory_lines(profile: list[str], tree: list[str], generated: list[str],
     tagged = len(profile) - automatic
     selection = (f"{automatic} automatic, {tagged} tagged"
                  if tagged else f"{automatic} automatic")
-    lines = [f"skill inventory: {len(profile)} profile skills ({selection}), "
-             f"{len(generated)} generated skill{'' if len(generated) == 1 else 's'}, "
-             f"{len(tree)} in the shared tree"]
+    lines = [
+        (f"skill inventory: {len(profile)} profile skills ({selection}), "
+         f"{len(generated)} generated skill{'' if len(generated) == 1 else 's'}, "
+         f"{len(tree)} in the shared tree"),
+        ("  Client counts are projections from one library, excluding symlinked directories. "
+         "Check discovery in each client."),
+    ]
     for client in clients:
         if client.shape == SHAPE_COPY:
             shape = f"a filtered copy in {client.root}"

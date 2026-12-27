@@ -253,6 +253,19 @@ class LinuxMiniMaxSqliteProbeTests(unittest.TestCase):
 
 
 class LinuxSuiteAuditTests(unittest.TestCase):
+    def test_only_explicitly_unselected_standalone_profiles_are_outside_bootstrap(self):
+        for suite, variable in (("test_table_tools_runtime", "DOTFILES_TEST_TABLE_VENVS"),
+                                ("test_bioxai_runtime", "DOTFILES_TEST_BIOXAI_VENVS")):
+            with self.subTest(suite=suite):
+                skipped = {"test": suite + ".Checks.test_example",
+                           "reason": f"set {variable} to the installed venv root"}
+                summary = {"tests_run": 1, "successful": True, "skipped": [skipped]}
+                self.assertEqual(native_linux.audit_suite(summary)["skipped"][0]["classification"],
+                                 "unselected-scope")
+                skipped["reason"] = "supplied Python environment is broken"
+                with self.assertRaisesRegex(RuntimeError, "unexpected acceptance skips"):
+                    native_linux.audit_suite(summary)
+
     def test_native_history_exclusions_are_named_and_other_required_skips_fail(self):
         summary = {"tests_run": 8, "successful": True, "skipped": [{
             "test": "test_portable_history_import.PortableHistoryImportTests.test_macos_nu_defaults_import_the_only_native_history",

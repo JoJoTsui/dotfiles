@@ -1,6 +1,8 @@
 """Opt-in, offline checks of the standalone table and document tools."""
 
+import json
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -8,7 +10,8 @@ import unittest
 from pathlib import Path
 
 ROOT = os.environ.get("DOTFILES_TEST_TABLE_VENVS", "")
-EXTRACT = Path(__file__).resolve().parents[1] / "deployment/kdense/extract_markdown.py"
+SOURCE = Path(__file__).resolve().parents[1]
+EXTRACT = SOURCE / "deployment/kdense/extract_markdown.py"
 
 
 @unittest.skipUnless(ROOT, "set DOTFILES_TEST_TABLE_VENVS to the installed venv root")
@@ -94,3 +97,52 @@ class TableToolsTests(unittest.TestCase):
                 result = self.invoke("xberg", EXTRACT, name, success=False)
                 self.assertEqual(result.stdout, "")
                 self.assertIn(name, result.stderr)
+
+    def test_agent_guide_round_trip_outside_the_checkout(self):
+        guide = (SOURCE / "deployment/agent-payload/ENGINEERING.md").read_text()
+        section = guide.split("## Tables and documents", 1)[1].split("\n## ", 1)[0]
+        check, extract, pivot = re.findall(r"```bash\n(.*?)\n```", section, re.DOTALL)
+        report = self.home / "local report.html"
+        counts = self.home / "reviewed counts[1].csv"
+        (self.home / "reviewed counts1.csv").write_text("batch,n\nwrong,42\n")
+        report.write_text("<html><body><p>Reviewed total: 4500000016</p></body></html>")
+        env = {
+            "HOME": str(self.home),
+            "PATH": os.environ["PATH"],
+            "DOTFILES_SOURCE": str(SOURCE),
+            "KDENSE_VENV_ROOT": str(Path(ROOT).absolute()),
+            "UV_OFFLINE": "1",
+            "UV_NO_CONFIG": "1",
+            "POLARS_MAX_THREADS": "2",
+            "RAYON_NUM_THREADS": "2",
+            "TOKIO_WORKER_THREADS": "2",
+            "report": str(report),
+            "counts_csv": str(counts),
+        }
+
+        def run(script, success=True):
+            result = subprocess.run(
+                ["bash", "-c", script],
+                cwd=self.home,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode == 0, success, result.stderr)
+            return result.stdout
+
+        run(check)
+        self.assertIn("Reviewed total: 4500000016", run(extract))
+        counts.write_text("batch,n\n01,4500000000\n1,7\n01,9\n")
+        rows = json.loads(run(pivot))
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(
+            {tuple(row["__ROW_PATH__"]): row["n"] for row in rows},
+            {(): 4500000016, ("01",): 4500000009, ("1",): 7},
+        )
+        for value in ("", "-1", str(2**53)):
+            with self.subTest(value=value):
+                counts.write_text(f"batch,n\n01,4\n1,{value}\n")
+                self.assertEqual(run(pivot, success=False), "")

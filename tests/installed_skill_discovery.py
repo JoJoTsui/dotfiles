@@ -16,6 +16,8 @@ from deployment.update_skills import catalog_rows, check as check_skill_lock, ro
 from fixtures.skill_discovery import codex_prompt, command_catalog, opencode_skills, pi_resources, qoder_skills, resolve_skill_path
 from native_linux import managed_environment
 
+PROBE_CLIENTS = ("pi", "opencode", "codex", "claude", "kimi", "qoder")
+
 
 def require(condition, message):
     if not condition:
@@ -87,7 +89,13 @@ def verify_names(expected, discovered):
 
 
 def verify_records(inventory, records, *, home, name_key, path_key):
-    by_name = {record[name_key]: record for record in records}
+    by_name = {}
+    for record in records:
+        name = record[name_key]
+        if name in inventory:
+            require(name not in by_name, "duplicate discovery record for selected skill: " + name)
+            require(record.get("enabled") is not False, "selected skill is disabled: " + name)
+        by_name[name] = record
     result = verify_names(inventory, by_name)
     for name, expected in inventory.items():
         actual = resolve_skill_path(by_name[name][path_key], home)
@@ -136,21 +144,26 @@ def private_client_environment(client, home, scratch, base):
     return env
 
 
-def discover_installed(home, scratch, tools, environment):
+def discover_installed(home, scratch, tools, environment, *, agents=PROBE_CLIENTS):
     inventory = selected_inventory(home)
     selected = set(inventory)
     automatic = {name for name, item in inventory.items() if not item["disable_model_invocation"]}
     scratch.mkdir(parents=True, exist_ok=True)
     report = {"status": "running", "home": str(home), "selected_inventory": inventory,
               "selected_count": len(selected), "manual_only_names": sorted(selected - automatic),
+              "unsupported_clients": sorted(set(agents) - set(PROBE_CLIENTS)),
+              "unselected_clients": sorted(set(PROBE_CLIENTS) - set(agents)),
               "discovery_source": "installed selected skill files", "clients": {}}
+    clients = [client for client in PROBE_CLIENTS if client in agents]
+    if not clients:
+        return {**report, "status": "failed", "error": "no selected client supports a discovery probe"}
     # Client migrations, caches and the Claude adapter symlink are ephemeral.
     # Only regular reports/logs may reach the outer gate's artifact inventory.
     with tempfile.TemporaryDirectory(prefix="client-runtime-", dir=scratch) as directory:
         runtime = Path(directory)
         project = runtime / "project"
         project.mkdir()
-        for client in ("pi", "opencode", "codex", "claude", "kimi", "qoder"):
+        for client in clients:
             try:
                 env = private_client_environment(client, home, runtime, environment)
                 log = scratch / (client + ".log")
@@ -189,6 +202,7 @@ def discover_installed(home, scratch, tools, environment):
                     names = set(re.findall(r"(?m)^- (.+?):\s", text))
                     result = verify_names(automatic, names)
                     result["projection"] = "automatic skills in assembled prompt"
+                    result["manual_only_in_prompt"] = sorted((selected - automatic) & names)
                 elif client in ("claude", "kimi"):
                     names = command_catalog(client, tools[client], cwd=project, env=env, log=log)
                     result = verify_names(selected, {name.removeprefix("skill:") for name in names})
@@ -206,6 +220,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--agents", nargs="+", default=PROBE_CLIENTS,
+                        help="selected public plan agents (default: all supported probes)")
     args = parser.parse_args()
     require(args.home.is_absolute() and args.home == args.home.resolve(), "installed home must be canonical and absolute")
     require(args.artifacts.is_absolute() and not args.artifacts.exists(), "discovery artifacts must be fresh and absolute")
@@ -215,13 +231,15 @@ def main():
     tools.update(node=str(home / ".pixi/bin/node"),
                  pi_module=str(home / ".bun/managed/pi/node_modules/@earendil-works/pi-coding-agent/dist/index.js"))
     try:
-        report = discover_installed(home, args.artifacts, tools, managed_environment(home, args.artifacts))
+        report = discover_installed(home, args.artifacts, tools, managed_environment(home, args.artifacts),
+                                    agents=args.agents)
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         report = {"status": "failed", "home": str(home), "selected_count": 0,
                   "clients": {}, "error": str(error)}
     (args.artifacts / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({"status": report["status"], "selected_count": report["selected_count"],
                       **({"error": report["error"]} if "error" in report else {}),
+                      **{key: report[key] for key in ("unsupported_clients", "unselected_clients") if key in report},
                       "clients": {name: {key: value for key, value in result.items() if key in ("passed", "selected_count", "error")}
                                   for name, result in report["clients"].items()}}, indent=2))
     return 0 if report["status"] == "passed" else 1

@@ -15,7 +15,9 @@ request to do the work, load [poteto-mode](../poteto-mode/SKILL.md).
   check. The mode lists its playbooks, principles, and authoring and evaluation
   workflows.
 - **Choose a skill.** Read the candidate's installed `SKILL.md`. In the dotfiles
-  checkout, `python3 deployment/update_skills.py review --report` shows client
-  discovery. During deployment, `DOTFILES_SKILLS=<name>` selects a named opt-in.
+  checkout, `python3 deployment/update_skills.py review --report` estimates
+  coverage from one library. Check the client's own discovery output and
+  `~/.agents/CLIENTS.md`. Use `DOTFILES_SKILLS` only for catalog skills or tags.
+  For Polars, Perspective and Xberg read `~/.agents/ENGINEERING.md`.
 - **Troubleshoot a run.** Start from the failing check or the observed result.
   For routing issues, check the active client's wiring through setup-pstack.

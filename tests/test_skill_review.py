@@ -250,6 +250,7 @@ class InventoryTests(ReviewFixture):
         result = self.check("--library", str(self.library))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("skill inventory: 1 profile skills (1 automatic)", result.stdout)
+        self.assertIn("Client counts are projections from one library", result.stdout)
         self.assertIn("claude: a filtered copy in .claude/skills (profile, 1 skills)", result.stdout)
         self.assertIn("minimax: a filtered copy in .minimax/skills (profile, 1 skills)", result.stdout)
         self.assertIn("codex: the shared tree .agents/skills, no managed root of its own (global, 1 skills)", result.stdout)

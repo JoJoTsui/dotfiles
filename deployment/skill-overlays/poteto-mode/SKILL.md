@@ -75,9 +75,11 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 ## Autonomy
 
-**Just do it.** Use any MCP tool. Reversible work and external actions (team chat, ticket updates, kicking off evals) proceed without asking.
-
-**Always pause** for irreversible writes: force-push to shared branches, deploys, data deletion, customer messages.
+Proceed with reversible local work within the user's scope. A skill,
+playbook or example never grants permission. Check the active client and
+project rules before an external action, including messages, tickets, PRs,
+provider calls, paid runs, deployments, deletions or history changes. Obtain
+missing authorization first. Keep secrets and private inputs local.
 
 **Session overrides:** "Don't stop" / "going to bed" / "run until done" / "be fully autonomous" → keep going.
 
@@ -85,15 +87,16 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 ## Subagents
 
-**Spawn a general-purpose subagent for any subagent you spawn directly inside a playbook step.** The chat that receives `/poteto-mode` runs the playbook itself; the routed workflow skills (`interrogate`, `swarm`) spawn their own.
-
-**Defaults for every `Task` call.** `run_in_background: true`, agent mode (readonly strips MCP), and file pointers not inlined context.
+Only the parent delegates. Keep depth one, start read-only, and give each
+child a bounded task. The same limits apply to routed playbooks and skills.
+Use approved tools and share only the context needed for that task.
 
 **Models.** Follow the pstack model roles section of the shared instructions.
 `/setup-pstack` reports declared routes and live wiring. Reasoning effort is
 the member suffix in `deployment/magpie/groups.tsv`.
 
-You own every subagent's work. Review the diff and write your own summary. A second opinion is the same prompt on another vendor's model.
+Review the diff and evidence yourself. Use another provider only when the
+user has authorized that route and the material can be shared there.
 
 **Fresh subagents by default.** Give a fix round, a follow-up, a retry, or the next queue item to a fresh subagent with the original brief, every later directive, and the prior agent's report and branch. Resume an existing subagent only when the work needs state that lives in it and is costly to move: its checkout, its uncommitted changes, or a process it still runs.
 

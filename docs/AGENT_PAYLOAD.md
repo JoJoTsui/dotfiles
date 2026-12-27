@@ -24,6 +24,14 @@ work to the model guide without loading that detail for file-format tasks.
 Clients without a managed instruction block, including dsh-tui, can read these
 files directly.
 
+For reports, CSV, Parquet and interactive pivots, every managed instruction
+block points to **Tables and documents** in `~/.agents/ENGINEERING.md`. Use
+the [standalone profiles](RESEARCH_SKILLS.md#polars-perspective-and-xberg)
+when a project has no matching runtime. Keep `DOTFILES_SKILLS` unchanged.
+The three profile names are neither skill selectors nor global CLI names.
+When handing work to a client without a managed block, include the guide
+path explicitly. A client must verify paths on its own host.
+
 On a regular host, keep the existing profile, bundles, skill selection and
 overrides when using the authorized bootstrap `--apply-only` path. It also
 refreshes the rest of the payload and client settings. On legacy T9K use the
@@ -152,6 +160,8 @@ The automatic cache refresh interval defaults to six hours. Set
 `DOTFILES_SKILLS_REFRESH=1` to force refresh or `0` to request cache reuse.
 Use `DOTFILES_SKILLS_DIR` to supply a local library for hermetic tests or an
 air-gapped host. Selected files are copied without running their helpers.
+Cleanup removes only the staging directory created for the current fetch.
+Caller-supplied libraries remain intact even inside the temporary root.
 
 ## Client discovery
 
@@ -176,8 +186,16 @@ round-trip synthetic credential values. The pinned-client diagnostics use the
 fixture environment variables documented in those tests and private scratch.
 
 The [native Linux discovery gate](../tests/installed_skill_discovery.py)
-checks fetched skills after installation and reapplication. Codex's prompt
-diagnostic covers its automatic subset. OpenCode may listen before loading
+checks fetched skills after installation and reapplication. The Linux runner
+passes the selected clients from the plan. Unsupported clients and unselected
+probes are reported separately. The standalone verifier defaults to all six
+supported probes. Missing selected launchers, ambiguous selected skill records
+and disabled Qoder skills fail verification. The Codex probe requires the
+automatic subset and reports any selected manual skills it also sees under
+`manual_only_in_prompt`. Listing a skill does not prove invocation. Check
+`policy.allow_implicit_invocation` in `agents/openai.yaml` alongside
+`disable-model-invocation` in `SKILL.md` when reviewing a manual skill.
+OpenCode may listen before loading
 its catalog, so wait for the expected skill. MiniMax's copied bytes are
 checked, and its client-native discovery remains unverified. See the
 [native verification matrix](verification/complete-matrix.md).

@@ -327,7 +327,7 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertFalse(installed_probe.is_symlink())
         self.assertEqual(installed_probe.read_bytes(),
                          (SOURCE / "dot_local/lib/dotfiles/resource_budget.py").read_bytes())
-        guides = ("BIOXAI.md", "ENGINEERING.md", "COLLABORATION.md")
+        guides = ("BIOXAI.md", "ENGINEERING.md", "COLLABORATION.md", "CLIENTS.md")
         for guide in guides:
             copy = self.home / ".agents" / guide
             self.assertFalse(copy.is_symlink())
@@ -343,6 +343,11 @@ class AgentPayloadTests(unittest.TestCase):
             instructions = (self.home / relative).read_text()
             for guide in guides:
                 self.assertIn(f"~/.agents/{guide}", instructions)
+            routing = instructions.split("## Preferred workflows", 1)[1].split("\n## ", 1)[0]
+            row, = (line for line in routing.splitlines() if "Tables and documents" in line)
+            for tool in ("Polars", "DuckDB", "Perspective", "Xberg", "~/.agents/ENGINEERING.md"):
+                self.assertIn(tool, row, relative)
+            self.assertIn("## Tables and documents", (self.home / ".agents/ENGINEERING.md").read_text())
             self.assertIn("## Completion", instructions)
             self.assertIn("## CodeGraph", instructions)
             self.assertIn("~/.agents/RTK.md", instructions)

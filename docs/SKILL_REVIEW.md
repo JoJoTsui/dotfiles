@@ -49,8 +49,10 @@ DOTFILES_TEST_SKILLSPECTOR=1 python3 -m unittest discover -s tests -p test_scan_
 
 ## The per-client matrix
 
-Run `python3 deployment/update_skills.py review` to inspect
-[client discovery](../deployment/agent-payload/skill-clients.tsv).
+Run `python3 deployment/update_skills.py review` to project the
+[client matrix](../deployment/agent-payload/skill-clients.tsv) from a single
+library. The review skips symlinked skill directories. Confirm actual names,
+paths and activation in the client before using a skill.
 Resolve duplicate names under device-owned discovery roots on the device.
 
 Review generated Herdr instructions against the installed binary.

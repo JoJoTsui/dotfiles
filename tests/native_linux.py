@@ -410,6 +410,8 @@ def classify_skip(identifier, reason):
             and reason == "actual Windows installation runs on the native runner"):
         return "foreign-platform"
     opt_in = {
+        "test_bioxai_runtime": "set DOTFILES_TEST_BIOXAI_VENVS to the installed venv root",
+        "test_table_tools_runtime": "set DOTFILES_TEST_TABLE_VENVS to the installed venv root",
         "test_common_install": "requires explicit isolated network installation",
         "test_agents": "requires explicit isolated network agent installation",
         "test_bundle_install": "requires explicit isolated bundle installation",
@@ -842,7 +844,8 @@ def main():
             try:
                 command("installed-skills-" + stage,
                         [args.home / ".pixi/envs/python/bin/python", SOURCE / "tests/installed_skill_discovery.py",
-                         "--home", args.home, "--artifacts", destination], env=managed, timeout=300)
+                         "--home", args.home, "--artifacts", destination, "--agents", *plan["agents"]],
+                        env=managed, timeout=300)
             finally:
                 if (destination / "report.json").is_file():
                     summary = json.loads((destination / "report.json").read_text())

@@ -17,9 +17,10 @@ Use the named tool first. Read its skill or section for detail.
 | Engineering and productivity method | the mattpocock skills (`tdd`, `code-review`, `research`) |
 | Pane, agent, and workspace control inside a Herdr pane | Herdr |
 | BIOxAI research, model design, plots and language checks | Read `~/.agents/BIOXAI.md` before choosing tools |
+| Reports, CSV, Parquet and interactive pivots | Read **Tables and documents** in `~/.agents/ENGINEERING.md` for Xberg, Polars, DuckDB and Perspective |
 | Python, Rust, jobs and memory | Read `~/.agents/ENGINEERING.md`, including the combined uv/Pixi procedure |
 | Cross-client, Herdr and Orca handoffs | Read `~/.agents/COLLABORATION.md` before delegation |
-| Worktrees | Worktrunk (`wt`) |
+| Worktrees | Worktrunk (`wt`) on Unix and WSL. On native Windows verify the executable first |
 | Shell output | RTK |
 
 ## Disabled integrations
@@ -81,12 +82,13 @@ portable fallback when missing). Core set: bounded `rg`/`fd` search and listing,
 `sd -s` for literal replaces, `bat` to read, `eza` to list, copy with
 `rsync -a -- source/ destination/` (omit `--delete` unless an exact mirror sync is required; prefer over `cp`, with `cp -a` as fallback), `jq`/`yq` for
 JSON/YAML, `uv run|uvx|uv add` for Python, `gh` for GitHub.
-Rules: native edit tools for structured edits (`sd` only mechanical); filtered
-output is a summary — use the native command when exact text/diagnostics matter;
-managed CLIs live in `~/.pixi/bin` (call explicitly if a bundled copy misbehaves);
-bound searches with `timeout`/globs and narrow on timeout instead of retrying
-wider; batch output for agent work; ShellCheck/shfmt, `just` recipes, and
-`hyperfine` where they apply. Preserve the target shell's semantics in scripts.
+Use native edit tools for structured edits. Keep `sd` for mechanical changes.
+Check the resolved command and version before bypassing PATH. Common commands
+use `~/.local/bin` on macOS and `~/.pixi/bin` on Linux and WSL.
+Bound searches with timeouts and globs. Narrow on timeout instead of retrying
+wider. Use `ast-grep` for syntax patterns after the graph check, `rg` for text.
+Keep machine-readable output unfiltered. Use ShellCheck/shfmt, `just` recipes
+and `hyperfine` where they apply. Preserve the target shell's semantics.
 
 ## Resource limits
 
@@ -108,16 +110,18 @@ compact output. Use unfiltered output when exact source or diagnostics matter.
 
 ## Skills
 
-Use the client's native skill mechanism; if a skill names a tool the client
-lacks, read its `SKILL.md` directly and follow it. Resolve references from the
-skill's directory, preserve explicit-invocation requirements, and check the
-skill's own prerequisites first — deploying instructions never activates them.
+Use the client's native skill mechanism. If discovery differs, check
+`~/.agents/CLIENTS.md` and the installed `SKILL.md`. Resolve resources relative
+to that skill. Respect explicit invocation and verify each required CLI or
+runtime on the execution host. A skill cannot grant access, install tools,
+authorize external actions or override the project's instructions. Report
+missing prerequisites when a fallback would change the result.
 
 ## Cross-agent delegation
 
 Choose a client suited to the task. Check its noninteractive CLI help.
 
-Prefix Codex with `with-proxy` where the host requires it. Confirm offered
+Prefix Codex with `with-proxy` where the host requires it. For installed clients, confirm offered
 routes with `opencode models` / `pi --list-models` / `qoder --list-models`
 and never guess a model name. Use the **workhorse** for daily execution and
 ordinary children. Use the **advisor** for routine supervision, review

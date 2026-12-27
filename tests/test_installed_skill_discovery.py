@@ -10,6 +10,7 @@ from urllib.parse import quote
 from installed_skill_discovery import discover_installed, selected_inventory, verify_names, verify_records, private_client_environment
 from fixtures.skill_discovery import opencode_skills, qoder_skill_records, resolve_skill_path
 from docker_ubuntu import artifact_hashes
+from native_linux import DEFAULT_AGENTS, SCOPED_AGENTS
 
 
 class InstalledSkillDiscoveryTests(unittest.TestCase):
@@ -67,6 +68,13 @@ class InstalledSkillDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "path does not match"):
             verify_records(inventory, [{"name": "metadata-name", "file": str(self.adapter)}],
                            home=self.home, name_key="name", path_key="file")
+
+    def test_a_device_duplicate_cannot_shadow_a_selected_record_in_either_order(self):
+        inventory = {"metadata-name": {"path": str(self.skill.resolve())}}
+        for paths in ((self.adapter, self.skill), (self.skill, self.adapter)):
+            records = [{"name": "metadata-name", "path": str(path)} for path in paths]
+            with self.subTest(paths=paths), self.assertRaisesRegex(RuntimeError, "duplicate.*metadata-name"):
+                verify_records(inventory, records, home=self.home, name_key="name", path_key="path")
 
     def test_private_configuration_never_copies_auth_or_skill_bytes(self):
         config = self.home / ".codex"
@@ -163,24 +171,53 @@ class InstalledSkillDiscoveryTests(unittest.TestCase):
                 mock.patch("installed_skill_discovery.private_client_environment", return_value={}), \
                 mock.patch("installed_skill_discovery.pi_resources", return_value=pi), \
                 mock.patch("installed_skill_discovery.opencode_skills", return_value=opencode), \
-                mock.patch("installed_skill_discovery.codex_prompt", return_value="- real-auto: description"), \
+                mock.patch("installed_skill_discovery.codex_prompt",
+                           return_value="- real-auto: description\n- real-manual-two: listed\n- device: local"), \
                 mock.patch("installed_skill_discovery.command_catalog", return_value=set(inventory)), \
                 mock.patch("installed_skill_discovery.qoder_skills", return_value=qoder):
             result = discover_installed(self.home, self.root / "first", tools, {})
             self.assertEqual(result["status"], "passed", result["clients"])
             self.assertEqual(len(result["manual_only_names"]), 2)
             self.assertEqual(result["clients"]["codex"]["expected_names"], ["real-auto"])
+            self.assertEqual(result["clients"]["codex"]["manual_only_in_prompt"], ["real-manual-two"])
             self.assertEqual(result["clients"]["qoder"]["selected_count"], 3)
             self.assertEqual(result["clients"]["opencode"]["automatic_flag_not_exposed_names"], ["real-auto"])
+            default = discover_installed(self.home, self.root / "default", tools, {}, agents=DEFAULT_AGENTS)
+            self.assertEqual(default["status"], "passed")
+            self.assertEqual(set(default["clients"]), {"pi", "opencode", "codex", "claude"})
+            self.assertEqual(default["unselected_clients"], ["kimi", "qoder"])
+            self.assertEqual(default["unsupported_clients"], ["dsh", "dsh-tui", "minimax"])
+            scoped = discover_installed(self.home, self.root / "scoped", tools, {}, agents=SCOPED_AGENTS)
+            self.assertEqual(scoped["status"], "passed")
+            self.assertEqual(set(scoped["clients"]), {"pi", "opencode", "codex", "claude", "kimi", "qoder"})
+            self.assertEqual(scoped["clients"], result["clients"])
+            self.assertEqual(scoped["unsupported_clients"], ["commandcode", "minimax"])
             opencode[1].pop("autoinvoke")
             result = discover_installed(self.home, self.root / "missing-manual-metadata", tools, {})
             self.assertEqual(result["status"], "failed")
             self.assertIn("manual invocation metadata is missing", result["clients"]["opencode"]["error"])
             opencode[1]["autoinvoke"] = False
+            qoder[0]["enabled"] = False
+            result = discover_installed(self.home, self.root / "disabled", tools, {}, agents=["qoder"])
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("disabled", result["clients"]["qoder"]["error"])
+            qoder[0]["enabled"] = True
             qoder.pop()
             result = discover_installed(self.home, self.root / "missing", tools, {})
             self.assertEqual(result["status"], "failed")
             self.assertIn("real-manual-two", result["clients"]["qoder"]["error"])
+
+    def test_no_probe_or_a_missing_selected_binary_cannot_pass(self):
+        inventory = {"metadata-name": {"path": str(self.skill.resolve()), "disable_model_invocation": False}}
+        with mock.patch("installed_skill_discovery.selected_inventory", return_value=inventory):
+            result = discover_installed(self.home, self.root / "unsupported", {}, {}, agents=["dsh"])
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["clients"], {})
+            self.assertEqual(result["unsupported_clients"], ["dsh"])
+            result = discover_installed(self.home, self.root / "missing-launcher",
+                                        {"qoder": str(self.root / "absent")}, {}, agents=["qoder"])
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("absent", result["clients"]["qoder"]["error"])
 
     def test_qoder_discovery_does_not_rewrite_the_managed_git_ignore(self):
         git_ignore = self.home / ".config/git/ignore"
