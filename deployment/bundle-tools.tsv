@@ -11,6 +11,7 @@ bio|samtools|samtools==1.25|samtools=samtools|conda-forge,bioconda|all
 bio|seqkit|seqkit==2.14.0|seqkit=seqkit|conda-forge,bioconda|all
 bio|tgv|tgv==0.3.0|tgv=tgv|conda-forge,bioconda|all
 bio|vg|vg==1.76.1|vg=vg|conda-forge,bioconda|all
+bio-extra|duckdb-cli|duckdb-cli==2.0.1|duckdb=duckdb|conda-forge|all
 bio-extra|gdc-client|gdc-client==2.7.0|gdc-client=gdc-client|conda-forge,bioconda|all
 bio-extra|kmc|kmc==3.2.4|kmc=kmc,kmc_dump=kmc_dump,kmc_tools=kmc_tools|conda-forge,bioconda|all
 bio-extra|salmon|salmon==2.13.0|salmon=salmon|conda-forge,bioconda|all

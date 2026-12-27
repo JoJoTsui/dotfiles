@@ -23,7 +23,9 @@ some general-purpose packages are deliberately outside the managed subset.
 The default [bio tool bundle](../deployment/bundle-tools.tsv) includes
 Aardvark, samtools, bcftools, HTSlib/bgzip, fastp, seqkit, minimap2, mosdepth,
 BEDTools, Picard, TGV and vg. The separate `bio-extra` bundle supplies GDC
-Client, KMC, Salmon and Sambamba, plus managed curl from the common catalog.
+Client, KMC, Salmon, Sambamba, the DuckDB CLI and managed curl.
+Use `duckdb` for SQL over local Parquet files. The common `duckdb-python`
+launcher keeps the Python API in a separate environment.
 Neither bundle is selected by default; choose `--bundles bio,bio-extra` when
 those secondary tools and transport are required. Both target Linux and WSL,
 while the K-Dense Python environments are separate opt-in profiles.

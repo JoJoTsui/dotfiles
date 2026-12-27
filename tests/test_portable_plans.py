@@ -88,10 +88,21 @@ class PlatformSelectionTests(unittest.TestCase):
 
     def test_macos_claims_no_managed_bash(self):
         macos_plan = plan(platform="macos", profile="macos-workstation",
-                           tools=sorted(verify_portable.COMMON_TOOLS) + ["zsh", "bash"],
+                           tools=sorted(verify_portable.COMMON_TOOLS) + ["zsh", "bash", "shellcheck", "shfmt"],
                            steps=list(verify_portable.BASH_STEPS))
         with self.assertRaisesRegex(verify_portable.VerificationError, "must not claim a managed Bash"):
             verify_portable.require_platform_tools(macos_plan, "macos")
+
+    def test_unix_shell_checks_are_required(self):
+        for missing in ("shellcheck", "shfmt"):
+            tools = verify_portable.COMMON_TOOLS | {"zsh", "shellcheck", "shfmt"}
+            with self.subTest(missing=missing), self.assertRaisesRegex(verify_portable.VerificationError,
+                                                                      "shell checks missing"):
+                verify_portable.require_platform_tools(plan(tools=sorted(tools - {missing})), "macos")
+
+    def test_ast_grep_must_leave_sg_alone(self):
+        with self.assertRaisesRegex(verify_portable.VerificationError, "must not shadow sg"):
+            verify_portable.require_platform_tools(plan(tools=plan()["tools"] + ["sg"]), "windows")
 
 
 class AdapterAvailabilityTests(unittest.TestCase):

@@ -59,7 +59,7 @@ class CommonInstallTests(unittest.TestCase):
                 XDG_CACHE_HOME=str(home / ".cache"), PIXI_HOME=str(home / ".pixi"),
                 CARGO_HOME=str(home / ".cargo"), RUSTUP_HOME=str(home / ".rustup"),
                 ATUIN_CONFIG_DIR=str(home / ".config/atuin"), ATUIN_DATA_DIR=str(home / ".local/share/atuin"))
-            for tool in ("pixi", "uv", "bun", "node", "nu", "bash", "zsh", "rtk", "atuin", "zoxide", "tspin", "less", "hx", "git", "gh", "starship", "direnv", "micromamba", "rustup", "device-zoxide"):
+            for tool in ("pixi", "uv", "bun", "node", "nu", "bash", "zsh", "rtk", "atuin", "zoxide", "tspin", "less", "hx", "git", "gh", "starship", "direnv", "micromamba", "rustup", "device-zoxide", "ast-grep"):
                 with self.subTest(attempt=attempt, command=tool):
                     location = subprocess.run(["/bin/sh", "-c", f"command -v {tool}"], env=diagnostic_environment, capture_output=True, text=True)
                     self.assertEqual(location.returncode, 0, location.stderr)

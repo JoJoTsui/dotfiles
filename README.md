@@ -169,6 +169,16 @@ existing installs. Direct versions are pinned. Solver-selected builds and
 transitive dependencies can drift. Use the
 [version update workflow](docs/verification/updates.md) to change pins.
 
+All targets expose `ast-grep` for structural search. The short name `sg`
+stays available to the system. For example, this query finds calls across
+line breaks without matching comments.
+
+```bash
+ast-grep run -l python -p 'subprocess.run($$$ARGS)' deployment/update_skills.py
+```
+
+Linux, WSL and macOS include ShellCheck and shfmt for
+[`dotfiles-dev-check shell`](docs/DEV_CHECKS.md).
 Common defaults include the former portable CLI packages on their declared
 platforms. `developer-portable` remains a compatibility/configuration selector
 and adds no package rows. Select whole optional bundles explicitly:
@@ -179,8 +189,9 @@ bash bootstrap.sh --profile linux-workstation --bundles bio,bio-extra,developer,
 bash bootstrap.sh --profile macos-workstation --bundles developer-portable
 ```
 
-`bio-extra` adds Salmon, Sambamba, KMC, GDC Client and the common-catalog curl
-transport; none of those is a default installation. `--bundles none` is the
+`bio-extra` adds the DuckDB CLI, Salmon, Sambamba, KMC, GDC Client and managed
+curl on Linux and WSL. The existing `duckdb-python` command remains available
+without the bundle. `--bundles none` is the
 default. Check the [bundle inventory](deployment/inventory/README.md) for
 supported targets and prerequisites. The common Rustup setup leaves compiler installation to the
 user. Use the [native Windows guide](docs/WINDOWS_DEPLOYMENT.md) for that
@@ -257,7 +268,9 @@ Claude and MiniMax receive filtered
 copies, the shared-tree
 clients read the same profile, and a managed inventory prunes only what the
 deployment wrote. The measured review gate and the client matrix are in
-[skill review](docs/SKILL_REVIEW.md). See [research analysis skills](docs/RESEARCH_SKILLS.md)
+[skill review](docs/SKILL_REVIEW.md). Maintainers can also run an
+[opt-in offline SkillSpector scan](docs/SKILL_REVIEW.md#offline-skillspector-review)
+on a staged public skill. See [research analysis skills](docs/RESEARCH_SKILLS.md)
 for the 24 selected K-Dense skills and their optional environments. The optional
 `archify-figures` skill deploys only Archify's workflow renderer for
 presentation and Nature-style journal figures; it tracks Archify's pinned

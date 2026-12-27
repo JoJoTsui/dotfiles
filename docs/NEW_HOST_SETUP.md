@@ -79,8 +79,9 @@ dotfiles-agents status
 ```
 
 The optional `bio`, `bio-extra`, `gpu`, `desktop`, `developer`, and
-`developer-portable` bundles are off by default. `bio-extra` supplies Salmon,
-Sambamba, KMC, GDC Client and managed curl; `bio` alone does not install them.
+`developer-portable` bundles are off by default. `bio-extra` supplies the DuckDB
+CLI, Salmon, Sambamba, KMC, GDC Client and managed curl. The `bio` bundle
+alone omits these commands.
 Former portable CLI packages are common defaults, while `developer-portable`
 adds no package rows. Select only bundles declared for the chosen platform and
 architecture:

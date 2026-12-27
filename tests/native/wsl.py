@@ -239,8 +239,19 @@ def main():
             for exposed, version in commands.items():
                 location = run(["/bin/sh", "-c", f"command -v {exposed}"], env=managed).stdout.strip()
                 require(location.startswith(str(home) + "/"), f"{exposed} is outside the managed home")
-                diagnostic = run([location, "--version"], env=managed)
+                diagnostic_args = ["version" if exposed == "git-lfs" else "--version"]
+                if exposed == "duckdb-python":
+                    diagnostic_args = ["-c", "import duckdb; print(duckdb.__version__)"]
+                diagnostic = run([location, *diagnostic_args], env=managed)
                 output = diagnostic.stdout + diagnostic.stderr
+                if exposed == "shfmt":
+                    script = home / "format-fixture.sh"
+                    script.write_text("#!/bin/sh\nif true;then echo OK;fi\n")
+                    formatted = run([location, script], env=managed).stdout
+                    require(formatted == "#!/bin/sh\nif true; then echo OK; fi\n", "shfmt did not format the fixture")
+                    # Conda's Go build can omit the release string. Pixi verified the exact pin above.
+                    if output.strip() == "(devel)":
+                        version = None
                 package = agent_packages.get(exposed)
                 if package is not None and package["manager"] != "native":
                     # A resolution row may install the newest published
@@ -323,17 +334,26 @@ def main():
         record = run([home / ".pixi/bin/atuin", "history", "start", "--", "printf native-wsl-preserved-history"],
                      env=history_environment).stdout.strip()
         run([home / ".pixi/bin/atuin", "history", "end", "--exit", "0", record], env=history_environment)
-        launchers = {relative: (home / relative).read_bytes()
-                     for relative in (".bun/bin/kimi", ".bun/bin/pi", ".bun/bin/opencode",
-                                      ".bun/bin/claude", ".bun/bin/codex", ".bun/bin/mcode",
-                                      ".local/bin/qoder", ".local/bin/qodercli")}
+        launchers = {}
+        for package in plan["agentPackages"]:
+            if package["name"] in plan["agents"]:
+                directory = ".bun/bin" if package["manager"] == "bun" else ".local/bin"
+                for name in package["commands"]:
+                    path = home / directory / name
+                    launchers[path] = path.read_bytes()
 
         def reapplication():
-            run([*command, "--agents", "none"], timeout=2400)
+            bundles = "bio-extra" if arguments.role == "workstation" else "none"
+            run([*command, "--agents", "none", "--bundles", bundles], timeout=2400)
+            if bundles == "bio-extra":
+                result = run([home / ".pixi/bin/duckdb", "-csv", "-noheader", ":memory:", "select 42"], env=managed)
+                require(result.stdout.strip() == "42", "DuckDB CLI returned the wrong query result")
+                run([home / ".pixi/bin/duckdb-python", "-c",
+                     "import duckdb; assert duckdb.sql('select 42').fetchone() == (42,)"], env=managed)
             require(auth.read_bytes() == auth_before, "Reapplication replaced host-local authentication")
             require(bun_registry.read_bytes() == original_bun_registry, "Reapplication replaced the Bun global registry")
-            for relative, before in launchers.items():
-                require((home / relative).read_bytes() == before, "Agent opt-out changed an existing launcher")
+            for path, before in launchers.items():
+                require(path.read_bytes() == before, "Agent opt-out changed an existing launcher")
             preserved_history = run([home / ".pixi/bin/atuin", "search", "--cmd-only",
                                      "native-wsl-preserved-history"], env=history_environment).stdout
             require("native-wsl-preserved-history" in preserved_history, "Reapplication lost local command history")
@@ -343,7 +363,7 @@ def main():
             require(not (SOURCE / ".codegraph").exists() and not (home / ".codegraph").exists(),
                     "Ordinary deployment indexed a source or device project")
             return {"credentials": "preserved", "history": "preserved", "unrelatedInstall": "preserved",
-                    "omittedAgents": "preserved", "activation": "pending"}
+                    "omittedAgents": "preserved", "activation": "pending", "bundles": bundles}
 
         check("reapplication and explicit device activation", reapplication)
         report["phase"] = "complete"

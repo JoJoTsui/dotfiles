@@ -34,6 +34,7 @@ bat|bat==0.27.0|bat=bat|all|yes||yes|no
 eza|eza==0.23.5|eza=eza|all|yes||yes|no
 fd-find|fd-find==10.5.2|fd=fd|all|yes||yes|no
 ripgrep|ripgrep==16.0.0|rg=rg|all|yes||yes|no
+ast-grep|ast-grep==0.51.4|ast-grep=ast-grep|all|yes||yes|no
 rclone|rclone==1.76.0|rclone=rclone|all|no||yes|no
 jq|jq==1.8.2|jq=jq|unix|yes||yes|no
 fzf|fzf==0.76.0|fzf=fzf|all|yes||yes|no
@@ -49,8 +50,8 @@ difftastic|difftastic==0.72.0|difft=difft|linux,wsl|yes||yes|no
 git-cliff|git-cliff==2.14.2|git-cliff=git-cliff|linux,wsl|yes||yes|no
 git-filter-repo|git-filter-repo==2.47.0|git-filter-repo=git-filter-repo|linux,wsl|yes||yes|no
 gitui|gitui==0.28.1|gitui=gitui|linux,wsl|yes||yes|no
-shellcheck|shellcheck==0.11.0|shellcheck=shellcheck|linux,wsl|yes||yes|no
-shfmt|go-shfmt==3.15.0|shfmt=shfmt|linux,wsl|yes||yes|no
+shellcheck|shellcheck==0.11.0|shellcheck=shellcheck|unix|yes||yes|no
+shfmt|go-shfmt==3.15.0|shfmt=shfmt|unix|yes||yes|no
 tokei|tokei==15.0.0|tokei=tokei|linux,wsl|yes||yes|no
 bat-extras|bat-extras==2024.08.24|batdiff=batdiff,batgrep=batgrep,batman=batman,batpipe=batpipe,batwatch=batwatch,prettybat=prettybat|linux,wsl|yes||yes|no
 duckdb|duckdb==2.0.1|duckdb-python=python|linux,wsl|yes||yes|no

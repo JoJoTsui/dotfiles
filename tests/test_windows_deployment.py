@@ -2000,10 +2000,12 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertFalse(plan["settings"]["loginShellChanges"])
         for tool in ("pixi", "bun", "atuin", "rtk", "nu", "uv", "zoxide", "tspin", "hx", "jq", "pi", "opencode", "claude", "codex", "mcode", "codegraph"):
             self.assertIn(tool, plan["tools"])
-        for tool in ("kimi", "qoder", "qodercli", "commandcode", "cmdc"):
+        self.assertIn("ast-grep", plan["tools"])
+        for tool in ("kimi", "qoder", "qodercli", "commandcode", "cmdc", "sg", "shellcheck", "shfmt", "duckdb"):
             self.assertNotIn(tool, plan["tools"])
         packages = {item["environment"]: item for item in plan["packages"]}
         self.assertEqual(packages["rtk-cli"]["dependencies"], {"rtk-cli": "==" + common_pin("rtk-cli")})
+        self.assertEqual(packages["ast-grep"]["exposed"], {"ast-grep": "ast-grep"})
         self.assertNotIn("zsh", packages)
         self.assertNotIn("bun", packages)
         self.assertEqual(plan["roots"]["appData"], str(self.home / "AppData/Roaming"))
@@ -3004,6 +3006,7 @@ class WindowsNativeInstallTests(unittest.TestCase):
                     'atuin': (windows_assets()['atuin']['version'], '.pixi/bin/atuin.exe'),
                     'nu': (common_pin('nushell'), '.pixi/bin/nu.exe'),
                     'rtk': (common_pin('rtk-cli'), '.pixi/bin/rtk.exe'),
+                    'ast-grep': (common_pin('ast-grep'), '.pixi/bin/ast-grep.exe'),
                      'rclone': (common_pin('rclone'), '.pixi/bin/rclone.exe'),
                     'hx': (windows_assets()['helix']['version'], '.pixi/bin/hx.exe'),
                     'jq': (windows_assets()['jq']['version'], '.pixi/bin/jq.exe'),

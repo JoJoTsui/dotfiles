@@ -36,7 +36,7 @@ ROLES = ("workstation", "remote-compute")
 AGENTS = ("pi", "opencode", "claude", "codex", "minimax", "dsh", "dsh-tui")
 COMMON_TOOLS = {
     "pixi", "uv", "uvx", "bun", "bunx", "node", "nu", "rtk", "atuin",
-    "zoxide", "tspin", "less", "python", "pip", "codegraph",
+    "zoxide", "tspin", "less", "python", "pip", "codegraph", "ast-grep",
 }
 # Every platform has its own public deployment adapter. The Unix adapter is
 # bootstrap.sh; the native Windows adapter is bootstrap.ps1. A platform plan
@@ -241,6 +241,9 @@ def require_platform_tools(plan: dict[str, Any], platform: str) -> None:
     exposed = set(plan.get("tools", ()))
     require(COMMON_TOOLS <= exposed,
             f"common defaults are missing on {platform}: {sorted(COMMON_TOOLS - exposed)}")
+    require("sg" not in exposed, "the ast-grep package must not shadow sg")
+    if platform != "windows":
+        require({"shellcheck", "shfmt"} <= exposed, f"shell checks missing on {platform}")
     if platform == "windows":
         require("zsh" not in exposed, "native Windows must not claim a managed Zsh")
         require({"bash", "sh"} <= exposed, "native Windows must expose its Git Bash runtime")
@@ -348,8 +351,12 @@ def verify_local_matrix(root: Path) -> dict[str, Any]:
                     require_shared_plan(selected_plan, platform, arch, role)
                     require(selected_plan.get("bundles") == [bundle],
                             f"supported {bundle} bundle missing from {platform}-{arch}-{role} plan")
-                    require(bool(selected_plan.get("bundlePackages")),
-                            f"supported {bundle} bundle has no declared packages on {platform}-{arch}")
+                    if bundle == "developer-portable":
+                        require(selected_plan.get("bundlePackages") == [],
+                                f"configuration-only {bundle} added packages on {pair}")
+                    else:
+                        require(bool(selected_plan.get("bundlePackages")),
+                                f"supported {bundle} bundle has no declared packages on {pair}")
                 else:
                     case = case_directory(root)
                     home = case / "target-home"

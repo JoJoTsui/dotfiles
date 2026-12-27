@@ -113,12 +113,15 @@ class PortableConfigTests(TemporaryDevice):
             for name, content in files.items():
                 self.assertEqual((local / name).read_text(), content)
 
-    def test_portable_bundle_renders_on_arm_without_linux_only_tools(self):
+    def test_portable_selector_keeps_arm_tools_in_the_common_manifest(self):
         self.deploy(bundles='developer-portable', arch='aarch64')
-        desired = (self.home / '.config/dotfiles/pixi-bundles.toml').read_text()
-        for tool in ['sd', 'just', 'hyperfine', 'lazygit', 'lsd', 'skim', 'go-yq', 'xh']:
-            self.assertIn(f'[envs."{tool}"]', desired)
-        self.assertNotIn('[envs."bubblewrap"]', desired)
+        config = self.home / '.config/dotfiles'
+        common = (config / 'pixi-global.toml').read_text()
+        for tool in ['sd', 'just', 'hyperfine', 'lazygit', 'lsd', 'skim', 'go-yq', 'xh',
+                     'ast-grep', 'shellcheck', 'shfmt']:
+            self.assertIn(f'[envs."{tool}"]', common)
+        self.assertNotIn('[envs."bubblewrap"]', common)
+        self.assertNotIn('[envs.', (config / 'pixi-bundles.toml').read_text())
 
 
 @unittest.skipUnless(NU and MAMBA, 'requires Nu and Micromamba')

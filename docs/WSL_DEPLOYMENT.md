@@ -71,7 +71,10 @@ CLI diagnostics, starts all three standalone shells, and verifies TUNA,
 navigation and log behavior. Actual client discovery, CodeGraph access and
 synthetic encrypted-history acceptance use the shared suites on WSL. Reapplication
 checks local credentials/history and unrelated installations, agent opt-out,
-pending activation, and absence of automatic indexing.
+pending activation, and absence of automatic indexing. The workstation run
+selects `bio-extra` on reapplication and runs the same SQL query through
+`duckdb` and the existing `duckdb-python` interpreter. Remote compute keeps
+the default bundle selection.
 
 The artifact contains controller/runtime JSON reports only. It records the
 Windows image, WSL generation/kernel/CPU, pinned rootfs, source commit and run
