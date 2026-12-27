@@ -4,6 +4,49 @@ Review the [catalog](../deployment/skills.tsv) against a library containing
 the changed skill. For selection, recovery and refresh, see the
 [payload guide](AGENT_PAYLOAD.md).
 
+## Offline SkillSpector review
+
+Maintainers can scan one staged public skill before accepting a pin update.
+Bootstrap, agent updates, CI and the ordinary skill checks never start the
+scanner. Keep account homes, private skills and credentials out of the inputs.
+
+Use a local Docker engine running Linux containers. Prepare the matching
+`python:3.13-slim` image, a dedicated directory of reviewed Linux wheels for
+`skillspector==2.14.0` and its dependencies, and an
+[offline OSV snapshot](https://github.com/NVIDIA/SkillSpector/blob/v2.14.0/README.md#offline-osv-snapshots)
+in advance. Supply `PyPI/all.zip`, `npm/all.zip` or both under the snapshot
+root. Include each ecosystem the skill uses. Build once from the wheel
+directory with the base image already present.
+
+```sh
+docker image inspect python:3.13-slim >/dev/null &&
+  docker build --pull=false --network=none -f deployment/skillspector.Dockerfile \
+    -t dotfiles-skillspector:2.14.0 /path/to/reviewed-wheels
+```
+
+Run the review explicitly from the checkout. Save the report outside the
+skill directory.
+
+```sh
+python3 deployment/scan_skill.py /path/to/staged-skill \
+  --osv /path/to/osv > /path/to/review.json
+```
+
+The command uses a local socket, disables image pulls and container
+networking, mounts inputs read-only and runs static checks with `--no-llm`.
+There is no host scanner fallback. The scanner returns 1 for findings or
+incomplete analysis. Other nonzero results also require attention. Inspect
+`issues`, `analysis_completeness.is_complete` and `metadata.osv_lookup`.
+Check snapshot freshness and review findings against the staged files.
+A clean static scan cannot approve an update.
+
+To exercise the local image against clean input, a synthetic advisory and
+an incomplete snapshot, run the isolated integration test.
+
+```sh
+DOTFILES_TEST_SKILLSPECTOR=1 python3 -m unittest discover -s tests -p test_scan_skill.py
+```
+
 ## The per-client matrix
 
 Run `python3 deployment/update_skills.py review` to inspect
