@@ -263,7 +263,8 @@ function Assert-OwnedState {
 }
 function Assert-ClientSettingsPaths {
     foreach ($row in (Get-SelectedClientSettings)) {
-        foreach ($part in $row.columns) { Assert-Relative $part }
+        # Only the required fields precede the optional bundle, owner and switch.
+        foreach ($field in 0..3) { Assert-Relative $row.columns[$field] }
         Assert-SafePath (Join-Path $Source "deployment/client-settings/$($row.columns[1])") -SourcePath
         Assert-SafePath (Get-ClientSettingsDestination $row)
         Assert-SafePath (Join-Path $TargetHome ".local/state/dotfiles/client-settings/$($row.columns[3]).json")
