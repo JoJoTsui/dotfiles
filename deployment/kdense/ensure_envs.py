@@ -39,6 +39,9 @@ PROFILES = {
         "import torch, huggingface_hub; from transformers import AutoModel, AutoConfig",
     ),
     "atac": Profile("3.13", "atac", "import snapatac2"),
+    "polars": Profile("3.13", "polars", "import polars"),
+    "perspective": Profile("3.13", "perspective", "import perspective"),
+    "xberg": Profile("3.13", "xberg", "import xberg"),
 }
 DEFAULTS = "research,scvelo,arboreto"
 

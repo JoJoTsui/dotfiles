@@ -69,6 +69,9 @@ class ResearchEnvironments(unittest.TestCase):
                 "figures",
                 "transformers",
                 "atac",
+                "polars",
+                "perspective",
+                "xberg",
             },
         )
         default = self.invoke("--check", success=False)
@@ -81,6 +84,16 @@ class ResearchEnvironments(unittest.TestCase):
         )
         for selection in ("", "atac,", "intervals,,atac", "figures,missing"):
             self.invoke("--only", selection, success=False)
+        self.assertFalse(self.log.exists())
+        self.assertFalse(self.root.exists())
+
+    def test_standalone_tools_can_be_checked_independently(self):
+        for name in ("polars", "perspective", "xberg"):
+            with self.subTest(name=name):
+                result = self.invoke("--check", "--only", name, success=False)
+                self.assertEqual(
+                    result.splitlines(), [f"kdense: {name}: missing environment"]
+                )
         self.assertFalse(self.log.exists())
         self.assertFalse(self.root.exists())
 

@@ -1,0 +1,21 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "dotfiles-perspective-example",
+      "dependencies": {
+        "@perspective-dev/client": "5.13.1",
+      },
+    },
+  },
+  "packages": {
+    "@perspective-dev/client": ["@perspective-dev/client@5.13.1", "", { "dependencies": { "@perspective-dev/server": "5.13.1", "stoppable": "=1.1.0", "ws": "^8.17.0" }, "peerDependencies": { "@clickhouse/client-web": "^1.12.0", "@duckdb/duckdb-wasm": "^1.30.0" }, "optionalPeers": ["@clickhouse/client-web", "@duckdb/duckdb-wasm"] }, "sha512-hMe5Ct+mD71j9UM6jOnxKyp1YNSfTzYv/61PVs/BMTIImJkWtpQzVhjFznH6ekW8tpIdtz4FZivllQzl5vL85A=="],
+
+    "@perspective-dev/server": ["@perspective-dev/server@5.13.1", "", {}, "sha512-e1tskGLUFZduWEco90lZ63RnrJYC9/xty6eL9mzFwAhkWuFrOXLDd/ak8Ccd2eMRcaPKgfrPhhCxxSIb6W4bSA=="],
+
+    "stoppable": ["stoppable@1.1.0", "", {}, "sha512-KXDYZ9dszj6bzvnEMRYvxgeTHU74QBFL54XKtP3nyMuJ81CFYtABZ3bAzL2EdFUaEwJOBOgENyFj3R7oTzDyyw=="],
+
+    "ws": ["ws@8.23.4", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="],
+  }
+}

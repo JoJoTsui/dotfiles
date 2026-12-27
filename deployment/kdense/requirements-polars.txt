@@ -1,0 +1,2 @@
+# Python 3.13. Standalone tables use the same Polars pin as figures and intervals.
+polars==1.44.2
