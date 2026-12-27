@@ -22,13 +22,71 @@ source "$DEPLOY_SOURCE/deployment/system.sh"
 source "$DEPLOY_SOURCE/deployment/magpie.sh"
 DEPLOY_ACTIONS=(install-managers apply-source install-installer-tools install-common install-agents prepare-shell)
 
+starter_runtime_path() {
+    local package=$1 command=$2 override=$3 candidate pin version
+    local common="$DEPLOY_HOME/.pixi/bin"
+    if [ "$DEPLOY_PLATFORM" = macos ]; then common="$DEPLOY_HOME/.local/bin"; fi
+    if [ -n "$override" ]; then
+        case "$override" in /*) ;; *) fail "$command binary override must be absolute" ;; esac
+        [ -f "$override" ] && [ -x "$override" ] || fail "$command binary override is not executable"
+        printf '%s' "$override"
+        return
+    fi
+    pin=$(agent_runtime_pin "$package")
+    for candidate in "$common/$command" "$DEPLOY_HOME/.pixi/bin/$command" "$DEPLOY_HOME/.local/share/dotfiles/starter/bin/$command"; do
+        [ -f "$candidate" ] && [ -x "$candidate" ] || continue
+        # A plan must never launch an executable from the target home.
+        if "$DEPLOY_PLAN"; then printf '%s' "$candidate"; return; fi
+        version=$("$candidate" --version 2>/dev/null) || continue
+        if [ "$DEPLOY_PLATFORM" = macos ]; then
+            agent_version_at_least "${version#v}" "$(installer_common_minimum "$package")" || continue
+        elif [ "${version#v}" != "$pin" ]; then
+            continue
+        fi
+        printf '%s' "$candidate"
+        return
+    done
+    return 0
+}
+
+resolve_starter_runtime() {
+    DOTFILES_BUN_BIN=$(starter_runtime_path bun bun "${DOTFILES_BUN_BIN:-}")
+    DOTFILES_NODE_BIN=$(starter_runtime_path nodejs node "${DOTFILES_NODE_BIN:-}")
+}
+
 install_managers() {
-    if ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"; then
+    if [ -n "${DEPLOY_STARTER:-}" ]; then
+        DEPLOY_STEP=install-managers.runtime
+        resolve_starter_runtime
+        if [ -z "$DOTFILES_BUN_BIN" ] || [ -z "$DOTFILES_NODE_BIN" ]; then
+            DEPLOY_STEP=install-managers.pixi
+            install_pixi
+        fi
+    elif ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"; then
         DEPLOY_STEP=install-managers.pixi
         install_pixi
     fi
     DEPLOY_STEP=install-managers.chezmoi
     install_chezmoi
+}
+
+# Isolate the two prerequisites from the device registry. An existing
+# registry may contain unrelated packages that cannot resolve on this host.
+install_starter_runtime() {
+    local root="$XDG_DATA_HOME/dotfiles/starter" command package pin
+    if [ -n "$DOTFILES_NODE_BIN" ] && [ -n "$DOTFILES_BUN_BIN" ]; then return 0; fi
+    prepare_pixi_concurrency
+    for command in node bun; do
+        case "$command" in
+            node) [ -z "$DOTFILES_NODE_BIN" ] || continue; package=nodejs ;;
+            bun) [ -z "$DOTFILES_BUN_BIN" ] || continue; package=bun ;;
+        esac
+        DEPLOY_STEP="install-starter-runtime.$command"
+        pin=$(agent_runtime_pin "$package")
+        PIXI_HOME="$root" "$DEPLOY_PIXI" global install --environment "$package" --expose "$command" \
+            ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} "$package==$pin"
+        if [ "$command" = node ]; then DOTFILES_NODE_BIN="$root/bin/node"; else DOTFILES_BUN_BIN="$root/bin/bun"; fi
+    done
 }
 
 # Pixi defaults to 50 concurrent downloads and one solve per CPU. The fresh

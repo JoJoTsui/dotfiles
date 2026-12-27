@@ -18,7 +18,9 @@
 # requires:  the run facts a stage needs, comma-separated without spaces and
 #            without empty elements; empty means every run offers it
 #   source  the run applies the managed source, not a targeted repair
-#   agents  the run installs agents (every mode except apply-only)
+#   agents  the run installs client packages
+#   starter a first install of one client with its own runtime prerequisites
+#   targeted a starter or targeted repair renders just the selected clients
 #   full    a full deployment: managers, common tools, and shell preparation
 #   update  a targeted agent repair
 #   gateway the Magpie gateway or CLI is selected
@@ -35,7 +37,8 @@
 # reason:    free text explaining the row; it must not be empty
 magpie-snapshot|10|unix|gateway|local|the client settings backup is local
 install-managers|20|all||proxy|manager releases are fetched from GitHub
-prepare-agent-update|25|all|update|local|the selected agent's local configuration prerequisites
+install-starter-runtime|23|all|starter|direct|the chosen client needs Node and Bun before its frozen install
+prepare-agent-update|25|all|targeted|local|the selected agent's local configuration prerequisites
 update-agent-common-tools|26|all|update|direct|enabled common tools marked for agents are synced through Pixi
 apply-agent-skills|27|all|update|proxy|enabled agent skills and bundled CLIs are fetched from the reviewed lock
 deploy-agent-skills|28|all|update|local|enabled agent skills are copied into discovery roots and pruned

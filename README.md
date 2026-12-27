@@ -13,15 +13,30 @@ container's live tree predates chezmoi and is never `chezmoi apply`-ed — see
 
 ## Quick start (new host)
 
-```bash
-git clone https://github.com/JoJoTsui/dotfiles.git ~/dotfiles && cd ~/dotfiles
-export KIMI_API_KEY=...    # optional: kimi-code key  (default REPLACE_ME)
-# The Magpie Kimi Code China plan key stays in a device file, never in git:
-#   printf 'KIMI_CODE_CN_API_KEY=...' > ~/.config/dotfiles/magpie.env && chmod 600 ~/.config/dotfiles/magpie.env
-bash bootstrap.sh
+Clone the repository, then run one command from its root.
+
+```sh
+git clone https://github.com/JoJoTsui/dotfiles.git
+cd dotfiles
 ```
 
-Inspect the selected deployment before running it:
+The scripts run directly in your shell. You can also install one client
+first and ask it to help with the remaining steps.
+
+| Goal | Linux, macOS or WSL | Windows PowerShell |
+| --- | --- | --- |
+| Install and configure only Pi | `bash bootstrap.sh --starter pi` | `.\bootstrap.ps1 -Starter pi` |
+| Install and configure only OpenCode | `bash bootstrap.sh --starter opencode` | `.\bootstrap.ps1 -Starter opencode` |
+| Full setup | `bash bootstrap.sh` | `.\bootstrap.ps1` |
+
+Append `--plan` or `-Plan` to preview any row without writing files. A
+starter prints the launcher path. Run it from the checkout and sign in to
+your chosen provider. See the [starter commands](docs/NEW_HOST_SETUP.md#start-with-one-client)
+for examples.
+
+For a full setup with clients and no [Magpie gateway](#model-gateway),
+add `--no-magpie`. On Windows `-NoMagpie` skips the Magpie CLI.
+To inspect a compute profile or rehearse a file deployment, run
 
 ```bash
 bash bootstrap.sh --profile linux-remote-compute --plan

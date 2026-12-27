@@ -74,3 +74,11 @@ class ProxyListenerTests(unittest.TestCase):
             "deploy_proxy_port_free() { return 1; }\ncurl() { printf 200; }\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("selected=\n", result.stdout)
+
+    def test_starter_does_not_create_a_private_proxy(self):
+        result = self.ensure_proxy(19090,
+            "DEPLOY_STARTER=pi\n"
+            "deploy_proxy_port_free() { return 0; }\n"
+            'deploy_proxy_subscription() { touch "$HOME/queried"; return 1; }\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.home / "queried").exists())

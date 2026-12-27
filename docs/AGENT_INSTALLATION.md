@@ -1,5 +1,17 @@
 # Coding agent installation
 
+To bootstrap a bare machine with one configured client, use the
+[starter commands](NEW_HOST_SETUP.md#start-with-one-client). The starter
+uses the selected Bun project and its checked-in lock, honoring existing
+device version overrides where supported. It skips the Unix latest-version
+lookup and shared skill, MCP and gateway setup. A preview checks whether
+runtime files exist. Installation checks their versions and can supply
+missing or incompatible runtimes under `~/.local/share/dotfiles/starter`
+without replacing shared Node or Bun binaries. Explicit binary overrides
+must meet the existing runtime requirements.
+On Windows the installer also finds or installs Git Bash for Pi.
+The client is available by its printed path without restarting the shell.
+
 Ordinary bootstrap installs the enabled agents declared in
 `deployment/agents/providers.tsv`. With the shipped switches that is pi,
 OpenCode, Claude Code, Codex, MiniMax Code, dsh, and dsh-tui through frozen Bun

@@ -1,5 +1,10 @@
 # Native Windows deployment
 
+For a single configured client, run `.\bootstrap.ps1 -Starter pi` or
+`.\bootstrap.ps1 -Starter opencode`.
+Inside WSL use `bash bootstrap.sh` and the
+distribution's own home.
+
 Run the user-scoped boundary from Windows PowerShell 5.1 or newer:
 
 ```powershell

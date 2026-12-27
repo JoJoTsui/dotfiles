@@ -148,7 +148,7 @@ agent_viable_rows() {
         agent_platform_matches "${AGENT_ROW[7]}" || continue
         case "${AGENT_ROW[1]}" in
             homebrew)
-                if [ -n "$override" ]; then continue; fi ;;
+                if [ -n "$override${DEPLOY_STARTER:-}" ]; then continue; fi ;;
         esac
         rows+=("$row")
     done
@@ -228,6 +228,7 @@ agent_known() {
 # the catalog is validated from the switch every record of the agent shares.
 agent_enabled() {
     local name=$1 item
+    if [ -n "${DEPLOY_STARTER:-}" ] && [ "$name" != "$DEPLOY_STARTER" ]; then return 1; fi
     for item in ${DEPLOY_AGENT_DISABLED_AGENTS[@]+"${DEPLOY_AGENT_DISABLED_AGENTS[@]}"}; do
         [ "$item" != "$name" ] || return 1
     done
@@ -450,7 +451,9 @@ resolve_agent_selection() {
             if [ "$item" = "$name" ]; then DEPLOY_AGENTS+=("$name"); break; fi
         done
     done
-    if "${DEPLOY_AGENT_UPDATE:-false}" && [ "${#DEPLOY_AGENTS[@]}" -gt 0 ]; then
+    if [ -n "${DEPLOY_STARTER:-}" ]; then
+        DEPLOY_TARGET_AGENTS=$DEPLOY_STARTER
+    elif "${DEPLOY_AGENT_UPDATE:-false}" && [ "${#DEPLOY_AGENTS[@]}" -gt 0 ]; then
         DEPLOY_TARGET_AGENTS="${DEPLOY_AGENTS[*]}"
         # Always-installed tools follow their own catalog switch during a
         # targeted update, just as they follow it during a full install.
@@ -567,7 +570,7 @@ agent_install_version() {
     if [ -n "$override" ]; then printf '%s' "$override"; return 0; fi
     hold=$(agent_hold_version "$name")
     if [ -n "$hold" ]; then printf '%s' "$hold"; return 0; fi
-    if agent_resolves_latest "$name"; then
+    if [ -z "${DEPLOY_STARTER:-}" ] && agent_resolves_latest "$name"; then
         latest=$(agent_latest_version "$package" "$node")
         if [ -n "$latest" ]; then
             # The repository no longer moves when a device updates, so the log
@@ -1695,12 +1698,12 @@ install_agents() {
         [ -n "$installed" ] || fail "no provider could supply the agent $name"
     done
     agent_state_write
-    install_worktrunk_plugins
-    # Herdr owns its integration bytes. The deployment triggers them for the
-    # selected agents before the final client-settings merge, so the merge
-    # preserves the entries Herdr added.
-    DEPLOY_STEP=install-agents.herdr
-    install_herdr_integrations
+    if [ -z "${DEPLOY_STARTER:-}" ]; then
+        install_worktrunk_plugins
+        # Herdr owns its integration bytes. Run it before the settings merge.
+        DEPLOY_STEP=install-agents.herdr
+        install_herdr_integrations
+    fi
     # Client installers can add plugin settings in their own formatting. Finish
     # through the existing merger so the first and later applies agree.
     DEPLOY_STEP=install-agents.client-settings

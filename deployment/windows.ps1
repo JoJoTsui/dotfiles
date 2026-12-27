@@ -4,6 +4,9 @@ $script:TargetedPolicies = @()
 $script:TargetedRenderDirectory = ''
 $script:SkillLibrary = ''
 $script:Pixi = ''
+$script:Deployment = @{
+    starter = ''; runtime = @{}
+}
 # An explicit release update runs only the manager stage for its scope. The
 # bootstrap adapter validates and sets it; an empty scope is an ordinary run.
 $script:ReleaseUpdateScope = ''
@@ -12,6 +15,7 @@ $script:TarIsGnu = $null
 
 function Test-AgentSelected($Row) {
     if ($Row.agent -in $selectedAgents) { return $true }
+    if ($script:Deployment.starter) { return $false }
     if ($script:TargetedUpdate) {
         if ('dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh') { return $true }
         # Always-installed tools follow their own catalog switch on updates too.
@@ -21,6 +25,7 @@ function Test-AgentSelected($Row) {
 }
 
 function Test-CodegraphEnabled {
+    if ($script:Deployment.starter) { return $false }
     $providers = Join-Path $Source 'deployment/agents/providers.tsv'
     if (-not [IO.File]::Exists($providers)) { return $true }
     foreach ($line in [IO.File]::ReadAllLines($providers)) {
@@ -195,6 +200,16 @@ function Assert-OwnedState {
         if (Test-ReparsePath $ancestor) { Stop-Deployment 'TargetHome parent is a symlink or reparse point' }
         $ancestor = [IO.Path]::GetDirectoryName($ancestor)
     }
+    if ($script:Deployment.starter) {
+        $paths = @('.cache/chezmoi', '.cache/tmp', '.local/state/dotfiles')
+        if (-not $env:DOTFILES_CHEZMOI_BIN) { $paths += '.local/bin/chezmoi.exe' }
+        $paths += @('.local/bin', '.bun/bin', '.cache/bun/install', '.cache/npm', '.local/state/dotfiles/agents.lock.tsv',
+            ".bun/managed/$($script:Deployment.starter)/node_modules")
+        if ($script:Deployment.runtime.needBash) { Assert-PortableGitLauncherPaths (Join-Path $roots.data 'dotfiles/git-bash') }
+        foreach ($relative in $paths) { Assert-SafePath (Join-Path $TargetHome $relative) }
+        Assert-ClientSettingsPaths
+        return
+    }
     $managedPaths = @('.local', '.local/bin', '.local/share', '.local/state', '.local/run', '.config',
         '.config/chezmoi', '.config/dotfiles', '.cache', '.cache/tmp', '.pixi', '.pixi/bin',
         '.bun', '.bun/bin', '.bun/managed', '.bun/install/global')
@@ -329,6 +344,7 @@ function Set-EnvironmentRoots {
         }
     }
     foreach ($name in $DeviceEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $DeviceEnvironment[$name], 'Process') }
+    if ($script:Deployment.starter -eq 'pi') { $env:KIMI_SHELL_PATH = $script:Deployment.runtime.bash }
     foreach ($name in @('DOTFILES_CLASS', 'DOTFILES_PROFILE', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CLI_CONFIG_CONTENT', 'ATUIN_OTEL', 'MAVIS_DATA_DIR', 'QODER_HOME', 'QODER_USER_CONFIG_DIR')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
     $env:PATH = ((Join-Path $roots.bun 'bin'), (Join-Path $TargetHome '.local/bin'), (Join-Path $roots.pixi 'bin'), (Join-Path $roots.cargo 'bin'), (Join-Path $roots.data 'dotfiles/git-bash/bin')) -join [IO.Path]::PathSeparator
     $env:PATH += [IO.Path]::PathSeparator + $script:InitialPath
@@ -1315,6 +1331,7 @@ function Prepare-AgentUpdate {
     Set-Private $script:TargetedRenderDirectory
     Set-ChezmoiArguments $script:TargetedRenderDirectory
     Initialize-Chezmoi
+    if ($script:Deployment.starter) { return }
     if ($selectedAgents.Count -eq 1 -and $selectedAgents[0] -eq 'qoder') { return }
     $shellEnvironment = Join-Path $TargetHome '.env_core'
     # The Git Bash companions source this at runtime. Repair a missing
@@ -1983,7 +2000,11 @@ function Restore-ManagedReleaseBackup([string]$Leaf, [string]$Digest) {
 # entry that this run never uses.
 function Initialize-DeploymentState([bool]$ReleaseOnly) {
     if ($ReleaseOnly) { return }
-    foreach ($relative in @('.local/bin', '.config/chezmoi', '.cache/tmp', '.local/run')) {
+    $directories = @('.cache/tmp')
+    if (-not $script:Deployment.starter) {
+        $directories += @('.local/bin', '.config/chezmoi', '.local/run')
+    }
+    foreach ($relative in $directories) {
         [IO.Directory]::CreateDirectory((Join-Path $TargetHome $relative)) | Out-Null
     }
 }
@@ -2177,8 +2198,102 @@ function Install-ReleaseManager([string]$Component, $Rows, $AdoptionRows) {
         default { [Console]::Out.WriteLine("dotfiles: ${Component}: accepted $($decision.version) ($($row.provider))") }
     }
 }
+function Assert-StarterNode([string]$Path) {
+    # Pixi exposes Node as a hard link to its trampoline. Reuse it as an
+    # executable input only. Writes still require an unlinked destination.
+    $bin = [IO.Path]::GetDirectoryName($Path)
+    Assert-SafePath $bin
+    if ([IO.File]::Exists($Path)) {
+        $entry = Get-Item -LiteralPath $Path -Force
+        if ($entry.LinkType -eq 'HardLink' -and (Join-Path $bin 'trampoline_configuration/trampoline_bin') -in $entry.Target) {
+            return
+        }
+    }
+    Assert-SafePath $Path
+}
+function Set-StarterTools($Runtime, [switch]$Probe) {
+    foreach ($name in @('bun','node')) {
+        $Runtime["need$name"] = $false
+        $override = Get-Input "DOTFILES_$($name.ToUpperInvariant())_BIN"
+        if ($override) {
+            if (-not [IO.Path]::IsPathRooted($override) -or -not [IO.File]::Exists($override)) {
+                Stop-Deployment "$name override must be an absolute executable file"
+            }
+            $Runtime[$name] = [IO.Path]::GetFullPath($override)
+            continue
+        }
+        $shared = if ($name -eq 'node') { '.pixi/bin' } else { '.bun/bin' }
+        $Runtime["need$name"] = $true
+        foreach ($bin in @($shared, '.local/share/dotfiles/starter/bin')) {
+            $path = Join-Path $TargetHome "$bin/$name.exe"
+            if ($name -eq 'node') { Assert-StarterNode $path } else { Assert-SafePath $path }
+            $Runtime[$name] = $path
+            if (-not [IO.File]::Exists($path)) { continue }
+            if ($Probe) {
+                $pin = if ($name -eq 'node') { 'v' + (Get-Pin 'nodejs') } else { Get-Pin 'bun' }
+                try { $version = & $path --version 2>$null } catch { continue }
+                if ($LASTEXITCODE -ne 0 -or "$version".Trim() -cne $pin) { continue }
+            }
+            $Runtime["need$name"] = $false
+            break
+        }
+    }
+    if ($Runtime.needNode) {
+        foreach ($relative in @('.cache/pixi', '.local/share/dotfiles/starter/envs/nodejs', '.local/share/dotfiles/starter/manifests/pixi-global.toml')) {
+            Assert-SafePath (Join-Path $TargetHome $relative)
+        }
+        if (-not $env:DOTFILES_PIXI_BIN) { Assert-SafePath (Join-Path $TargetHome '.pixi/bin/pixi.exe') }
+    }
+}
+function Get-StarterRuntime {
+    $runtime = @{
+        bash = Join-Path $TargetHome '.local/share/dotfiles/git-bash/bin/bash.exe'
+        needBash = $false
+    }
+    Set-StarterTools $runtime
+    if ($script:Deployment.starter -eq 'pi') {
+        # WSL's System32\bash.exe is not a Windows shell for Pi. Look beside
+        # Git for Windows instead, where both bin\git.exe and bin\bash.exe live.
+        Assert-SafePath $runtime.bash
+        if (-not [IO.File]::Exists($runtime.bash)) {
+            $bins = @()
+            if ($env:ProgramFiles) { $bins += Join-Path $env:ProgramFiles 'Git/bin' }
+            foreach ($git in (Get-Command 'git.exe' -CommandType Application -All -ErrorAction SilentlyContinue)) {
+                $bins += Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($git.Source))) 'bin'
+            }
+            foreach ($bin in $bins) {
+                $bash = Join-Path $bin 'bash.exe'
+                if ([IO.File]::Exists($bash) -and [IO.File]::Exists((Join-Path $bin 'git.exe'))) {
+                    $runtime.bash = $bash
+                    break
+                }
+            }
+            $runtime.needBash = -not [IO.File]::Exists($runtime.bash)
+        }
+    }
+    return $runtime
+}
+function Install-StarterRuntime {
+    $runtime = $script:Deployment.runtime
+    if ($runtime.needNode) {
+        $previous = $env:PIXI_HOME
+        try {
+            $env:PIXI_HOME = Join-Path $roots.data 'dotfiles/starter'
+            Invoke-Tool $script:Pixi @('global', 'install', '--environment', 'nodejs', '--expose', 'node', ('nodejs==' + (Get-Pin 'nodejs'))) -Quiet | Out-Null
+        } finally { $env:PIXI_HOME = $previous }
+    }
+    if ($runtime.needBun) { Install-Asset 'bun' }
+    if ($runtime.needBash) { Install-Asset 'git-bash' }
+    if ($script:Deployment.starter -eq 'pi' -and
+        (Invoke-Tool $runtime.bash @('--noprofile','--norc','--version') -Quiet) -notmatch 'GNU bash') {
+        Stop-Deployment 'Pi requires a working Git Bash installation'
+    }
+}
 function Install-Managers {
     $script:Step = 'install-managers'
+    # A plan can only check presence. Probe versions after isolating the
+    # target environment, before deciding whether Pixi is needed.
+    if ($script:Deployment.starter) { Set-StarterTools $script:Deployment.runtime -Probe }
     $rows = Read-ReleasePolicy (Join-Path $Source 'deployment/releases.tsv')
     Assert-ManagedReleaseTarget $rows
     $adoptionRows = Read-ReleaseAdoption (Join-Path $Source $script:ReleaseAdoptionCatalog)
@@ -2204,7 +2319,7 @@ function Install-Managers {
         Install-ReleaseManager 'chezmoi' $rows $adoptionRows
         $script:Chezmoi = Join-Path $TargetHome '.local/bin/chezmoi.exe'
     }
-    if (-not $ApplyOnly -and -not $AgentsOnly) {
+    if (-not $ApplyOnly -and -not $AgentsOnly -and (-not $script:Deployment.starter -or $script:Deployment.runtime.needNode)) {
         $script:Pixi = Get-Input 'DOTFILES_PIXI_BIN'
         if ($script:Pixi) {
             if (-not [IO.Path]::IsPathRooted($script:Pixi) -or -not [IO.File]::Exists($script:Pixi)) { Stop-Deployment 'Pixi override must be an absolute executable file' }
@@ -2214,6 +2329,8 @@ function Install-Managers {
             Install-ReleaseManager 'pixi' $rows $adoptionRows
             $script:Pixi = Join-Path $roots.pixi 'bin/pixi.exe'
         }
+    }
+    if (-not $ApplyOnly -and -not $AgentsOnly -and (-not $script:Deployment.starter -or $script:Deployment.runtime.needBash)) {
         # A recorded PortableGit belongs to the release path: an ordinary run
         # reuses or repairs the accepted runtime and never replaces it with the
         # repository pin. A device without a record keeps the pinned lifecycle.
@@ -2249,7 +2366,7 @@ function Get-ManagedWindowsLauncherTarget([string]$Path) {
     $text = [IO.File]::ReadAllText($Path)
     if ($text.Length -gt 8192) { return }
     if ($Path.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)) {
-        $grammar = '\A@echo off\r?\n(?:rem Managed by dotfiles;\r?\n)?(?:setlocal DisableDelayedExpansion\r?\n"(?<node>(?:[^"%\r\n]|%%)+)" )?"(?<target>[^"\r\n]+)" %\*\r?\nexit /b %errorlevel%\r?\n\z'
+        $grammar = '\A@echo off\r?\n(?:rem Managed by dotfiles;\r?\n)?(?:setlocal DisableDelayedExpansion\r?\n(?:set "PATH=(?:[^"%\r\n]|%%)+;%PATH%"\r?\n)?"(?<node>(?:[^"%\r\n]|%%)+)" )?"(?<target>[^"\r\n]+)" %\*\r?\nexit /b %errorlevel%\r?\n\z'
         $match = [regex]::Match($text, $grammar)
         if (-not $match.Success) { return }
         $target = $match.Groups['target'].Value
@@ -2270,8 +2387,9 @@ function Get-ManagedWindowsLauncherTarget([string]$Path) {
     $quoted = @'
 '(?:[^'\r\n]|'"'"')*'
 '@
-    $device = 'dotfiles_device=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 1'
-    $relative = [regex]::Escape($device) + '\r?\n\. "\$dotfiles_device/\.env_core"\r?\nexec (?:' +
+    $device = [regex]::Escape('dotfiles_device=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd') + '(?: -W)?\) \|\| exit 1'
+    $setup = '(?:\. "\$dotfiles_device/\.env_core"|export PATH="\$\(cygpath -u ' + $quoted + '\):\$PATH")'
+    $relative = $device + '\r?\n' + $setup + '\r?\nexec (?:' +
         $quoted + ' )?"\$dotfiles_device/"(?<target>' + $quoted + ') "\$@"\r?\n'
     $absolute = 'exec (?<target>' + $quoted + ') "\$@"\r?\n'
     $match = [regex]::Match($text, '\A#!/bin/sh\r?\n(?:# Managed by dotfiles;\r?\n)?(?:(?<relative>' +
@@ -2508,6 +2626,10 @@ function Install-Agents {
     if ([IO.Directory]::Exists($statePath)) { Stop-Deployment 'agent state file is a directory' }
     $bun = Get-Input 'DOTFILES_BUN_BIN' (Join-Path $roots.bun 'bin/bun.exe')
     $node = Get-Input 'DOTFILES_NODE_BIN' (Join-Path $roots.pixi 'bin/node.exe')
+    if ($script:Deployment.starter) {
+        $bun = $script:Deployment.runtime.bun
+        $node = $script:Deployment.runtime.node
+    }
     if ((Invoke-Tool $bun @('--version') -Quiet).Trim() -ne (Get-Pin 'bun')) { Stop-Deployment 'Bun must match the common runtime pin' }
     if ((Invoke-Tool $node @('--version') -Quiet).Trim() -ne ('v' + (Get-Pin 'nodejs'))) { Stop-Deployment 'Node must match the common runtime pin' }
     $env:PATH = [IO.Path]::GetDirectoryName($node) + ';' + [IO.Path]::GetDirectoryName($bun) + ';' + $env:PATH
@@ -2548,7 +2670,11 @@ function Install-Agents {
                     $relativeEntry = ('.bun/managed/' + $name + '/' + $entry).Replace('/', '\')
                     if ($usesNode) {
                         $nodeCmd = $node.Replace('%', '%%')
-                        $launcherText = "@echo off`r`nsetlocal DisableDelayedExpansion`r`n`"$nodeCmd`" `"%~dp0..\..\$relativeEntry`" %*`r`nexit /b %errorlevel%`r`n"
+                        $launcherText = "@echo off`r`nsetlocal DisableDelayedExpansion`r`n"
+                        if ($script:Deployment.starter) {
+                            $launcherText += 'set "PATH=' + [IO.Path]::GetDirectoryName($nodeCmd) + ';%PATH%"' + "`r`n"
+                        }
+                        $launcherText += "`"$nodeCmd`" `"%~dp0..\..\$relativeEntry`" %*`r`nexit /b %errorlevel%`r`n"
                     } else {
                         # Some platform-specific packages expose a native .exe bin.
                         # Do not pass a PE executable to Node as a JavaScript file.
@@ -2559,8 +2685,15 @@ function Install-Agents {
                     # .cmd, while Git Bash resolves the bare POSIX companion.
                     $singleQuote = [string][char]39; $doubleQuote = [string][char]34
                     $quotedEntry = $singleQuote + $relativeEntry.Replace('\', '/').Replace($singleQuote, ($singleQuote + $doubleQuote + $singleQuote + $doubleQuote + $singleQuote)) + $singleQuote
-                    $posix = '#!/bin/sh' + "`n" + 'dotfiles_device=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 1' + "`n"
-                    $posix += '. "$dotfiles_device/.env_core"' + "`n"
+                    # Native paths avoid MSYS argument conversion failing on
+                    # apostrophes in a Windows profile directory.
+                    $pwdCommand = if ($script:Deployment.starter) { 'pwd -W' } else { 'pwd' }
+                    $posix = '#!/bin/sh' + "`n" + 'dotfiles_device=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && ' + $pwdCommand + ') || exit 1' + "`n"
+                    if ($script:Deployment.starter) {
+                        $nodeDirectory = [IO.Path]::GetDirectoryName($node).Replace('\', '/')
+                        $quotedDirectory = $singleQuote + $nodeDirectory.Replace($singleQuote, ($singleQuote + $doubleQuote + $singleQuote + $doubleQuote + $singleQuote)) + $singleQuote
+                        $posix += 'export PATH="$(cygpath -u ' + $quotedDirectory + '):$PATH"' + "`n"
+                    } else { $posix += '. "$dotfiles_device/.env_core"' + "`n" }
                     if ($usesNode) {
                         $quotedNode = $singleQuote + $node.Replace('\', '/').Replace($singleQuote, ($singleQuote + $doubleQuote + $singleQuote + $doubleQuote + $singleQuote)) + $singleQuote
                         $posix += 'exec ' + $quotedNode + ' "$dotfiles_device/"' + $quotedEntry + ' "$@"' + "`n"

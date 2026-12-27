@@ -26,6 +26,16 @@ against the selected home, including caches and client overrides.
 Account activation, history import and indexing require separate decisions.
 Use `DOTFILES_CHEZMOI_BIN` to supply a known executable for an isolated check.
 
+## Deployment scope
+
+Use the [setup examples](NEW_HOST_SETUP.md#start-with-one-client) for both
+adapters. The public scripts can run without an AI client or a provider
+session. Each resolves the same [stages](../deployment/stages.tsv).
+
+- `--starter pi` or `--starter opencode` selects one client, its runtime
+  prerequisites and owned settings. It uses temporary Chezmoi data and
+  keeps any existing device profile. The starter has no shared payload stage.
+
 ## Verified releases and the installation record
 
 Use the [release policy](../deployment/releases.tsv) and the

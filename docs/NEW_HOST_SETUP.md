@@ -4,6 +4,32 @@ This repository applies a user-scoped environment from its working tree. Start
 with a new or test device; ordinary setup does not change `/etc`, your account
 login shell, credentials, command history, or project indexes.
 
+## Start with one client
+
+Run one of the following pairs from the repository root. Substitute
+`opencode` for `pi` in both commands to use OpenCode.
+
+On Linux, macOS and WSL, run
+
+```sh
+bash bootstrap.sh --starter pi
+"$HOME/.local/bin/pi"
+```
+
+On Windows, use PowerShell 5.1 or newer.
+
+```powershell
+.\bootstrap.ps1 -Starter pi
+& "$HOME\.local\bin\pi.cmd"
+```
+
+The starter installs the client and merges its settings. It prints a path
+that works in the current terminal before any shell profile is installed.
+It leaves the shared skills, other clients, Magpie and shell profiles alone.
+Choose a provider in the client and sign in yourself. You can then ask it
+to preview the full setup, show the profile, bundles and packages, and wait
+for your approval before applying. You can also run every step directly.
+
 ## Select the platform and role
 
 Linux, macOS, and WSL use `bootstrap.sh`. The platform is detected, and the

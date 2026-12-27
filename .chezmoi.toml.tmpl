@@ -32,7 +32,10 @@
 {{- $proxy := env "HTTP_PROXY_URL" | default "http://127.0.0.1:7890" -}}
 {{- $mirror := env "DOTFILES_MIRROR" | default "tuna" -}}
 {{- if not (has $mirror (list "tuna" "upstream")) -}}{{- fail "invalid DOTFILES_MIRROR; use tuna or upstream" -}}{{- end -}}
-{{- $kimiKey := env "KIMI_API_KEY" | default "REPLACE_ME" -}}
+{{- $kimiKey := "REPLACE_ME" -}}
+{{- if ne (env "DOTFILES_STARTER") "1" -}}
+{{-   $kimiKey = env "KIMI_API_KEY" | default "REPLACE_ME" -}}
+{{- end -}}
 {{- $bundles := env "DOTFILES_BUNDLES" | default "none" -}}
 {{- $mihomoSubscription := env "MIHOMO_SUBSCRIPTION_URL" | default "REPLACE_ME" -}}
 {{- $selectedBundles := list -}}

@@ -113,6 +113,9 @@
 {{- $desired = fromJsonc $desiredText -}}
 {{- if and $exists (ne $policy "orca-settings") -}}{{- $host = $live | fromJsonc -}}{{- end -}}
 {{- end -}}
+{{- if eq (env "DOTFILES_STARTER") "1" -}}
+{{- $_ := unset $desired "skills" -}}
+{{- end -}}
 {{- /* Native clients can spawn an .exe directly; .cmd wrappers are not a
        portable stdio MCP command. Keep this in the shared merge contract. */ -}}
 {{- if eq $.platform "windows" -}}
