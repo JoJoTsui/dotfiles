@@ -38,6 +38,8 @@ class InstalledSkillDiscoveryTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text("---\nname: metadata-name\ndescription: A real selected skill.\n"
                             "disable-model-invocation: true\n---\nBody\n")
+            (path.parent / "agents").mkdir()
+            (path.parent / "agents/openai.yaml").write_text("policy:\n  allow_implicit_invocation: false\n")
 
     @unittest.skipUnless(shutil.which("ruby"), "independent skill YAML oracle requires Ruby")
     def test_inventory_uses_selected_pins_and_metadata_name_and_manual_flag(self):
@@ -46,6 +48,17 @@ class InstalledSkillDiscoveryTests(unittest.TestCase):
         self.assertEqual(inventory["metadata-name"]["catalog_name"], "catalog-entry")
         self.assertTrue(inventory["metadata-name"]["disable_model_invocation"])
         self.assertEqual(inventory["metadata-name"]["path"], str(self.skill.resolve()))
+
+    @unittest.skipUnless(shutil.which("ruby"), "independent skill YAML oracle requires Ruby")
+    def test_manual_skills_need_a_real_codex_opt_out_in_every_copy(self):
+        for file in (self.adapter, self.skill):
+            policy = file.parent / "agents/openai.yaml"
+            policy.write_text("policy:\n  allow_implicit_invocation: true\n")
+            with self.assertRaisesRegex(RuntimeError, "Codex policy differs|lacks Codex opt-out"):
+                selected_inventory(self.home, self.source)
+        policy.unlink()
+        with self.assertRaisesRegex(RuntimeError, "lacks Codex opt-out"):
+            selected_inventory(self.home, self.source)
 
     def test_missing_selected_skill_and_different_adapter_are_not_silently_dropped(self):
         self.skill.unlink()
@@ -172,14 +185,14 @@ class InstalledSkillDiscoveryTests(unittest.TestCase):
                 mock.patch("installed_skill_discovery.pi_resources", return_value=pi), \
                 mock.patch("installed_skill_discovery.opencode_skills", return_value=opencode), \
                 mock.patch("installed_skill_discovery.codex_prompt",
-                           return_value="- real-auto: description\n- real-manual-two: listed\n- device: local"), \
+                           return_value="- real-auto: description\n- device: local") as prompt, \
                 mock.patch("installed_skill_discovery.command_catalog", return_value=set(inventory)), \
                 mock.patch("installed_skill_discovery.qoder_skills", return_value=qoder):
             result = discover_installed(self.home, self.root / "first", tools, {})
             self.assertEqual(result["status"], "passed", result["clients"])
             self.assertEqual(len(result["manual_only_names"]), 2)
             self.assertEqual(result["clients"]["codex"]["expected_names"], ["real-auto"])
-            self.assertEqual(result["clients"]["codex"]["manual_only_in_prompt"], ["real-manual-two"])
+            self.assertEqual(result["clients"]["codex"]["manual_only_in_prompt"], [])
             self.assertEqual(result["clients"]["qoder"]["selected_count"], 3)
             self.assertEqual(result["clients"]["opencode"]["automatic_flag_not_exposed_names"], ["real-auto"])
             default = discover_installed(self.home, self.root / "default", tools, {}, agents=DEFAULT_AGENTS)
@@ -192,6 +205,11 @@ class InstalledSkillDiscoveryTests(unittest.TestCase):
             self.assertEqual(set(scoped["clients"]), {"pi", "opencode", "codex", "claude", "kimi", "qoder"})
             self.assertEqual(scoped["clients"], result["clients"])
             self.assertEqual(scoped["unsupported_clients"], ["commandcode", "minimax"])
+            prompt.return_value += "\n- real-manual-two: listed"
+            leaked = discover_installed(self.home, self.root / "leaked", tools, {}, agents=["codex"])
+            self.assertEqual(leaked["status"], "failed")
+            self.assertIn("real-manual-two", leaked["clients"]["codex"]["error"])
+            prompt.return_value = "- real-auto: description"
             opencode[1].pop("autoinvoke")
             result = discover_installed(self.home, self.root / "missing-manual-metadata", tools, {})
             self.assertEqual(result["status"], "failed")

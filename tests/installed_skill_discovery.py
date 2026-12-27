@@ -56,7 +56,12 @@ data = ARGV.map do |file|
   raise "unterminated skill frontmatter" unless closing
   metadata = YAML.safe_load(lines[1..closing].join, aliases: true)
   raise "skill frontmatter must be a mapping" unless metadata.is_a?(Hash)
+  policy_file = File.join(File.dirname(file), "agents", "openai.yaml")
+  policy = if metadata["disable-model-invocation"] && File.file?(policy_file) && !File.symlink?(policy_file)
+    YAML.safe_load(File.read(policy_file)).dig("policy", "allow_implicit_invocation")
+  end
   { name: metadata["name"], description: metadata["description"],
+    implicit: policy,
     disabled: metadata.fetch("disable-model-invocation", false) }
 end
 puts JSON.generate(data)
@@ -73,6 +78,13 @@ puts JSON.generate(data)
         require(isinstance(item["description"], str) and bool(item["description"].strip()),
                 "selected skill has no description: " + path.parent.name)
         require(isinstance(item["disabled"], bool), "selected skill has an invalid invocation flag: " + path.parent.name)
+        if item["disabled"]:
+            require(item["implicit"] is False, "manual skill lacks Codex opt-out: " + name)
+            policy = path.parent / "agents/openai.yaml"
+            for relative in adapter_roots:
+                adapter = home / relative / path.parent.name / "agents/openai.yaml"
+                require(adapter.is_file() and not adapter.is_symlink() and adapter.read_bytes() == policy.read_bytes(),
+                        "Codex policy differs in " + relative + ": " + name)
         require(name not in inventory, "selected skills declare a duplicate discovery name: " + name)
         inventory[name] = {"catalog_name": path.parent.name, "path": str(path.resolve()),
                            "disable_model_invocation": item["disabled"],
@@ -203,6 +215,8 @@ def discover_installed(home, scratch, tools, environment, *, agents=PROBE_CLIENT
                     result = verify_names(automatic, names)
                     result["projection"] = "automatic skills in assembled prompt"
                     result["manual_only_in_prompt"] = sorted((selected - automatic) & names)
+                    require(not result["manual_only_in_prompt"], "Codex automatically advertised manual skills: "
+                            + ", ".join(result["manual_only_in_prompt"]))
                 elif client in ("claude", "kimi"):
                     names = command_catalog(client, tools[client], cwd=project, env=env, log=log)
                     result = verify_names(selected, {name.removeprefix("skill:") for name in names})

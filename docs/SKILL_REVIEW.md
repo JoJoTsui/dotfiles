@@ -57,6 +57,11 @@ Resolve duplicate names under device-owned discovery roots on the device.
 
 Review generated Herdr instructions against the installed binary.
 
+For a manual skill, check both flags in the
+[invocation policy](AGENT_PAYLOAD.md#choose-a-skill). Check the installed
+profile as well as the source library. The copier can supply a missing Codex
+file. Existing interface and policy metadata stay with the package.
+
 ## The selection rules
 
 Use the [selection tests](../tests/test_skill_selection.py) to check defaults,

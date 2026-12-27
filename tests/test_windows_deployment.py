@@ -2152,6 +2152,9 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
             self.assertEqual(custom_skill.read_text(), 'custom skill\n')
             assert_skill_copies(self, self.home, STATIC_LIBRARY,
                                 ('show-me/SKILL.md', 'show-me/agents/openai.yaml'))
+            for root in ('.agents/skills', '.claude/skills', '.minimax/skills'):
+                self.assertEqual((self.home / root / 'implement-spec/agents/openai.yaml').read_bytes(),
+                                 b'policy:\n  allow_implicit_invocation: false\n')
             self.assertEqual(auth.read_text(), '{"synthetic":"device-auth"}\n')
             self.assertEqual(history.read_bytes(), b'synthetic-existing-history')
             self.assertEqual(native_nu_history.read_text(), 'synthetic-existing-native-history\n')

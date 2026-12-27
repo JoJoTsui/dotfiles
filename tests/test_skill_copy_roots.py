@@ -166,15 +166,39 @@ class SkillCopyRootTests(unittest.TestCase):
         before = {path: path.read_bytes() for root in MANAGED_ROOTS
                   for path in (self.home / root).rglob("*") if path.is_file()}
         unchanged = self.home / ".agents/skills/tdd/SKILL.md"
-        with unchanged.open("rb") as original:
+        policy = self.home / ".agents/skills/implement-spec/agents/openai.yaml"
+        with unchanged.open("rb") as original, policy.open("rb") as metadata:
             second = self.deploy()
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertTrue(os.path.samestat(os.fstat(original.fileno()), unchanged.stat()))
+            self.assertTrue(os.path.samestat(os.fstat(metadata.fileno()), policy.stat()))
         self.assertEqual(second.returncode, 0, second.stderr)
         after = {path: path.read_bytes() for root in MANAGED_ROOTS
                  for path in (self.home / root).rglob("*") if path.is_file()}
         self.assertEqual(before, after)
         self.assertNotIn("pruned managed skill", second.stderr)
+
+    def test_manual_policy_uses_selected_frontmatter_and_preserves_offline_inputs(self):
+        manual = self.library / "caveman-review"
+        (manual / "SKILL.md").write_bytes(
+            b"---\r\nname: caveman-review\r\ndisable-model-invocation: true # explicit\r\n---\r\n"
+        )
+        manual.chmod(0o555)
+        self.addCleanup(manual.chmod, 0o755)
+        (self.library / "tdd/SKILL.md").write_text(
+            "---\nname: tdd\ndisable-model-invocation: false\n---\ndisable-model-invocation: true\n"
+        )
+        collision = self.device_directory(".minimax/skills", "caveman-review")
+        deployed = self.deploy(skills="caveman-review")
+        self.assertEqual(deployed.returncode, 0, deployed.stderr)
+        self.assertFalse((manual / "agents").exists())
+        self.assertEqual(manual.stat().st_mode & 0o777, 0o555)
+        self.assertFalse((collision / "agents").exists())
+        for root in MANAGED_ROOTS:
+            self.assertFalse((self.home / root / "tdd/agents/openai.yaml").exists())
+            if root != ".minimax/skills":
+                policy = self.home / root / "caveman-review/agents/openai.yaml"
+                self.assertEqual(policy.read_bytes(), b"policy:\n  allow_implicit_invocation: false\n")
 
     def test_repeat_repairs_mode_and_same_size_drift_without_following_links(self):
         first = self.deploy()

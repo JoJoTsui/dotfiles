@@ -189,6 +189,7 @@ class SkillFetchTests(unittest.TestCase):
         payload.mkdir(exist_ok=True)
         (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n", encoding="utf-8")
         shutil.copy2(SOURCE / "deployment/skill_compare.py", deployment / "skill_compare.py")
+        shutil.copy2(SOURCE / "deployment/codex-manual.yaml", deployment / "codex-manual.yaml")
         env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
                "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
                "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
@@ -231,7 +232,9 @@ class SkillFetchTests(unittest.TestCase):
 
         layout.write_text("\n".join(staged) + "\n")
         self.deploy_skill_payload()
-        self.assertEqual({entry.name for entry in help_root.iterdir()}, {"SKILL.md"})
+        self.assertEqual({entry.name for entry in help_root.iterdir()}, {"SKILL.md", "agents"})
+        self.assertEqual((help_root / "agents/openai.yaml").read_bytes(),
+                         b"policy:\n  allow_implicit_invocation: false\n")
         body = (help_root / "SKILL.md").read_bytes()
         self.assertEqual(body, (overlays / "poteto-help/SKILL.md").read_bytes())
         links = list(skill_links(".skills/poteto-help/SKILL.md", body.decode()))

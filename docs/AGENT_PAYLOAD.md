@@ -52,6 +52,19 @@ also gates the skill and its CLI. Set the switch back to `yes` to restore the
 skill and its updates. See the
 [skill catalog](../deployment/skills.tsv) and [selection guide](SKILL_REVIEW.md).
 
+Installation and invocation are separate. An `auto` skill can still require
+an explicit request. For a catalog skill with top-level
+`disable-model-invocation: true` in its `SKILL.md` frontmatter, both deployment
+adapters supply [the Codex policy](../deployment/codex-manual.yaml) when
+`agents/openai.yaml` is absent. The policy sets
+`policy.allow_implicit_invocation` to `false`. Ask for the skill by name,
+for example `$poteto-mode` in Codex.
+
+The policy travels with the skill in every managed copy. The adapters preserve
+existing metadata and leave offline libraries, device entries and generated
+skills alone. When updating a manual skill that ships its own
+`agents/openai.yaml`, verify that it includes the opt-out.
+
 - Ask for `show-me` explicitly for quick visual explanations, or use
   `/show-me` in Claude Code. Open its HTML output in the host browser.
 - Ask for `humanizer` or `humanizer-zh` for prose editing. Preserve the
@@ -190,13 +203,11 @@ checks fetched skills after installation and reapplication. The Linux runner
 passes the selected clients from the plan. Unsupported clients and unselected
 probes are reported separately. The standalone verifier defaults to all six
 supported probes. Missing selected launchers, ambiguous selected skill records
-and disabled Qoder skills fail verification. The Codex probe requires the
-automatic subset and reports any selected manual skills it also sees under
-`manual_only_in_prompt`. Listing a skill does not prove invocation. Check
-`policy.allow_implicit_invocation` in `agents/openai.yaml` alongside
-`disable-model-invocation` in `SKILL.md` when reviewing a manual skill.
-OpenCode may listen before loading
-its catalog, so wait for the expected skill. MiniMax's copied bytes are
+and disabled Qoder skills fail verification. The verifier checks the manual
+opt-out and matching policy files across roots. The Codex prompt must include
+all selected automatic skills and exclude selected manual skills. OpenCode
+may listen before loading its catalog, so wait for the expected skill.
+MiniMax's copied bytes are
 checked, and its client-native discovery remains unverified. See the
 [native verification matrix](verification/complete-matrix.md).
 
