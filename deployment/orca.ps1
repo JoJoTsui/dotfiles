@@ -2,7 +2,7 @@
 # the bundled CLI.
 [CmdletBinding()]
 param(
-    [ValidateSet('install', 'update', 'status', 'hosts')]
+    [ValidateSet('install', 'update', 'status', 'hosts', 'dispatch-check', 'dispatch-test')]
     [string]$Action = 'install',
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs/Orca'),
     [string]$HostsFile,
@@ -90,6 +90,115 @@ function Confirm-Orca([string]$Version, [switch]$Existing) {
         Summary = "Orca $cliVersion (desktop $desktopVersion, bundled CLI $cliVersion$drift)"
     }
 }
+function Read-OrcaLocalResult([string[]]$Command) {
+    $output = & $cli @Command --environment local --json 2>$null
+    $json = $output -join "`n"
+    if ($LASTEXITCODE -or $json -notmatch '^\s*\{') { throw 'local probe failed' }
+    $reply = $json | ConvertFrom-Json
+    if (-not [object]::Equals($reply.ok, $true) -or $reply.result -isnot [pscustomobject]) {
+        throw 'invalid local reply'
+    }
+    return $reply.result
+}
+function Test-OrcaGuid($Value) {
+    return ($Value -is [string] -and $Value -match '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z')
+}
+function Get-OrcaDispatchChat($Agents, $Session) {
+    if ($Agents -isnot [array]) { throw 'invalid chat list' }
+    $selected = @($Agents | Where-Object { [object]::Equals($_.orcaSessionId, $Session) })
+    if ($selected.Count -ne 1) { throw 'expected a single dispatch chat' }
+    $chat = $selected[0]
+    if (-not [object]::Equals($chat.kind, 'chat') -or
+        -not [object]::Equals($chat.hostId, 'local') -or
+        -not [object]::Equals($chat.workspace, 'Feishu Dispatch') -or
+        -not [object]::Equals($chat.state, 'done') -or
+        -not [object]::Equals($chat.mainAgentState, 'done')) {
+        throw 'invalid dispatch chat'
+    }
+    return $chat
+}
+function Invoke-OrcaDispatchTest($Workhorse) {
+    try {
+        $bots = Read-OrcaLocalResult 'bot', 'list'
+        if ($bots.bots -isnot [array]) { throw 'invalid bot list' }
+        $named = @($bots.bots | Where-Object { [object]::Equals($_.name, 'Feishu Dispatch') })
+        if ($named.Count -ne 1 -or -not [object]::Equals($named[0].agent, $Workhorse.Agent) -or
+            -not [object]::Equals($named[0].paused, $false)) {
+            throw 'invalid dispatch bot'
+        }
+        $threads = Read-OrcaLocalResult 'bot', 'chats', '--bot', 'Feishu Dispatch', '--all'
+        if ($threads.chats -isnot [array]) { throw 'invalid bot chat list' }
+        $openHome = @($threads.chats | Where-Object {
+            [object]::Equals($_.home, $true) -and [object]::Equals($_.closed, $false)
+        })
+        if ($openHome.Count -ne 1 -or -not (Test-OrcaGuid $openHome[0].id)) { throw 'invalid Home chat' }
+        $list = Read-OrcaLocalResult 'agent', 'list'
+        if (-not [object]::Equals($list.truncated, $false)) { throw 'incomplete chat list' }
+        $chat = Get-OrcaDispatchChat $list.agents $openHome[0].id
+        $folder = $chat.worktreeId
+        if ($folder -isnot [string] -or $folder -cnotlike 'folder:*' -or
+            -not (Test-OrcaGuid $folder.Substring('folder:'.Length))) { throw 'invalid bot folder' }
+    } catch {
+        Stop-Deployment 'expected an active OpenCode bot named Feishu Dispatch with one idle local Home chat'
+    }
+    try {
+        $launch = Read-OrcaLocalResult 'agent', 'launch', '--worktree', $folder, '--surface', 'chat', `
+            '--agent', $Workhorse.Agent, '--model', $Workhorse.Model, '--effort', $Workhorse.Effort, '--focus'
+        $session = $launch.outcome.sessionId
+        if (-not [object]::Equals($launch.worktreeId, $folder) -or
+            -not [object]::Equals($launch.outcome.kind, 'structured') -or
+            -not (Test-OrcaGuid $session) -or $threads.chats.id -contains $session -or
+            $list.agents.orcaSessionId -contains $session) {
+            throw 'invalid launch receipt'
+        }
+    } catch {
+        Stop-Deployment 'could not verify a new local OpenCode chat in the Feishu Dispatch workspace'
+    }
+    Write-Host "Confirm the new blank Feishu Dispatch side chat shows $($Workhorse.Label) Max."
+    Write-Host 'In that chat, set Permissions to Ask for approval.'
+    try {
+        $answer = Read-Host "Type 'send' to send one local test prompt"
+    } catch {
+        $answer = $null
+    }
+    if (-not [object]::Equals($answer, 'send')) {
+        Stop-Deployment 'Interactive confirmation required. No prompt sent.'
+    }
+    $nonce = 'ORCA-' + [guid]::NewGuid().ToString()
+    $prompt = "Do not use tools or send external messages. Reply with exactly $nonce"
+    try {
+        $sent = Read-OrcaLocalResult 'agent', 'send', $session, $prompt
+        $receipt = $sent.receipt
+        $request = $receipt.requestId
+        if (-not [object]::Equals($sent.status, 'accepted') -or
+            -not [object]::Equals($receipt.kind, 'chat') -or
+            -not [object]::Equals($receipt.orcaSessionId, $session) -or
+            -not [object]::Equals($receipt.delivery, 'admitted_submitted') -or
+            -not (Test-OrcaGuid $request) -or
+            -not [object]::Equals($sent.mutation.requestId, $request) -or
+            -not [object]::Equals($sent.mutation.replayed, $false)) {
+            throw 'invalid send receipt'
+        }
+        $result = Read-OrcaLocalResult 'agent', 'wait', $request, '--timeout', '60'
+        if (-not [object]::Equals($result.status, 'done') -or
+            -not [object]::Equals($result.outcome, 'success') -or
+            -not [object]::Equals($result.requestId, $request) -or
+            -not [object]::Equals($result.orcaSessionId, $session)) {
+            throw 'unconfirmed completion'
+        }
+        $shown = Read-OrcaLocalResult 'agent', 'show', $session
+        $reply = Get-OrcaDispatchChat $shown.places $session
+        if (-not [object]::Equals($reply.worktreeId, $folder) -or
+            -not [object]::Equals($reply.agent, $Workhorse.Agent) -or
+            $reply.lastAssistantMessage -isnot [string] -or
+            -not [object]::Equals($reply.lastAssistantMessage.Trim(), $nonce)) {
+            throw 'unexpected reply'
+        }
+    } catch {
+        Stop-Deployment 'could not verify the local OpenCode prompt. Check the Orca chat before sending another prompt.'
+    }
+    Write-Output "Local $($Workhorse.Label) prompt verified."
+}
 function Save-OrcaDownload([string]$Url, [string]$Destination) {
     $attempt = 1
     while ($true) {
@@ -107,10 +216,64 @@ function Save-OrcaDownload([string]$Url, [string]$Destination) {
 }
 
 $accepted = $null
+$dispatch = $Action -in @('dispatch-check', 'dispatch-test')
 if (Test-Path -LiteralPath $state) {
     if (Test-ReparsePath $state) { Stop-Deployment 'the installation record is a reparse point' }
     $accepted = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
     if ($accepted.component -cne 'orca' -or $accepted.cli -ne $cli) { Stop-Deployment 'invalid installation record' }
+    if ($dispatch) {
+        $workhorse = @{
+            Agent = 'opencode'
+            Model = 'opencode-go/deepseek-v4.1-flash'
+            Label = 'OpenCode Go / DeepSeek V4.1 Flash 1214'
+            Effort = 'max'
+        }
+        try {
+            $installed = Confirm-Orca $accepted.version -Existing 2>$null
+            $status = Read-OrcaLocalResult 'status'
+            $runtime = $status.runtime
+            if ($status.app -isnot [pscustomobject] -or $runtime -isnot [pscustomobject] -or
+                -not [object]::Equals($status.app.running, $true) -or
+                -not [object]::Equals($runtime.reachable, $true) -or
+                -not [object]::Equals($runtime.state, 'ready') -or
+                -not [object]::Equals($runtime.appVersion, $installed.Version)) {
+                throw 'runtime unavailable'
+            }
+        } catch {
+            Stop-Deployment 'cannot verify a ready local Orca runtime matching the installed version. Open the Windows app and retry.'
+        }
+        try {
+            $inventory = Read-OrcaLocalResult 'agent', 'installed'
+            if ($inventory.agents -isnot [array]) { throw 'invalid agent list' }
+            $found = $false
+            foreach ($agent in $inventory.agents) {
+                if ($agent -isnot [pscustomobject] -or $agent.id -isnot [string]) { throw 'invalid agent' }
+                if ([object]::Equals($agent.id, $workhorse.Agent)) { $found = $true }
+            }
+        } catch {
+            Stop-Deployment 'cannot read the local Orca agent list'
+        }
+        if (-not $found) { Stop-Deployment 'OpenCode is not installed in local Orca' }
+        try {
+            $catalog = Read-OrcaLocalResult 'agent', 'models', '--agent', $workhorse.Agent
+            if (-not [object]::Equals($catalog.agent, $workhorse.Agent) -or $catalog.models -isnot [array]) {
+                throw 'invalid model list'
+            }
+            $models = @($catalog.models | Where-Object { [object]::Equals($_.id, $workhorse.Model) })
+            if ($models.Count -ne 1 -or -not [object]::Equals($models[0].label, $workhorse.Label) -or
+                $models[0].efforts -isnot [array] -or
+                -not ($models[0].efforts | Where-Object { [object]::Equals($_.value, $workhorse.Effort) })) {
+                throw 'missing workhorse'
+            }
+        } catch {
+            Stop-Deployment "cannot verify $($workhorse.Label) ($($workhorse.Effort)) in local Orca"
+        }
+        Write-Output $installed.Summary
+        Write-Output "Local Orca runtime ready. $($workhorse.Label) ($($workhorse.Effort)) available."
+        if ($Action -eq 'dispatch-test') { Invoke-OrcaDispatchTest $workhorse }
+        Write-Output 'This local check does not test Feishu sign-in, owner-only DM delivery or ChatGPT Dot handoff.'
+        return
+    }
     $installed = Confirm-Orca $accepted.version -Existing
     Write-Output $installed.Summary
     if ($Action -eq 'hosts') {
@@ -123,7 +286,7 @@ if (Test-Path -LiteralPath $state) {
         Write-Output 'Check SSH and WSL support with deployment/orca.ps1 -Action hosts'
         return
     }
-} elseif ($Action -in @('status', 'hosts') -or (Test-Path -LiteralPath $cli) -or (Test-Path -LiteralPath $InstallDir)) {
+} elseif ($dispatch -or $Action -in @('status', 'hosts') -or (Test-Path -LiteralPath $cli) -or (Test-Path -LiteralPath $InstallDir)) {
     Stop-Deployment 'no managed installation found, preserving existing files'
 }
 

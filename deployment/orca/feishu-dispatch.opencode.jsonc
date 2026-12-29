@@ -1,0 +1,7 @@
+{
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "orca --help", "effect": "allow" },
+    { "action": "edit", "resource": "*", "effect": "ask" }
+  ]
+}

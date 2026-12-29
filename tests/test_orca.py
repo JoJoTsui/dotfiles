@@ -400,11 +400,38 @@ class WindowsAdapterTests(unittest.TestCase):
 class Program {
     static int Main(string[] args) {
         string version = Environment.GetEnvironmentVariable("ORCA_FAKE_VERSION") ?? "1.2.3";
+        bool chat = args.Length >= 2 && (args[0] == "bot" || (args[0] == "agent" && args[1] != "installed"));
+        string probe = chat ? (args[0] == "bot" && args[1] == "list" ? "bots" : args[1]) : args[0];
+        string trace = Environment.GetEnvironmentVariable("FIXTURE_TRACE");
+        if (chat) System.IO.File.AppendAllText(trace, String.Join("\\t", args) + "\\n");
+        bool fail = probe == Environment.GetEnvironmentVariable("FIXTURE_FAIL_PROBE");
+        if (fail && args[0] != "status") {
+            Console.Error.WriteLine("private-diagnostic");
+            Console.WriteLine("private-output");
+            return 1;
+        }
         if (args.Length == 1 && args[0] == "--version") {
             Console.WriteLine("orca " + version);
             return 0;
         }
         if (args.Length == 2 && args[0] == "serve" && args[1] == "--help") return 0;
+        string command = String.Join(" ", args);
+        if (command == "status --environment local --json" || command == "agent installed --environment local --json") {
+            Console.WriteLine(Environment.GetEnvironmentVariable(args[0] == "status" ? "FIXTURE_STATUS" : "FIXTURE_AGENTS"));
+            return fail ? 1 : 0;
+        }
+        if (chat) {
+            string reply = Environment.GetEnvironmentVariable("FIXTURE_" + probe.ToUpperInvariant());
+            if (args[1] == "send" && args.Length == 7) {
+                var nonce = System.Text.RegularExpressions.Regex.Match(args[3], "ORCA-[0-9a-f-]{36}");
+                System.IO.File.WriteAllText(trace + ".nonce", nonce.Value);
+            }
+            if (args[1] == "show") {
+                reply = reply.Replace("@nonce@", System.IO.File.ReadAllText(trace + ".nonce"));
+            }
+            Console.WriteLine(reply);
+            return 0;
+        }
         if (args.Length == 3 && args[0] == "host" && args[1] == "list" && args[2] == "--json") {
             Console.WriteLine(Environment.GetEnvironmentVariable("FIXTURE_HOSTS"));
             return 0;
@@ -560,6 +587,13 @@ function Start-Process {
         wrapper = self.root / "probe.ps1"
         wrapper.write_text(r"""param($Action, $InstallDir, $HostsFile, [switch]$Configure, [switch]$RequireRegistered)
 $ErrorActionPreference = 'Stop'
+if ($env:FIXTURE_ANSWER) {
+    function Read-Host($Prompt) {
+        [IO.File]::AppendAllText($env:FIXTURE_TRACE, "host`tconfirm`n")
+        Write-Host $Prompt
+        return $env:FIXTURE_ANSWER
+    }
+}
 function Get-ItemProperty {
     param($Path, $Name, $ErrorAction)
     if ($Path -eq 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*') {
@@ -607,6 +641,315 @@ function Get-ItemProperty {
         self.assertIn("missing desktop", missing.stderr)
         self.assertEqual(receipt.read_bytes(), original)
         self.assertFalse(self.log.exists())
+
+    def dispatch_fixture(self):
+        wrapper = self.host_fixture()
+        self.trace = self.root / "agent.log"
+        self.env.update(FIXTURE_TRACE=str(self.trace), ORCA_FAKE_VERSION="1.4.323", ORCA_GUI_VERSION="1.4.323",
+                        FIXTURE_STATUS=json.dumps({"ok": True, "result": {
+                            "app": {"running": True},
+                            "runtime": {"state": "ready", "reachable": True, "appVersion": "1.4.323"},
+                        }}),
+                        FIXTURE_AGENTS=json.dumps({"ok": True, "result": {"agents": [
+                            {"id": "opencode", "name": "OpenCode", "default": False},
+                            {"id": "codex", "name": "private-agent", "default": True},
+                        ]}}),
+                        FIXTURE_MODELS=json.dumps({"ok": True, "result": {"agent": "opencode", "models": [
+                            {"id": "private-model"},
+                            {"id": "opencode-go/deepseek-v4.1-flash", "label": "OpenCode Go / DeepSeek V4.1 Flash 1214",
+                             "efforts": [{"value": "high"}, {"value": "max"}]},
+                        ]}}))
+        return wrapper
+
+    def test_feishu_approval_exempts_only_orca_help(self):
+        policy = SOURCE / "deployment/orca/feishu-dispatch.opencode.jsonc"
+        rules = json.loads(policy.read_text())["permissions"]
+        allow = [(r["action"], r["resource"]) for r in rules if r["effect"] == "allow"]
+        self.assertEqual(allow, [("shell", "orca --help")])
+        for action in ("shell", "edit"):
+            effects = [r["effect"] for r in rules if r["action"] == action]
+            self.assertEqual(effects[0], "ask")
+            self.assertIn({"action": action, "resource": "*", "effect": "ask"}, rules)
+
+    def test_dispatch_check_reports_only_local_prerequisites(self):
+        wrapper = self.dispatch_fixture()
+        receipt = self.home / ".local/state/dotfiles/orca-installation.json"
+        original = receipt.read_bytes()
+        checked = self.run_adapter("dispatch-check", script=wrapper)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertIn("recorded 1.2.3", checked.stdout)
+        self.assertIn("Local Orca runtime ready. OpenCode Go / DeepSeek V4.1 Flash 1214 (max) available.", checked.stdout)
+        self.assertIn("This local check does not test Feishu sign-in, owner-only DM delivery or ChatGPT Dot handoff.",
+                      checked.stdout)
+        self.assertNotIn("private-", checked.stdout + checked.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(),
+                         ["agent\tmodels\t--agent\topencode\t--environment\tlocal\t--json"])
+        self.assertEqual(receipt.read_bytes(), original)
+        self.assertFalse((self.home / ".orca").exists())
+        self.assertFalse(self.log.exists())
+
+    def test_dispatch_check_rejects_unready_or_malformed_status(self):
+        wrapper = self.dispatch_fixture()
+        for section, key, value in (("app", "running", False), ("runtime", "reachable", "true"),
+                                    ("runtime", "state", "starting"), ("runtime", "appVersion", "1.2.3")):
+            with self.subTest(field=key):
+                status = json.loads(self.env["FIXTURE_STATUS"])
+                status["result"][section][key] = value
+                failed = self.run_adapter("dispatch-check", script=wrapper,
+                                          env={"FIXTURE_STATUS": json.dumps(status)})
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("local Orca runtime", failed.stderr)
+
+    def test_dispatch_check_rejects_invalid_or_private_replies(self):
+        wrapper = self.dispatch_fixture()
+        for overrides in ({"FIXTURE_STATUS": "[" + self.env["FIXTURE_STATUS"] + "]"},
+                          {"FIXTURE_STATUS": '{"private-invalid-json":'},
+                          {"FIXTURE_AGENTS": '{"ok":"true","result":{"agents":[{"id":"opencode"}]}}'},
+                          {"FIXTURE_AGENTS": '{"ok":false,"error":"private-error"}'},
+                          {"FIXTURE_AGENTS": '{"ok":true,"result":{"agents":{"id":"opencode"}}}'},
+                          {"FIXTURE_AGENTS": '{"ok":true,"result":{"agents":[{"id":"opencode"},null]}}'},
+                          {"FIXTURE_FAIL_PROBE": "--version"},
+                          {"FIXTURE_FAIL_PROBE": "serve"},
+                          {"FIXTURE_FAIL_PROBE": "status"},
+                          {"FIXTURE_FAIL_PROBE": "agent"}):
+            with self.subTest(overrides=overrides):
+                failed = self.run_adapter("dispatch-check", script=wrapper, env=overrides)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertNotIn("private-", failed.stdout + failed.stderr)
+                self.assertNotIn("runtime ready", failed.stdout)
+        self.assertFalse((self.home / ".orca").exists())
+
+    def test_dispatch_check_requires_the_opencode_id(self):
+        wrapper = self.dispatch_fixture()
+        reply = {"ok": True, "result": {"agents": [
+            {"id": "codex", "name": "Codex", "default": True},
+            {"id": "opencode$(Write-Output private-injection)", "name": "OpenCode"},
+        ]}}
+        missing = self.run_adapter("dispatch-check", script=wrapper, env={"FIXTURE_AGENTS": json.dumps(reply)})
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("OpenCode is not installed", missing.stderr)
+        self.assertNotIn("private-injection", missing.stdout + missing.stderr)
+        self.assertFalse(self.trace.exists())
+
+    def test_dispatch_check_requires_the_exact_workhorse_and_effort(self):
+        wrapper = self.dispatch_fixture()
+        catalog = json.loads(self.env["FIXTURE_MODELS"])["result"]
+        model = catalog["models"][1]
+        for invalid in (dict(catalog, agent="codex"), dict(catalog, models=[model, model]),
+                        dict(catalog, models=[dict(model, id="private-model")]),
+                        dict(catalog, models=[dict(model, label="OpenCode Go / DeepSeek V4.1 Flash")]),
+                        dict(catalog, models=[dict(model, efforts=[{"value": "high"}])])):
+            with self.subTest(catalog=invalid):
+                failed = self.run_adapter("dispatch-check", script=wrapper, env={
+                    "FIXTURE_MODELS": json.dumps({"ok": True, "result": invalid}),
+                })
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("cannot verify OpenCode Go / DeepSeek V4.1 Flash 1214 (max)", failed.stderr)
+                self.assertNotIn("private-", failed.stdout + failed.stderr)
+
+    def prompt_fixture(self):
+        wrapper = self.dispatch_fixture()
+        self.env["FIXTURE_ANSWER"] = "send"
+        self.home_chat = "0ad07fe3-4225-4c66-800c-8cc9d5acf35a"
+        self.dm = "ef440e56-387d-455d-b346-caada25a2943"
+        self.folder = "folder:75dd5bea-8197-4745-a782-b17ad93a1f6b"
+        self.session = "66bdf5f4-04a7-4263-9984-131a47fbe215"
+        self.request = "dab75303-8f08-42d2-9d51-bd7a25898a25"
+        chat = {"title": "Feishu Dispatch", "workspace": "Feishu Dispatch", "kind": "chat",
+                "hostId": "local", "agent": "codex", "state": "done", "mainAgentState": "done",
+                "orcaSessionId": self.home_chat, "worktreeId": self.folder, "lastAssistantMessage": "private-history"}
+        replies = {
+            "BOTS": {"bots": [{"name": "Feishu Dispatch", "agent": "opencode", "paused": False}]},
+            "CHATS": {"chats": [{"id": self.dm, "home": False, "closed": False},
+                                {"id": self.home_chat, "home": True, "closed": False}]},
+            "LIST": {"truncated": False, "agents": [dict(chat, orcaSessionId=self.dm), chat]},
+            "LAUNCH": {"worktreeId": self.folder, "outcome": {"kind": "structured", "sessionId": self.session}},
+            "SEND": {"status": "accepted", "receipt": {
+                "kind": "chat", "orcaSessionId": self.session, "requestId": self.request,
+                "delivery": "admitted_submitted",
+            }, "mutation": {"requestId": self.request, "replayed": False}},
+            "WAIT": {"status": "done", "outcome": "success",
+                     "requestId": self.request, "orcaSessionId": self.session},
+            "SHOW": {"places": [dict(chat, title="private-title", agent="opencode", orcaSessionId=self.session,
+                                     lastAssistantMessage=" @nonce@\n")]},
+        }
+        for key, result in replies.items():
+            self.env["FIXTURE_" + key] = json.dumps({"ok": True, "result": result})
+        return wrapper
+
+    def test_dispatch_test_sends_one_fresh_local_prompt_and_verifies_the_reply(self):
+        wrapper = self.prompt_fixture()
+        prompts = []
+        local = ["--environment", "local", "--json"]
+        listing = json.loads(self.env["FIXTURE_LIST"])
+        for title in ("Feishu Dispatch", "private-renamed-home"):
+            listing["result"]["agents"][1]["title"] = title
+            checked = self.run_adapter("dispatch-test", script=wrapper, env={"FIXTURE_LIST": json.dumps(listing)})
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertIn("Local OpenCode Go / DeepSeek V4.1 Flash 1214 prompt verified.", checked.stdout)
+            self.assertIn("new blank Feishu Dispatch side chat", checked.stdout)
+            self.assertIn("OpenCode Go / DeepSeek V4.1 Flash 1214 Max", checked.stdout)
+            self.assertIn("Permissions to Ask for approval", checked.stdout)
+            self.assertIn("Type 'send'", checked.stdout)
+            self.assertIn("This local check does not test Feishu sign-in, owner-only DM delivery or ChatGPT Dot handoff.",
+                          checked.stdout)
+            for marker in ("private-", self.session, self.request, self.home_chat, self.dm, self.folder, "ORCA-"):
+                self.assertNotIn(marker, checked.stdout + checked.stderr)
+            calls = [line.split("\t") for line in self.trace.read_text().splitlines()]
+            prompt = next(call[3] for call in calls if call[:2] == ["agent", "send"])
+            self.assertEqual(calls, [
+                ["agent", "models", "--agent", "opencode", *local],
+                ["bot", "list", *local], ["bot", "chats", "--bot", "Feishu Dispatch", "--all", *local],
+                ["agent", "list", *local],
+                ["agent", "launch", "--worktree", self.folder, "--surface", "chat", "--agent", "opencode",
+                 "--model", "opencode-go/deepseek-v4.1-flash", "--effort", "max", "--focus", *local],
+                ["host", "confirm"],
+                ["agent", "send", self.session, prompt, *local],
+                ["agent", "wait", self.request, "--timeout", "60", *local], ["agent", "show", self.session, *local],
+            ])
+            self.assertTrue(prompt.isascii())
+            self.assertIn("Do not use tools or send external messages", prompt)
+            self.assertRegex(prompt, r"ORCA-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
+            prompts.append(prompt)
+            self.trace.write_text("")
+        self.assertNotEqual(*prompts)
+        self.assertFalse(self.log.exists())
+
+    dispatch_probes = "models bots chats list launch confirm send wait show".split()
+
+    def assert_prompt_stops(self, wrapper, last_probe, **overrides):
+        self.trace.write_text("")
+        result = self.run_adapter("dispatch-test", script=wrapper, env=overrides)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("prompt verified", result.stdout)
+        for marker in ("private-", self.session, self.request, self.home_chat, self.dm, self.folder, "ORCA-"):
+            self.assertNotIn(marker, result.stdout + result.stderr)
+        calls = ["bots" if line.startswith("bot\tlist\t") else line.split("\t")[1]
+                 for line in self.trace.read_text().splitlines()]
+        count = self.dispatch_probes.index(last_probe) + 1 if last_probe else 0
+        self.assertEqual(calls, self.dispatch_probes[:count])
+        self.assertFalse(self.log.exists())
+        return result
+
+    def test_dispatch_test_requires_interactive_confirmation_before_sending(self):
+        wrapper = self.prompt_fixture()
+        for answer in ("private-declined", "SEND", " "):
+            with self.subTest(answer=answer):
+                declined = self.assert_prompt_stops(wrapper, "confirm", FIXTURE_ANSWER=answer)
+                self.assertIn("No prompt sent", declined.stderr)
+        del self.env["FIXTURE_ANSWER"]  # Let the real -NonInteractive host reject Read-Host.
+        unavailable = self.assert_prompt_stops(wrapper, "launch")
+        self.assertIn("No prompt sent", unavailable.stderr)
+
+    def test_dispatch_test_requires_the_workhorse_bot_and_one_open_home(self):
+        wrapper = self.prompt_fixture()
+        self.assert_prompt_stops(wrapper, "", ORCA_GUI_VERSION="1.4.322")
+        self.assert_prompt_stops(wrapper, "", FIXTURE_FAIL_PROBE="status")
+        self.assert_prompt_stops(wrapper, "", FIXTURE_AGENTS='{"ok":true,"result":{"agents":[]}}')
+        self.assert_prompt_stops(wrapper, "models", FIXTURE_MODELS=self.env["FIXTURE_MODELS"].replace("max", "high"))
+        catalog = json.loads(self.env["FIXTURE_MODELS"])["result"]
+        for invalid in (dict(catalog, agent="codex"), dict(catalog, models=[catalog["models"][0]])):
+            with self.subTest(catalog=invalid):
+                self.assert_prompt_stops(wrapper, "models", FIXTURE_MODELS=json.dumps({"ok": True, "result": invalid}))
+        bot = json.loads(self.env["FIXTURE_BOTS"])["result"]["bots"][0]
+        for bots in ([bot, bot], [dict(bot, name="private-bot")], [dict(bot, agent="codex")],
+                     [dict(bot, paused=True)], [dict(bot, paused="false")]):
+            with self.subTest(bots=bots):
+                self.assert_prompt_stops(wrapper, "bots", FIXTURE_BOTS=json.dumps({"ok": True, "result": {"bots": bots}}))
+        dm, home = json.loads(self.env["FIXTURE_CHATS"])["result"]["chats"]
+        for chats in ([dm], [home, dict(dm, home=True)], [dict(home, closed=True)], [dict(home, id="--private-id")]):
+            with self.subTest(chats=chats):
+                reply = {"ok": True, "result": {"chats": chats}}
+                self.assert_prompt_stops(wrapper, "chats", FIXTURE_CHATS=json.dumps(reply))
+
+    def test_dispatch_test_requires_the_idle_local_home_folder(self):
+        wrapper = self.prompt_fixture()
+        listing = json.loads(self.env["FIXTURE_LIST"])["result"]
+        chat = listing["agents"][1]
+        for invalid in (dict(listing, truncated=True), dict(listing, truncated="false"),
+                        dict(listing, agents=[listing["agents"][0]]), dict(listing, agents=[chat, chat])):
+            with self.subTest(listing=invalid):
+                self.assert_prompt_stops(wrapper, "list", FIXTURE_LIST=json.dumps({"ok": True, "result": invalid}))
+        for field, value in (("worktreeId", "folder:private-folder"), ("worktreeId", "repo:" + self.request),
+                             ("workspace", "private-workspace"), ("kind", "terminal"),
+                             ("hostId", "private-host"), ("state", "running"),
+                             ("mainAgentState", "running"), ("orcaSessionId", "--private-option")):
+            with self.subTest(field=field):
+                invalid = dict(listing, agents=[dict(chat, **{field: value})])
+                self.assert_prompt_stops(wrapper, "list", FIXTURE_LIST=json.dumps({"ok": True, "result": invalid}))
+
+    def test_dispatch_test_never_sends_to_a_reused_or_unconfirmed_chat(self):
+        wrapper = self.prompt_fixture()
+        launch = json.loads(self.env["FIXTURE_LAUNCH"])["result"]
+        outcome = launch["outcome"]
+        for invalid in (dict(launch, worktreeId="folder:" + self.request),
+                        dict(launch, outcome=dict(outcome, kind="terminal")),
+                        dict(launch, outcome=dict(outcome, sessionId="--private-option")),
+                        dict(launch, outcome=dict(outcome, sessionId=self.home_chat))):
+            with self.subTest(launch=invalid):
+                self.assert_prompt_stops(wrapper, "launch", FIXTURE_LAUNCH=json.dumps({"ok": True, "result": invalid}))
+        for key in ("FIXTURE_CHATS", "FIXTURE_LIST"):
+            with self.subTest(previous=key):
+                self.assert_prompt_stops(wrapper, "launch", **{key: self.env[key].replace(self.dm, self.session.upper())})
+
+    def test_dispatch_test_never_retries_or_exposes_cli_failures(self):
+        wrapper = self.prompt_fixture()
+        for step in self.dispatch_probes:
+            if step == "confirm":
+                continue
+            with self.subTest(step=step):
+                self.assert_prompt_stops(wrapper, step, FIXTURE_FAIL_PROBE=step)
+        self.assert_prompt_stops(wrapper, "send", FIXTURE_SEND='{"private-invalid-json":')
+
+    def test_dispatch_test_rejects_unconfirmed_or_replayed_sends(self):
+        wrapper = self.prompt_fixture()
+        sent = json.loads(self.env["FIXTURE_SEND"])["result"]
+        receipt = sent["receipt"]
+        mutation = sent["mutation"]
+        for invalid in (dict(sent, status="rejected"), dict(sent, receipt=dict(receipt, kind="terminal")),
+                        dict(sent, receipt=dict(receipt, delivery="queued")),
+                        dict(sent, receipt=dict(receipt, orcaSessionId=self.request)),
+                        dict(sent, receipt=dict(receipt, requestId="--private-option"),
+                             mutation=dict(mutation, requestId="--private-option")),
+                        dict(sent, mutation=dict(mutation, requestId=self.session)),
+                        dict(sent, mutation=dict(mutation, replayed=True))):
+            with self.subTest(sent=invalid):
+                self.assert_prompt_stops(wrapper, "send", FIXTURE_SEND=json.dumps({"ok": True, "result": invalid}))
+
+    def test_dispatch_test_requires_the_matching_completion_and_exact_fresh_reply(self):
+        wrapper = self.prompt_fixture()
+        completion = json.loads(self.env["FIXTURE_WAIT"])["result"]
+        for field, value in (("status", "timed_out"), ("outcome", "failed"),
+                             ("requestId", self.session), ("orcaSessionId", self.request)):
+            with self.subTest(completion=field):
+                invalid = dict(completion, **{field: value})
+                self.assert_prompt_stops(wrapper, "wait",
+                                         FIXTURE_WAIT=json.dumps({"ok": True, "result": invalid}))
+        chat = json.loads(self.env["FIXTURE_SHOW"])["result"]["places"][0]
+        for invalid in (dict(chat, orcaSessionId=self.request), dict(chat, hostId="private-host"),
+                        dict(chat, agent="codex"), dict(chat, worktreeId="folder:" + self.request),
+                        dict(chat, workspace="private-workspace"), dict(chat, mainAgentState="running"),
+                        dict(chat, lastAssistantMessage="private-history"),
+                        dict(chat, lastAssistantMessage="private-prefix @nonce@")):
+            with self.subTest(reply=invalid):
+                shown = {"ok": True, "result": {"places": [invalid]}}
+                self.assert_prompt_stops(wrapper, "show", FIXTURE_SHOW=json.dumps(shown))
+
+    def test_dispatch_actions_without_receipt_never_install(self):
+        fixture = self.harness()
+        for existing in (False, True):
+            if existing:
+                self.install_dir.mkdir()
+            for action in ("dispatch-check", "dispatch-test"):
+                with self.subTest(action=action, existing=existing):
+                    absent = self.run_adapter(action, script=fixture,
+                                              env={"FIXTURE_ACTION": action,
+                                                   "FIXTURE_INSTALL_DIR": str(self.install_dir)})
+                    self.assertNotEqual(absent.returncode, 0)
+                    self.assertIn("no managed installation", absent.stderr)
+                    self.assertEqual(self.install_dir.exists(), existing)
+                    self.assertFalse(self.log.exists())
+                    self.assertFalse((self.home / ".local").exists())
 
     def test_host_inventory_checks_local_registrations_without_connecting(self):
         wrapper = self.host_fixture()
