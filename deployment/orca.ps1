@@ -224,8 +224,8 @@ if (Test-Path -LiteralPath $state) {
     if ($dispatch) {
         $workhorse = @{
             Agent = 'opencode'
-            Model = 'opencode-go/deepseek-v4.1-flash'
-            Label = 'OpenCode Go / DeepSeek V4.1 Flash 1214'
+            Model = 'orca-minimax/minimax-cn/DeepSeek-Flash'
+            Label = 'MiniMax via Magpie / DeepSeek V4.1 Flash 1214'
             Effort = 'max'
         }
         try {
@@ -255,7 +255,17 @@ if (Test-Path -LiteralPath $state) {
         }
         if (-not $found) { Stop-Deployment 'OpenCode is not installed in local Orca' }
         try {
-            $catalog = Read-OrcaLocalResult 'agent', 'models', '--agent', $workhorse.Agent
+            $gateway = Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:3425/v1/models' -TimeoutSec 5 -MaximumRedirection 0
+            if ($gateway.data -isnot [array]) { throw 'invalid gateway catalog' }
+            $models = @($gateway.data | Where-Object { [object]::Equals($_.id, 'minimax-cn/DeepSeek-Flash') })
+            if ($models.Count -ne 1 -or -not [object]::Equals($models[0].display_name, 'DeepSeek V4.1 Flash 1214') -or
+                -not [object]::Equals($models[0].tool_call, $true) -or $models[0].reasoning_levels -isnot [array] -or
+                $models[0].reasoning_levels -cnotcontains $workhorse.Effort) { throw 'incompatible gateway model' }
+        } catch {
+            Stop-Deployment 'check the local Magpie gateway on 127.0.0.1:3425 and MiniMax DeepSeek 1214 Max with tools'
+        }
+        try {
+            $catalog = Read-OrcaLocalResult 'agent', 'models', '--agent', $workhorse.Agent, '--worktree', 'name:Feishu Dispatch'
             if (-not [object]::Equals($catalog.agent, $workhorse.Agent) -or $catalog.models -isnot [array]) {
                 throw 'invalid model list'
             }

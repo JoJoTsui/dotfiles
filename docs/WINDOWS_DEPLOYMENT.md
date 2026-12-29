@@ -79,10 +79,13 @@ A full install supplies portable Clink for CMD. The `desktop` bundle adds
 Use the separate Orca adapter for installation, version checks,
 [SSH discovery and WSL 2 pairing](ORCA.md#ssh-and-wsl-hosts-in-the-windows-app).
 For [private Feishu dispatch](ORCA.md#private-feishu-dispatch-on-windows),
-select `opencode`, sign in to OpenCode Go and open Orca. Run
-`.\deployment\orca.ps1 -Action dispatch-check` to check for DeepSeek V4.1
-Flash 1214 Max. Set the [bot's command and edit approvals](ORCA.md#require-windows-approval-for-commands-and-edits)
-and [test one local prompt](ORCA.md#test-a-local-prompt-before-pairing)
+select `opencode`, open Orca and
+[set up MiniMax through local Magpie](ORCA.md#select-minimax-for-new-opencode-chats).
+Start Magpie again after signing in to Windows if it is stopped.
+Install the [bot's model and approval policy](ORCA.md#require-windows-approval-for-commands-and-edits).
+Run `.\deployment\orca.ps1 -Action dispatch-check` to verify the gateway
+and the Feishu Dispatch catalog for DeepSeek V4.1 Flash 1214 Max.
+Then [test one local prompt](ORCA.md#test-a-local-prompt-before-pairing)
 with `.\deployment\orca.ps1 -Action dispatch-test`. Confirm **Ask for approval**
 in the new side chat before sending. This uses one DeepSeek turn.
 The policy exempts only `orca --help` from shell prompts. For

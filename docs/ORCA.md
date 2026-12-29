@@ -92,15 +92,15 @@ running local app separately from an SSH or WSL environment.
 
 Keep the Windows workstation awake with [Orca open](https://orca.dev/docs/bots).
 The [Feishu connector](https://orca.dev/docs/bots/connectors) takes owner DMs
-to **Feishu Dispatch**. OpenCode Go runs **DeepSeek V4.1 Flash 1214** at
-**Max** for the conversation and task dispatch. A coding worker runs
-separately in the requested project.
+to **Feishu Dispatch**. OpenCode uses **MiniMax DeepSeek V4.1 Flash 1214**
+at **Max** through the local Magpie gateway. Project workers keep their
+own models and approval rules.
 
 | Component | What to prepare on this device |
 | --- | --- |
 | [Feishu](https://www.feishu.cn/download) | Keep the signed-in account. Use a Feishu app authorized to receive and reply to private messages. |
 | Orca | Install the Windows app with the adapter above. Run one Feishu receiver on this machine. |
-| OpenCode | Include `opencode` in the [Windows agent selection](WINDOWS_DEPLOYMENT.md#native-windows-deployment). Sign in to OpenCode Go on this device. |
+| OpenCode | Include `opencode` in the [Windows agent selection](WINDOWS_DEPLOYMENT.md#native-windows-deployment). Use the existing MiniMax China sign-in in Magpie. |
 | Workers | Start the workers you want to reach. Each retains its own project permissions. |
 
 **ChatGPT Dot is optional.** Use [`/dot` to draft a message](#draft-a-message-for-chatgpt-dot)
@@ -114,18 +114,38 @@ to the source DM and a separate grant to request work in Orca. Test those
 steps before switching receivers. The native route needs no `lark-cli`,
 public webhook or additional listener.
 
-With Orca open, run this read-only check from the checkout.
+#### Select MiniMax for new OpenCode chats
+
+On the Windows dispatcher, enable just the missing model. Check `magpie status`
+first. If the gateway is stopped, start it on loopback. The Windows CLI
+does not start it at sign-in. Leave startup preferences with the device.
 
 ```powershell
-.\deployment\orca.ps1 -Action dispatch-check
+$mp = Join-Path $env:USERPROFILE '.local\share\dotfiles\magpie\bin\magpie.exe'
+& $mp provider models minimax-cn +DeepSeek-Flash
+& $mp status
 ```
 
-It checks the desktop and CLI versions, the local runtime and OpenCode's
-model catalog. The [workhorse provider ID](MAGPIE.md#supervision-paired-strong-and-cheap-routes)
-has no release number.
-The check requires the exact 1214 label and Max effort and stops on a
-mismatch. It sends no prompt. Keep credentials, chat history, bot memory,
-connector state and allowlists on the device.
+If stopped and configured for `127.0.0.1:3425`, run the following.
+
+```powershell
+Start-Process -FilePath $mp -ArgumentList 'serve' -WindowStyle Hidden
+& $mp status
+```
+
+Confirm the address is `127.0.0.1:3425`. Install the
+[OpenCode plugin](../deployment/orca/orca-minimax.js) from this checkout.
+It adds one provider for Orca structured chats, Orca's model discovery
+and the Feishu Dispatch folder. It leaves standalone OpenCode defaults
+alone. It uses the local gateway without copying a key. Review any existing
+plugin before replacing it.
+
+```powershell
+$plugins = Join-Path $env:USERPROFILE '.config\opencode\plugins'
+[void][IO.Directory]::CreateDirectory($plugins)
+$source = (Resolve-Path '.\deployment\orca\orca-minimax.js').Path
+[IO.File]::Copy($source, (Join-Path $plugins 'orca-minimax.js'), $false)
+```
 
 #### Prepare the Windows bot
 
@@ -135,18 +155,30 @@ In **Bots**, create or reuse **Feishu Dispatch** on **Local Windows**. Set
 **Look around** and **Tidy memory** for on-demand use. Leave event rules off.
 They operate independently of **Who can ask**.
 
-Set the bot's default in **Bot settings → Agent and model** or run this
-command once for the existing bot. It changes only this bot's launch settings.
+Install the [bot policy](#require-windows-approval-for-commands-and-edits)
+first. Then run the read-only check. It requires matching desktop and CLI
+versions, a ready local runtime, the live MiniMax gateway with tools and
+the bot workspace's exact 1214 model and Max effort. Orca caches model
+lists. If the new provider is missing, refresh installed agents in Orca
+and check again. Keep credentials, history, bot memory, connector state
+and allowlists on the device.
+
+```powershell
+.\deployment\orca.ps1 -Action dispatch-check
+```
+
+After a successful check, set **Bot settings → Agent and model** or run
+this [bot command](https://orca.dev/docs/cli/reference#bots).
 
 ```powershell
 $orca = Join-Path $env:LOCALAPPDATA 'Programs\Orca\resources\bin\orca.exe'
 & $orca bot set --bot 'Feishu Dispatch' --environment local `
-    --agent opencode --model opencode-go/deepseek-v4.1-flash --effort max
+    --agent opencode --model orca-minimax/minimax-cn/DeepSeek-Flash --effort max
 ```
 
 Check **Home Chat** and any existing **Feishu / Lark chat** separately.
 An older conversation can keep its previous agent. In the model picker,
-choose **OpenCode → OpenCode Go / DeepSeek V4.1 Flash 1214** and move
+choose **OpenCode → MiniMax via Magpie / DeepSeek V4.1 Flash 1214** and move
 **Effort** to **Max**. Select **Ask for approval**. The switch takes effect
 on the next message. Verify both controls after the reply.
 
@@ -161,8 +193,8 @@ bot's folder. Keep **Ask for approval** selected in Orca too.
 Find the bot's folder in Orca. For a new configuration in the default
 `feishu-dispatch` folder, run this once from the checkout. The copy refuses
 to overwrite an existing file. If the folder already has an
-[OpenCode configuration](https://opencode.ai/docs/config/), merge the rules
-there. Put the literal `orca --help` allowance after the shell `*` prompt
+[OpenCode configuration](https://opencode.ai/docs/config/), merge the
+`model` and `permissions` entries there. Put the literal `orca --help` allowance after the shell `*` prompt
 rule. Keep stricter denials in place. Other Orca subcommands and edits
 still require approval.
 
@@ -351,7 +383,7 @@ Run this optional interactive test from PowerShell.
 The test locates the bot's workspace by the Home chat ID. It opens a new,
 blank side chat with the workhorse selected. The CLI can inherit
 **Full access** even when the bot asks for approval. In the new chat, verify
-**OpenCode Go / DeepSeek V4.1 Flash 1214 Max** and set
+**MiniMax via Magpie / DeepSeek V4.1 Flash 1214 Max** and set
 **Permissions → Ask for approval**. Type `send` in PowerShell only after
 checking both. Any other answer stops the test before it sends a prompt.
 

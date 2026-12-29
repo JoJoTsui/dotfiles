@@ -588,6 +588,12 @@ function Start-Process {
         wrapper = self.root / "probe.ps1"
         wrapper.write_text(r"""param($Action, $InstallDir, $HostsFile, [switch]$Configure, [switch]$RequireRegistered)
 $ErrorActionPreference = 'Stop'
+function Invoke-RestMethod {
+    param($Uri, $Method, $TimeoutSec, $MaximumRedirection)
+    if ($Uri -cne 'http://127.0.0.1:3425/v1/models' -or $Method -ne 'GET' -or
+        $MaximumRedirection -ne 0 -or $TimeoutSec -le 0 -or !$env:FIXTURE_GATEWAY) { throw 'unexpected gateway' }
+    return ($env:FIXTURE_GATEWAY | ConvertFrom-Json)
+}
 if ($env:FIXTURE_ANSWER) {
     function Read-Host($Prompt) {
         [IO.File]::AppendAllText($env:FIXTURE_TRACE, "host`tconfirm`n")
@@ -647,6 +653,10 @@ function Get-ItemProperty {
         wrapper = self.host_fixture()
         self.trace = self.root / "agent.log"
         self.env.update(FIXTURE_TRACE=str(self.trace), ORCA_FAKE_VERSION="1.4.323", ORCA_GUI_VERSION="1.4.323",
+                        FIXTURE_GATEWAY=json.dumps({"data": [{
+                            "id": "minimax-cn/DeepSeek-Flash", "display_name": "DeepSeek V4.1 Flash 1214",
+                            "reasoning_levels": ["low", "high", "max"], "tool_call": True,
+                        }]}),
                         FIXTURE_STATUS=json.dumps({"ok": True, "result": {
                             "app": {"running": True},
                             "runtime": {"state": "ready", "reachable": True, "appVersion": "1.4.323"},
@@ -657,14 +667,17 @@ function Get-ItemProperty {
                         ]}}),
                         FIXTURE_MODELS=json.dumps({"ok": True, "result": {"agent": "opencode", "models": [
                             {"id": "private-model"},
-                            {"id": "opencode-go/deepseek-v4.1-flash", "label": "OpenCode Go / DeepSeek V4.1 Flash 1214",
+                            {"id": "orca-minimax/minimax-cn/DeepSeek-Flash",
+                             "label": "MiniMax via Magpie / DeepSeek V4.1 Flash 1214",
                              "efforts": [{"value": "high"}, {"value": "max"}]},
                         ]}}))
         return wrapper
 
     def test_feishu_approval_exempts_only_orca_help(self):
         policy = SOURCE / "deployment/orca/feishu-dispatch.opencode.jsonc"
-        rules = json.loads(policy.read_text())["permissions"]
+        config = json.loads(policy.read_text())
+        self.assertEqual(config["model"], "orca-minimax/minimax-cn/DeepSeek-Flash")
+        rules = config["permissions"]
         allow = [(r["action"], r["resource"]) for r in rules if r["effect"] == "allow"]
         self.assertEqual(allow, [("shell", "orca --help")])
         for action in ("shell", "edit"):
@@ -849,12 +862,13 @@ herdr() {
         checked = self.run_adapter("dispatch-check", script=wrapper)
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertIn("recorded 1.2.3", checked.stdout)
-        self.assertIn("Local Orca runtime ready. OpenCode Go / DeepSeek V4.1 Flash 1214 (max) available.", checked.stdout)
+        self.assertIn("Local Orca runtime ready. MiniMax via Magpie / DeepSeek V4.1 Flash 1214 (max) available.",
+                      checked.stdout)
         self.assertIn("This local check does not test Feishu sign-in, owner-only DM delivery or ChatGPT Dot handoff.",
                       checked.stdout)
         self.assertNotIn("private-", checked.stdout + checked.stderr)
         self.assertEqual(self.trace.read_text().splitlines(),
-                         ["agent\tmodels\t--agent\topencode\t--environment\tlocal\t--json"])
+                         ["agent\tmodels\t--agent\topencode\t--worktree\tname:Feishu Dispatch\t--environment\tlocal\t--json"])
         self.assertEqual(receipt.read_bytes(), original)
         self.assertFalse((self.home / ".orca").exists())
         self.assertFalse(self.log.exists())
@@ -902,20 +916,37 @@ herdr() {
         self.assertNotIn("private-injection", missing.stdout + missing.stderr)
         self.assertFalse(self.trace.exists())
 
+    def test_dispatch_check_rejects_a_cached_listing_without_a_matching_gateway(self):
+        wrapper = self.dispatch_fixture()
+        model = json.loads(self.env["FIXTURE_GATEWAY"])["data"][0]
+        for data in ([], [model, model], [dict(model, id="private-model")], [dict(model, tool_call=False)],
+                     [dict(model, display_name="DeepSeek V4.1 Flash")], [dict(model, reasoning_levels=["high"])]):
+            with self.subTest(data=data):
+                failed = self.run_adapter("dispatch-check", script=wrapper,
+                                          env={"FIXTURE_GATEWAY": json.dumps({"data": data})})
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("Magpie", failed.stderr)
+                self.assertNotIn("private-model", failed.stdout + failed.stderr)
+        stopped = self.run_adapter("dispatch-check", script=wrapper, env={"FIXTURE_GATEWAY": ""})
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertIn("Magpie", stopped.stderr)
+
     def test_dispatch_check_requires_the_exact_workhorse_and_effort(self):
         wrapper = self.dispatch_fixture()
         catalog = json.loads(self.env["FIXTURE_MODELS"])["result"]
         model = catalog["models"][1]
         for invalid in (dict(catalog, agent="codex"), dict(catalog, models=[model, model]),
                         dict(catalog, models=[dict(model, id="private-model")]),
-                        dict(catalog, models=[dict(model, label="OpenCode Go / DeepSeek V4.1 Flash")]),
+                        dict(catalog, models=[dict(model, id="opencode-go/deepseek-v4.1-flash",
+                                                   label="OpenCode Go / DeepSeek V4.1 Flash 1214")]),
+                        dict(catalog, models=[dict(model, label="MiniMax via Magpie / DeepSeek V4.1 Flash")]),
                         dict(catalog, models=[dict(model, efforts=[{"value": "high"}])])):
             with self.subTest(catalog=invalid):
                 failed = self.run_adapter("dispatch-check", script=wrapper, env={
                     "FIXTURE_MODELS": json.dumps({"ok": True, "result": invalid}),
                 })
                 self.assertNotEqual(failed.returncode, 0)
-                self.assertIn("cannot verify OpenCode Go / DeepSeek V4.1 Flash 1214 (max)", failed.stderr)
+                self.assertIn("cannot verify MiniMax via Magpie / DeepSeek V4.1 Flash 1214 (max)", failed.stderr)
                 self.assertNotIn("private-", failed.stdout + failed.stderr)
 
     def prompt_fixture(self):
@@ -957,9 +988,9 @@ herdr() {
             listing["result"]["agents"][1]["title"] = title
             checked = self.run_adapter("dispatch-test", script=wrapper, env={"FIXTURE_LIST": json.dumps(listing)})
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
-            self.assertIn("Local OpenCode Go / DeepSeek V4.1 Flash 1214 prompt verified.", checked.stdout)
+            self.assertIn("Local MiniMax via Magpie / DeepSeek V4.1 Flash 1214 prompt verified.", checked.stdout)
             self.assertIn("new blank Feishu Dispatch side chat", checked.stdout)
-            self.assertIn("OpenCode Go / DeepSeek V4.1 Flash 1214 Max", checked.stdout)
+            self.assertIn("MiniMax via Magpie / DeepSeek V4.1 Flash 1214 Max", checked.stdout)
             self.assertIn("Permissions to Ask for approval", checked.stdout)
             self.assertIn("Type 'send'", checked.stdout)
             self.assertIn("This local check does not test Feishu sign-in, owner-only DM delivery or ChatGPT Dot handoff.",
@@ -969,11 +1000,11 @@ herdr() {
             calls = [line.split("\t") for line in self.trace.read_text().splitlines()]
             prompt = next(call[3] for call in calls if call[:2] == ["agent", "send"])
             self.assertEqual(calls, [
-                ["agent", "models", "--agent", "opencode", *local],
+                ["agent", "models", "--agent", "opencode", "--worktree", "name:Feishu Dispatch", *local],
                 ["bot", "list", *local], ["bot", "chats", "--bot", "Feishu Dispatch", "--all", *local],
                 ["agent", "list", *local],
                 ["agent", "launch", "--worktree", self.folder, "--surface", "chat", "--agent", "opencode",
-                 "--model", "opencode-go/deepseek-v4.1-flash", "--effort", "max", "--focus", *local],
+                 "--model", "orca-minimax/minimax-cn/DeepSeek-Flash", "--effort", "max", "--focus", *local],
                 ["host", "confirm"],
                 ["agent", "send", self.session, prompt, *local],
                 ["agent", "wait", self.request, "--timeout", "60", *local], ["agent", "show", self.session, *local],
@@ -1017,7 +1048,7 @@ herdr() {
         self.assert_prompt_stops(wrapper, "", ORCA_GUI_VERSION="1.4.322")
         self.assert_prompt_stops(wrapper, "", FIXTURE_FAIL_PROBE="status")
         self.assert_prompt_stops(wrapper, "", FIXTURE_AGENTS='{"ok":true,"result":{"agents":[]}}')
-        self.assert_prompt_stops(wrapper, "models", FIXTURE_MODELS=self.env["FIXTURE_MODELS"].replace("max", "high"))
+        self.assert_prompt_stops(wrapper, "models", FIXTURE_MODELS=self.env["FIXTURE_MODELS"].replace('"max"', '"high"'))
         catalog = json.loads(self.env["FIXTURE_MODELS"])["result"]
         for invalid in (dict(catalog, agent="codex"), dict(catalog, models=[catalog["models"][0]])):
             with self.subTest(catalog=invalid):
