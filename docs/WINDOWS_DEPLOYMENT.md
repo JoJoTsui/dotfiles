@@ -97,8 +97,14 @@ the verified OpenCode conversation and SSH route on this device.
 tab, agent, current state and a dated summary when available. Copy the
 full `pane@fingerprint` target for a follow-up. Status checks and prompts
 to named idle workers need no Feishu approval button.
-The optional [`/dot` command](ORCA.md#draft-a-message-for-chatgpt-dot)
-returns a draft for you to copy into ChatGPT Dot.
+To [send a task to ChatGPT Dot](ORCA.md#send-a-task-to-dot-on-windows),
+bind the signed-in Gmail account, Dot address and Windows computer name
+on this device. Use `dot <task>` for Windows by default or `mac <task>`
+after pairing the Mac. With `send dot fallback orca <chat-id> <task>`
+you can name one idle worker to take over if Dot explicitly declines.
+For a direct worker prompt, use `prompt orca` or `prompt herdr`.
+The separate [`/dot` command](ORCA.md#draft-a-message-for-chatgpt-dot)
+returns a draft for you to copy.
 Keep Feishu, ChatGPT and bot sign-ins on the host. The desktop bundle
 does not register a message listener or replace an account.
 

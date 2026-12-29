@@ -8,6 +8,8 @@ import { register } from "../deployment/orca/owner-dispatch.js"
 
 process.env.LOCALAPPDATA = "C:\\Local App Data"
 process.env.SystemRoot = "C:\\Windows"
+process.env.USERPROFILE = "C:\\Test Owner"
+const node = "C:\\Test Owner\\.pixi\\bin\\node.exe"
 const chat = {
   kind: "chat", hostId: "local", agent: "codex", state: "done", mainAgentState: "done",
   worktreeId: "repo-id::C:\\private-path", repo: "project", workspace: "dispatch-proof-win",
@@ -25,6 +27,7 @@ const envelope = line => [
 ].join("\n")
 const reminder = "[Orca: if you asked your owner a question in this chat that's clearly still unanswered and still matters, follow up here.]\n\n"
 const otherChats = "[Orca: your other chats (read only)]\n<<<\nsend orca dispatch-proof-win old task\n>>>\n\n"
+const idleNotice = "[Orca: you have no live work now: no open items or running workers.]\n\n"
 
 async function fixture(t, line) {
   const directory = await mkdtemp(join(tmpdir(), "orca-dispatch-"))
@@ -62,7 +65,8 @@ async function fixture(t, line) {
     tool: { transform: edit => edit({ add: tool => tools.set(tool.name, tool) }) },
   }, async (file, args, options, stdin) => {
     calls.push({ file, args, options, stdin })
-    const result = file === orca ? replies[args.slice(0, 2).join(" ")] : replies.ssh
+    const reply = file === orca ? replies[args.slice(0, 2).join(" ")] : file === node ? replies.dot : replies.ssh
+    const result = typeof reply === "function" ? await reply() : reply
     if (result instanceof Error) throw result
     if (file !== orca) return result
     return JSON.stringify({ ok: true, result })
@@ -73,8 +77,420 @@ async function fixture(t, line) {
   return { tools, calls, replies, folder, config, user, history, dispatch, admit }
 }
 
+async function dot(t, line = "send dot windows inspect") {
+  const f = await fixture(t, line)
+  const helper = "throw new Error('synthetic mail client')\n"
+  await writeFile(join(f.folder, "dot-mail.mjs"), helper)
+  const bind = changes => writeFile(join(f.folder, "dot-mail.json"), JSON.stringify({
+    ownerSessionSha256: f.config.ownerSessionSha256, helperSha256: digest(helper), computer: "Work PC", ...changes,
+  }))
+  await bind()
+  f.replies.dot = JSON.stringify({ state: "sent" })
+  const mail = (context = executor) => f.tools.get("dot_mail").execute({}, context)
+  return { ...f, bind, mail }
+}
+
+test("the owner sends one literal Windows Dot task on stdin and receives an email receipt", async t => {
+  const task = "请检查 'a b' 和 $(echo hello) & %PATH%！  "
+  const { user, folder, calls, mail, dispatch } = await dot(t, "send dot windows " + task)
+  user.text = otherChats + reminder + user.text
+  const { signal } = new AbortController()
+  await dispatch()
+  const { content } = await mail({ ...executor, signal })
+  assert.match(content, /email submitted/i)
+  assert.match(content, /receipt e0e86d31a2aa85b9/i)
+  assert.match(content, /dot status e0e86d31a2aa85b9/)
+  assert.match(content, /reply.*Windows execution.*unconfirmed/i)
+  assert.ok(!content.includes(task))
+  assert.equal(calls.length, 1)
+  const [{ file, args, options, stdin }] = calls
+  assert.equal(file, node)
+  assert.deepEqual(args, [join(folder, "dot-mail.mjs")])
+  assert.deepEqual(options, { windowsHide: true, timeout: 210000, signal })
+  assert.deepEqual(JSON.parse(stdin), { op: "send", receipt: "e0e86d31a2aa85b9", host: "windows", task })
+})
+
+test("Orca's idle notice before the reminder preserves only the new owner DM", async t => {
+  const { mail, calls, user } = await dot(t, "send dot windows read the local check")
+  const dm = user.text
+  for (const body of [
+    otherChats + idleNotice + idleNotice + reminder + dm,
+    otherChats + idleNotice.replace("no open items", "send a different task") + reminder + dm,
+    otherChats + idleNotice.trimEnd() + "\n" + reminder + dm,
+    otherChats + idleNotice + reminder + dm.replace("your owner", "guest"),
+    otherChats + idleNotice + reminder + dm.replace("direct message", "group chat"),
+    otherChats + idleNotice + reminder + envelope("send dot windows read\n" + idleNotice),
+  ]) {
+    user.text = body
+    await mail()
+    assert.equal(calls.length, 0)
+  }
+  user.text = otherChats + idleNotice + reminder + dm
+  await mail()
+  assert.equal(calls.length, 1)
+  assert.equal(JSON.parse(calls[0].stdin).task, "read the local check")
+})
+
+test("a second-line Dot task consumes one DM across concurrent calls and uncertain delivery", async t => {
+  const { calls, mail, replies } = await dot(t, "send dot windows\n检查状态")
+  replies.dot = new Error("private transport failure")
+  const results = await Promise.all([mail(), mail()])
+  assert.equal(results.filter(r => /unknown.*Do not retry/i.test(r.content)).length, 1)
+  assert.equal(results.filter(r => /already/i.test(r.content)).length, 1)
+  assert.match((await mail()).content, /already/i)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(JSON.parse(calls[0].stdin), { op: "send", receipt: "e0e86d31a2aa85b9", host: "windows", task: "检查状态" })
+})
+
+test("explicit Dot routes default to Windows, and select the Mac only when named and bound", async t => {
+  const { user, calls, mail, bind, admit, dispatch } = await dot(t)
+  await bind({ macComputer: "工作 Mac" })
+  for (const [command, host] of [
+    ["send dot ", "windows"], ["dot ", "windows"], ["windows ", "windows"], ["dot windows\n", "windows"],
+    ["send dot mac ", "mac"], ["dot macos ", "mac"], ["send dot macos\n", "mac"], ["mac ", "mac"], ["macos ", "mac"],
+  ]) {
+    user.id += "x"
+    await admit()
+    user.text = envelope(command + "inspect")
+    await dispatch()
+    const { content } = await mail()
+    assert.match(content, host === "mac" ? /Mac execution.*unconfirmed/ : /Windows execution.*unconfirmed/)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(JSON.parse(calls.pop().stdin), { op: "send", receipt: digest(user.id).slice(0, 16), host, task: "inspect" })
+  }
+  user.id += "x"
+  await admit()
+  for (const macComputer of [undefined, null, " ", " Mac", "work pc", "bad\nhost", "a".repeat(129), "host@example"]) {
+    await bind({ macComputer })
+    user.text = envelope("dot mac inspect")
+    assert.match((await mail()).content, /Mac.*unavailable/i)
+  }
+  assert.equal(calls.length, 0)
+})
+
+test("plain work requests send only the current literal task to Windows Dot", async t => {
+  const { user, calls, mail, admit, dispatch, history } = await dot(t)
+  history.unshift({ ...user, id: "earlier", text: envelope("inspect previous chat") })
+  for (const task of [
+    "Check the build output", "please review this patch  ", "Run the unit tests", "Fix the regression in src/app.js",
+    "请帮我检查一下今天的构建结果", "帮我整理项目的待办事项", "分析失败的测试", "看看 README 里有哪些问题",
+  ]) {
+    user.id += "x"
+    await admit()
+    user.text = otherChats + reminder + envelope(task)
+    await dispatch()
+    assert.match((await mail()).content, /Email submitted/, task)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(JSON.parse(calls.pop().stdin), { op: "send", receipt: digest(user.id).slice(0, 16), host: "windows", task })
+  }
+})
+
+test("chat, credentials, commands and worker status questions stay out of Dot", async t => {
+  const { user, calls, mail } = await dot(t)
+  for (const body of [
+    "hello", "你好", "How are you?", "Thanks", "昨天的事情", "What is the weather?", "check in with me",
+    "Review our private chat", "summarize my messages", "帮我整理聊天记录", "请看看我的私信",
+    "Please check my password", "inspect API_KEY=example", "请检查这个令牌", "dot inspect my credentials",
+    "check https://name:example@example.invalid", "review access_key=example", "分析 ssh 私钥", "check my DMs",
+    "send dot windows check bearer example", "dot mac read my secret", "review .env", "check token: example",
+    "check status", "please check the status of my agents", "Check T9K", "list idle Orca chats", "show Herdr sessions",
+    "inspect the running workers", "看看进度", "检查一下 Orca 的状态", "帮我看看 T9K 的会话", "看看正在运行的 agent",
+    "Check the build on my Mac", "请帮我检查MacBook上的文件", "run the tests on linux", "检查一下herdr的所有任务",
+    "Summarize tab wB:t2 in workspace wB", "Check wB:p7@25965d883b3f", "Summarize wB:t2", "Check workspace wB",
+    "看看wB:p7目前做了什么", "检查标签页三的情况", "Check the build, do not send this to Dot",
+    "Review the patch, don't email this", "Write a draft only", "Check the build locally only", "Review this without Dot",
+    "检查构建但不要发给Dot", "检查代码，只在本机处理", "整理结果，仅起草", "检查构建，不要发送", "Review this privately",
+    "整理今天的事项，不发送", "Check files without sharing", "检查一下wB:t2", "Summarize these tabs",
+    "status orca", "send mail to someone", "prompt herdr wF:p1 hi", "/dot write draft", "/status", "please /exit",
+    "run /exit", "请执行 /stop", "inspect this\nand that", "please send dot windows inspect",
+    "linux inspect", "macos", "windows", "dot windows /quit", "dot dot inspect", "dot --now",
+  ]) {
+    user.text = envelope(body)
+    assert.match((await mail()).content, /owner Feishu DM/, body)
+    assert.equal(calls.length, 0, body)
+  }
+})
+
+test("Dot status reports whether a reply exists without resending or claiming execution", async t => {
+  const receipt = "0123456789abcdef"
+  const { calls, mail, replies } = await dot(t, "dot status " + receipt)
+  for (const [result, expected] of [
+    [{ state: "pending" }, /pending/i],
+    [{ state: "replied" }, /Dot replied.*unconfirmed/i],
+  ]) {
+    replies.dot = JSON.stringify(result)
+    const { content } = await mail()
+    assert.match(content, expected)
+    assert.ok(content.includes(receipt))
+    assert.equal(calls.at(-1).file, node)
+    assert.deepEqual(JSON.parse(calls.at(-1).stdin), { op: "status", receipt })
+  }
+  assert.equal(calls.length, 2)
+})
+
+test("Dot status rejects unexpected fields including strings that look like a Windows result", async t => {
+  const { calls, mail, replies } = await dot(t, "dot status 0123456789abcdef")
+  const proof = "WINDOWS-0123456789ABCD"
+  for (const reply of [
+    { state: "sent" }, { state: "pending", proof }, { state: "approval", proof },
+    { state: "replied", proof, body: "private reply" }, { state: "private" },
+    { state: "replied", proof },
+  ]) {
+    replies.dot = JSON.stringify(reply)
+    const { content } = await mail()
+    assert.match(content, /unknown.*Do not resend/i)
+    assert.doesNotMatch(content, /private|replied|WINDOWS-/i)
+    assert.deepEqual(JSON.parse(calls.at(-1).stdin), { op: "status", receipt: "0123456789abcdef" })
+  }
+})
+
+test("Dot accepts only the latest pinned owner DM and no model-provided arguments", async t => {
+  const { user, history, tools, mail, calls } = await dot(t)
+  const tool = tools.get("dot_mail")
+  assert.deepEqual(tool.input, { type: "object", properties: {}, additionalProperties: false })
+  for (const input of [{ task: "inspect" }, { receipt: "0123456789abcdef" }, { op: "send" }, [], ""]) {
+    await assert.rejects(tool.execute(input, executor), /no arguments/)
+  }
+  for (const body of ["send dot windows inspect", "dot status 0123456789abcdef"]) {
+    const dm = envelope(body)
+    user.text = dm
+    await mail({ ...executor, sessionID: "ses_other" })
+    await mail({ ...executor, messageID: "old" })
+    user.id = "prior"
+    await mail()
+    user.id = "msg_user"
+    history.push({ ...user, id: "new" })
+    await mail()
+    history.pop()
+    user.files = ["attachment"]
+    await mail()
+    user.files = []
+    for (const invalid of [
+      body, "quoted " + dm, dm + "\n" + dm, dm.replace("direct message", "group"),
+      dm.replace("your owner", "guest"), dm.replace("Feishu / Lark", "Local"),
+      dm.replace("their message", "quoted message"), reminder + envelope(dm),
+      otherChats.replace("send orca dispatch-proof-win old task", body) + envelope("anything else?"),
+    ]) {
+      user.text = invalid
+      assert.match((await mail()).content, /owner Feishu DM/, invalid)
+    }
+  }
+  assert.equal(calls.length, 0)
+})
+
+test("Dot refuses drafts, unknown hosts, malformed controls, command keys and extra lines", async t => {
+  const { user, calls, mail } = await dot(t)
+  for (const body of [
+    "/dot inspect", "/dot send dot windows inspect", "派发 dot windows inspect", "Send dot windows inspect",
+    "send orca workspace inspect", "send t9k w1:p1 inspect", "send dot linux inspect", "dot ubuntu inspect",
+    "dot Mac inspect", "dot mac windows inspect", "send dot macos", "send dot mac: inspect", "send dot win inspect",
+    "dot windows status", "windows status", "windows send orca workspace inspect", "dot status unknown",
+    "dot windows <<<", "dot [Orca: quoted message]", "dot windows /dot inspect", "dot ssh inspect",
+    "dot macbook inspect", "send dot windows11 inspect", "dot osx inspect", "dot server inspect",
+    "dot orca_status", "dot herdr_sessions", "dot dispatch_prompt", "dot dot_mail", "dot @linux inspect",
+    "dot send herdr w1:p1 inspect", "dot prompt orca repo inspect", "dot draft inspect", "dot fallback orca repo inspect",
+    "dot  inspect", "send dot windows  inspect", "send dot windows\n\ninspect", "dot missing\ninspect",
+    "send dot windows", "send dot windows \ninspect", "send dot windows\ninspect\nanother",
+    "dot status", "dot status 0123456789ABCDEF", "dot status 0123456789abcde", "dot status 0123456789abcdef0",
+    "dot status 0123456789abcdef ", "dot status 0123456789abcdef\nanother", "dot status\n0123456789abcdef",
+    ...["/exit", "!shell", "--now", "> quoted", " inspect", "inspect\nmore", "inspect\n", "x\ry", "x\ty",
+      "x\u2028y", "Ctrl+C", "^C", "<Enter>", "<C-c>"].map(task => "send dot windows " + task),
+  ]) {
+    user.text = envelope(body)
+    assert.match((await mail()).content, /owner Feishu DM/, body)
+  }
+  user.text = envelope("send dot mac inspect")
+  assert.match((await mail()).content, /Mac.*unavailable/i)
+  assert.equal(calls.length, 0)
+})
+
+test("Dot checks the current owner binding and pinned helper before either operation", async t => {
+  const { bind, calls, folder, mail, user } = await dot(t)
+  async function unavailable() {
+    for (const body of ["send dot windows inspect", "dot status 0123456789abcdef"]) {
+      user.text = envelope(body)
+      assert.match((await mail()).content, /unavailable/i)
+    }
+  }
+  await bind({ ownerSessionSha256: digest("ses_other") })
+  await unavailable()
+  await bind({ helperSha256: digest("different") })
+  await unavailable()
+  await writeFile(join(folder, "dot-mail.json"), "private invalid config")
+  await unavailable()
+  await bind()
+  await writeFile(join(folder, "dot-mail.mjs"), "changed helper")
+  await unavailable()
+  assert.equal(calls.length, 0)
+})
+
+test("Dot distinguishes unavailable and approval states and suppresses unknown transport output", async t => {
+  const { admit, user, calls, mail, replies } = await dot(t)
+  for (const [reply, expected] of [
+    [{ state: "unavailable" }, /unavailable/i], [{ state: "approval" }, /approval/i],
+    [{ state: "unknown" }], [{ state: "pending" }], [{ state: "replied" }, /Dot replied.*unconfirmed/],
+    [{ state: "sent", proof: "WINDOWS-0123456789ABCD" }], [{ state: "sent", detail: "private" }],
+    [null], ["private raw reply"], [new Error("private diagnostic")],
+  ]) {
+    user.id += "x"
+    await admit()
+    replies.dot = typeof reply === "string" || reply instanceof Error ? reply : JSON.stringify(reply)
+    const { content } = await mail()
+    assert.match(content, expected ?? /unknown.*Do not retry/i)
+    assert.doesNotMatch(content, /private|submitted|WINDOWS-/)
+    assert.match((await mail()).content, /already/i)
+    assert.equal(calls.length, 1)
+    calls.length = 0
+  }
+})
+
+test("a verified Dot decline sends one literal task to the named idle Orca chat and records the outcome", async t => {
+  const task = "检查 'a b' $(echo hello)  "
+  const { calls, replies, user, mail, dispatch, admit } = await dot(t, 'send dot fallback orca "Repo tests"\n' + task)
+  replies["agent list"].agents = [{ ...chat, workspace: "Repo tests" }]
+  replies.dot = JSON.stringify({ state: "declined" })
+  const receipt = "e0e86d31a2aa85b9"
+  await dispatch()
+  const results = await Promise.all([mail(), mail()])
+  assert.equal(results.filter(r => /already/i.test(r.content)).length, 1)
+  assert.equal(results.filter(r => /declined.*Submitted to Orca/i.test(r.content)).length, 1)
+  assert.match((await mail()).content, /already/i)
+  const emails = calls.filter(c => c.file === node)
+  assert.equal(emails.length, 1)
+  assert.equal(emails[0].options.timeout, 210000)
+  assert.deepEqual(JSON.parse(emails[0].stdin), { op: "send", receipt, host: "windows", task })
+  assert.deepEqual(calls.filter(c => c.args[1] === "send").map(c => c.args),
+    [["agent", "send", chat.orcaSessionId, task, ...flags]])
+  calls.length = 0
+  user.id += "x"
+  user.text = envelope("dot status " + receipt)
+  await admit()
+  for (let i = 0; i < 2; i++) {
+    const { content } = await mail()
+    assert.match(content, /declined.*submitted to Orca/i)
+    assert.match(content, /status check.*no prompt/i)
+    assert.ok(!content.includes(task))
+    assert.deepEqual(JSON.parse(calls.at(-1).stdin), { op: "status", receipt })
+  }
+  assert.equal(calls.length, 2)
+})
+
+test("invalid, ambiguous, busy or unpinned fallback targets block even the initial email", async t => {
+  const { calls, replies, user, mail, admit, bind } = await dot(t)
+  await bind({ macComputer: "Mac" })
+  for (const body of [
+    "dot fallback orca dispatch-proof-win inspect", "windows fallback orca dispatch-proof-win inspect",
+    "send dot mac fallback orca dispatch-proof-win inspect", "send dot macos fallback herdr wB:p7@0123456789ab inspect",
+    "send dot fallback", "send dot windows fallback unknown repo inspect", "send dot fallback orca name",
+    "send dot fallback t9k wB:p7 inspect", "send dot fallback herdr wB:p7@123 inspect",
+    "send dot fallback orca dispatch-proof-win /exit", "send dot fallback orca dispatch-proof-win inspect\nmore",
+    "send dot fallback orca dispatch-proof-win send orca another inspect", "send dot fallback herdr wB:p7@0123456789ab inspect",
+  ]) {
+    user.id += "x"
+    user.text = envelope(body)
+    await admit()
+    await mail()
+    assert.equal(calls.length, 0, body)
+  }
+  user.text = envelope("send dot windows fallback orca dispatch-proof-win inspect")
+  for (const agents of [
+    [], [chat, { ...chat, orcaSessionId: requestId, state: "running" }],
+    [{ ...chat, state: "running" }], [{ ...chat, mainAgentState: "blocked" }], [{ ...chat, hostId: "remote" }],
+    [{ ...chat, worktreeId: "other::folder" }], [{ ...chat, kind: "terminal" }],
+  ]) {
+    user.id += "x"
+    await admit()
+    replies["agent list"].agents = agents
+    assert.match((await mail()).content, /unique idle.*no email/i)
+  }
+  assert.ok(calls.every(c => c.file === orca && c.args[1] === "list"))
+})
+
+test("no fallback on approval, timeout, unknown, pending, ordinary reply, or untrusted output", async t => {
+  const { calls, replies, user, mail, admit } = await dot(t, "send dot windows fallback orca dispatch-proof-win inspect")
+  for (const reply of [
+    { state: "approval" }, { state: "unknown" }, { state: "sent" }, { state: "unavailable" }, { state: "pending" },
+    { state: "replied" }, { state: "declined", detail: "private" }, { state: ["declined"] },
+    new Error("timeout"), "private", null,
+  ]) {
+    user.id += "x"
+    await admit()
+    replies.dot = reply instanceof Error || typeof reply === "string" ? reply : JSON.stringify(reply)
+    const { content } = await mail()
+    assert.doesNotMatch(content, /private|declined|submitted to Orca/i)
+    assert.match((await mail()).content, /already/i)
+    assert.equal(calls.filter(c => c.file === node).length, 1)
+    assert.ok(calls.every(c => c.file === node || c.file === orca && c.args[1] === "list"))
+    calls.length = 0
+  }
+})
+
+test("a decline cannot authorize a different owner turn, binding, worker, or cancelled request", async t => {
+  const command = "send dot fallback orca dispatch-proof-win inspect"
+  const { calls, replies, user, folder, config, bind, mail, admit } = await dot(t, command)
+  const ownerFile = join(folder, "owner-dispatch.json")
+  const replace = fields => { replies["agent list"].agents = [{ ...chat, ...fields }] }
+  for (const change of [
+    () => { user.text = envelope(command + " something different") },
+    async () => { user.id += "n"; await admit() },
+    () => { user.files = ["attachment"] },
+    () => writeFile(ownerFile, JSON.stringify({ ...config, ownerSessionSha256: digest("another") })),
+    () => bind({ computer: "a different computer" }),
+    () => replace({ orcaSessionId: requestId }), () => replace({ worktreeId: "repo-id::different" }),
+    () => replace({ agent: "other" }), () => replace({ state: "running" }),
+    () => replace({ mainAgentState: "blocked" }), () => replace({ hostId: "remote" }),
+    () => { replies["agent list"].agents = [chat, { ...chat, orcaSessionId: requestId }] },
+    () => { replies["agent list"].truncated = true },
+    controller => controller.abort(),
+  ]) {
+    const controller = new AbortController()
+    await bind()
+    await writeFile(ownerFile, JSON.stringify(config))
+    user.id += "x"
+    user.text = envelope(command)
+    user.files = []
+    await admit()
+    replies["agent list"] = { agents: [chat], truncated: false }
+    replies.dot = async () => {
+      await change(controller)
+      return JSON.stringify({ state: "declined" })
+    }
+    assert.match((await mail({ ...executor, signal: controller.signal })).content, /declined.*no prompt/i)
+    assert.equal(calls.filter(c => c.file === node).length, 1)
+    assert.ok(calls.every(c => c.file === node || c.file === orca && c.args[1] === "list"))
+    calls.length = 0
+  }
+})
+
+test("a changed Dot binding or helper while resolving the fallback prevents the initial send", async t => {
+  const { user, replies, calls, mail, admit, bind, folder } = await dot(t, "send dot fallback orca dispatch-proof-win inspect")
+  for (const change of [() => bind({ computer: "other" }), () => writeFile(join(folder, "dot-mail.mjs"), "changed")]) {
+    user.id += "x"
+    await admit()
+    await bind()
+    replies["agent list"] = async () => {
+      await change()
+      return { agents: [chat], truncated: false }
+    }
+    assert.match((await mail()).content, /unavailable/i)
+  }
+  assert.ok(calls.every(c => c.file === orca && c.args[1] === "list"))
+})
+
+test("a decline with no fallback and a late decline during a status check cannot send to any worker", async t => {
+  const { calls, replies, user, mail, admit } = await dot(t, "dot inspect")
+  replies.dot = JSON.stringify({ state: "declined" })
+  assert.match((await mail()).content, /declined.*no prompt.*which.*Orca.*Herdr.*\?/i)
+  user.id += "x"
+  user.text = envelope("dot status 0123456789abcdef")
+  await admit()
+  assert.match((await mail()).content, /declined.*status check.*no prompt.*which.*Orca.*Herdr.*\?/i)
+  assert.equal(calls.length, 2)
+  assert.ok(calls.every(c => c.file === node))
+})
+
 test("status lists only local Git chats and omits history, paths and titles", async t => {
-  const { tools, calls, replies } = await fixture(t)
+  const { tools, calls, replies, user } = await fixture(t, "show Orca status")
   replies["agent list"].agents.push(...[
     { kind: "terminal" }, { kind: "monitor" }, { kind: "bot" }, { hostId: "remote" },
     { agent: "bot" }, { agent: "monitor" }, { agent: "terminal" }, { agent: null },
@@ -82,8 +498,20 @@ test("status lists only local Git chats and omits history, paths and titles", as
     { orcaSessionId: "--option" },
   ].map(fields => ({ ...chat, workspace: "private-name", ...fields })))
   const status = tools.get("orca_status")
-  await assert.rejects(status.execute({ command: "ignored" }, {}), /no arguments/)
-  const { content } = await status.execute({}, {})
+  for (const input of [{ command: "ignored" }, null, [], ""]) {
+    await assert.rejects(status.execute(input, executor), /no arguments/)
+  }
+  const dm = user.text
+  for (const context of [{}, { ...executor, sessionID: "other" }, { ...executor, messageID: "old" }]) {
+    assert.match((await status.execute({}, context)).content, /owner Feishu DM/)
+  }
+  for (const body of ["show Orca status", dm.replace("direct message", "group"), dm.replace("your owner", "other")]) {
+    user.text = body
+    assert.match((await status.execute({}, executor)).content, /owner Feishu DM/)
+  }
+  user.text = dm
+  assert.equal(calls.length, 0)
+  const { content } = await status.execute({}, executor)
   for (const value of [chat.repo, chat.workspace, chat.agent, chat.state, chat.orcaSessionId]) {
     assert.ok(content.includes(value))
   }
@@ -92,10 +520,40 @@ test("status lists only local Git chats and omits history, paths and titles", as
     [[orca, "repo", "list", ...flags], [orca, "agent", "list", ...flags]])
   for (const failure of [new Error("private error"), { ...replies["repo list"], truncated: true }]) {
     replies["repo list"] = failure
-    const result = await status.execute({}, {})
+    const result = await status.execute({}, executor)
     assert.match(result.content, /unavailable/)
     assert.doesNotMatch(result.content, /private/)
   }
+})
+
+test("Orca exposes copyable targets and accepts a quoted workspace or UUID only on explicit routes", async t => {
+  const { tools, calls, replies, dispatch, user, admit } = await fixture(t, "show Orca status")
+  const status = tools.get("orca_status")
+  const workspace = "Repo 业务 tests"
+  replies["agent list"].agents = [{ ...chat, workspace }]
+  assert.equal(JSON.parse((await status.execute({}, executor)).content)[0].target, '"' + workspace + '"')
+  for (const body of ['prompt orca "Repo 业务 tests" inspect', 'send orca "Repo 业务 tests"\ninspect',
+    "prompt orca " + chat.orcaSessionId + " inspect"]) {
+    user.text = envelope(body)
+    user.id += "x"
+    await admit()
+    assert.match((await dispatch()).content, /Submitted/)
+    assert.deepEqual(calls.at(-1).args, ["agent", "send", chat.orcaSessionId, "inspect", ...flags])
+  }
+  replies["agent list"].agents.push({ ...chat, workspace, orcaSessionId: requestId })
+  assert.deepEqual(JSON.parse((await status.execute({}, executor)).content).map(row => row.target),
+    [chat.orcaSessionId, requestId])
+  user.id += "x"
+  await admit()
+  user.text = envelope('prompt orca "Repo 业务 tests" inspect')
+  assert.match((await dispatch()).content, /unique idle/)
+  calls.length = 0
+  for (const body of ['prompt orca "Repo 业务 inspect', 'send orca "" inspect', 'prompt orca "Repo"extra inspect',
+    "orca workspace inspect", "prompt orca workspace /exit", "prompt orca workspace inspect --now"]) {
+    user.text = envelope(body)
+    assert.match((await dispatch()).content, /owner Feishu DM/)
+  }
+  assert.equal(calls.length, 0)
 })
 
 test("one owner DM submits one literal task, even with a concurrent replay", async t => {
@@ -139,7 +597,9 @@ test("an Orca target on its own line sends only the literal next line", async t 
 test("dispatch rejects tool input and accepts only the current bound owner DM", async t => {
   const command = "send orca dispatch-proof-win inspect"
   const { tools, user, history, dispatch, calls } = await fixture(t, command)
-  await assert.rejects(tools.get("dispatch_prompt").execute({ text: command }, executor), /no arguments/)
+  for (const input of [{ text: command }, null, [], ""]) {
+    await assert.rejects(tools.get("dispatch_prompt").execute(input, executor), /no arguments/)
+  }
   await dispatch({ ...executor, sessionID: "other" })
   await dispatch({ ...executor, messageID: "old" })
   user.id = "msg_prior"
@@ -250,8 +710,7 @@ test("failed or mismatched Orca receipts reveal no details and cannot be retried
   }
 })
 
-async function herdr(t, task = "inspect") {
-  const f = await fixture(t, "send t9k w1:p1 " + task)
+async function bindHerdr(f) {
   const script = await readFile(new URL("../deployment/orca/herdr-prompt.sh", import.meta.url), "utf8")
   await writeFile(join(f.folder, "herdr-prompt.sh"), script)
   const config = { ...f.config, herdrPromptSha256: digest(script) }
@@ -261,12 +720,74 @@ async function herdr(t, task = "inspect") {
   return { ...f, script, bind }
 }
 
+async function herdr(t, task = "inspect") {
+  return bindHerdr(await fixture(t, "send t9k w1:p1 " + task))
+}
+
+test("a named Herdr fallback goes through the pinned session check and status retains its verdict", async t => {
+  const { calls, replies, user, admit, mail, bind, script } = await bindHerdr(await dot(t))
+  const target = "wB:p7@0123456789ab"
+  const task = "验证项目的测试"
+  replies.dot = JSON.stringify({ state: "declined" })
+  for (const [route, reply, result] of [
+    ["herdr", "HERDR_SUBMITTED\n", /Submitted to T9K/i],
+    ["t9k", "HERDR_STALE\n", /session changed/i],
+    ["herdr", "HERDR_REFUSED\n", /refused/i],
+    ["t9k", new Error("private"), /unknown.*Do not retry/i],
+  ]) {
+    user.id += "x"
+    await admit()
+    user.text = envelope("send dot windows fallback " + route + " " + target + " " + task)
+    replies.ssh = reply
+    const receipt = digest(user.id).slice(0, 16)
+    assert.match((await mail()).content, result)
+    assert.match((await mail()).content, /already/i)
+    assert.equal(calls.length, 2)
+    assert.deepEqual(JSON.parse(calls[0].stdin), { op: "send", receipt, host: "windows", task })
+    assert.equal(calls[1].stdin, "IFS=' ' read -r pane encoded\n" + target + " " + Buffer.from(task).toString("base64") +
+      "\n" + script.replaceAll("\r\n", "\n"))
+    user.id += "x"
+    user.text = envelope("dot status " + receipt)
+    await admit()
+    assert.match((await mail()).content, result)
+    assert.equal(calls.length, 3)
+    assert.deepEqual(JSON.parse(calls[2].stdin), { op: "status", receipt })
+    calls.length = 0
+  }
+  user.id += "x"
+  user.text = envelope("send dot fallback herdr " + target + " " + task)
+  await admit()
+  replies.dot = async () => {
+    await bind({ sshPort: 12346 })
+    return JSON.stringify({ state: "declined" })
+  }
+  assert.match((await mail()).content, /declined.*no prompt/i)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].file, node)
+})
+
 test("a T9K target on its own line after a reminder sends exactly one task", async t => {
   const { calls, dispatch, user } = await herdr(t)
   user.text = reminder + envelope("send t9k wF:p3\n请检查状态")
   assert.match((await dispatch()).content, /Submitted.*wF:p3/)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].stdin.split("\n")[1], "wF:p3 " + Buffer.from("请检查状态").toString("base64"))
+})
+
+test("Herdr prompt aliases only address explicit existing pane targets", async t => {
+  const { calls, dispatch, user, admit } = await herdr(t)
+  for (const command of ["send herdr", "prompt herdr", "prompt t9k", "派发 herdr"]) {
+    user.text = envelope(command + " wB:p7@0123456789ab 继续检查")
+    user.id += "x"
+    await admit()
+    assert.match((await dispatch()).content, /Submitted to T9K/)
+    assert.equal(calls.at(-1).stdin.split("\n")[1], "wB:p7@0123456789ab " + Buffer.from("继续检查").toString("base64"))
+  }
+  for (const command of ['prompt herdr "wB:p7" inspect', "herdr wB:p7 inspect", "send herdr wB:p7 --now"]) {
+    user.text = envelope(command)
+    assert.match((await dispatch()).content, /owner Feishu DM/)
+  }
+  assert.equal(calls.length, 4)
 })
 
 test("only a current owner request can read the pinned Herdr session report", async t => {
