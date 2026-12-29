@@ -1,4 +1,5 @@
 """Exercise the standalone installer and worker launcher without network."""
+import base64
 import hashlib
 import json
 import os
@@ -730,6 +731,116 @@ console.log((await tool.execute({}, {})).content)
         plugin.write_text("device-owned plugin")
         self.assertNotEqual(bind().returncode, 0)
         self.assertEqual(plugin.read_text(), "device-owned plugin")
+
+    def test_owner_dispatch_installs_only_the_bound_tools_and_preserves_approvals(self):
+        source = SOURCE / "deployment/orca"
+        bot = self.home / ".orca/bots/feishu-dispatch"
+        config = bot / ".opencode"
+        config.mkdir(parents=True)
+        (bot / "SOUL.md").write_text("personal rules")
+        (bot / "opencode.jsonc").write_text("existing approvals")
+        (config / "opencode.jsonc").write_text("personal commands")
+        session = "ses_test_owner_opaque"
+
+        def install(owner=session, destination="worker@127.0.0.1"):
+            return subprocess.run(
+                [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(source / "bind-owner-dispatch.ps1"),
+                 "-OwnerSessionId", owner, "-SshTarget", destination, "-SshPort", "2222"],
+                env=self.env, capture_output=True, text=True, timeout=20,
+            )
+
+        self.assertNotEqual(install(destination="worker@another-host").returncode, 0)
+        binding = config / "owner-dispatch.json"
+        self.assertFalse(binding.exists())
+        for _ in range(2):
+            run = install()
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertNotIn(session, run.stdout)
+        original = binding.read_bytes()
+        self.assertEqual(json.loads(original), {
+            "ownerSessionSha256": hashlib.sha256(session.encode()).hexdigest(),
+            "sshTarget": "worker@127.0.0.1", "sshPort": 2222,
+            "herdrPromptSha256": hashlib.sha256((source / "herdr-prompt.sh").read_bytes()).hexdigest(),
+            "herdrSessionsSha256": hashlib.sha256((source / "herdr-sessions.py").read_bytes()).hexdigest(),
+        })
+        self.assertEqual((bot / "SOUL.md").read_text(), "personal rules")
+        self.assertEqual((bot / "opencode.jsonc").read_text(), "existing approvals")
+        self.assertEqual((config / "opencode.jsonc").read_text(), "personal commands")
+        plugin = config / "plugins/owner-dispatch.js"
+        self.assertEqual(plugin.read_bytes(), (source / plugin.name).read_bytes())
+        self.assertNotEqual(install(owner="ses_someone_else").returncode, 0)
+        self.assertEqual(binding.read_bytes(), original)
+        for filename in ("herdr-prompt.sh", "herdr-sessions.py"):
+            script = config / filename
+            saved = (source / filename).read_bytes()
+            self.assertEqual(script.read_bytes(), saved)
+            script.write_text("personal edits")
+            self.assertNotEqual(install().returncode, 0)
+            self.assertEqual(script.read_text(), "personal edits")
+            script.write_bytes(saved)
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "Git Bash and jq required")
+    def test_t9k_prompt_preflight_and_receipt_with_local_herdr(self):
+        script = SOURCE / "deployment/orca/herdr-prompt.sh"
+        task = "检查日志 $(echo unsafe) 'quote' & echo 2"
+        payload = base64.b64encode(task.encode()).decode()
+        fake = r"""
+timeout() { shift; "$@"; }
+herdr() {
+  case "$*" in
+    "session list --json")
+      printf '{"sessions":[{"name":"default","running":%s}]}\n' "$RUNNING" ;;
+    "--session default api snapshot")
+      printf '{"result":{"snapshot":{"agents":%s}}}\n' "$AGENTS" ;;
+    "--session default agent prompt "*)
+      [[ $# == 6 ]] || exit 14
+      printf '%s\n%s\n' "$5" "$6" >> sent
+      printf '{"result":{"type":"agent_prompted","agent":{"pane_id":"%s"}}}\n' "$RETURNED" ;;
+    *) exit 15 ;;
+  esac
+}
+"""
+        ready = {"pane_id": "wF:p2", "agent_status": "idle", "agent": "codex"}
+        ref = {"agent": "codex", "kind": "id", "value": "current-session"}
+        scoped = "wF:p2@" + hashlib.sha256(b"codex:id:current-session").hexdigest()[:12]
+        for agents, running, returned, expected, *target in (
+            ([ready], "false", "wF:p2", "REFUSED"),
+            ([ready, ready], "true", "wF:p2", "REFUSED"),
+            ([], "true", "wF:p2", "REFUSED"),
+            ({"entry": ready}, "true", "wF:p2", "REFUSED"),
+            ([dict(ready, agent_status="blocked")], "true", "wF:p2", "REFUSED"),
+            ([dict(ready, agent_status="working")], "true", "wF:p2", "REFUSED"),
+            ([dict(ready, agent="shell")], "true", "wF:p2", "REFUSED"),
+            ([dict(ready, agent=["codex"])], "true", "wF:p2", "REFUSED"),
+            ([ready], "true", "wF:p2", "SUBMITTED"),
+            ([ready], "true", "w8:p3", "UNKNOWN"),
+            ([dict(ready, agent_session=ref)], "true", "wF:p2", "SUBMITTED", scoped),
+            ([dict(ready, agent_session=dict(ref, value="new-session"))], "true", "wF:p2", "STALE", scoped),
+            ([dict(ready, agent_session=dict(ref, value="current-session\n"))], "true", "wF:p2", "STALE", scoped),
+            ([dict(ready, agent_session=dict(ref, value="current-\0session"))], "true", "wF:p2", "STALE", scoped),
+            ([dict(ready, agent_session=dict(ref, agent="pi"))], "true", "wF:p2", "STALE", scoped),
+            ([dict(ready, agent="pi", agent_session=dict(ref, agent="pi"))], "true", "wF:p2", "STALE", scoped),
+            ([dict(ready, agent_session=dict(ref, kind="path"))], "true", "wF:p2", "STALE", scoped),
+            ([dict(ready, agent_session=dict(ref, value="新-session"))], "true", "wF:p2", "SUBMITTED", "wF:p2@e2b6bfaf41ca"),
+            ([ready], "true", "wF:p2", "STALE", scoped),
+        ):
+            with self.subTest(agents=agents, running=running, returned=returned):
+                address = target[0] if target else "wF:p2"
+                header = f"IFS=' ' read -r pane encoded\n{address} {payload}\n"
+                with tempfile.TemporaryDirectory(dir=self.root) as directory:
+                    result = subprocess.run(
+                        ["bash", "--noprofile", "--norc", "-s"], cwd=directory,
+                        env=dict(self.env, RUNNING=running, AGENTS=json.dumps(agents), RETURNED=returned),
+                        input=(fake + header).encode() + script.read_bytes(),
+                        capture_output=True, timeout=12,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), f"HERDR_{expected}".encode())
+                    sent = Path(directory) / "sent"
+                    if expected in ("REFUSED", "STALE"):
+                        self.assertFalse(sent.exists())
+                    else:
+                        self.assertEqual(sent.read_text(encoding="utf-8").splitlines(), ["wF:p2", task])
 
     def test_dispatch_check_reports_only_local_prerequisites(self):
         wrapper = self.dispatch_fixture()

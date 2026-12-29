@@ -88,6 +88,12 @@ in the new side chat before sending. This uses one DeepSeek turn.
 The policy exempts only `orca --help` from shell prompts. For
 [read-only T9K status](ORCA.md#allow-read-only-t9k-status), bind the
 reviewed local monitor separately in the bot folder.
+For [owner DM dispatch](ORCA.md#dispatch-without-feishu-buttons), bind
+the verified OpenCode conversation and SSH route on this device.
+[Session reports](ORCA.md#what-the-session-report-includes) show workspace,
+tab, agent, current state and a dated summary when available. Copy the
+full `pane@fingerprint` target for a follow-up. Status checks and prompts
+to named idle workers need no Feishu approval button.
 The optional [`/dot` command](ORCA.md#draft-a-message-for-chatgpt-dot)
 returns a draft for you to copy into ChatGPT Dot.
 Keep Feishu, ChatGPT and bot sign-ins on the host. The desktop bundle
