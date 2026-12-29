@@ -671,6 +671,66 @@ function Get-ItemProperty {
             self.assertEqual(effects[0], "ask")
             self.assertIn({"action": action, "resource": "*", "effect": "ask"}, rules)
 
+    @unittest.skipUnless(shutil.which("node"), "Node is needed for the OpenCode tool test")
+    def test_feishu_monitor_runs_only_the_reviewed_pair_without_shell_arguments(self):
+        bot = self.home / ".orca/bots/feishu-dispatch"
+        bot.mkdir(parents=True)
+        (bot / "SOUL.md").write_text("device instructions")
+        policy = SOURCE / "deployment/orca/feishu-dispatch.opencode.jsonc"
+        shutil.copyfile(policy, bot / "opencode.jsonc")
+        monitor = self.root / "monitor with spaces"
+        monitor.mkdir()
+        (bot / "status.cmd").write_text("@echo wrong directory\n")
+        (monitor / "status.cmd").write_text("@echo off\necho checked>>calls.txt\necho fresh snapshot\n")
+        (monitor / "snapshot.sh").write_text("fixture\n")
+        install = [POWERSHELL, "-NoProfile", "-NonInteractive", "-File",
+                   str(SOURCE / "deployment/orca/bind-herdr-status.ps1"), "-MonitorDirectory", str(monitor)]
+
+        def bind():
+            return subprocess.run(install, env=self.env, capture_output=True, text=True, timeout=20)
+
+        for _ in range(2):
+            bound = bind()
+            self.assertEqual(bound.returncode, 0, bound.stderr)
+        self.assertEqual((bot / "SOUL.md").read_text(), "device instructions")
+        self.assertEqual((bot / "opencode.jsonc").read_bytes(), policy.read_bytes())
+        plugin = bot / ".opencode/plugins/herdr-status.js"
+        script = """
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+const code = await readFile('.opencode/plugins/herdr-status.js', 'utf8')
+const { default: plugin } = await import('data:text/javascript,' + encodeURIComponent(code))
+let tool
+await plugin.setup({location: {directory: process.cwd()}, tool: {
+    transform: register => register({add: entry => {tool = entry}})
+}})
+assert.equal(tool.name, 'herdr_status')
+await assert.rejects(tool.execute({command: 'ignored'}, {}), /no arguments/)
+console.log((await tool.execute({}, {})).content)
+"""
+
+        def status():
+            return subprocess.run(["node", "--input-type=module", "-e", script], cwd=bot,
+                                  env=self.env, capture_output=True, text=True, timeout=15)
+
+        for _ in range(2):
+            result = status()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "fresh snapshot")
+        for filename in ("status.cmd", "snapshot.sh"):
+            file = monitor / filename
+            original = file.read_bytes()
+            file.write_bytes(original + b"\n")
+            self.assertNotEqual(bind().returncode, 0)
+            failed = status()
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("Monitor changed", failed.stderr)
+            file.write_bytes(original)
+        self.assertEqual((monitor / "calls.txt").read_text().splitlines(), ["checked", "checked"])
+        plugin.write_text("device-owned plugin")
+        self.assertNotEqual(bind().returncode, 0)
+        self.assertEqual(plugin.read_text(), "device-owned plugin")
+
     def test_dispatch_check_reports_only_local_prerequisites(self):
         wrapper = self.dispatch_fixture()
         receipt = self.home / ".local/state/dotfiles/orca-installation.json"

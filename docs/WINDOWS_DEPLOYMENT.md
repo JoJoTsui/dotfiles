@@ -85,7 +85,9 @@ Flash 1214 Max. Set the [bot's command and edit approvals](ORCA.md#require-windo
 and [test one local prompt](ORCA.md#test-a-local-prompt-before-pairing)
 with `.\deployment\orca.ps1 -Action dispatch-test`. Confirm **Ask for approval**
 in the new side chat before sending. This uses one DeepSeek turn.
-The policy exempts only `orca --help` from shell prompts.
+The policy exempts only `orca --help` from shell prompts. For
+[read-only T9K status](ORCA.md#allow-read-only-t9k-status), bind the
+reviewed local monitor separately in the bot folder.
 The optional [`/dot` command](ORCA.md#draft-a-message-for-chatgpt-dot)
 returns a draft for you to copy into ChatGPT Dot.
 Keep Feishu, ChatGPT and bot sign-ins on the host. The desktop bundle
