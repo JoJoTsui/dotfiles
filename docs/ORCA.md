@@ -103,6 +103,17 @@ separately in the requested project.
 | OpenCode | Include `opencode` in the [Windows agent selection](WINDOWS_DEPLOYMENT.md#native-windows-deployment). Sign in to OpenCode Go on this device. |
 | Workers | Start the workers you want to reach. Each retains its own project permissions. |
 
+**ChatGPT Dot is optional.** Use [`/dot` to draft a message](#draft-a-message-for-chatgpt-dot)
+for manual transfer. Feishu is absent from the documented
+[Dot contact methods](https://learn.chatgpt.com/docs/dots/channels).
+[Connecting a computer or app](https://learn.chatgpt.com/docs/dots/computers-and-apps)
+alone cannot forward incoming DMs. An eligible Dot can receive events from
+an authenticated [MCP Events plugin](https://developers.openai.com/plugins/build/mcp-events).
+Such a bridge needs an owner-DM filter, HTTPS callbacks, a reply tool scoped
+to the source DM and a separate grant to request work in Orca. Test those
+steps before switching receivers. The native route needs no `lark-cli`,
+public webhook or additional listener.
+
 With Orca open, run this read-only check from the checkout.
 
 ```powershell
@@ -236,6 +247,44 @@ file and the original checkout independently.
    tools. Confirm one answer in the same conversation. Then request a
    read-only status check and compare its UTC timestamp and counts with
    Orca. If a request stalls, check **Needs you** in Orca before resending.
+
+#### Draft a message for ChatGPT Dot
+
+`/dot <task>` asks DeepSeek to return a draft you can copy into
+[ChatGPT Dot](https://chatgpt.com/dots). You send it there and read the
+reply there. The command has no connection to Dot or return path to Feishu.
+
+To opt in, copy the contents of [dot-handoff](../deployment/orca/dot-handoff)
+into **Feishu Dispatch**'s `.opencode` subfolder. For the default Windows
+location, run this once from the checkout.
+
+```powershell
+$bot = (Resolve-Path "$env:USERPROFILE\.orca\bots\feishu-dispatch" -ErrorAction Stop).Path
+$source = (Resolve-Path '.\deployment\orca\dot-handoff' -ErrorAction Stop).Path
+$dest = (New-Item -ItemType Directory -Path (Join-Path $bot '.opencode') -ErrorAction Stop).FullName
+foreach ($name in 'dot.md', 'opencode.jsonc') {
+    [IO.File]::Copy((Join-Path $source $name), (Join-Path $dest $name), $false)
+}
+```
+
+If `.opencode` exists, the command stops. Keep the bot's approval policy
+in the parent folder. In the subfolder, merge the `instructions` entry and
+`commands.dot` into the existing [OpenCode configuration](https://opencode.ai/docs/config/)
+and add `dot.md` without overwriting local files. The instructions cover
+plain message text from Orca. The [command](https://opencode.ai/docs/commands/)
+also supports clients that expand slash commands.
+
+1. In a local bot side chat, try `/dot` for help. Then send
+   `/dot Using no tools, reply with exactly DOT-WINDOWS-4BC9.`
+2. Expect **ChatGPT Dot draft (not sent)** and the complete request without
+   `/dot`. A bare `DOT-WINDOWS-4BC9` from DeepSeek fails this test.
+3. Repeat in your private Feishu DM. Review the draft, then copy only the
+   request into your Dot. Verify that Dot itself replies `DOT-WINDOWS-4BC9`.
+
+This is a model instruction. Use plain, non-sensitive text and check the
+draft before sending. Keep **Only you** and the Windows approvals enabled.
+To remove the trial, undo only those two configuration entries and remove
+the trial copy of `dot.md`.
 
 ## SSH and WSL hosts in the Windows app
 

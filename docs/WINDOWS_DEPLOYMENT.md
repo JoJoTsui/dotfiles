@@ -86,7 +86,9 @@ and [test one local prompt](ORCA.md#test-a-local-prompt-before-pairing)
 with `.\deployment\orca.ps1 -Action dispatch-test`. Confirm **Ask for approval**
 in the new side chat before sending. This uses one DeepSeek turn.
 The policy exempts only `orca --help` from shell prompts.
-Keep Feishu and bot sign-ins on the host. The desktop bundle
+The optional [`/dot` command](ORCA.md#draft-a-message-for-chatgpt-dot)
+returns a draft for you to copy into ChatGPT Dot.
+Keep Feishu, ChatGPT and bot sign-ins on the host. The desktop bundle
 does not register a message listener or replace an account.
 
 ### Windows Terminal
