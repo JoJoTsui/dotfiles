@@ -2,7 +2,7 @@
 # kind git: source is a repository; path is the skill directory inside it.
 # kind tarball: source is an archive whose root is the skill directory.
 # selection auto: the deployment fetches and installs the skill.
-# selection desktop: follows the desktop bundle on Windows and macOS workstations.
+# selection desktop: follows the desktop bundle on Windows and macOS workstations. The ego-lite area selects only its companion.
 # selection <tag>: the skill is not deployed automatically; a host asks for it
 # with DOTFILES_SKILLS=<tag> (or by name).
 # enabled yes/no: the quick switch for a skill and its bundled CLI. yes keeps it

@@ -137,8 +137,9 @@ not install Firefox. Existing device installations remain untouched.
 
 On Windows x64 or macOS, select `desktop` on a workstation to get
 [Ego Lite](EGO_LITE.md) launch settings and the `ego-lite` agent skill.
-Run `dotfiles-ego-lite status` to find an existing app. Only
-`dotfiles-ego-lite install` requests the GUI installer.
+For just these files, run `.\bootstrap.ps1 -Area ego-lite` or
+`bash bootstrap.sh --area ego-lite`. Use `dotfiles-ego-lite status` to
+find an existing app and `dotfiles-ego-lite install` to add a missing one.
 
 For a Windows x64 dispatcher or an Apple silicon Mac connected to Dot,
 follow [Feishu, Dot and Orca](COLLABORATION_HOST.md). The separate

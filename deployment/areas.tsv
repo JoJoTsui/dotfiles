@@ -2,3 +2,4 @@
 git|.gitconfig .config/git|
 starship|.config/starship.toml|
 yazi|.config/yazi|yazi yazi-theme
+ego-lite|.config/dotfiles/ego-lite.json .local/lib/dotfiles/ego_lite.py .local/lib/dotfiles/ego_native.py .local/bin/dotfiles-ego-lite|

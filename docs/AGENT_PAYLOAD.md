@@ -47,7 +47,10 @@ skill and its updates. See the
 The `desktop` selection follows the bundle on Windows and macOS workstations.
 Use [`ego-lite`](EGO_LITE.md#agent-skills) there to check the GUI and load its
 bundled browser guide. Requesting the skill or tag through `DOTFILES_SKILLS`
-cannot enable it elsewhere. Targeted agent updates leave desktop skill
+cannot enable it elsewhere. The [Ego Lite area](EGO_LITE.md#prepare-the-launcher-and-skill)
+also supplies this one companion on those workstations.
+Its marker keeps the managed companion through a later
+full apply without `desktop`. Targeted agent updates leave desktop skill
 membership unchanged.
 
 - Ask for `show-me` explicitly for quick visual explanations, or use

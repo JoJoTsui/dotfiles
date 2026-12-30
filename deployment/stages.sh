@@ -16,7 +16,7 @@ DEPLOY_STAGE_CONTRACT="$DEPLOY_SOURCE/deployment/stages.tsv"
 # The finite vocabulary of run facts a stage can require. A stage names only
 # these facts, so an unknown fact is a contract error instead of a stage that
 # silently never runs. The native adapter accepts the same names.
-DEPLOY_STAGE_FACT_NAMES='source agents full update gateway proxy system login starter targeted area payload'
+DEPLOY_STAGE_FACT_NAMES='source agents full update gateway proxy system login starter targeted area payload skills'
 
 # The Unix handler of every stage this adapter runs. The contract owns the
 # identifier, the order, and the network class; this map owns the shell
@@ -129,10 +129,11 @@ deploy_stage_requires_valid() {
 deploy_stage_facts() {
     if [ -n "${DEPLOY_AREA:-}" ]; then
         DEPLOY_STAGE_FACT_SET=area
+        if [ "$DEPLOY_AREA" = ego-lite ]; then DEPLOY_STAGE_FACT_SET='area skills'; fi
     elif [ -n "${DEPLOY_STARTER:-}" ]; then
         DEPLOY_STAGE_FACT_SET='starter targeted'
     elif [ -n "$DEPLOY_TARGET_AGENTS" ]; then
-        DEPLOY_STAGE_FACT_SET='update targeted'
+        DEPLOY_STAGE_FACT_SET='update targeted skills'
     else
         DEPLOY_STAGE_FACT_SET=source
         if ! "${DEPLOY_WITHOUT_AGENTS:-false}"; then DEPLOY_STAGE_FACT_SET="$DEPLOY_STAGE_FACT_SET payload"; fi
@@ -211,9 +212,12 @@ deploy_stage_plan_check() {
     elif [ -n "${DEPLOY_STARTER:-}" ]; then
         required="$required install-starter-runtime prepare-agent-update"
     elif [ -n "$DEPLOY_TARGET_AGENTS" ]; then
-        required="$required prepare-agent-update update-agent-common-tools apply-agent-skills deploy-agent-skills"
+        required="$required prepare-agent-update update-agent-common-tools"
     else
         required="$required apply-source"
+    fi
+    if deploy_stage_in_list skills "${DEPLOY_STAGE_FACT_SET:-}"; then
+        required="$required apply-agent-skills deploy-agent-skills"
     fi
     if deploy_stage_in_list agents "${DEPLOY_STAGE_FACT_SET:-}"; then
         required="$required install-agents"

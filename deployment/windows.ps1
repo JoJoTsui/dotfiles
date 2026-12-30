@@ -6,7 +6,7 @@ $script:SkillLibrary = ''
 $script:Pixi = ''
 $script:Deployment = @{
     starter = ''; runtime = @{}; transportEntry = ''; withoutAgents = $false; incremental = $false; skipPixiCodex = $false
-    area = ''; paths = @(); policies = @()
+    area = ''; paths = @(); policies = @(); skillLock = ''
 }
 # An explicit release update runs only the manager stage for its scope. The
 # bootstrap adapter validates and sets it; an empty scope is an ordinary run.
@@ -218,6 +218,7 @@ function Assert-OwnedState {
             if ($script:Deployment.runtime.needBash) { Assert-PortableGitLauncherPaths (Join-Path $roots.data 'dotfiles/git-bash') }
         }
         foreach ($relative in $paths) { Assert-SafePath (Join-Path $TargetHome $relative) }
+        if ($script:Deployment.area -eq 'ego-lite') { Assert-EgoLiteArea }
         if ($script:TargetedUpdate -or $script:Deployment.policies.Count) { Assert-ClientSettingsPaths }
         return
     }
@@ -468,7 +469,7 @@ function Test-SkillPath([string]$Path) {
 }
 function Get-DotfilesStateRoot {
     $stateRoot = $null
-    if ($roots -is [hashtable]) { if ($roots.ContainsKey('state')) { $stateRoot = $roots['state'] } }
+    if ($roots -is [Collections.IDictionary]) { if ($roots.Contains('state')) { $stateRoot = $roots['state'] } }
     elseif ($roots.PSObject.Properties.Name -contains 'state') { $stateRoot = $roots.state }
     if (-not $stateRoot) { $stateRoot = $env:XDG_STATE_HOME }
     if (-not $stateRoot) { $stateRoot = Join-Path $TargetHome '.local/state' }
@@ -514,10 +515,18 @@ function Get-SkillSelections {
 function Test-SkillSelected([string]$Name, $Selections, [switch]$KeepExisting) {
     if (-not $Selections.ContainsKey($Name)) { return $false }
     if ($script:SkillEnabled.ContainsKey($Name) -and $script:SkillEnabled[$Name] -eq 'no') { return $false }
+    if ($script:Deployment.area -eq 'ego-lite') { return ($Name -ceq 'ego-lite' -and $Selections[$Name] -ceq 'desktop') }
     if ($Selections[$Name] -eq 'auto') { return $true }
     if ($Selections[$Name] -eq 'desktop') {
         if ($script:TargetedUpdate) { return $KeepExisting.IsPresent }
-        return ($selectedBundles -contains 'desktop' -and $selection.role -eq 'workstation')
+        if ($selection.role -ne 'workstation') { return $false }
+        if ($selectedBundles -contains 'desktop') { return $true }
+        if ($KeepExisting -and $Name -eq 'ego-lite') {
+            $marker = Join-Path (Get-DotfilesStateRoot) 'dotfiles/ego-lite.enabled'
+            Assert-SafePath $marker
+            return [IO.File]::Exists($marker)
+        }
+        return $false
     }
     $requested = ",$env:DOTFILES_SKILLS,"
     return ($requested -like "*,$($Selections[$Name]),*" -or $requested -like "*,$Name,*")
@@ -544,6 +553,12 @@ function Get-DisabledSkills {
 function Assert-SkillSource([string]$Library) {
     if (-not [IO.Directory]::Exists($Library)) { Stop-Deployment "skill library is not a directory: $Library" }
     Assert-SafePath $Library -SourcePath
+    if ($script:Deployment.area -eq 'ego-lite') {
+        $entry = Join-Path $Library 'ego-lite'
+        if ([IO.Directory]::Exists($entry)) { Assert-SkillTree $entry }
+        if (-not [IO.File]::Exists((Join-Path $entry 'SKILL.md'))) { Stop-Deployment 'skill ego-lite has no SKILL.md' }
+        return
+    }
     $selections = Get-SkillSelections
     $disabled = Get-DisabledSkills
     foreach ($entry in (Get-ChildItem -LiteralPath $Library -Force)) {
@@ -567,6 +582,48 @@ function Get-SkillRoots {
         if ($row.columns[0] -eq 'tree' -and $row.columns[1] -eq 'skills') { $owned += [string]$row.columns[2] }
     }
     return $owned
+}
+function Assert-EgoLiteArea {
+    $selections = Get-SkillSelections
+    if (-not (Test-SkillSelected 'ego-lite' $selections) -or 'ego-lite' -in (Get-DisabledSkills)) {
+        Stop-Deployment 'Area ego-lite requires the enabled desktop ego-lite skill'
+    }
+    foreach ($path in $script:Deployment.paths) {
+        if ([IO.Directory]::Exists($path)) { Stop-Deployment "Ego Lite target is a directory: $path" }
+    }
+    foreach ($file in @('managed-skills.tsv', 'generated-skills.tsv', 'skills.lock.tsv', 'ego-lite.enabled')) {
+        $path = Join-Path $roots.state "dotfiles/$file"
+        Assert-SafePath $path
+        if ([IO.Directory]::Exists($path)) { Stop-Deployment "expected a regular file at $path" }
+    }
+    $owned = @(Get-SkillRoots)
+    if (-not $owned.Count) { Stop-Deployment 'no managed skill roots for ego-lite' }
+    foreach ($root in $owned) {
+        Assert-Relative $root
+        $directory = Join-Path $TargetHome $root
+        $target = Join-Path $directory 'ego-lite'
+        Assert-InstallerDirectory $target
+        if ([IO.File]::Exists($directory) -or [IO.File]::Exists($target) -or (Test-GeneratedSkill 'ego-lite' $root)) {
+            Stop-Deployment "preserved a device or generated skill conflicting with ego-lite in $root"
+        }
+    }
+    if ($env:DOTFILES_SKILLS_DIR) { Assert-SkillSource $env:DOTFILES_SKILLS_DIR }
+    else { Assert-InstallerDirectory (Join-Path $roots.cache 'dotfiles/skills') }
+}
+function Merge-EgoLiteRows([string]$File, [string]$Header, [string[]]$Rows) {
+    $path = Join-Path $roots.state "dotfiles/$File"
+    $kept = @($Header)
+    if ([IO.File]::Exists($path)) { $kept = @([IO.File]::ReadAllLines($path) -notmatch '^ego-lite\|') }
+    $text = (($kept + $Rows) -join "`n") + "`n"
+    if ([IO.File]::Exists($path) -and [IO.File]::ReadAllText($path) -ceq $text) { return }
+    $stage = Join-Path ([IO.Path]::GetDirectoryName($path)) ([IO.Path]::GetRandomFileName())
+    try {
+        Write-Utf8 $stage $text
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($stage, $path, [NullString]::Value) }
+        else { [IO.File]::Move($stage, $path) }
+    } finally {
+        if ([IO.File]::Exists($stage)) { [IO.File]::Delete($stage) }
+    }
 }
 function Get-ManagedSkillRows {
     $state = Join-Path (Get-DotfilesStateRoot) 'dotfiles/managed-skills.tsv'
@@ -907,15 +964,18 @@ function Import-SkillLibrary {
         if (-not $locked -or $locked[1] -ne $row.columns[1] -or $locked[2] -ne $row.columns[2]) { Stop-Deployment "skill lock source mismatch: $name" }
         $selected += ,$row
     }
-    $stage = Join-Path $env:TEMP ('skills-' + [Guid]::NewGuid().ToString('N'))
+    if ($script:Deployment.area -eq 'ego-lite') {
+        $script:TargetedRenderDirectory = Get-Scratch 'ego-lite'
+        $stage = Join-Path $script:TargetedRenderDirectory 'skills'
+    } else { $stage = Join-Path $env:TEMP ('skills-' + [Guid]::NewGuid().ToString('N')) }
     $cache = Join-Path $roots.cache 'dotfiles/skills'
-    Assert-InstallerDirectory $cache
+    if ($script:Deployment.area -ne 'ego-lite') { Assert-InstallerDirectory $cache }
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $cache 'git')) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $cache 'tarballs')) | Out-Null
     $marker = Join-Path $cache '.refreshed'
     $refresh = $true
-    if ($env:DOTFILES_SKILLS_REFRESH -eq '0') { $refresh = $false }
+    if ($script:Deployment.area -eq 'ego-lite' -or $env:DOTFILES_SKILLS_REFRESH -eq '0') { $refresh = $false }
     elseif ($env:DOTFILES_SKILLS_REFRESH -ne '1' -and (Test-Path -LiteralPath $marker)) {
         $maxAge = '21600'; if ($env:DOTFILES_SKILLS_MAX_AGE) { $maxAge = $env:DOTFILES_SKILLS_MAX_AGE }
         $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [int64](Get-Content -LiteralPath $marker -Raw)
@@ -1049,8 +1109,21 @@ function Import-SkillLibrary {
     if ($refresh -and $refreshSucceeded) {
         Set-Content -LiteralPath $marker -Value ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     }
-    [IO.Directory]::CreateDirectory((Join-Path $roots.state 'dotfiles')) | Out-Null
-    Set-Content -LiteralPath (Join-Path $roots.state 'dotfiles/skills.lock.tsv') -Value ($lockRows -join "`n")
+    if ($script:Deployment.area -eq 'ego-lite') {
+        $script:Deployment.skillLock = $lockRows[1]
+    } else {
+        $lockPath = Join-Path $roots.state 'dotfiles/skills.lock.tsv'
+        if ($selections['ego-lite'] -eq 'desktop' -and -not (Test-SkillSelected 'ego-lite' $selections) -and
+            (Test-SkillSelected 'ego-lite' $selections -KeepExisting)) {
+            Assert-SafePath $lockPath
+            Assert-SafePath (Join-Path $roots.state 'dotfiles/managed-skills.tsv')
+            if ([IO.File]::Exists($lockPath) -and @(Get-ManagedSkillRows) -match '^ego-lite\|') {
+                $lockRows += @([IO.File]::ReadAllLines($lockPath) -match '^ego-lite\|' | Select-Object -First 1)
+            }
+        }
+        [IO.Directory]::CreateDirectory((Join-Path $roots.state 'dotfiles')) | Out-Null
+        Set-Content -LiteralPath $lockPath -Value ($lockRows -join "`n")
+    }
     $script:SkillLibrary = $stage
 }
 function Copy-AgentPayload {
@@ -1346,11 +1419,14 @@ function Test-ManagedGitBashEnvironment([string]$Existing, [string]$Rendered) {
     # even when the file passes Bash's syntax check.
     return $existingText.Substring($renderedText.Length) -cmatch '\A(?:\n[ \t]*(?:#[^\n\r]*)?)*\z'
 }
-function Prepare-AgentUpdate {
-    $script:TargetedRenderDirectory = Get-Scratch 'agent-render'
+function Initialize-TargetedRender {
+    if (-not $script:TargetedRenderDirectory) { $script:TargetedRenderDirectory = Get-Scratch 'agent-render' }
     Set-Private $script:TargetedRenderDirectory
     Set-ChezmoiArguments $script:TargetedRenderDirectory
     Initialize-Chezmoi
+}
+function Prepare-AgentUpdate {
+    Initialize-TargetedRender
     if ($script:Deployment.starter) { return }
     if ($selectedAgents.Count -eq 1 -and $selectedAgents[0] -eq 'qoder') { return }
     $shellEnvironment = Join-Path $TargetHome '.env_core'
@@ -1383,11 +1459,33 @@ function Import-AgentSkills {
 function Copy-AgentSkills {
     $script:Step = 'deploy-agent-skills'
     if ($script:SkillLibrary) { Assert-SkillSource $script:SkillLibrary }
+    $script:SkillWritten = @()
+    $script:PreviousManaged = @(Get-ManagedSkillRows)
+    if ($script:Deployment.area -eq 'ego-lite') {
+        $from = Join-Path $script:SkillLibrary 'ego-lite'
+        $owned = @(Get-SkillRoots)
+        foreach ($root in $owned) {
+            $to = Join-Path $TargetHome "$root/ego-lite"
+            if (-not [IO.Directory]::Exists($to)) { continue }
+            if (Test-SkillTreeIdentical $from $to) { $script:SkillWritten += "ego-lite|$root" }
+            elseif ("ego-lite|$root" -notin $script:PreviousManaged) {
+                Stop-Deployment "preserved ego-lite in $root because its device files differ"
+            }
+        }
+        foreach ($root in $owned) {
+            if ("ego-lite|$root" -in $script:SkillWritten) { continue }
+            Copy-ManagedSkill $from (Join-Path $TargetHome "$root/ego-lite") 'ego-lite' $root
+            if ("ego-lite|$root" -notin $script:SkillWritten) { Stop-Deployment "could not deploy ego-lite in $root" }
+        }
+        Merge-EgoLiteRows 'managed-skills.tsv' '# name|root' $script:SkillWritten
+        if ($script:Deployment.skillLock) {
+            Merge-EgoLiteRows 'skills.lock.tsv' '# name|kind|source|resolved' $script:Deployment.skillLock
+        }
+        return
+    }
     $disabled = Get-DisabledSkills
     $backup = $null
     $selections = Get-SkillSelections
-    $script:SkillWritten = @()
-    $script:PreviousManaged = @(Get-ManagedSkillRows)
     foreach ($row in (Read-Catalog 'deployment/agent-payload/discovery-roots.tsv')) {
         $root = [string]$row.columns[0]; Assert-Relative $root
         foreach ($name in $disabled) {
@@ -1446,10 +1544,22 @@ function Update-AgentCommonTools {
     }
 }
 function Update-DeploymentArea {
-    Set-ChezmoiArguments
+    if ($script:Deployment.area -eq 'ego-lite') {
+        Initialize-TargetedRender
+        # Chezmoi applies individual files here, so their parents must exist on a fresh home.
+        foreach ($path in $script:Deployment.paths) {
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+        }
+    } else { Set-ChezmoiArguments }
     Invoke-Tool $script:Chezmoi (@($script:ChezmoiArguments) + @('apply') + $script:Deployment.paths) -Quiet | Out-Null
     if ($script:Deployment.policies.Count) { Merge-ClientSettings }
     if ($script:Deployment.area -eq 'yazi') { Copy-YaziConfiguration }
+    if ($script:Deployment.area -eq 'ego-lite') {
+        foreach ($path in $script:Deployment.paths) {
+            if (-not [IO.File]::Exists($path)) { Stop-Deployment "missing Ego Lite file: $path" }
+        }
+        Write-Utf8 (Join-Path $roots.state 'dotfiles/ego-lite.enabled') "enabled`n"
+    }
 }
 function Apply-Source {
     $script:Step = 'apply-source'

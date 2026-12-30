@@ -1,15 +1,30 @@
 # Ego Lite on Windows and macOS
 
-Select the `desktop` bundle on a Windows x64, Intel Mac or Apple silicon
-workstation. It adds the launcher, its startup file and the `ego-lite`
-companion skill. Linux, WSL and remote-compute hosts skip them. Keep your
-other bundle names when adding `desktop` to an existing deployment.
+Use Ego Lite on a Windows x64, Intel Mac or Apple silicon workstation.
+Citro Labs lists Linux on its [roadmap](https://lite.ego.app/download).
+The [publisher's installer guide](https://github.com/citrolabs/ego-lite/blob/main/skills/ego-browser/references/install.md)
+has no headless Linux build. Linux, WSL and remote-compute hosts skip
+these files.
+
+## Prepare the launcher and skill
+
+Choose one setup path. The launcher needs Python 3. The skill fetch needs
+Git or a prepared [offline library](AGENT_PAYLOAD.md#choose-a-skill).
+
+| Setup | Windows PowerShell | macOS |
+| --- | --- | --- |
+| Only Ego Lite support | `.\bootstrap.ps1 -Area ego-lite` | `bash bootstrap.sh --area ego-lite` |
+| Full workstation | Include `desktop` in `-Bundles` | Include `desktop` in `--bundles` |
+
+Each path supplies the launcher, create-only settings and the `ego-lite`
+companion when shared skills are enabled. The standalone area works on a
+fresh machine. Add `-Plan` or `--plan` to preview it. Rerun it to refresh
+the files without changing your saved profile, other skills or client settings.
 
 ## Install or reuse the app
 
 Run these commands in a new terminal after deployment. They work in
-PowerShell, CMD and the macOS shell. The launcher uses the common Python
-installation.
+PowerShell, CMD and the macOS shell.
 
 ```console
 dotfiles-ego-lite status
@@ -79,6 +94,11 @@ development check, ask the agent on the computer running your app to
 Use the actual URL of your development server. Spaces can share logins.
 The companion leaves your existing tabs alone.
 
-A full apply without `desktop` prunes managed companion copies.
-Existing browser data, startup choices and the installed app remain
-on the device.
+## Keep or remove the companion
+
+A full apply without `desktop` prunes copies supplied only by that bundle.
+The standalone area creates
+`~/.local/state/dotfiles/ego-lite.enabled` to keep its companion through
+that apply. To return to bundle selection, remove just this marker and
+run a full apply with shared skills enabled. The app, profiles and
+launcher settings stay on the device.

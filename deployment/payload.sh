@@ -802,10 +802,76 @@ payload_quarantine_disabled() {
     done < "$roots"
 }
 
+validate_ego_lite_skills() {
+    local XDG_STATE_HOME="$DEPLOY_HOME/.local/state" root path
+    local targets="$DEPLOY_SOURCE/deployment/agent-payload/targets.tsv"
+    validate_skill_catalog
+    if ! skill_selected ego-lite "$(skill_catalog_selection ego-lite)" || payload_skill_disabled ego-lite; then
+        fail '--area ego-lite requires the enabled desktop skill'
+    fi
+    if [ -n "${DOTFILES_SKILLS_DIR:-}" ]; then
+        [ -f "$DOTFILES_SKILLS_DIR/ego-lite/SKILL.md" ] || fail 'missing offline ego-lite/SKILL.md'
+    fi
+    for path in managed-skills.tsv generated-skills.tsv skills.lock.tsv ego-lite.enabled; do
+        validate_skill_state "$XDG_STATE_HOME/dotfiles/$path"
+    done
+    [ -f "$targets" ] && [ ! -L "$targets" ] || fail 'invalid agent payload catalog'
+    PAYLOAD_COPY_ROOTS=()
+    while IFS= read -r root; do
+        skill_layout_path_safe "$root" || fail 'invalid Ego Lite skill root'
+        path="$DEPLOY_HOME/$root/ego-lite"
+        payload_safe_destination "$path"
+        [ ! -e "$DEPLOY_HOME/$root" ] || [ -d "$DEPLOY_HOME/$root" ] || fail "invalid skill root: $root"
+        if payload_generated_skill ego-lite "$root"; then fail "preserved generated skill: $path"; fi
+        if [ -e "$path" ]; then
+            [ -d "$path" ] || fail "preserved device file: $path"
+            payload_validate_source "$path"
+        fi
+        PAYLOAD_COPY_ROOTS+=("$root")
+    done <<< "$(payload_skill_roots)"
+}
+
+merge_area_skill_rows() {
+    local state="$XDG_STATE_HOME/dotfiles/$1" staged
+    staged=$(mktemp "$state.XXXXXX") || fail "cannot stage $state"
+    if [ -f "$state" ]; then
+        awk -F '|' -v name="$DEPLOY_AREA" '$1 != name' "$state" > "$staged"
+    else
+        printf '# %s\n' "$2" > "$staged"
+    fi
+    cat >> "$staged"
+    mv -f "$staged" "$state"
+}
+
+deploy_ego_lite_skill() {
+    local root path staged="$PAYLOAD_SKILLS_DIR/ego-lite"
+    payload_validate_skills "$PAYLOAD_SKILLS_DIR"
+    [ "${#PAYLOAD_SELECTED_SKILLS[@]}" -eq 1 ] && [ -f "$staged/SKILL.md" ] || fail 'missing ego-lite/SKILL.md'
+    PAYLOAD_PENDING=$'\n'
+    for root in "${PAYLOAD_COPY_ROOTS[@]}"; do
+        path="$HOME/$root/ego-lite"
+        if payload_tree_identical "$staged" "$path"; then continue; fi
+        if [ -d "$path" ] && ! payload_previous_managed_skill ego-lite "$root"; then
+            fail "preserved different device skill: $path"
+        fi
+        PAYLOAD_PENDING+="ego-lite|$root"$'\n'
+    done
+    for root in "${PAYLOAD_COPY_ROOTS[@]}"; do
+        payload_copy_skills "$PAYLOAD_SKILLS_DIR" "$HOME/$root" "$root"
+    done
+    [ "${#PAYLOAD_SKILL_WRITTEN[@]}" -eq "${#PAYLOAD_COPY_ROOTS[@]}" ] || fail 'incomplete Ego Lite skill deployment'
+    mkdir -p "$XDG_STATE_HOME/dotfiles"
+    printf '%s\n' "${PAYLOAD_SKILL_WRITTEN[@]}" | merge_area_skill_rows managed-skills.tsv 'name|root'
+    if [ -z "${DOTFILES_SKILLS_DIR:-}" ]; then
+        merge_area_skill_rows skills.lock.tsv 'name|kind|source|resolved' < "$PAYLOAD_SKILLS_DIR.index"
+    fi
+}
+
 # A targeted agent update refreshes only the skill trees. Shared instructions
 # and unrelated agent payload files stay for a full source apply.
 deploy_agent_skills() {
     local payload="$DEPLOY_SOURCE/deployment/agent-payload" kind source target origin
+    if [ "${DEPLOY_AREA:-}" = ego-lite ]; then deploy_ego_lite_skill; return; fi
     validate_agent_payload
     payload_quarantine_disabled
     if [ "${#PAYLOAD_COPY_ROOTS[@]}" -gt 0 ] && [ "${#PAYLOAD_SELECTED_SKILLS[@]}" -gt 0 ]; then payload_compare_skills; fi

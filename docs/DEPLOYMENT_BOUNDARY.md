@@ -59,6 +59,13 @@ session. Each resolves the same [stages](../deployment/stages.tsv).
   policies. Yazi also publishes its owned preview and theme files under
   AppData on Windows. A missing profile, invalid selection or unknown
   area stops the run before installation.
+- [Ego Lite](EGO_LITE.md) supports a standalone `--area ego-lite` or
+  `-Area ego-lite` on Windows and macOS workstations. Use it with or without
+  an existing profile. The `skills` stage condition selects the pinned
+  companion alone for this area. The copier preserves other inventory
+  entries and skips quarantine and pruning. Temporary desktop data renders
+  the native launcher, two Python modules and create-only settings. An
+  incremental run also checks the saved role and agent policy.
 
 The [collaboration installers](COLLABORATION_HOST.md) require their own
 explicit command. Neither full nor incremental bootstrap selects the GUIs,

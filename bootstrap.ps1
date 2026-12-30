@@ -31,7 +31,7 @@ $script:FailureCode = 1
 # network class of every stage. This adapter keeps the handler of every stage
 # it runs; the Bash adapter keeps its own.
 $script:StageFactNames = @('source', 'agents', 'full', 'update', 'gateway', 'proxy', 'system', 'login',
-    'starter', 'targeted', 'payload', 'area')
+    'starter', 'targeted', 'payload', 'area', 'skills')
 $script:StageHandlers = [ordered]@{
     'install-managers' = 'Install-Managers'
     'install-starter-runtime' = 'Install-StarterRuntime'
@@ -148,13 +148,14 @@ function Test-StageContract($Rows) {
 function Get-StageFacts([bool]$GatewayEnabled) {
     # The facts this run offers. The names are the shared vocabulary; the
     # Bash adapter maps its own mode onto the same names.
+    if ($Area -eq 'ego-lite') { return @('area', 'skills') }
     if ($Area) { return 'area' }
     if ($Starter) {
         if ($script:TargetedUpdate) { return @('starter', 'targeted', 'agents') }
         return @('starter', 'agents')
     }
     $facts = @()
-    if ($script:TargetedUpdate) { $facts += @('targeted', 'update') }
+    if ($script:TargetedUpdate) { $facts += @('targeted', 'update', 'skills') }
     else {
         $facts += 'source'
         if (-not $WithoutAgents) { $facts += 'payload' }
@@ -198,8 +199,9 @@ function Test-StagePlan($Stages, $Facts) {
             if ($script:TargetedUpdate) { $required += 'prepare-agent-update' }
         }
         elseif ($script:TargetedUpdate) {
-            $required += @('prepare-agent-update', 'update-agent-common-tools', 'apply-agent-skills', 'deploy-agent-skills')
+            $required += @('prepare-agent-update', 'update-agent-common-tools')
         } else { $required += 'apply-source' }
+        if ($offered -ccontains 'skills') { $required += @('apply-agent-skills', 'deploy-agent-skills') }
         if ($offered -ccontains 'agents') { $required += 'install-agents' }
     }
     foreach ($stage in $required) {
@@ -543,7 +545,12 @@ try {
         if ($AgentsOnly) { Stop-Deployment 'Incremental cannot be combined with AgentsOnly or AgentUpdate' }
     }
     if ($PSBoundParameters.ContainsKey('Area')) {
-        if (-not $Area -or -not $Incremental -or $PSBoundParameters.ContainsKey('Agents')) {
+        if ($Area -ceq 'ego-lite') {
+            if ($Starter -or $WithoutAgents -or $AgentsOnly -or $SkipPixiCodex -or $PSBoundParameters.ContainsKey('ReleaseUpdate') -or
+                $PSBoundParameters.ContainsKey('Bundles') -or $PSBoundParameters.ContainsKey('Agents')) {
+                Stop-Deployment 'Area ego-lite cannot be combined with Starter, WithoutAgents, SkipPixiCodex, agent or release updates, Bundles or Agents'
+            }
+        } elseif (-not $Area -or -not $Incremental -or $PSBoundParameters.ContainsKey('Agents')) {
             Stop-Deployment 'Area requires Incremental and one configuration name without an agent selection'
         }
         $ApplyOnly = $true
@@ -572,6 +579,9 @@ try {
     $selection = Get-Selection
     if ($Incremental -and $selection.withoutAgents -and -not $PSBoundParameters.ContainsKey('Agents')) { $WithoutAgents = $true }
     if ($Incremental -and $selection.skipPixiCodex) { $SkipPixiCodex = $true }
+    if ($Area -eq 'ego-lite' -and ($selection.role -ne 'workstation' -or $WithoutAgents)) {
+        Stop-Deployment 'Area ego-lite requires a Windows workstation with agents enabled'
+    }
     $script:Deployment.starter = $Starter
     if ($Starter -eq 'dot-mail') {
         $script:Deployment.starter = 'codex'
@@ -586,6 +596,7 @@ try {
         $script:Deployment.area = $Area
         foreach ($relative in $rows[0].columns[1].Split(' ')) {
             Assert-Relative $relative
+            if ($relative -ceq '.local/bin/dotfiles-ego-lite') { $relative += '.cmd' }
             $path = Join-Path $TargetHome $relative
             Assert-SafePath $path
             $script:Deployment.paths += $path
@@ -656,6 +667,7 @@ try {
         if (-not $Starter) {
             $bundleSelection = if ($PSBoundParameters.ContainsKey('Bundles')) { $Bundles }
                                elseif ($Incremental) { if ($selection.bundles) { $selection.bundles } else { 'none' } }
+                               elseif ($Area -eq 'ego-lite') { 'none' }
                                else { Get-Input 'DOTFILES_BUNDLES' 'none' }
             $selectedBundles = @(Get-Bundles $bundleSelection)
             if (-not $Area) { $bundlePackages = @(Get-BundlePackages) }
@@ -834,7 +846,7 @@ try {
                 systemChanges = $false; loginShellChanges = $false
             }
         }
-        if ($Starter -or $Incremental -or $WithoutAgents -or $SkipPixiCodex) {
+        if ($Area -or $Starter -or $Incremental -or $WithoutAgents -or $SkipPixiCodex) {
             $result['starter'] = $Starter; $result['incremental'] = [bool]$Incremental
             $result['area'] = $Area; $result['withoutAgents'] = [bool]$WithoutAgents
             $result['skipPixiCodex'] = [bool]$SkipPixiCodex
@@ -864,11 +876,12 @@ try {
     Set-EnvironmentRoots
     $renderSelectors = @{
         DOTFILES_AGENT_SELECTION = $agentSelection
-        DOTFILES_STARTER = [int][bool]$Starter
+        DOTFILES_STARTER = [int]($Starter -or $Area -eq 'ego-lite')
         DOTFILES_WITHOUT_AGENTS = [int][bool]$WithoutAgents
         DOTFILES_SKIP_PIXI_CODEX = [int][bool]$SkipPixiCodex
         DOTFILES_MAGPIE_ENABLED = [int][bool]$magpie.enabled
     }
+    if ($Area -eq 'ego-lite') { $renderSelectors['DOTFILES_BUNDLES'] = 'desktop' }
     foreach ($name in $renderSelectors.Keys) {
         $previousSelectors[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $renderSelectors[$name], 'Process')

@@ -64,7 +64,7 @@ resolve_area() {
         done
         DEPLOY_AREA_POLICIES=$policies
     done <"$DEPLOY_SOURCE/deployment/areas.tsv"
-    [ "${#DEPLOY_AREA_PATHS[@]}" -gt 0 ] || fail 'unknown --area; choose git, starship or yazi'
+    [ "${#DEPLOY_AREA_PATHS[@]}" -gt 0 ] || fail 'unknown --area; choose git, starship, yazi or ego-lite'
 }
 
 resolve_operation() {
@@ -83,7 +83,18 @@ resolve_operation() {
         DEPLOY_AGENTS_ONLY=true
     fi
     if [ -n "$DEPLOY_AREA" ]; then
-        "$DEPLOY_INCREMENTAL" || fail '--area requires --incremental'
+        if [ "$DEPLOY_AREA" = ego-lite ]; then
+            if [ -n "$DEPLOY_STARTER" ] || "$CLI_BUNDLES_SET" || "$DEPLOY_SKIP_PIXI_CODEX" ||
+                "$DEPLOY_SYSTEM_CONFIG" || "$DEPLOY_LOGIN_SHELL"; then
+                fail '--area ego-lite cannot be combined with a starter, bundles, package or system changes'
+            fi
+            if ! "$DEPLOY_INCREMENTAL"; then
+                CLI_BUNDLES=none
+                CLI_BUNDLES_SET=true
+            fi
+        else
+            "$DEPLOY_INCREMENTAL" || fail '--area requires --incremental'
+        fi
         if "$CLI_AGENTS_SET" || "$DEPLOY_PROXY"; then fail '--area cannot be combined with --agents or --proxy'; fi
         DEPLOY_APPLY_ONLY=true
         resolve_area
@@ -94,6 +105,9 @@ resolve_operation() {
             fail '--incremental reuses the existing profile and bundles without account or system changes'
         fi
         recover_selection
+    fi
+    if [ "$DEPLOY_AREA" = ego-lite ] && "$DEPLOY_WITHOUT_AGENTS"; then
+        fail '--area ego-lite requires shared agent skills'
     fi
     if "$DEPLOY_WITHOUT_AGENTS" && "$CLI_AGENTS_SET"; then fail '--without-agents conflicts with --agents'; fi
 }

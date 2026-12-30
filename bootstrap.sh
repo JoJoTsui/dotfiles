@@ -111,9 +111,29 @@ apply_source() {
     apply_source_files
 }
 
+initialize_temporary_source() {
+    DEPLOY_AGENT_RENDER_DIR=$(mktemp -d "$TMPDIR/agent-render.XXXXXX")
+    DEPLOY_CHEZMOI_CONFIG="$DEPLOY_AGENT_RENDER_DIR/chezmoi.toml"
+    DEPLOY_CHEZMOI_STATE="$DEPLOY_AGENT_RENDER_DIR/chezmoistate.boltdb"
+    initialize_source
+}
+
 refresh_area() {
+    local path marker
+    if [ "$DEPLOY_AREA" = ego-lite ]; then
+        DOTFILES_STARTER=1 DOTFILES_BUNDLES=desktop initialize_temporary_source
+        for path in "${DEPLOY_AREA_PATHS[@]}"; do mkdir -p "${path%/*}"; done
+    fi
     apply_source_files "${DEPLOY_AREA_PATHS[@]}"
     if [ -n "$DEPLOY_AREA_POLICIES" ]; then deploy_client_settings 0 0 "$DEPLOY_AREA_POLICIES"; fi
+    if [ "$DEPLOY_AREA" = ego-lite ]; then
+        for path in "${DEPLOY_AREA_PATHS[@]}"; do
+            [ -f "$path" ] && [ ! -L "$path" ] || fail "missing Ego Lite file: $path"
+        done
+        marker=$(mktemp "$XDG_STATE_HOME/dotfiles/ego-lite.enabled.XXXXXX")
+        printf 'enabled\n' > "$marker"
+        mv -f "$marker" "$XDG_STATE_HOME/dotfiles/ego-lite.enabled"
+    fi
 }
 
 prepare_agent_update() {
@@ -121,10 +141,7 @@ prepare_agent_update() {
         # The existing Chezmoi file can describe an older deployment profile.
         # Render selected targets against the current inputs without applying
         # that profile to unrelated files or modifying the device config.
-        DEPLOY_AGENT_RENDER_DIR=$(mktemp -d "$TMPDIR/agent-render.XXXXXX")
-        DEPLOY_CHEZMOI_CONFIG="$DEPLOY_AGENT_RENDER_DIR/chezmoi.toml"
-        DEPLOY_CHEZMOI_STATE="$DEPLOY_AGENT_RENDER_DIR/chezmoistate.boltdb"
-        initialize_source
+        initialize_temporary_source
     fi
     if agent_selected codex && command -v herdr >/dev/null 2>&1; then
         # The launcher and the resume command it reaches are refreshed
@@ -189,6 +206,7 @@ Usage: bash bootstrap.sh [options]
   --skip-pixi-codex         Omit only the parallel Pixi Codex package
   --incremental             Reuse the target's profile, bundles and agent policy
   --area git|starship|yazi  With --incremental, refresh only this area's configuration
+  --area ego-lite           Install the macOS workstation launcher, shortcuts and skill only
   --system-config           Add managed Bash defaults to the system Bash rc
   --login-shell             Set this account's login shell to the managed Nu launcher
   --apply-only              Apply files with chezmoi; skip tool/agent installers
@@ -284,6 +302,9 @@ if [ -z "$DEPLOY_STARTER" ]; then adopt_legacy_agent_home; fi
 # shellcheck source=deployment/profile.sh
 source "$DEPLOY_SOURCE/deployment/profile.sh"
 resolve_profile
+if [ "$DEPLOY_AREA" = ego-lite ] && [ "$DEPLOY_PROFILE" != macos-workstation ]; then
+    fail '--area ego-lite requires a macOS workstation'
+fi
 resolve_mirror_environment
 # shellcheck source=deployment/installers.sh
 source "$DEPLOY_SOURCE/deployment/installers.sh"
@@ -320,7 +341,6 @@ if "$DEPLOY_SYSTEM_CONFIG" || "$DEPLOY_LOGIN_SHELL"; then
     case "$DEPLOY_PLATFORM" in linux|wsl|macos) ;; *) fail 'system and login-shell options are unavailable on native Windows' ;; esac
 fi
 if [ -n "$DEPLOY_AREA" ]; then
-    DEPLOY_ACTIONS=(install-managers refresh-area)
     DEPLOY_TOOLS=(chezmoi)
 elif "$DEPLOY_APPLY_ONLY"; then
     DEPLOY_ACTIONS=(apply-source)
@@ -497,8 +517,14 @@ deploy_stage_facts
 deploy_stage_resolve
 if [ -n "$DEPLOY_AREA" ]; then
     DEPLOY_STEP=refresh-area
-    for path in "${DEPLOY_AREA_PATHS[@]}"; do payload_safe_destination "$path"; done
+    for path in "${DEPLOY_AREA_PATHS[@]}"; do
+        payload_safe_destination "$path"
+        if [ "$DEPLOY_AREA" = ego-lite ] && [ -e "$path" ] && [ ! -f "$path" ]; then
+            fail "expected an Ego Lite file: $path"
+        fi
+    done
     if [ -n "$DEPLOY_AREA_POLICIES" ]; then validate_client_settings "$DEPLOY_AREA_POLICIES"; fi
+    if [ "$DEPLOY_AREA" = ego-lite ]; then validate_ego_lite_skills; fi
 fi
 if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
     # A scoped release update resolves only its own components. The stage
@@ -526,6 +552,7 @@ if "$DEPLOY_PLAN"; then
     else
         DEPLOY_STEPS=()
         deploy_steps
+        if [ -n "$DEPLOY_AREA" ]; then DEPLOY_ACTIONS=("${DEPLOY_STEPS[@]}"); fi
     fi
     print_plan_json
     exit 0
@@ -557,7 +584,8 @@ if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
     # A source, settings, or agent root another step owns stays unrelated.
     state_roots=(.local .local/share .local/state .cache .pixi .pixi/bin)
 elif [ -n "$DEPLOY_AREA" ]; then
-    state_roots=(.local .local/bin .local/bin/chezmoi .cache .cache/tmp .cache/chezmoi .config/chezmoi/chezmoistate.boltdb)
+    state_roots=(.local .local/bin .local/bin/chezmoi .cache .cache/tmp .cache/chezmoi)
+    if [ "$DEPLOY_AREA" != ego-lite ]; then state_roots+=(.config/chezmoi/chezmoistate.boltdb); fi
 else
     state_roots=(.local .local/bin .local/bin/chezmoi .local/share .local/state .config
         .config/dotfiles .cache .cache/tmp .pixi .pixi/bin)

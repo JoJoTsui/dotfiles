@@ -198,6 +198,186 @@ class DesktopTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def area(self, *options, platform=None, expected=0):
+        if WINDOWS:
+            cmd = [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                SOURCE / "bootstrap.ps1",
+                "-TargetHome",
+                self.home,
+                "-Area",
+                "ego-lite",
+                *options,
+            ]
+        else:
+            cmd = [
+                "bash",
+                SOURCE / "bootstrap.sh",
+                "--home",
+                self.home,
+                "--area",
+                "ego-lite",
+            ]
+            if "--incremental" not in options:
+                cmd.extend(("--platform", platform or "macos", "--arch", "aarch64"))
+            cmd.extend(options)
+        result = subprocess.run(
+            cmd,
+            check=False,
+            cwd=SOURCE,
+            env=dict(self.environment(), DOTFILES_SKILLS="tdd,desktop"),
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_scoped_plan_and_fresh_setup_do_not_require_a_saved_profile(self):
+        plan = json.loads(self.area("-Plan" if WINDOWS else "--plan"))
+        self.assertEqual(plan["area"], "ego-lite")
+        self.assertEqual(plan["bundles"], [])
+        self.assertEqual(plan["agents"], [])
+        self.assertEqual(plan["actions"], plan["steps"])
+        self.assertEqual(
+            plan["steps"],
+            [
+                "install-managers",
+                "apply-agent-skills",
+                "deploy-agent-skills",
+                "refresh-area",
+            ],
+        )
+        self.assertFalse(self.home.exists())
+        self.area()
+        launcher = self.home / ".local/bin/dotfiles-ego-lite"
+        self.assertEqual(launcher.is_file(), not WINDOWS)
+        self.assertEqual(launcher.with_suffix(".cmd").is_file(), WINDOWS)
+        env = self.environment()
+        if WINDOWS:
+            env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
+            command = [launcher.with_suffix(".cmd"), "--help"]
+        else:
+            (launcher.parent / "python3").symlink_to(sys.executable)
+            env["PATH"] = str(self.root / "empty")
+            command = [launcher, "--help"]
+        help_text = subprocess.check_output(command, env=env, text=True, timeout=15)
+        self.assertIn("status,install,open,guide", help_text)
+        for module in ("ego_lite.py", "ego_native.py"):
+            self.assertEqual(
+                (self.home / ".local/lib/dotfiles" / module).read_bytes(),
+                (SOURCE / "dot_local/lib/dotfiles" / module).read_bytes(),
+            )
+        self.assertEqual(
+            json.loads((self.home / ".config/dotfiles/ego-lite.json").read_bytes())[
+                "profiles"
+            ],
+            "ego://settings/people",
+        )
+        assert_skill_copies(
+            self,
+            self.home,
+            self.library,
+            ("ego-lite/SKILL.md", "ego-lite/agents/openai.yaml"),
+        )
+        for path in (
+            ".config/chezmoi/chezmoi.toml",
+            ".config/opencode/AGENTS.md",
+            ".agents/skills/tdd",
+            ".config/starship.toml",
+            "Applications/ego lite.app",
+        ):
+            self.assertFalse((self.home / path).exists(), path)
+
+    def test_scoped_reapply_preserves_unrelated_state_and_keeps_the_skill(self):
+        state = self.home / ".local/state/dotfiles"
+        state.mkdir(parents=True)
+        inventory = state / "managed-skills.tsv"
+        inventory.write_text("unrelated|.agents/skills\n")
+        files = {
+            ".local/state/dotfiles/skills.lock.tsv": b"unrelated|git|local|previous\n",
+            ".agents/skills/unrelated/SKILL.md": b"unchanged",
+            ".agents/skills/ego-browser/SKILL.md": b"app-owned",
+            ".agents/skills/serena/SKILL.md": b"outside this operation",
+            ".config/dotfiles/ego-lite.json": b'{"open":"https://example.org/"}',
+            ".config/chezmoi/chezmoi.toml": b"device profile",
+            ".config/opencode/AGENTS.md": b"my rules",
+        }
+        for relative, value in files.items():
+            path = self.home / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value)
+        self.area()
+        self.area()
+        for relative, value in files.items():
+            self.assertEqual((self.home / relative).read_bytes(), value, relative)
+        rows = inventory.read_text().splitlines()
+        self.assertIn("unrelated|.agents/skills", rows)
+        self.assertEqual(rows.count("ego-lite|.agents/skills"), 1)
+        self.assertFalse((self.home / ".agents/skills/tdd").exists())
+        (self.home / ".config/chezmoi/chezmoi.toml").unlink()
+        self.apply("windows" if WINDOWS else "macos", bundles="none")
+        self.assertTrue((self.home / ".agents/skills/ego-lite/SKILL.md").is_file())
+        self.area("-Incremental" if WINDOWS else "--incremental")
+        self.assertEqual(
+            (self.home / ".config/dotfiles/ego-lite.json").read_bytes(),
+            files[".config/dotfiles/ego-lite.json"],
+        )
+
+    def test_scoped_setup_rejects_ineligible_targets_before_writing(self):
+        options = (
+            [
+                ("-Role", "remote-compute"),
+                ("-WithoutAgents",),
+                ("-Starter", "pi"),
+                ("-SkipPixiCodex",),
+            ]
+            if WINDOWS
+            else [
+                ("--role", "remote-compute"),
+                ("--without-agents",),
+                ("--starter", "pi"),
+                ("--skip-pixi-codex",),
+            ]
+        )
+        for args in options:
+            with self.subTest(args=args):
+                self.area(*args, expected=1)
+                self.assertFalse(self.home.exists())
+        if not WINDOWS:
+            for platform in ("linux", "wsl"):
+                self.area(platform=platform, expected=1)
+                self.assertFalse(self.home.exists())
+
+    def test_scoped_setup_preserves_a_different_device_companion(self):
+        entry = self.home / ".minimax/skills/ego-lite/SKILL.md"
+        entry.parent.mkdir(parents=True)
+        entry.write_bytes(b"my own skill")
+        self.area(expected=1)
+        self.assertEqual(entry.read_bytes(), b"my own skill")
+        self.assertFalse((self.home / ".agents/skills/ego-lite").exists())
+        self.assertFalse(
+            (self.home / ".local/state/dotfiles/ego-lite.enabled").exists()
+        )
+
+    def test_scoped_setup_refuses_missing_skill_and_generated_collision(self):
+        state = self.home / ".local/state/dotfiles"
+        state.mkdir(parents=True)
+        generated = state / "generated-skills.tsv"
+        row = b"ego-lite|.agents/skills|generator\n"
+        generated.write_bytes(row)
+        self.area(expected=1)
+        self.assertEqual(generated.read_bytes(), row)
+        self.assertFalse((self.home / ".agents/skills/ego-lite").exists())
+        generated.unlink()
+        (self.library / "ego-lite/SKILL.md").unlink()
+        self.area(expected=1)
+        self.assertFalse((state / "ego-lite.enabled").exists())
+        self.assertFalse((self.home / ".agents/skills/ego-lite").exists())
+
     def test_desktop_config_and_skill_preserve_device_and_browser_files(self):
         browser = self.home / ".agents/skills/ego-browser/SKILL.md"
         browser.parent.mkdir(parents=True)
