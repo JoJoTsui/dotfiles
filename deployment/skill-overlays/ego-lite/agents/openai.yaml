@@ -1,6 +1,6 @@
 interface:
   display_name: "Ego Lite"
-  short_description: "Check Ego Lite or run a browser task"
+  short_description: "Check Ego Lite, reproduce a bug or verify a web app"
   icon_small: "./assets/composer-icon.png"
   icon_large: "./assets/logo.png"
   brand_color: "#1E90FF"

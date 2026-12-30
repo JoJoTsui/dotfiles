@@ -17,6 +17,15 @@ dotfiles-ego-lite install
 dotfiles-ego-lite open
 ```
 
+If the terminal cannot find the launcher, use its full path. Replace
+`status` with the desired action.
+
+| Shell | Command |
+| --- | --- |
+| PowerShell | `& "$env:USERPROFILE\.local\bin\dotfiles-ego-lite.cmd" status` |
+| CMD | `"%USERPROFILE%\.local\bin\dotfiles-ego-lite.cmd" status` |
+| macOS | `"$HOME/.local/bin/dotfiles-ego-lite" status` |
+
 `status` reports the GUI version, bundled helper and command found on PATH.
 It returns an error if the app or bundled helper is missing. `install` keeps
 an existing app, including a newer release. If an existing app lacks its
@@ -64,6 +73,12 @@ keeps its separate name, `ego-browser`. The deployment does not claim or
 prune that copy, register an MCP server or grant site access.
 
 The [shared skill library](AGENT_PAYLOAD.md#ownership-and-recovery) also
-publishes the companion to the Claude and MiniMax skill folders. A full
-apply without `desktop` prunes managed companion copies. Existing browser
-data, startup choices and the installed app remain on the device.
+publishes the companion to the Claude and MiniMax skill folders. For a
+development check, ask the agent on the computer running your app to
+`Use Ego Lite to open http://localhost:3000 in a new task Space. Test the menu at narrow and wide widths and report what changed.`
+Use the actual URL of your development server. Spaces can share logins.
+The companion leaves your existing tabs alone.
+
+A full apply without `desktop` prunes managed companion copies.
+Existing browser data, startup choices and the installed app remain
+on the device.
