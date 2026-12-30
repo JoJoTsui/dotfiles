@@ -1,5 +1,9 @@
 # Orca installation and handoff
 
+Use [collaboration setup](COLLABORATION_HOST.md) to prepare Magpie, Orca,
+ChatGPT and Feishu together. It automates the plugin, bot policy and
+binding steps below. Keep one receiver on Windows.
+
 Herdr remains the default until the operator switches a Run to Orca.
 Select the `desktop` bundle on a workstation to deploy
 [Orca terminal colors](#catppuccin-terminal-colors). The configuration step

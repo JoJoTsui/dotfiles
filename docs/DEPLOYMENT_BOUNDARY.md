@@ -36,7 +36,7 @@ session. Each resolves the same [stages](../deployment/stages.tsv).
   prerequisites and owned settings. It uses temporary Chezmoi data and
   keeps any existing device profile. The starter has no shared payload stage.
 - Windows `-Starter dot-mail` prepares Node, Bun and the frozen
-  `@openai/codex` package for [Dot mail](ORCA.md#send-a-task-to-dot-on-windows).
+  `@openai/codex` package for the [collaboration command](COLLABORATION_HOST.md).
   Its plan lists the package entry with no clients or public commands.
   It skips Chezmoi, client settings, launchers and agent receipts.
 - `--without-agents` excludes agents from a full or file-only run. The
@@ -59,6 +59,11 @@ session. Each resolves the same [stages](../deployment/stages.tsv).
   policies. Yazi also publishes its owned preview and theme files under
   AppData on Windows. A missing profile, invalid selection or unknown
   area stops the run before installation.
+
+The [collaboration installer](COLLABORATION_HOST.md) requires its own
+explicit command. Neither full nor incremental bootstrap selects the GUIs,
+local bot files or account pairing. The Windows `bind` action requires
+interactive confirmation.
 
 Use `--agents` or `--without-agents` on an incremental run to change agent
 selection for that invocation. Choose one. A full source initialization

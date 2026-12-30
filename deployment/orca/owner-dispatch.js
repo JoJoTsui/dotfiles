@@ -268,6 +268,17 @@ export async function register(ctx, run) {
     return config
   }
 
+  async function dotNode(signal) {
+    for (const bin of [".pixi/bin", ".local/share/dotfiles/starter/bin"]) {
+      const file = win32.join(process.env.USERPROFILE, bin, "node.exe")
+      if (!win32.isAbsolute(file) || signal?.aborted) return
+      try {
+        const version = await run(file, ["--version"], { windowsHide: true, timeout: 5000, signal })
+        if (Number(/^v(\d+)\.\d+\.\d+$/.exec(version.trim())?.[1]) >= 16) return file
+      } catch {}
+    }
+  }
+
   async function dotMail(context) {
     const turn = await ownerTurn(context)
     if (!turn) return dotInstructions
@@ -275,13 +286,14 @@ export async function register(ctx, run) {
     if (!parsed) return dotInstructions
     const { fallback, ...request } = parsed
     const config = await dotBinding()
-    const file = win32.join(process.env.USERPROFILE, ".pixi", "bin", "node.exe")
-    if (config.ownerSessionSha256 !== turn.config.ownerSessionSha256 || !win32.isAbsolute(file)) return dotUnavailable
+    if (config.ownerSessionSha256 !== turn.config.ownerSessionSha256) return dotUnavailable
     if (!validComputer(config.computer)) return dotUnavailable
     if ((request.host === "mac" || config.macComputer !== undefined) &&
         (!validComputer(config.macComputer) || config.macComputer.toLowerCase() === config.computer.toLowerCase())) {
       return "Mac Dot email unavailable."
     }
+    const file = await dotNode(context.signal)
+    if (!file) return dotResult(request, "unavailable")
     let worker
     if (request.op === "send") {
       request.receipt = await reserveDM(turn.userID)

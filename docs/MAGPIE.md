@@ -1157,12 +1157,16 @@ that is not a directory is still the device's own file after the refusal.
 
 ## Other platforms
 
-The native Windows adapter plans and installs the pinned Magpie CLI by default,
+Windows bootstrap plans and installs the pinned Magpie CLI by default,
 but does not start or wire a gateway, configure providers, or migrate clients.
 The Unix engine and catalogs stay out of the Windows home, and
 `dotfiles-magpie` is unavailable there. Claude Code and Pi retain their
 device-owned endpoints and models. The Windows CLI changes have not yet passed
 PowerShell or native Windows verification; see `docs/WINDOWS_DEPLOYMENT.md`.
+
+The separate [Windows collaboration command](COLLABORATION_HOST.md#windows-x64)
+adds the desktop app and checks a local gateway for Orca. It leaves an
+existing CLI process and Windows startup settings alone.
 
 ## The command
 

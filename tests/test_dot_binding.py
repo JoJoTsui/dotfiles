@@ -20,12 +20,17 @@ class DotBindingTests(unittest.TestCase):
         cls.addClassCleanup(tools.cleanup)
         cls.source = Path(tools.name)
         shutil.copyfile(SOURCE / "bind-dot-mail.ps1", cls.source / "bind-dot-mail.ps1")
+        shutil.copyfile(SOURCE / "dot-node.ps1", cls.source / "dot-node.ps1")
         (cls.source / "dot-mail.mjs").write_bytes(b"offline helper")
         (cls.source / "owner-dispatch.js").write_bytes(b"current plugin")
         fake = cls.source / "node.cs"
         fake.write_text("""using System;
 class Node {
     static int Main(string[] args) {
+        if (args.Length == 1 && args[0] == "--version") {
+            Console.WriteLine("v26.15.0");
+            return 0;
+        }
         if (args.Length != 2 || args[0] != Environment.GetEnvironmentVariable("HELPER")
             || args[1] != "--profile") return 2;
         Console.WriteLine(Environment.GetEnvironmentVariable("REPLY"));
@@ -116,6 +121,27 @@ class Node {
         rerun = self.bind()
         self.assertEqual(rerun.returncode, 0, rerun.stderr)
         self.assertEqual(self.installed(), installed)
+
+    def test_bind_with_only_the_starter_node(self):
+        starter = self.home / ".local/share/dotfiles/starter/bin/node.exe"
+        starter.parent.mkdir(parents=True)
+        (self.home / ".pixi/bin/node.exe").rename(starter)
+        result = self.bind()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.binding.read_bytes())["gmailSha256"], "b" * 64)
+        self.assertFalse((self.home / ".pixi/bin/node.exe").exists())
+
+    def test_unusable_shared_node_does_not_hide_the_working_starter(self):
+        shared = self.home / ".pixi/bin/node.exe"
+        starter = self.home / ".local/share/dotfiles/starter/bin/node.exe"
+        starter.parent.mkdir(parents=True)
+        shared.rename(starter)
+        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/tar.exe", shared)
+        before = shared.read_bytes()
+        result = self.bind()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(shared.read_bytes(), before)
+        self.assertTrue(self.binding.is_file())
 
     def assert_refused(self, **params):
         before = self.installed()

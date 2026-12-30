@@ -81,6 +81,8 @@ $upgradePlugin = $pluginHash -ne (Get-FileHash -LiteralPath $pluginSource).Hash
 if ($upgradePlugin -and $pluginHash -notin @(
     '04f070e445625ad1c951c5ed037fb6a688d290af1990c11ee4ed12178fd5086e'
     '793e7ce52139a75f54033e9b2d8790f8df78a360c76a187732a71c53e317b2c7'
+    'c5bb68bbf90789d69ca646795632a91747fffcea0dc74c6df1021551b0514822'
+    'a5fbdb4c09e4507ca04cfd1323b2ad1b9e2a3b9faf89f98bc55ecb62d0ecab22'
 )) {
     throw 'Review the existing owner-dispatch.js before upgrading it.'
 }
@@ -92,7 +94,8 @@ if ($upgradeHelper -and $installedHash -ne $previousHelperHash) {
     throw 'Review the existing dot-mail.mjs before replacing it.'
 }
 
-$node = Join-Path $env:USERPROFILE '.pixi\bin\node.exe'
+$node = & "$PSScriptRoot\dot-node.ps1"
+if (!$node) { throw 'Dot mail requires a working managed Node runtime. Run collaboration.ps1 -Action install.' }
 try { $profileJson = (& $node $source --profile 2>$null) -join [Environment]::NewLine }
 catch { throw 'Cannot verify the Gmail profile for Dot mail.' }
 if ($LASTEXITCODE -ne 0 -or $profileJson -cnotmatch '^\s*\{\s*"gmailSha256"\s*:\s*"([0-9a-f]{64})"\s*\}\s*\z') {

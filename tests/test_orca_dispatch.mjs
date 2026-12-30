@@ -41,6 +41,7 @@ async function fixture(t, line) {
   const tools = new Map()
   let prompt
   const calls = []
+  const nodeVersions = new Map()
   const replies = {
     "repo list": { repos: [{ id: "repo-id", kind: "git" }, { id: "other", kind: "folder" }] },
     "agent list": { agents: [chat], truncated: false },
@@ -64,8 +65,12 @@ async function fixture(t, line) {
     },
     tool: { transform: edit => edit({ add: tool => tools.set(tool.name, tool) }) },
   }, async (file, args, options, stdin) => {
+    if (file.endsWith("\\node.exe") && args[0] === "--version") {
+      assert.equal(stdin, undefined)
+      return nodeVersions.get(file) ?? process.version
+    }
     calls.push({ file, args, options, stdin })
-    const reply = file === orca ? replies[args.slice(0, 2).join(" ")] : file === node ? replies.dot : replies.ssh
+    const reply = file === orca ? replies[args.slice(0, 2).join(" ")] : file.endsWith("\\node.exe") ? replies.dot : replies.ssh
     const result = typeof reply === "function" ? await reply() : reply
     if (result instanceof Error) throw result
     if (file !== orca) return result
@@ -74,7 +79,7 @@ async function fixture(t, line) {
   const admit = () => prompt({ sessionID: executor.sessionID, messageID: user.id })
   await admit()
   const dispatch = (context = executor) => tools.get("dispatch_prompt").execute({}, context)
-  return { tools, calls, replies, folder, config, user, history, dispatch, admit }
+  return { tools, calls, nodeVersions, replies, folder, config, user, history, dispatch, admit }
 }
 
 async function dot(t, line = "send dot windows inspect") {
@@ -108,6 +113,44 @@ test("the owner sends one literal Windows Dot task on stdin and receives an emai
   assert.deepEqual(args, [join(folder, "dot-mail.mjs")])
   assert.deepEqual(options, { windowsHide: true, timeout: 210000, signal })
   assert.deepEqual(JSON.parse(stdin), { op: "send", receipt: "e0e86d31a2aa85b9", host: "windows", task })
+})
+
+test("Dot uses the private starter Node on a fresh Windows host", { skip: process.platform !== "win32" }, async t => {
+  const { folder, calls, mail, nodeVersions } = await dot(t)
+  const before = process.env.USERPROFILE
+  t.after(() => { process.env.USERPROFILE = before })
+  process.env.USERPROFILE = folder
+  nodeVersions.set(join(folder, ".pixi/bin/node.exe"), "")
+  const bin = join(folder, ".local/share/dotfiles/starter/bin")
+  await mkdir(bin, { recursive: true })
+  await writeFile(join(bin, "node.exe"), "")
+  assert.match((await mail()).content, /email submitted/i)
+  assert.deepEqual(calls.map(call => call.file), [join(bin, "node.exe")])
+})
+
+test("Dot skips a broken shared runtime before the only mail submission", { skip: process.platform !== "win32" }, async t => {
+  const { folder, calls, mail, nodeVersions } = await dot(t)
+  const before = process.env.USERPROFILE
+  t.after(() => { process.env.USERPROFILE = before })
+  process.env.USERPROFILE = folder
+  const shared = join(folder, ".pixi/bin/node.exe")
+  const starter = join(folder, ".local/share/dotfiles/starter/bin/node.exe")
+  for (const file of [shared, starter]) {
+    await mkdir(join(file, ".."), { recursive: true })
+    await writeFile(file, "")
+  }
+  nodeVersions.set(shared, "bsdtar 3.7.1")
+  assert.match((await mail()).content, /email submitted/i)
+  assert.deepEqual(calls.map(call => call.file), [starter])
+})
+
+test("an unusable runtime never receives the task and never reserves or dispatches it", async t => {
+  const { nodeVersions, mail, folder, calls } = await dot(t, "send dot fallback orca dispatch-proof-win inspect")
+  nodeVersions.set(node, "v12.0.0")
+  nodeVersions.set("C:\\Test Owner\\.local\\share\\dotfiles\\starter\\bin\\node.exe", "not node")
+  assert.match((await mail()).content, /unavailable.*which idle/i)
+  assert.deepEqual(calls, [])
+  assert.ok(!(await readdir(folder)).includes("dispatch-receipts"))
 })
 
 test("Orca's idle notice before the reminder preserves only the new owner DM", async t => {

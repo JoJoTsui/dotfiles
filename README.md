@@ -338,7 +338,9 @@ sessions without a pair can also use
 [one-shot consultation](docs/MAGPIE.md#one-shot-consultation).
 
 The gateway step runs by default on macOS, Linux, and WSL. Use `--no-magpie`
-or `DOTFILES_MAGPIE=false` to skip it. Native Windows installs the CLI only.
+or `DOTFILES_MAGPIE=false` to skip it. Windows bootstrap installs the CLI.
+The [collaboration command](docs/COLLABORATION_HOST.md#windows-x64)
+adds the Windows GUI on request.
 Use `dotfiles-magpie status` for current model routes. Each provider row in
 [deployment/magpie/providers.tsv](deployment/magpie/providers.tsv) has an
 `enabled` switch: `no` disables the provider in Magpie and hides all of its

@@ -8,6 +8,11 @@ saved selection. See [reapplying a device](NEW_HOST_SETUP.md#reapply-this-device
 for full and scoped refreshes. Inside WSL use `bash bootstrap.sh` and the
 distribution's own home.
 
+For [Feishu, Dot and Orca collaboration](COLLABORATION_HOST.md), preview
+`.\deployment\collaboration.ps1 -Action plan`. The opt-in command installs
+the Magpie GUI first. It uses `-Starter dot-mail` if the local Gmail
+transport is missing. This package-only step preserves Codex settings.
+
 Run the user-scoped boundary from Windows PowerShell 5.1 or newer:
 
 ```powershell
@@ -281,6 +286,9 @@ the search/daemon/AI child overrides, is disabled to prevent native-home logs.
 [Pinned native import mapping](https://github.com/atuinsh/atuin/blob/v18.23.0/crates/atuin-client/src/import/nu_histdb.rs).
 
 ## The pinned Magpie CLI on native Windows
+
+For the desktop app, use the separate
+[collaboration command](COLLABORATION_HOST.md#windows-x64).
 
 A full native Windows deployment installs the pinned Magpie CLI. The shared
 release catalog `deployment/magpie/releases.tsv` owns the version every

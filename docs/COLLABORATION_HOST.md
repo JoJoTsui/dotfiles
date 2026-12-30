@@ -1,0 +1,128 @@
+# Feishu, Dot and Orca
+
+Use the Windows PC as the only Feishu receiver. Its local Orca bot sends
+work to ChatGPT Dot by default. Dot can use the Windows PC or a Mac you
+select. Worker status and direct prompts stay with the Windows bot.
+
+Choose collaboration separately from bootstrap and the `desktop` bundle.
+Run the command from the checkout as the signed-in user. It leaves the
+saved deployment profile intact and keeps one Feishu receiver.
+
+## Windows x64
+
+Use Windows PowerShell 5.1. Preview the order or install missing parts.
+
+```powershell
+.\deployment\collaboration.ps1 -Action plan
+.\deployment\collaboration.ps1 -Action install
+```
+
+On a configured PC, `install` checks the existing setup and fills gaps.
+Keep the current Magpie gateway running. On a new PC, follow any `Pending`
+message, finish the corresponding step below and run `install` again.
+
+| Order | Application | What Windows checks |
+| --- | --- | --- |
+| 1 | [Magpie GUI](https://github.com/yetone/magpie-releases/releases/tag/v0.1.7905) | The x64 desktop executable under `%LOCALAPPDATA%\Programs\magpie` and a per-user Start Menu shortcut. The pinned SHA-256 comes from the publisher's signed manifest. This release has no Windows Authenticode signature. |
+| 2 | [Orca](ORCA.md#native-windows-x86_64-gui) | The managed installation, matching desktop and bundled CLI. An existing installation without a receipt needs review. |
+| 3 | [ChatGPT Desktop](https://apps.microsoft.com/detail/9plm9xgg6vks) | The [new desktop app](https://help.openai.com/en/articles/20001276-moving-to-the-new-chatgpt-desktop-app), Store ID `9PLM9XGG6VKS`, package `OpenAI.Codex`. |
+| 4 | Feishu | The signed x64 application under `%LOCALAPPDATA%\Feishu`. WinGet package `ByteDance.Feishu` supplies a missing copy. |
+
+Install Windows App Installer if WinGet is missing. Review any Store or
+installer agreements on this computer. The command leaves Windows startup,
+running apps, credentials and sessions under your control.
+
+After the GUIs, setup reuses OpenCode, Node and the managed Codex app
+server. On a new host it runs the [OpenCode starter](NEW_HOST_SETUP.md#start-with-one-client)
+and the Windows `-Starter dot-mail` package step as needed. The latter
+provides Gmail access through the Codex app server. It selects no Codex
+agent, installs no public Codex launcher and makes no model request.
+The setup and mail helper probe the shared Node executable first. If it
+is missing or incompatible, they use the starter runtime. Only the selected
+runtime receives the task.
+
+## First Windows setup
+
+1. **Magpie.** Use one gateway on `127.0.0.1:3425`. On a new PC open
+   Magpie from Start, sign in to MiniMax China and enable `DeepSeek-Flash`.
+   If the CLI already serves this port, leave it running. To switch later,
+   finish active work and stop the CLI through its existing owner before
+   opening the GUI. Run `install` again. The [OpenCode plugin](../deployment/orca/orca-minimax.js)
+   selects **MiniMax via Magpie / DeepSeek V4.1 Flash 1214** at **Max**
+   for new structured Orca chats. Standalone OpenCode keeps its defaults.
+2. **Orca.** [Create or confirm Feishu Dispatch](ORCA.md#prepare-the-windows-bot)
+   in local Orca. Set **Only you** and **Ask for approval**. Use the
+   default `~/.orca/bots/feishu-dispatch` folder. Rerun `install` to add
+   the [bot permissions](../deployment/orca/feishu-dispatch.opencode.jsonc),
+   [routing instructions](../deployment/collaboration/dispatch.md) and
+   [`/dot` draft command](ORCA.md#draft-a-message-for-chatgpt-dot).
+   Refresh Orca's agent list if needed. If it cannot find OpenCode, set
+   its custom command under **Settings → Agents** to the full path of
+   `~/.local/bin/opencode.cmd`. Select OpenCode, the MiniMax model and
+   Max in the bot and its chat before the first message.
+3. **Feishu.** [Pair one app](ORCA.md#pair-one-existing-feishu-app)
+   directly in Orca after confirming there is no other receiver. Keep it
+   out of groups. **Only you** checks the sender, so even your own group
+   mention could trigger work. Send one harmless private DM, then
+   [identify its OpenCode session](ORCA.md#bind-the-owner-conversation).
+   Use the `ses_` identifier for that DM. Never paste an app secret into a
+   shell or commit one to the repo.
+4. **ChatGPT.** [Connect the Windows computer to Dot](ORCA.md#send-a-task-to-dot-on-windows).
+   Note its exact name and your Dot's email. Connect Gmail for the ChatGPT
+   account in Codex. The first bind checks the Gmail profile without sending
+   mail. Dot tasks travel through that mailbox.
+5. **Bind once.** Have the Windows OpenSSH client and your reviewed
+   loopback SSH route to Herdr ready. Return to the checkout and run the
+   interactive command. Confirm the private pairing, then enter the DM
+   session ID, `user@127.0.0.1`, forwarded port, Dot address and Windows
+   computer name when asked. Leave the Mac name blank until it is connected.
+
+```powershell
+.\deployment\collaboration.ps1 -Action bind
+.\deployment\collaboration.ps1 -Action status
+```
+
+First bind sets the model for **Feishu Dispatch**. It installs the
+[owner tools](ORCA.md#bind-the-owner-conversation) and keeps the session
+fingerprint, SSH route, mail binding and receipts on this PC. Keep those
+files private. Preserve receipts across updates to prevent repeated sends.
+For an existing bot, `install` leaves personal Soul content intact. If a
+local configuration differs, review the indicated file before continuing.
+
+An older `owner-dispatch.js` may only know the shared Pixi Node path.
+Setup keeps that version while the shared Node works. If setup flags
+the plugin after switching to the starter runtime, review the file and
+back up the bot's `.opencode` directory locally. Run only the
+[`bind-dot-mail.ps1` step](ORCA.md#send-a-task-to-dot-on-windows) with
+the same Dot address and Windows computer name. It can upgrade a known
+plugin while preserving existing receipts and Mac selection. A locally
+modified plugin needs manual review. Run `-Action status` again.
+
+## Check and use the route
+
+`plan` works offline. `status` checks local prerequisites without installing,
+binding, sending a message or contacting Herdr. Exit `0` means the requested
+checks passed. Exit `2` means a step is pending. Exit `1` means the command
+stopped on a missing or incompatible component or another error.
+
+On Windows, `status` checks local Orca, the model catalog, one Feishu or
+Lark link on the bot, OpenSSH Client and the installed bindings.
+Check **Only you**, **Ask for approval**, the
+chat's selected model and sign-ins in the apps. To verify delivery, follow
+the [private DM check](ORCA.md#pair-one-existing-feishu-app) and compare a
+read-only Dot result with the selected computer.
+
+| Private message | Result |
+| --- | --- |
+| `send dot windows Check local Orca status` | Ask Dot to use the Windows computer. Windows is also the default for ordinary work. |
+| `mac Review the project README` | Use only the connected Mac. |
+| `Which Orca workers are idle?` | List local workers without sending a task to Dot. |
+| `Summarize running T9K agents` | Get a fresh Herdr session report through the Windows SSH route. |
+| `prompt orca "Repo tests" Summarize the failing test` | Send one prompt to that named idle worker. |
+| `send dot fallback orca my-branch Run the tests` | Allow only that idle worker after Dot confirms it took no action. |
+
+For slow mail, use `dot status <receipt>`. Timeouts and pending approvals
+never authorize a second dispatch. `/dot` only drafts. Windows approvals
+still cover ordinary shell commands and file edits. See the
+[dispatch examples](ORCA.md#dispatch-without-feishu-buttons) for worker
+targets, safeguards and receipt handling.
