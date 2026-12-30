@@ -143,7 +143,8 @@ find an existing app and `dotfiles-ego-lite install` to add a missing one.
 
 For a Windows x64 dispatcher or an Apple silicon Mac connected to Dot,
 follow [Feishu, Dot and Orca](COLLABORATION_HOST.md). The separate
-collaboration command also works on machines without the `desktop` bundle.
+collaboration command prepares Ego Lite support even without `desktop`.
+Add `-WithEgoLite` or `--with-ego-lite` to include the GUI.
 
 Use `--apply-only` to apply and validate files without installing tools or
 agents. Normal bootstrap installs pinned common tools and selected agents.

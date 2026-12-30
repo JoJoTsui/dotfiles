@@ -66,6 +66,11 @@ class CompanionTests(unittest.TestCase):
         self.assertEqual(offsets, sorted(offsets))
         self.assertIn("Windows", plan)
         self.assertIn("Dot", plan)
+        self.assertIn("Ego Lite", plan)
+        self.assertIn("--with-ego-lite", plan)
+        self.assertIn(
+            "install or reuse", self.invoke("plan", "--with-ego-lite").lower()
+        )
         for args in ((), ("update",), ("plan", "--install")):
             self.assertIn("usage", self.invoke(*args, expected=1))
         self.assertEqual(list(self.root.iterdir()), [])
@@ -184,7 +189,25 @@ esac
         self.command("bin/file", 'echo "Mach-O executable ${ARCH:-arm64}"')
         self.command(
             "bootstrap.sh",
-            """
+            r"""
+if [[ "$*" == "--area ego-lite" ]]; then
+    echo support >> ego-events
+    [[ -z ${FAIL_SUPPORT:-} ]] || exit 1
+    cd "$HOME"
+    mkdir -p .local/bin .local/lib/dotfiles .config/dotfiles
+    touch .config/dotfiles/ego-lite.json .local/lib/dotfiles/{ego_lite,ego_native}.py
+    for root in .agents .claude .minimax; do
+        mkdir -p "$root/skills/ego-lite"
+        touch "$root/skills/ego-lite/SKILL.md"
+    done
+    cat > .local/bin/dotfiles-ego-lite <<'LAUNCHER'
+#!/bin/bash
+echo "$*" >> "$HOME/../ego-events"
+[[ -z ${NO_GUI:-} ]]
+LAUNCHER
+    chmod +x .local/bin/dotfiles-ego-lite
+    exit 0
+fi
 [[ "$*" == "--starter opencode" ]]
 echo opencode >> installs
 mkdir -p "$HOME/.local/bin"
@@ -207,6 +230,42 @@ printf '\\n%s' "${HTTP_STATUS:-200}"
         )
         if jq := shutil.which("jq"):
             self.command("bin/jq", f'exec {shlex.quote(Path(jq).as_posix())} "$@"')
+
+    def test_ego_support_without_gui_and_explicit_gui_actions(self):
+        self.app_tools()
+        log = self.root / "ego-events"
+        self.env["OFFLINE"] = "1"
+        self.invoke("install", expected=2)
+        self.invoke("status", expected=2)
+        self.assertEqual(log.read_text().splitlines(), ["support"])
+        self.invoke("install", "--with-ego-lite", expected=2)
+        self.env["NO_GUI"] = "1"
+        self.invoke("status", "--with-ego-lite", expected=2)
+        self.assertEqual(
+            log.read_text().splitlines(), ["support", "support", "install", "status"]
+        )
+        self.invoke("install", "--with-ego-lite", expected=1)
+        self.env["FAIL_SUPPORT"] = "1"
+        self.invoke("install", "--with-ego-lite", expected=1)
+        self.assertEqual(
+            log.read_text().splitlines()[-3:], ["support", "install", "support"]
+        )
+        self.assertFalse((self.root / "unexpected").exists())
+
+    @unittest.skipIf(os.name == "nt", "requires native directory symlinks")
+    def test_ego_status_never_runs_a_launcher_under_a_linked_directory(self):
+        self.app_tools()
+        self.env["OFFLINE"] = "1"
+        self.invoke("install", expected=2)
+        directory = self.home / ".local/bin"
+        external = self.root / "external"
+        directory.rename(external)
+        directory.symlink_to(external, target_is_directory=True)
+        report = self.invoke("status", "--with-ego-lite", expected=2)
+        events = (self.root / "ego-events").read_text().splitlines()
+        self.assertEqual(events, ["support"])
+        self.assertIn("Ego Lite", report)
+        self.assertTrue(directory.is_symlink())
 
     def test_interrupted_install_resumes_with_only_the_missing_casks(self):
         self.app_tools()

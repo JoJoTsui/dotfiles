@@ -15,11 +15,16 @@ Git or a prepared [offline library](AGENT_PAYLOAD.md#choose-a-skill).
 | --- | --- | --- |
 | Only Ego Lite support | `.\bootstrap.ps1 -Area ego-lite` | `bash bootstrap.sh --area ego-lite` |
 | Full workstation | Include `desktop` in `-Bundles` | Include `desktop` in `--bundles` |
+| [Collaboration](COLLABORATION_HOST.md) | `.\deployment\collaboration.ps1 -Action install` | `bash deployment/collaboration.sh install` on Apple silicon |
 
 Each path supplies the launcher, create-only settings and the `ego-lite`
 companion when shared skills are enabled. The standalone area works on a
 fresh machine. Add `-Plan` or `--plan` to preview it. Rerun it to refresh
 the files without changing your saved profile, other skills or client settings.
+
+For collaboration with the GUI, append `-WithEgoLite` on Windows or
+`--with-ego-lite` on Mac to the install command. Otherwise use the separate
+installer below.
 
 ## Install or reuse the app
 
@@ -97,8 +102,8 @@ The companion leaves your existing tabs alone.
 ## Keep or remove the companion
 
 A full apply without `desktop` prunes copies supplied only by that bundle.
-The standalone area creates
-`~/.local/state/dotfiles/ego-lite.enabled` to keep its companion through
+The standalone area and collaboration create
+`~/.local/state/dotfiles/ego-lite.enabled` to keep their companion through
 that apply. To return to bundle selection, remove just this marker and
 run a full apply with shared skills enabled. The app, profiles and
 launcher settings stay on the device.

@@ -8,6 +8,12 @@ Choose collaboration separately from bootstrap and the `desktop` bundle.
 Run the commands from the checkout as the signed-in user. Neither command
 changes the saved deployment profile or starts a second receiver.
 
+Both installers prepare the [Ego Lite launcher, settings and agent skill](EGO_LITE.md)
+after Feishu. Git fetches the pinned skill. The launcher needs Python 3.
+Add the GUI option below to install a missing browser or reuse an existing
+one. The option also works with `plan` and `status`. Only `install` can
+change browser files. Complete onboarding and choose any imports in the app yourself.
+
 ## Windows x64
 
 Use Windows PowerShell 5.1. Preview the order or install missing parts.
@@ -15,6 +21,13 @@ Use Windows PowerShell 5.1. Preview the order or install missing parts.
 ```powershell
 .\deployment\collaboration.ps1 -Action plan
 .\deployment\collaboration.ps1 -Action install
+```
+
+To include the browser, run the following command instead. Windows may
+ask for administrator approval for the Citro Labs installer.
+
+```powershell
+.\deployment\collaboration.ps1 -Action install -WithEgoLite
 ```
 
 On a configured PC, `install` checks the existing setup and fills gaps.
@@ -110,6 +123,9 @@ bash deployment/collaboration.sh install
 bash deployment/collaboration.sh status
 ```
 
+To include the browser, use `bash deployment/collaboration.sh install --with-ego-lite`.
+Intel Macs can use the [standalone Ego Lite area](EGO_LITE.md#prepare-the-launcher-and-skill).
+
 The Mac command checks or installs [Magpie](https://formulae.brew.sh/cask/magpie),
 [Orca](ORCA.md#headless-linux-x86_64-and-apple-silicon-macos),
 [ChatGPT](https://formulae.brew.sh/cask/chatgpt) and
@@ -138,6 +154,13 @@ Check **Only you**, **Ask for approval**, the
 chat's selected model and sign-ins in the apps. To verify delivery, follow
 the [private DM check](ORCA.md#pair-one-existing-feishu-app) and compare a
 read-only Dot result with the selected computer.
+
+By default, `status` checks the Ego Lite support files. With the GUI
+option it also checks the installed app and bundled `ego-browser`.
+For a development task, name Ego Lite, the computer and the project URL.
+For example, send `mac Use Ego Lite to check the navigation at http://localhost:3000`
+only when the project runs on that Mac. The selected computer needs its
+own browser and access. The Windows dispatcher keeps its current permissions.
 
 | Private message | Result |
 | --- | --- |

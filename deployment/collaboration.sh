@@ -10,9 +10,11 @@ pending() {
 }
 result=0
 action=${1:-}
-case "$#:$action" in
-    1:plan | 1:install | 1:status) ;;
-    *) fail 'usage: bash deployment/collaboration.sh {plan|install|status}' ;;
+with_ego_lite=false
+case "$#:$action:${2:-}" in
+    1:plan: | 1:install: | 1:status:) ;;
+    2:plan:--with-ego-lite | 2:install:--with-ego-lite | 2:status:--with-ego-lite) with_ego_lite=true ;;
+    *) fail 'usage: bash deployment/collaboration.sh {plan|install|status} [--with-ego-lite]' ;;
 esac
 
 if [ "$action" != plan ]; then
@@ -105,6 +107,12 @@ application ChatGPT.app chatgpt com.openai.codex
 application Feishu.app feishu com.bytedance.lark com.electron.lark
 
 if [ "$action" = plan ]; then
+    printf '%s\n' 'Prepare the Ego Lite launcher, settings and companion skill.'
+    if "$with_ego_lite"; then
+        printf '%s\n' 'Install or reuse the Ego Lite GUI and check its bundled ego-browser.'
+    else
+        printf '%s\n' 'Add --with-ego-lite to include the GUI.'
+    fi
     printf '%s\n' \
         'Reuse OpenCode or run bash bootstrap.sh --starter opencode.' \
         'Add orca-minimax.js for Orca structured chats. Preserve different files.' \
@@ -112,6 +120,39 @@ if [ "$action" = plan ]; then
         'Confirm sign-ins and Dot access separately. Windows remains the only receiver.'
     exit 0
 fi
+
+ego_lite() {
+    local launcher="$HOME/.local/bin/dotfiles-ego-lite" path
+    if [ "$action" = install ]; then
+        bash "$DEPLOY_SOURCE/bootstrap.sh" --area ego-lite || fail 'cannot prepare Ego Lite support'
+    fi
+    for path in "$launcher" "$HOME/.config/dotfiles/ego-lite.json" \
+        "$HOME/.local/lib/dotfiles/"{ego_lite,ego_native}.py \
+        "$HOME"/{.agents,.claude,.minimax}/skills/ego-lite/SKILL.md; do
+        if [ ! -f "$path" ]; then
+            pending "Check Ego Lite support at $path and rerun install"
+            return
+        fi
+        while [ "$path" != "$HOME" ]; do
+            if [ -L "$path" ]; then
+                pending "Review the linked Ego Lite path at $path"
+                return
+            fi
+            path=${path%/*}
+        done
+    done
+    if [ ! -x "$launcher" ]; then
+        pending "Check execute permissions on $launcher"
+    elif "$with_ego_lite"; then
+        if ! "$launcher" "$action"; then
+            if [ "$action" = install ]; then fail 'check Python, Ego Lite and its bundled ego-browser'; fi
+            pending 'Check Python and Ego Lite. Use install --with-ego-lite to add a missing app.'
+        fi
+    else
+        printf '%s\n' 'Ego Lite support files present. Use --with-ego-lite to include the GUI.'
+    fi
+}
+ego_lite
 
 opencode_path() {
     local path

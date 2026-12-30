@@ -1,22 +1,30 @@
 [CmdletBinding()]
-param([ValidateSet('plan', 'install', 'status', 'bind')][string]$Action = 'plan')
+param(
+    [ValidateSet('plan', 'install', 'status', 'bind')][string]$Action = 'plan',
+    [switch]$WithEgoLite
+)
 
 $ErrorActionPreference = 'Stop'
+$Action = $Action.ToLowerInvariant()
+if ($WithEgoLite -and $Action -eq 'bind') { throw 'Use -WithEgoLite with plan, install or status.' }
 if ($Action -eq 'plan') {
-    @'
+    $browser = if ($WithEgoLite) { 'Install or reuse the Ego Lite GUI and check its bundled ego-browser.' }
+               else { 'Add -WithEgoLite to install or reuse the GUI.' }
+    @"
 Windows x64 collaboration (current account only)
 1. Magpie GUI (per-user application and Start Menu shortcut)
 2. Orca desktop and matching bundled CLI
 3. ChatGPT desktop with Dot (Microsoft Store)
 4. Feishu (ByteDance.Feishu)
-5. OpenCode and the Dot mail transport (Node and the Bun-managed Codex app server)
-6. MiniMax DeepSeek 1214 Max for new Orca OpenCode chats and Feishu Dispatch
-7. One private Feishu receiver, Dot first, Windows by default, optional Mac
+5. Ego Lite launcher, settings and companion skill. $browser
+6. OpenCode and the Dot mail transport (Node and the Bun-managed Codex app server)
+7. MiniMax DeepSeek 1214 Max for new Orca OpenCode chats and Feishu Dispatch
+8. One private Feishu receiver, Dot first, Windows by default, optional Mac
 
 Run -Action install to add missing parts. Complete sign-ins on this device.
 Run -Action bind after private pairing. Check local readiness with -Action status.
 No startup changes, account imports, test messages or second receiver.
-'@
+"@
     exit 0
 }
 
@@ -128,6 +136,30 @@ foreach ($path in $account, $env:LOCALAPPDATA, $env:APPDATA) { Assert-Collaborat
 $install = $Action -eq 'install'
 . (Join-Path $PSScriptRoot 'collaboration\windows-apps.ps1')
 Invoke-CollaborationApps -Install:$install
+
+if ($Action -ne 'bind') {
+    if ($install) {
+        & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File "$PSScriptRoot\..\bootstrap.ps1" -Area ego-lite
+        if ($LASTEXITCODE) { throw 'Cannot prepare Ego Lite support. Check the bootstrap diagnostic.' }
+    }
+    $launcher = Join-Path $account '.local\bin\dotfiles-ego-lite.cmd'
+    foreach ($file in $launcher, "$account\.config\dotfiles\ego-lite.json",
+        "$account\.local\lib\dotfiles\ego_lite.py", "$account\.local\lib\dotfiles\ego_native.py",
+        "$account\.agents\skills\ego-lite\SKILL.md", "$account\.claude\skills\ego-lite\SKILL.md",
+        "$account\.minimax\skills\ego-lite\SKILL.md") {
+        Assert-CollaborationPath $file $account
+        if (![IO.File]::Exists($file)) { Wait-ForSetup "Missing Ego Lite support at $file. Run -Action install." }
+    }
+    if ($WithEgoLite) {
+        & $launcher $Action
+        if ($LASTEXITCODE) {
+            if ($install) { throw 'Ego Lite setup failed. Check Python, the app and its bundled ego-browser.' }
+            Wait-ForSetup 'Check Python and the Ego Lite GUI. Use -Action install -WithEgoLite to add a missing app.'
+        }
+    } else {
+        Write-Output 'Ego Lite support files present. Use -WithEgoLite to include the GUI.'
+    }
+}
 
 $openCode = Join-Path $account '.local\bin\opencode.cmd'
 $packages = Join-Path $account '.bun\managed\codex\node_modules\@openai'

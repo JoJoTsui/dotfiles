@@ -78,7 +78,10 @@ Choose [Feishu, Dot and Orca collaboration](docs/COLLABORATION_HOST.md)
 separately. Run `.\deployment\collaboration.ps1 -Action install` on
 Windows x64 or `bash deployment/collaboration.sh install` on an Apple
 silicon Mac. Each command prepares Magpie GUI first, then Orca, ChatGPT
-and Feishu. Windows receives the private DMs.
+and Feishu. Windows receives the private DMs. Both commands also prepare
+Ego Lite support. Add `-WithEgoLite` on Windows or `--with-ego-lite` on
+Mac to install or reuse the browser during setup. To set up just the
+launcher and skill, use the [Ego Lite area](docs/EGO_LITE.md#prepare-the-launcher-and-skill).
 
 Use `--apply-only` for configuration validation. Follow the
 [new-host setup guide](docs/NEW_HOST_SETUP.md) for installation, activation,

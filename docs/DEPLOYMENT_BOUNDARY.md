@@ -71,7 +71,8 @@ The [collaboration installers](COLLABORATION_HOST.md) require their own
 explicit command. Neither full nor incremental bootstrap selects the GUIs,
 local bot files or account pairing. The Windows `bind` action requires
 interactive confirmation. The Mac command prepares a second Dot computer
-and leaves the Feishu listener on Windows.
+and leaves the Feishu listener on Windows. Collaboration calls the Ego
+Lite area before pairing. Only the explicit GUI option invokes its installer.
 
 Use `--agents` or `--without-agents` on an incremental run to change agent
 selection for that invocation. Choose one. A full source initialization

@@ -71,6 +71,7 @@ class App {
         shutil.copyfile(ROOT / "deployment/collaboration.ps1", self.script)
         shutil.copytree(ROOT / "deployment/orca", self.source / "orca")
         self.events = root / "events.txt"
+        self.ego_events = root / "ego-events.txt"
         (root / "node-fixture.exe").write_bytes(self.fake)
         self.env = dict(
             os.environ,
@@ -79,6 +80,7 @@ class App {
             LOCALAPPDATA=str(self.home / "AppData/Local"),
             APPDATA=str(self.home / "AppData/Roaming"),
             EXAMPLE=str(self.events),
+            EGO_EVENTS=str(self.ego_events),
             PROCESSOR_ARCHITECTURE="AMD64",
         )
         for key in ("DEPLOY_HOME", "DOTFILES_HOME", "PROCESSOR_ARCHITEW6432"):
@@ -112,7 +114,9 @@ function Read-Host {
         default { return 'paired' }
     }
 }
-& "$PSScriptRoot/deployment/collaboration.ps1" -Action $Action
+$arguments = @{}
+if ($env:REQUEST_GUI) { $arguments.WithEgoLite = $true }
+& "$PSScriptRoot/deployment/collaboration.ps1" -Action $Action @arguments
 exit $LASTEXITCODE
 """,
             encoding="utf-8",
@@ -139,7 +143,23 @@ Write-Output 'Local model available.'
         )
         (root / "bootstrap.ps1").write_text(
             r"""
-param($Starter)
+param($Starter, $Area)
+if ($Area -eq 'ego-lite' -and !$Starter) {
+    Add-Content $env:EGO_EVENTS 'support'
+    if ($env:FAIL_SUPPORT) { exit 1 }
+    foreach ($file in '.local/bin/dotfiles-ego-lite.cmd', '.config/dotfiles/ego-lite.json',
+        '.local/lib/dotfiles/ego_lite.py', '.local/lib/dotfiles/ego_native.py',
+        '.agents/skills/ego-lite/SKILL.md', '.claude/skills/ego-lite/SKILL.md',
+        '.minimax/skills/ego-lite/SKILL.md') {
+        $dst = Join-Path $env:USERPROFILE $file
+        if (Test-Path -LiteralPath $dst) { continue }
+        New-Item -Force -ItemType File $dst | Out-Null
+        if ($file.EndsWith('.cmd')) {
+            Set-Content $dst @('@echo off', 'echo %*>>"%EGO_EVENTS%"', 'if defined NO_GUI exit /b 1', 'exit /b 0')
+        }
+    }
+    exit 0
+}
 Add-Content $env:EXAMPLE $Starter
 if ($Starter -eq 'opencode') {
     $paths = @('.local/bin/opencode.cmd')
@@ -243,6 +263,16 @@ foreach ($p in $paths) {
 
     def wire(self):
         self.local()
+        for path in (
+            ".local/bin/dotfiles-ego-lite.cmd",
+            ".config/dotfiles/ego-lite.json",
+            ".local/lib/dotfiles/ego_lite.py",
+            ".local/lib/dotfiles/ego_native.py",
+            ".agents/skills/ego-lite/SKILL.md",
+            ".claude/skills/ego-lite/SKILL.md",
+            ".minimax/skills/ego-lite/SKILL.md",
+        ):
+            self.put(path)
         self.put(
             self.bot / "opencode.jsonc",
             (self.source / "orca/feishu-dispatch.opencode.jsonc").read_bytes(),
@@ -289,6 +319,12 @@ foreach ($p in $paths) {
     def test_plan_needs_no_account_and_performs_no_probes(self):
         output = self.run_action("plan", REAL_HOME_CHECK="yes", OFFLINE="1")
         self.assertRegex(output, r"(?s)Magpie.*Orca.*ChatGPT.*Feishu.*OpenCode.*Dot")
+        self.assertIn("Ego Lite", output)
+        self.assertIn("-WithEgoLite", output)
+        self.assertIn(
+            "install or reuse", self.run_action("plan", REQUEST_GUI="1").lower()
+        )
+        self.assertFalse(self.ego_events.exists())
         self.assertEqual(self.snapshot(), {})
         self.assertFalse(self.events.exists())
 
@@ -310,7 +346,28 @@ foreach ($p in $paths) {
                     output,
                 )
                 self.assertFalse(self.events.exists())
+                self.assertFalse(self.ego_events.exists())
                 self.assertEqual(self.snapshot(), {})
+
+    def test_ego_support_precedes_pairing_and_only_explicit_install_invokes_gui_setup(
+        self,
+    ):
+        self.home.mkdir()
+        self.run_action("install", 2, OFFLINE="1")
+        self.assertEqual(self.ego_events.read_text().splitlines(), ["support"])
+        self.run_action("status", 2, OFFLINE="1")
+        self.assertEqual(self.ego_events.read_text().splitlines(), ["support"])
+        self.run_action("install", 2, REQUEST_GUI="1", OFFLINE="1")
+        self.run_action("status", 2, REQUEST_GUI="1", NO_GUI="1")
+        self.assertEqual(
+            self.ego_events.read_text().splitlines(),
+            ["support", "support", "install", "status"],
+        )
+        self.run_action("bind", 1, REQUEST_GUI="1")
+        self.run_action("install", 1, REQUEST_GUI="1", FAIL_SUPPORT="1")
+        self.assertEqual(self.ego_events.read_text().splitlines()[-1], "support")
+        self.run_action("install", 1, REQUEST_GUI="1", NO_GUI="1")
+        self.assertEqual(self.ego_events.read_text().splitlines().count("install"), 2)
 
     def test_fresh_install_resumes_without_reinstalling_runtime(self):
         self.home.mkdir()
