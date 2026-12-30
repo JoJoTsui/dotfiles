@@ -10,7 +10,7 @@ param(
     [string]$Arch,
     [string]$Agents,
     [string]$Bundles,
-    [ValidateSet('pi','opencode')][string]$Starter,
+    [ValidateSet('pi','opencode','dot-mail')][string]$Starter,
     [switch]$WithoutAgents,
     [switch]$SkipPixiCodex,
     [switch]$Incremental,
@@ -149,7 +149,10 @@ function Get-StageFacts([bool]$GatewayEnabled) {
     # The facts this run offers. The names are the shared vocabulary; the
     # Bash adapter maps its own mode onto the same names.
     if ($Area) { return 'area' }
-    if ($Starter) { return @('starter', 'targeted', 'agents') }
+    if ($Starter) {
+        if ($script:TargetedUpdate) { return @('starter', 'targeted', 'agents') }
+        return @('starter', 'agents')
+    }
     $facts = @()
     if ($script:TargetedUpdate) { $facts += @('targeted', 'update') }
     else {
@@ -190,7 +193,10 @@ function Test-StagePlan($Stages, $Facts) {
     $required = @('install-managers')
     if (-not $script:ReleaseUpdateScope) {
         if ($Area) { $required += 'refresh-area' }
-        elseif ($Starter) { $required += @('install-starter-runtime', 'prepare-agent-update') }
+        elseif ($Starter) {
+            $required += 'install-starter-runtime'
+            if ($script:TargetedUpdate) { $required += 'prepare-agent-update' }
+        }
         elseif ($script:TargetedUpdate) {
             $required += @('prepare-agent-update', 'update-agent-common-tools', 'apply-agent-skills', 'deploy-agent-skills')
         } else { $required += 'apply-source' }
@@ -267,7 +273,15 @@ function Test-AgentCatalog {
     # An invalid record stops the deployment before it creates any state or
     # file, and the message names the offending record.
     $catalog = @(Get-AgentCatalog)
-    if ($Starter) { $catalog = @($catalog | Where-Object { $_.agent -eq $Starter }) }
+    if ($Starter) {
+        $catalog = @($catalog | Where-Object { $_.agent -eq $script:Deployment.starter })
+        if ($script:Deployment.transportEntry) {
+            $windows = @(Select-AgentRecords $catalog $script:Deployment.starter)
+            if ($windows.Count -ne 1 -or $windows[0].provider -ne 'bun' -or $windows[0].package -cne '@openai/codex') {
+                Stop-Deployment 'Dot mail requires the Windows Bun provider for @openai/codex'
+            }
+        }
+    }
     $kinds = @(Get-HerdrKinds)
     $seen = @{}
     foreach ($row in $catalog) {
@@ -513,7 +527,7 @@ try {
         $Starter = $Starter.ToLowerInvariant()
         if ($Incremental -or $WithoutAgents -or $SkipPixiCodex -or $ApplyOnly -or $AgentsOnly -or $ReleaseUpdate -or
             $PSBoundParameters.ContainsKey('Agents') -or $PSBoundParameters.ContainsKey('Bundles')) {
-            Stop-Deployment 'Starter selects one client and cannot be combined with other deployment modes, Agents or Bundles'
+            Stop-Deployment 'Starter cannot be combined with other deployment modes, Agents or Bundles'
         }
     }
     if ($WithoutAgents -and ($AgentsOnly -or $ReleaseUpdate -or $PSBoundParameters.ContainsKey('Agents'))) {
@@ -559,6 +573,10 @@ try {
     if ($Incremental -and $selection.withoutAgents -and -not $PSBoundParameters.ContainsKey('Agents')) { $WithoutAgents = $true }
     if ($Incremental -and $selection.skipPixiCodex) { $SkipPixiCodex = $true }
     $script:Deployment.starter = $Starter
+    if ($Starter -eq 'dot-mail') {
+        $script:Deployment.starter = 'codex'
+        $script:Deployment.transportEntry = 'node_modules/@openai/codex/bin/codex.js'
+    }
     $script:Deployment.withoutAgents = [bool]$WithoutAgents
     $script:Deployment.skipPixiCodex = [bool]$SkipPixiCodex
     $script:Deployment.incremental = [bool]$Incremental
@@ -620,7 +638,7 @@ try {
     if ($magpie.enabled) { $magpiePin = Get-MagpiePin }
     $selectedAgents = @()
     $agentSelection = 'none'
-    if ($includeAgents) {
+    if ($includeAgents -and -not $script:Deployment.transportEntry) {
         $agentSelection = if ($Starter) { $Starter } elseif ($PSBoundParameters.ContainsKey('Agents')) { $Agents }
                           elseif ($Incremental) { $selection.agentSelection } else { Get-Input 'DOTFILES_AGENTS' 'all' }
         $selectedAgents = @(Get-Agents $agentSelection)
@@ -677,7 +695,8 @@ try {
     $agentPackages = @(); $tools = @('pixi', 'chezmoi', 'rustup', 'bun', 'bunx', 'atuin', 'hx', 'jq', 'bash', 'sh')
     if ($Area) { $tools = @('chezmoi') }
     if ($Starter) {
-        $tools = @('chezmoi', 'bun', 'node')
+        $tools = @('bun', 'node')
+        if ($script:TargetedUpdate) { $tools = @('chezmoi') + $tools }
         if ($script:Deployment.runtime.needNode) { $tools += 'pixi' }
         if ($Starter -eq 'pi') { $tools += 'bash' }
     }
@@ -693,11 +712,15 @@ try {
         $row = $viable[0]
         $ownedRecords = @($records | Where-Object { $_.provider -in @('bun', 'native') })
         $owned = $ownedRecords[0]
-        $tools += $row.commands.Split(',')
         $entry = [ordered]@{
             name = $agent; provider = $row.provider; policy = $row.policy; version = $row.version
             commands = @($row.commands.Split(',')); herdr = $(if ($row.herdr -eq '-') { $null } else { $row.herdr })
         }
+        if ($script:Deployment.transportEntry) {
+            $entry.commands = @()
+            $entry.herdr = $null
+            $entry['entry'] = ".bun/managed/$agent/$($script:Deployment.transportEntry)"
+        } else { $tools += $entry.commands }
         # The entry describes the provider the plan selects. Its own record
         # decides the fields.
         Set-AgentProviderFields $entry $row
@@ -748,6 +771,7 @@ try {
         # that reads the same file succeeds.
         $plannedComponents = @()
         foreach ($component in $script:ManagedReleaseComponents) {
+            if ($script:Deployment.transportEntry -and $component -eq 'chezmoi') { continue }
             if (($Area -or $Starter) -and $component -ne 'chezmoi') {
                 if ($Area -or ($component -eq 'pixi' -and -not $script:Deployment.runtime.needNode) -or
                     ($component -eq 'git-bash' -and -not $script:Deployment.runtime.needBash)) { continue }
@@ -856,7 +880,9 @@ try {
         if ($env:DOTFILES_STEP_TRACE -eq '1') { [Console]::Error.WriteLine("dotfiles: step $stepName started") }
         & ($steps[$stepName])
     }
-    if ($Starter) {
+    if ($script:Deployment.transportEntry) {
+        [Console]::Out.WriteLine("dotfiles: installed Dot mail transport at $($agentPackages[0].entry)")
+    } elseif ($Starter) {
         $launcher = (Join-Path $TargetHome ".local/bin/$Starter.cmd").Replace("'", "''")
         [Console]::Out.WriteLine("dotfiles: installed and configured $Starter. Launch with & '$launcher'")
     } elseif ($Area) {

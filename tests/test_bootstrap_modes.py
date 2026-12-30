@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from fixtures.skills import STATIC_LIBRARY
+from pins import agent_default_pin, common_pin
 
 SOURCE = Path(__file__).resolve().parents[1]
 WINDOWS = os.name == "nt"
@@ -112,6 +113,112 @@ class BootstrapModes(unittest.TestCase):
                     )
                 self.assertFalse(self.home.exists())
 
+    @unittest.skipUnless(WINDOWS, "Dot mail uses the Windows app-server transport")
+    def test_dot_mail_plans_only_the_frozen_transport_and_its_runtimes(self):
+        self.env.update(DOTFILES_AGENTS="all", DOTFILES_BUNDLES="desktop")
+        plan = self.plan("--starter", "dot-mail")
+        self.assertEqual(plan["starter"], "dot-mail")
+        self.assertEqual(plan["agents"], [])
+        self.assertEqual(plan["bundles"], [])
+        self.assertFalse(plan["magpie"]["cli"])
+        self.assertCountEqual(plan["tools"], ["node", "bun", "pixi"])
+        self.assertEqual([p["environment"] for p in plan["packages"]], ["nodejs"])
+        self.assertEqual([p["name"] for p in plan["exceptions"]], ["bun"])
+        self.assertEqual(
+            [r["component"] for r in plan["releases"]["components"]], ["pixi"]
+        )
+        self.assertEqual(
+            plan["steps"],
+            ["install-managers", "install-starter-runtime", "install-agents"],
+        )
+        (package,) = plan["agentPackages"]
+        self.assertEqual(package["name"], "codex")
+        self.assertEqual(package["provider"], "bun")
+        self.assertEqual(package["package"], "@openai/codex")
+        self.assertEqual(package["version"], agent_default_pin("codex"))
+        self.assertEqual(package["lock"], "deployment/agents/codex/bun.lock")
+        self.assertEqual(
+            package["entry"],
+            ".bun/managed/codex/node_modules/@openai/codex/bin/codex.js",
+        )
+        self.assertEqual(package["commands"], [])
+        self.assertIsNone(package["herdr"])
+        self.assertFalse(self.home.exists())
+
+    @unittest.skipUnless(WINDOWS, "requires native Windows command scripts")
+    def test_dot_mail_repairs_the_package_without_managing_the_client(self):
+        runtime = Path(self.env["HOME"])
+        bun, node = runtime / "bun.cmd", runtime / "node.cmd"
+        self.env.update(
+            DOTFILES_BUN_BIN=str(bun),
+            DOTFILES_NODE_BIN=str(node),
+            DOTFILES_CHEZMOI_BIN=str(runtime / "unexpected-chezmoi"),
+            DOTFILES_MIRROR="upstream",
+        )
+        bun.write_text(
+            rf"""@echo off
+if "%~1"=="--version" (echo {common_pin("bun")}& exit /b 0)
+if not "%~1 %~2 %~4"=="install --cwd --frozen-lockfile" exit /b 2
+if not exist "%~3\bun.lock" exit /b 3
+set "packages=%~3\node_modules\@openai"
+if not exist "%packages%\codex\bin" mkdir "%packages%\codex\bin"
+echo {{"bin":{{"codex":"bin/codex.js"}}}}> "%packages%\codex\package.json"
+echo fixture> "%packages%\codex\bin\codex.js"
+if not "%~5"=="--force" exit /b 0
+mkdir "%packages%\codex-win32-x64"
+echo fixture> "%packages%\codex-win32-x64\package.json"
+"""
+        )
+        node.write_text(
+            rf"""@echo off
+if "%~1"=="--version" (echo v{common_pin("nodejs")}& exit /b 0)
+if not "%~1"=="%USERPROFILE%\.bun\managed\codex\node_modules\@openai\codex\bin\codex.js" exit /b 4
+if not "%~2"=="--version" exit /b 5
+if not exist "%~dp1..\..\codex-win32-x64\package.json" exit /b 6
+if not exist "%CODEX_HOME%\" exit /b 7
+if /i "%CODEX_HOME%"=="%USERPROFILE%\.codex" exit /b 8
+echo WARNING: Codex cannot create helper binaries in a temporary directory. 1>&2
+echo codex-cli %FIXTURE_CODEX_VERSION%
+"""
+        )
+        self.env["FIXTURE_CODEX_VERSION"] = agent_default_pin("codex")
+        keep = (
+            ".local/bin/codex.cmd",
+            ".bun/bin/codex",
+            ".codex/config.toml",
+            ".config/chezmoi/chezmoi.toml",
+            ".local/state/dotfiles/agents.lock.tsv",
+        )
+        for relative in keep:
+            path = self.home / relative
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(b"device-owned\n")
+        self.assertCountEqual(
+            self.plan("--starter", "dot-mail")["tools"], ["bun", "node"]
+        )
+        result = self.invoke("--starter", "dot-mail")
+        self.assertNotIn("Launch with", result)
+        project = self.home / ".bun/managed/codex"
+        for filename in ("package.json", "bun.lock"):
+            self.assertEqual(
+                (project / filename).read_bytes(),
+                (SOURCE / "deployment/agents/codex" / filename).read_bytes(),
+            )
+        packages = project / "node_modules/@openai"
+        self.assertTrue((packages / "codex/bin/codex.js").is_file())
+        self.assertTrue((packages / "codex-win32-x64/package.json").is_file())
+        for relative in keep:
+            self.assertEqual((self.home / relative).read_bytes(), b"device-owned\n")
+        for relative in (".local/bin/codex", ".bun/bin/codex.cmd", ".agents", ".pixi"):
+            self.assertFalse((self.home / relative).exists(), relative)
+
+        self.home = self.home.parent / "wrong package"
+        self.env["FIXTURE_CODEX_VERSION"] = "0.0.0"
+        error = self.invoke("--starter", "dot-mail", reject=True)
+        self.assertIn("pinned Codex package", error)
+        for relative in (*keep, ".codex", ".local/bin", ".bun/bin"):
+            self.assertFalse((self.home / relative).exists(), relative)
+
     @unittest.skipUnless(WINDOWS and CHEZMOI, "requires native Windows and Chezmoi")
     def test_wrong_shared_runtime_versions_request_a_private_install(self):
         # A real executable with a different version. The missing Pixi
@@ -169,6 +276,8 @@ class BootstrapModes(unittest.TestCase):
     def test_invalid_modes_and_missing_incremental_state_write_nothing(self):
         for args in (
             ("--starter", "codex"),
+            ("--starter", "dot-mail", "--agents", "codex"),
+            ("--starter", "dot-mail", "--incremental"),
             ("--starter", "pi,opencode"),
             ("--starter", "pi", "--agents", "all"),
             ("--starter", "pi", "--skip-pixi-codex"),

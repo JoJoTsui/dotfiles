@@ -5,7 +5,7 @@ $script:TargetedRenderDirectory = ''
 $script:SkillLibrary = ''
 $script:Pixi = ''
 $script:Deployment = @{
-    starter = ''; runtime = @{}; withoutAgents = $false; incremental = $false; skipPixiCodex = $false
+    starter = ''; runtime = @{}; transportEntry = ''; withoutAgents = $false; incremental = $false; skipPixiCodex = $false
     area = ''; paths = @(); policies = @()
 }
 # An explicit release update runs only the manager stage for its scope. The
@@ -15,8 +15,9 @@ $script:ReleaseUpdateScope = ''
 $script:TarIsGnu = $null
 
 function Test-AgentSelected($Row) {
+    if ($script:Deployment.starter) { return $Row.agent -eq $script:Deployment.starter }
     if ($Row.agent -in $selectedAgents) { return $true }
-    if ($script:Deployment.starter -or $script:Deployment.withoutAgents) { return $false }
+    if ($script:Deployment.withoutAgents) { return $false }
     if ($script:TargetedUpdate) {
         if ('dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh') { return $true }
         # Always-installed tools follow their own catalog switch on updates too.
@@ -204,17 +205,20 @@ function Assert-OwnedState {
         $ancestor = [IO.Path]::GetDirectoryName($ancestor)
     }
     if ($script:Deployment.area -or $script:Deployment.starter) {
-        $paths = @('.cache/chezmoi', '.cache/tmp', '.local/state/dotfiles')
-        if (-not $env:DOTFILES_CHEZMOI_BIN) { $paths += '.local/bin/chezmoi.exe' }
+        $paths = @('.cache/tmp', '.local/state/dotfiles')
+        if (-not $script:Deployment.transportEntry) {
+            $paths += '.cache/chezmoi'
+            if (-not $env:DOTFILES_CHEZMOI_BIN) { $paths += '.local/bin/chezmoi.exe' }
+        }
         if ($script:Deployment.area) {
             if ($script:Deployment.area -eq 'yazi') { Assert-SafePath (Join-Path $roots.appData 'yazi/config') }
         } else {
-            $paths += @('.local/bin', '.bun/bin', '.cache/bun/install', '.cache/npm', '.local/state/dotfiles/agents.lock.tsv',
-                ".bun/managed/$($script:Deployment.starter)/node_modules")
+            $paths += @('.cache/bun/install', '.cache/npm', ".bun/managed/$($script:Deployment.starter)/node_modules")
+            if ($script:TargetedUpdate) { $paths += @('.local/bin', '.bun/bin', '.local/state/dotfiles/agents.lock.tsv') }
             if ($script:Deployment.runtime.needBash) { Assert-PortableGitLauncherPaths (Join-Path $roots.data 'dotfiles/git-bash') }
         }
         foreach ($relative in $paths) { Assert-SafePath (Join-Path $TargetHome $relative) }
-        if (-not $script:Deployment.area -or $script:Deployment.policies.Count) { Assert-ClientSettingsPaths }
+        if ($script:TargetedUpdate -or $script:Deployment.policies.Count) { Assert-ClientSettingsPaths }
         return
     }
     $managedPaths = @('.local', '.local/bin', '.local/share', '.local/state', '.local/run', '.config',
@@ -2331,17 +2335,19 @@ function Install-Managers {
         }
         return
     }
-    $script:Step = 'install-managers.chezmoi'
-    $script:Chezmoi = Get-Input 'DOTFILES_CHEZMOI_BIN'
-    if ($script:Chezmoi) {
-        # A device-owned binary is this run's input only. It is never recorded
-        # as the managed installation, so a later run cannot adopt it.
-        if (-not [IO.Path]::IsPathRooted($script:Chezmoi) -or -not [IO.File]::Exists($script:Chezmoi)) { Stop-Deployment 'Chezmoi override must be an absolute executable file' }
-        $diagnostic = Invoke-ReleaseProbe $script:Chezmoi @('--version')
-        if ($diagnostic -cnotmatch 'chezmoi version v[0-9A-Za-z]') { Stop-Deployment 'Chezmoi override did not report a Chezmoi version' }
-    } else {
-        Install-ReleaseManager 'chezmoi' $rows $adoptionRows
-        $script:Chezmoi = Join-Path $TargetHome '.local/bin/chezmoi.exe'
+    if (-not $script:Deployment.transportEntry) {
+        $script:Step = 'install-managers.chezmoi'
+        $script:Chezmoi = Get-Input 'DOTFILES_CHEZMOI_BIN'
+        if ($script:Chezmoi) {
+            # A device-owned binary is this run's input only. It is never recorded
+            # as the managed installation, so a later run cannot adopt it.
+            if (-not [IO.Path]::IsPathRooted($script:Chezmoi) -or -not [IO.File]::Exists($script:Chezmoi)) { Stop-Deployment 'Chezmoi override must be an absolute executable file' }
+            $diagnostic = Invoke-ReleaseProbe $script:Chezmoi @('--version')
+            if ($diagnostic -cnotmatch 'chezmoi version v[0-9A-Za-z]') { Stop-Deployment 'Chezmoi override did not report a Chezmoi version' }
+        } else {
+            Install-ReleaseManager 'chezmoi' $rows $adoptionRows
+            $script:Chezmoi = Join-Path $TargetHome '.local/bin/chezmoi.exe'
+        }
     }
     if (-not $ApplyOnly -and -not $AgentsOnly -and (-not $script:Deployment.starter -or $script:Deployment.runtime.needNode)) {
         $script:Pixi = Get-Input 'DOTFILES_PIXI_BIN'
@@ -2612,6 +2618,21 @@ function Test-BunAgentEntries($Row, [string]$Project, [string]$Node) {
             $entry = Get-BunAgentEntry $Row $Project $command
             $executable = Join-Path $Project $entry
             if (-not [IO.File]::Exists($executable)) { return $false }
+            if ($script:Deployment.transportEntry) {
+                if ($entry -cne $script:Deployment.transportEntry) { return $false }
+                $savedCodexHome = $env:CODEX_HOME
+                $probeHome = Get-Scratch 'dot-mail-probe'
+                try {
+                    # Codex warns on stderr when it cannot create PATH aliases in a temporary home.
+                    $env:CODEX_HOME = $probeHome
+                    $ErrorActionPreference = 'Continue'
+                    $version = & $Node $executable --version 2>$null
+                    return $LASTEXITCODE -eq 0 -and "$version".Trim() -ceq "codex-cli $($Row.version)"
+                } finally {
+                    $env:CODEX_HOME = $savedCodexHome
+                    Remove-Item -LiteralPath $probeHome -Recurse -Force -ErrorAction Stop
+                }
+            }
             $output = if ($entry.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) {
                 Invoke-Tool $executable @('--version') -Quiet
             } else {
@@ -2649,9 +2670,11 @@ function Install-FrozenAgent([string]$Bun, [string]$Project, [switch]$Repair) {
 }
 function Install-Agents {
     $script:Step = 'install-agents.runtime'
-    $statePath = Join-Path (Get-DotfilesStateRoot) 'dotfiles/agents.lock.tsv'
-    Assert-SafePath $statePath
-    if ([IO.Directory]::Exists($statePath)) { Stop-Deployment 'agent state file is a directory' }
+    if (-not $script:Deployment.transportEntry) {
+        $statePath = Join-Path (Get-DotfilesStateRoot) 'dotfiles/agents.lock.tsv'
+        Assert-SafePath $statePath
+        if ([IO.Directory]::Exists($statePath)) { Stop-Deployment 'agent state file is a directory' }
+    }
     $bun = Get-Input 'DOTFILES_BUN_BIN' (Join-Path $roots.bun 'bin/bun.exe')
     $node = Get-Input 'DOTFILES_NODE_BIN' (Join-Path $roots.pixi 'bin/node.exe')
     if ($script:Deployment.starter) {
@@ -2684,10 +2707,14 @@ function Install-Agents {
             $script:Step = "install-agents.$name.install"
             $env:npm_config_global = 'false'; $env:pnpm_config_global = 'false'; $env:npm_config_location = 'project'
             Install-FrozenAgent $bun $project
-            if ($script:TargetedUpdate -and -not (Test-BunAgentEntries $row $project $node)) {
-                [Console]::Out.WriteLine("dotfiles: repairing the installed $name package before rebuilding its launchers")
+            if (($script:TargetedUpdate -or $script:Deployment.transportEntry) -and -not (Test-BunAgentEntries $row $project $node)) {
+                [Console]::Out.WriteLine("dotfiles: repairing the installed $name package")
                 Install-FrozenAgent $bun $project -Repair
+                if ($script:Deployment.transportEntry -and -not (Test-BunAgentEntries $row $project $node)) {
+                    Stop-Deployment 'Dot mail requires a working pinned Codex package for Windows x64'
+                }
             }
+            if ($script:Deployment.transportEntry) { return }
             foreach ($command in $row.commands.Split(',')) {
                 $entry = Get-BunAgentEntry $row $project $command
                 $executable = Join-Path $project $entry

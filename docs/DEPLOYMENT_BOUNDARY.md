@@ -35,6 +35,10 @@ session. Each resolves the same [stages](../deployment/stages.tsv).
 - `--starter pi` or `--starter opencode` selects one client, its runtime
   prerequisites and owned settings. It uses temporary Chezmoi data and
   keeps any existing device profile. The starter has no shared payload stage.
+- Windows `-Starter dot-mail` prepares Node, Bun and the frozen
+  `@openai/codex` package for [Dot mail](ORCA.md#send-a-task-to-dot-on-windows).
+  Its plan lists the package entry with no clients or public commands.
+  It skips Chezmoi, client settings, launchers and agent receipts.
 - `--without-agents` excludes agents from a full or file-only run. The
   source ignores agent files, the settings merger skips their targets and
   no skill inventory is pruned. The common manifest excludes Codex and
