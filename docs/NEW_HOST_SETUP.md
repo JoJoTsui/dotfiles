@@ -140,6 +140,10 @@ On Windows x64 or macOS, select `desktop` on a workstation to get
 Run `dotfiles-ego-lite status` to find an existing app. Only
 `dotfiles-ego-lite install` requests the GUI installer.
 
+For a Windows x64 dispatcher or an Apple silicon Mac connected to Dot,
+follow [Feishu, Dot and Orca](COLLABORATION_HOST.md). The separate
+collaboration command also works on machines without the `desktop` bundle.
+
 Use `--apply-only` to apply and validate files without installing tools or
 agents. Normal bootstrap installs pinned common tools and selected agents.
 `--agents-only` is for a host with [compatible Bun and Node runtimes](AGENT_INSTALLATION.md).

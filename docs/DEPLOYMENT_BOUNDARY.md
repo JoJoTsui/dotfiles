@@ -60,10 +60,11 @@ session. Each resolves the same [stages](../deployment/stages.tsv).
   AppData on Windows. A missing profile, invalid selection or unknown
   area stops the run before installation.
 
-The [collaboration installer](COLLABORATION_HOST.md) requires its own
+The [collaboration installers](COLLABORATION_HOST.md) require their own
 explicit command. Neither full nor incremental bootstrap selects the GUIs,
 local bot files or account pairing. The Windows `bind` action requires
-interactive confirmation.
+interactive confirmation. The Mac command prepares a second Dot computer
+and leaves the Feishu listener on Windows.
 
 Use `--agents` or `--without-agents` on an incremental run to change agent
 selection for that invocation. Choose one. A full source initialization

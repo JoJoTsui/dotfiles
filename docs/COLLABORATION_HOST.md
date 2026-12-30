@@ -5,8 +5,8 @@ work to ChatGPT Dot by default. Dot can use the Windows PC or a Mac you
 select. Worker status and direct prompts stay with the Windows bot.
 
 Choose collaboration separately from bootstrap and the `desktop` bundle.
-Run the command from the checkout as the signed-in user. It leaves the
-saved deployment profile intact and keeps one Feishu receiver.
+Run the commands from the checkout as the signed-in user. Neither command
+changes the saved deployment profile or starts a second receiver.
 
 ## Windows x64
 
@@ -97,6 +97,33 @@ back up the bot's `.opencode` directory locally. Run only the
 the same Dot address and Windows computer name. It can upgrade a known
 plugin while preserving existing receipts and Mac selection. A locally
 modified plugin needs manual review. Run `-Action status` again.
+
+## Apple silicon Mac
+
+The Mac is a Dot target. Keep the Feishu listener and mail binding on
+Windows. Use [Homebrew](https://brew.sh/) for missing casks and have `jq`
+available for the gateway check.
+
+```bash
+bash deployment/collaboration.sh plan
+bash deployment/collaboration.sh install
+bash deployment/collaboration.sh status
+```
+
+The Mac command checks or installs [Magpie](https://formulae.brew.sh/cask/magpie),
+[Orca](ORCA.md#headless-linux-x86_64-and-apple-silicon-macos),
+[ChatGPT](https://formulae.brew.sh/cask/chatgpt) and
+[Feishu](https://formulae.brew.sh/cask/feishu) in that order. It checks
+app signatures, arm64 support and Orca's bundled CLI, then prepares OpenCode.
+Open the apps yourself. Follow the printed launch path for a managed Orca
+app. Use one Magpie gateway on `127.0.0.1:3425` with the same model.
+Run `install` again once the gateway is up. The command checks the
+[listening address](https://lsof.readthedocs.io/en/latest/manpage/) before
+adding the Orca plugin.
+
+Connect the Mac in Dot's **Computers**. On **Windows**, run `-Action bind`
+again and enter the Mac's exact name. This keeps the existing Windows
+target and owner. An unbound Mac request stops. It never moves to Windows.
 
 ## Check and use the route
 

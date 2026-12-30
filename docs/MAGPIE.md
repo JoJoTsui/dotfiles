@@ -20,11 +20,15 @@ remain device-owned; the deployment guards both files against changes.
 
 ## Install and adopt
 
-The Homebrew cask owns the app and the gateway process. The deployment adopts
-the cask and never installs it:
+The optional [collaboration command](COLLABORATION_HOST.md) installs
+Magpie GUI first on Windows x64 and Apple silicon. It leaves an existing
+gateway and startup preferences alone.
+
+Ordinary macOS bootstrap adopts an existing Homebrew app. To install the
+GUI separately before bootstrap, run the cask command.
 
 ```bash
-brew install --cask magpie   # the operator's step; the deployment never installs it
+brew install --cask magpie
 ```
 
 When the application binary is absent, the deployment installs the pinned

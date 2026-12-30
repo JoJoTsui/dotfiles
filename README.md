@@ -74,6 +74,12 @@ remote SSH projects and local WSL 2 hosts. Windows and macOS workstations
 also get the [Ego Lite launcher, shortcuts and companion skill](docs/EGO_LITE.md).
 Install the GUI separately with `dotfiles-ego-lite install`.
 
+Choose [Feishu, Dot and Orca collaboration](docs/COLLABORATION_HOST.md)
+separately. Run `.\deployment\collaboration.ps1 -Action install` on
+Windows x64 or `bash deployment/collaboration.sh install` on an Apple
+silicon Mac. Each command prepares Magpie GUI first, then Orca, ChatGPT
+and Feishu. Windows receives the private DMs.
+
 Use `--apply-only` for configuration validation. Follow the
 [new-host setup guide](docs/NEW_HOST_SETUP.md) for installation, activation,
 verification, and updates.
