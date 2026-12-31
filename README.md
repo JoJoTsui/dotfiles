@@ -93,6 +93,10 @@ Ego Lite support. Add `-WithEgoLite` on Windows or `--with-ego-lite` on
 Mac to install or reuse the browser during setup. To set up just the
 launcher and skill, use the [Ego Lite area](docs/EGO_LITE.md#prepare-the-launcher-and-skill).
 
+From a local Orca chat, [send to your paired Feishu DM or Dot](docs/ORCA.md#start-from-an-orca-chat).
+To read Feishu documents and chat history, [prepare Lark CLI](docs/COLLABORATION_HOST.md#prepare-lark-cli)
+and authorize your user separately.
+
 Use `--apply-only` for configuration validation. Follow the
 [new-host setup guide](docs/NEW_HOST_SETUP.md) for installation, activation,
 verification, and updates.
@@ -302,7 +306,7 @@ covers watcher errors and legacy state recovery.
 Herdr integrations are installed or repaired for the selected managed agents
 after the agent step, and Herdr's own skill is generated into the shared tree.
 The shared skill library is one catalog with `auto` and the `caveman` and `lark`
-tags; the four design skills and the lark documentation cluster are in the
+tags; the four design skills and the Lark document and messaging skills are in the
 default set, and `find-skills` is disabled. The
 [skill catalog](deployment/skills.tsv) lists the pstack selections,
 `fast-anything`, which supplies instructions for its companion CLI, and each

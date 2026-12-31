@@ -87,7 +87,7 @@ lark-contact|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/
 lark-doc|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-doc.tar.gz|||auto|yes
 lark-drive|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-drive.tar.gz|||auto|yes
 lark-event|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-event.tar.gz|||lark|yes
-lark-im|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-im.tar.gz|||lark|yes
+lark-im|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-im.tar.gz|||auto|yes
 lark-mail|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-mail.tar.gz|||lark|yes
 lark-markdown|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-markdown.tar.gz|||auto|yes
 lark-meeting|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-meeting.tar.gz|||lark|yes

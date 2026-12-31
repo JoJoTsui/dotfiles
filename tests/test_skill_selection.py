@@ -34,8 +34,8 @@ OPTIONAL_WORKFLOWS = (
     "investigate-first", "wait-what",
 )
 DESIGN_GROUP = ("baoyu-diagram", "baoyu-slide-deck", "guizang-ppt-skill", "impeccable")
-LARK_DOCS = ("lark-base", "lark-doc", "lark-drive", "lark-markdown",
-             "lark-shared", "lark-sheets", "lark-whiteboard", "lark-wiki")
+DEFAULT_LARK = ("lark-base", "lark-doc", "lark-drive", "lark-im", "lark-markdown",
+                "lark-shared", "lark-sheets", "lark-whiteboard", "lark-wiki")
 MANAGED_ROOTS = (".agents/skills", ".claude/skills", ".minimax/skills")
 
 
@@ -261,19 +261,19 @@ console.log(JSON.stringify({ok: true}));
         self.assertIn("disable-model-invocation: true", metadata)
         self.assertIn("unknown` over `any`", text)
 
-    def test_the_design_skills_and_lark_doc_cluster_are_automatic(self):
+    def test_design_skills_and_lark_documents_and_messaging_are_automatic(self):
         selections = catalog_selections()
         for name in DESIGN_GROUP:
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
-        for name in LARK_DOCS:
+        for name in DEFAULT_LARK:
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
         lark = [name for name, selection in selections.items() if selection == "lark"]
         self.assertTrue(lark)
         for name in lark:
             self.assertTrue(name.startswith("lark-"), name)
-            self.assertNotIn(name, LARK_DOCS)
+            self.assertNotIn(name, DEFAULT_LARK)
 
     def test_openapi_explorer_is_optional_and_daily_skills_stay_automatic(self):
         selections = catalog_selections()
@@ -346,7 +346,7 @@ class SkillSelectionTests(unittest.TestCase):
         shutil.copytree(STATIC_LIBRARY, self.library)
         # Tagged representatives plus every optional workflow make selection
         # and pruning observable without fetching upstream resources.
-        for name in ("caveman-review", "impeccable", "lark-openapi-explorer",
+        for name in ("caveman-review", "impeccable", "lark-im", "lark-openapi-explorer",
                      "worktrunk", "academic-pipeline", *DEFAULT_WORKFLOWS, *OPTIONAL_WORKFLOWS,
                      *sorted(ACADEMIC_SUITE)):
             skill = self.library / name
@@ -397,8 +397,13 @@ class SkillSelectionTests(unittest.TestCase):
         for root in MANAGED_ROOTS:
             self.assertEqual(ACADEMIC_SUITE & self.managed_names(root), set(), root)
             self.assertIn("gh", self.managed_names(root))
+            self.assertIn("lark-im", self.managed_names(root))
+            self.assertIn(("lark-im", root), self.inventory())
         instructions = (self.home / ".agents/AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("jojotsui", instructions)
+        self.assertIn("lark-im", instructions)
+        guide = (self.home / ".agents/COLLABORATION.md").read_text(encoding="utf-8")
+        self.assertIn("deployment/orca/outbound.mjs", guide)
         for name in ("tdd", "show-me", "humanizer", "humanizer-zh", "implement-spec",
                      "impeccable"):
             self.assertIn(name, self.managed_names())

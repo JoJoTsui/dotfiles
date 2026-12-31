@@ -43,6 +43,9 @@ on Apple silicon. Report unavailable native checks as unverified.
   callers through the [shared proxy launcher](docs/PROXY.md#one-endpoint-decision).
   Preserve device-owned proxy processes and profiles.
 - Use [Worktrunk](docs/WORKTRUNK.md) for shared worktree operations.
+- For an owner's request in a local Orca chat, use the
+  [outbound commands](docs/ORCA.md#start-from-an-orca-chat) for Feishu,
+  Dot and Lark reads. Keep the inbound bot on its owner DM tools.
 - [Magpie](docs/MAGPIE.md) owns credentials and generated agent files.
   Treat a change to the executor as a separate decision from changing its supervisor.
 

@@ -1,4 +1,4 @@
-"""Exercise the standalone installer and worker launcher without network."""
+"""Exercise the installer, worker launcher and outbound routes without network."""
 import base64
 import hashlib
 import json
@@ -15,6 +15,18 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parents[1]
 POWERSHELL = os.environ.get("DOTFILES_TEST_POWERSHELL") or shutil.which("pwsh") or shutil.which("powershell")
 CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+
+
+class OutboundTests(unittest.TestCase):
+    def test_outbound_routes(self):
+        node = os.environ.get("DOTFILES_TEST_NODE") or shutil.which("node")
+        if not node:
+            self.skipTest("Node runs the Orca outbound tests")
+        result = subprocess.run(
+            [node, "--test", "tests/test_orca_outbound.mjs", "tests/test_orca_lark.mjs"],
+            cwd=SOURCE, capture_output=True, encoding="utf-8", timeout=120, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class ReleaseTests(unittest.TestCase):

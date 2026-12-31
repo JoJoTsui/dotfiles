@@ -78,7 +78,7 @@ lark-contact|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/
 lark-doc|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-doc.tar.gz|465aedd3c77025d84b04d8629f133a713e2dfaa8d305f2d77909673298562c50|auto
 lark-drive|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-drive.tar.gz|1689c968a8ef2d9ad30929a96bb42793c6fb217156a735a98cf5c846a7c483b1|auto
 lark-event|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-event.tar.gz|707b5ae30a50178b3c8932676c74ee87b90a7874dbda1c193f32d24931f1cfcc|lark
-lark-im|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-im.tar.gz|9aca0127f38db8487faf4162d8302f5af173eaa6064f38d8621a240869d4a7ed|lark
+lark-im|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-im.tar.gz|9aca0127f38db8487faf4162d8302f5af173eaa6064f38d8621a240869d4a7ed|auto
 lark-mail|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-mail.tar.gz|c4b6c92d72bc20bbb76f13308024528c37dcd6694e47e4cee67ce8c5db665483|lark
 lark-markdown|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-markdown.tar.gz|83e428e660f9341273db91f725da337ad48658e909920de5a80a9285ef224fec|auto
 lark-meeting|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-meeting.tar.gz|988eb1db973c71c15e6936c2b0cd4bbe18a02d043b5b5104022d6a52a6362851|lark

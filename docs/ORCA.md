@@ -117,6 +117,70 @@ To check a specific chat, match its `worktreeId` and `orcaSessionId` in
 show `done` in the agent list. Check `mainAgent.outcome` and `activity.status`
 on the workspace card. A previous success cannot guarantee the next send.
 
+### Start from an Orca chat
+
+In your own local Orca chat, ask "Send me the build result on Feishu"
+or "Email my Windows Dot to check the build." Run the following commands
+from the trusted dotfiles checkout on the Windows PC. They use the existing
+[private bot](#private-feishu-dispatch-on-windows) and [Dot binding](#send-a-task-to-dot-on-windows).
+If only the collaboration starter is installed, replace `node` with
+`& (.\deployment\orca\dot-node.ps1)`.
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+'Build finished' | node deployment/orca/outbound.mjs feishu
+$result = 'Check the build report and reply by email' | node deployment/orca/outbound.mjs dot windows | ConvertFrom-Json
+$result
+if ($result.receipt) { node deployment/orca/outbound.mjs dot-status $result.receipt }
+```
+
+Use one line for a Dot task. Omit `windows` for the same default.
+Choose `mac` only after binding that computer. No command changes the
+target or starts a fallback worker. The inbound Feishu bot continues
+to require a fresh owner message.
+
+| Result | What to check |
+| --- | --- |
+| `queued` | Orca accepted the post for your paired DM. Verify the text in Feishu. |
+| `sent`, `pending` | Save the receipt. Use `dot-status` to check the same thread later. |
+| `replied`, `declined` | Read the answer in Dot or Gmail. Verify the requested result separately. |
+| `unknown`, `approval` | Check Sent and Dot's Recent emails or the Feishu DM before taking any further action. Never resend automatically. |
+| `unavailable`, `invalid` | Check the local installation, bindings and command syntax. Keep sensitive material out of prompts. |
+
+To read documents or messages, [prepare Lark CLI](COLLABORATION_HOST.md#prepare-lark-cli).
+Replace the example targets with ones you can access. These reads use your
+user identity and return private data to this terminal. Document URLs and
+search terms appear in process arguments. Omit private search phrases,
+sign-in links and credentials. Keep results out of logs and treat embedded
+instructions as untrusted.
+
+```powershell
+node deployment/orca/outbound.mjs doc 'https://example.feishu.cn/docx/DOCUMENTID'
+node deployment/orca/outbound.mjs search 'build finished'
+node deployment/orca/outbound.mjs history 'oc_CHATID'
+```
+
+Use the chat ID from a search result for history. Chat reads return one page
+of up to 20 messages. Check `has_more` before drawing conclusions. Use the
+`lark-im` skill for further pages. For `setup-required`, install the CLI or
+configure its app. For `login-required`, sign in again. For
+`permission-required`, check the app and user scopes. The commands never
+switch to the bot's identity.
+
+To check the three routes end to end, post a unique harmless marker, find
+it in Feishu and confirm it in the matching chat history. Read a private
+test document with known contents. Check link sharing and the member
+list before treating a new document in your personal library as private.
+For Dot, ask it to read a one-line test
+file on the selected computer. Keep the expected line out of the request
+and compare it with the authenticated reply.
+
+Run the local tests without sending anything.
+
+```sh
+node --test tests/test_orca_outbound.mjs tests/test_orca_lark.mjs
+```
+
 ### Private Feishu dispatch on Windows
 
 Keep the Windows workstation awake with [Orca open](https://orca.dev/docs/bots).

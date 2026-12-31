@@ -19,6 +19,7 @@ Use the named tool first. Read its skill or section for detail.
 | BIOxAI research, model design, plots and language checks | Read `~/.agents/BIOXAI.md` before choosing tools |
 | Python, Rust, jobs and memory | Read `~/.agents/ENGINEERING.md`, including the combined uv/Pixi procedure |
 | Cross-client, Herdr and Orca handoffs | Read `~/.agents/COLLABORATION.md` before delegation |
+| Orca to Feishu or Dot | `~/.agents/COLLABORATION.md`, `lark-doc`, `lark-im` |
 | Worktrees | Worktrunk (`wt`) |
 | GitHub | `gh` skill. `jojotsui` is the user's GitHub.com account. Verify login and owner, then handle requested routine work. Keep approval rules. |
 | Shell output | RTK |

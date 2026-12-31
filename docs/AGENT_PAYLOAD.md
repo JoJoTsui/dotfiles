@@ -52,6 +52,11 @@ routine writes. A fork does not confer ownership of the upstream repository.
 Destructive actions and publishing still need explicit authorization.
 Bootstrap leaves GitHub sign-in and credentials on the device.
 
+The default Lark skills include `lark-doc`, `lark-im`, and `lark-shared`.
+They describe document access, chat history, and authentication. The
+[Orca guide](ORCA.md#start-from-an-orca-chat) covers the paired Feishu DM,
+Dot email, and user-authorized reads. Installing the skills grants no access.
+
 The `desktop` selection follows the bundle on Windows and macOS workstations.
 Use [`ego-lite`](EGO_LITE.md#agent-skills) there to check the GUI and load its
 bundled browser guide. Requesting the skill or tag through `DOTFILES_SKILLS`
