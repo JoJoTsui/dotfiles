@@ -314,6 +314,8 @@ Runtime configs merge through the public bootstrap, retaining existing settings
 and authentication. [Client settings](docs/AGENT_SETTINGS.md) describes ownership,
 CodeGraph discovery, and the checks for indexed and unindexed projects.
 
+[GitHub CLI](docs/AGENT_PAYLOAD.md#choose-a-skill) ships with a `gh` skill
+for routine work on the owner's `jojotsui` repositories.
 [Worktrunk](docs/WORKTRUNK.md) gives the agents one shared worktree model: the
 `wt` command is a common tool on Unix hosts, its upstream skill reaches every
 client through the shared skill library, and the Claude Code, Codex, opencode

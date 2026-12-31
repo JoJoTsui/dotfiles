@@ -20,7 +20,7 @@ CAVEMAN_GROUP = (
 )
 DEFAULT_WORKFLOWS = (
     "bro", "code-review", "diagnosing-bugs", "domain-modeling", "fast-anything",
-    "grilling", "migration", "poteto-help", "poteto-mode", "safe-refactor",
+    "gh", "grilling", "migration", "poteto-help", "poteto-mode", "safe-refactor",
 )
 ACADEMIC_SUITE = {
     "academic-paper", "academic-paper-reviewer", "deep-research", "sr-screener",
@@ -396,6 +396,9 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertNotIn("caveman-review", self.managed_names())
         for root in MANAGED_ROOTS:
             self.assertEqual(ACADEMIC_SUITE & self.managed_names(root), set(), root)
+            self.assertIn("gh", self.managed_names(root))
+        instructions = (self.home / ".agents/AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("jojotsui", instructions)
         for name in ("tdd", "show-me", "humanizer", "humanizer-zh", "implement-spec",
                      "impeccable"):
             self.assertIn(name, self.managed_names())

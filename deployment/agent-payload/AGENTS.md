@@ -20,6 +20,7 @@ Use the named tool first. Read its skill or section for detail.
 | Python, Rust, jobs and memory | Read `~/.agents/ENGINEERING.md`, including the combined uv/Pixi procedure |
 | Cross-client, Herdr and Orca handoffs | Read `~/.agents/COLLABORATION.md` before delegation |
 | Worktrees | Worktrunk (`wt`) |
+| GitHub | `gh` skill. `jojotsui` is the user's GitHub.com account. Verify login and owner, then handle requested routine work. Keep approval rules. |
 | Shell output | RTK |
 
 ## Disabled integrations

@@ -44,6 +44,14 @@ also gates the skill and its CLI. Set the switch back to `yes` to restore the
 skill and its updates. See the
 [skill catalog](../deployment/skills.tsv) and [selection guide](SKILL_REVIEW.md).
 
+The default [gh skill](../deployment/skill-overlays/gh/SKILL.md) pairs
+the GitHub CLI with [its release's command references](https://github.com/cli/cli/tree/v2.107.0/skills/gh).
+The shared instructions identify `jojotsui` as the owner's personal
+GitHub.com account. Agents verify the active login and target owner before
+routine writes. A fork does not confer ownership of the upstream repository.
+Destructive actions and publishing still need explicit authorization.
+Bootstrap leaves GitHub sign-in and credentials on the device.
+
 The `desktop` selection follows the bundle on Windows and macOS workstations.
 Use [`ego-lite`](EGO_LITE.md#agent-skills) there to check the GUI and load its
 bundled browser guide. Requesting the skill or tag through `DOTFILES_SKILLS`
