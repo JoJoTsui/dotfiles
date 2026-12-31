@@ -133,6 +133,9 @@ function Invoke-CollaborationChatGPT([switch]$Install) {
 function Invoke-CollaborationTailscale([switch]$Install) {
     Add-Content $env:EXAMPLE "Tailscale $Install"
 }
+function Invoke-CollaborationLarkCli([switch]$Install) {
+    Add-Content $env:EXAMPLE "Lark $Install"
+}
 """,
             encoding="utf-8",
         )
@@ -328,6 +331,7 @@ foreach ($p in $paths) {
         self.assertRegex(output, r"(?s)Magpie.*Orca.*ChatGPT.*Feishu.*OpenCode.*Dot")
         self.assertIn("Ego Lite", output)
         self.assertIn("-WithEgoLite", output)
+        self.assertNotIn("lark-cli", output)
         self.assertIn(
             "install or reuse", self.run_action("plan", REQUEST_GUI="1").lower()
         )
@@ -384,6 +388,20 @@ foreach ($p in $paths) {
         for action in ("install", "status"):
             self.run_action(action, ONLY_APP="tailscale")
         self.assertEqual(self.events.read_text().splitlines(), ["Tailscale True", "Tailscale False"])
+        self.assertFalse(self.ego_events.exists())
+
+    def test_lark_cli_is_explicit_and_requires_the_current_account(self):
+        plan = self.run_action("plan", ONLY_APP="lark-cli", REAL_HOME_CHECK="yes")
+        self.assertIn("lark-cli", plan)
+        self.assertIn("SHA-256", plan)
+        self.assertNotIn("ChatGPT", plan)
+        self.run_action("bind", 1, ONLY_APP="lark-cli")
+        self.run_action("install", 1, ONLY_APP="lark-cli", DEPLOY_HOME=str(self.bin))
+        self.assertFalse(self.events.exists())
+        self.home.mkdir(exist_ok=True)
+        for action in ("install", "status"):
+            self.run_action(action, ONLY_APP="lark-cli")
+        self.assertEqual(self.events.read_text().splitlines(), ["Lark True", "Lark False"])
         self.assertFalse(self.ego_events.exists())
 
     def test_ego_alone_sets_up_the_gui_and_skill_without_dispatch(self):

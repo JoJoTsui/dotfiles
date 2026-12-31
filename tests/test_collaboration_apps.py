@@ -1,10 +1,11 @@
-"""Exercise the opt-in Windows GUI adapter in a disposable account tree."""
+"""Exercise the opt-in Windows app adapter in a disposable account tree."""
 
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 SOURCE = (
@@ -16,6 +17,7 @@ CSC = (
     / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 )
 MAGPIE_URL = "https://github.com/yetone/magpie-releases/releases/download/v0.1.7905/magpie-windows-amd64.exe"
+LARK_URL = "https://github.com/larksuite/cli/releases/download/v1.0.102/lark-cli-1.0.102-windows-amd64.zip"
 
 
 @unittest.skipUnless(
@@ -71,6 +73,9 @@ class App {
         )
         subprocess.run([str(CSC), "/nologo", "/platform:x64", "/out:tailscale.exe", source.name],
                        cwd=cls.tools, check=True, timeout=30)
+        with zipfile.ZipFile(cls.tools / "lark.zip", "w") as archive:
+            archive.write(cls.tools / "tailscale.exe", "lark-cli.exe")
+            archive.writestr("README.md", "example")
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="gui-")
@@ -86,6 +91,7 @@ class App {
         )
         self.chatgpt = self.local / "Store/app/ChatGPT.exe"
         self.feishu = self.local / "Feishu/app/Feishu.exe"
+        self.lark = self.root / ".local/bin/lark-cli.exe"
         self.trace = self.root / "trace"
         self.trace.touch()
         (self.root / "collaboration").mkdir()
@@ -93,7 +99,8 @@ class App {
         (self.root / "windows-releases.ps1").write_text(
             r"""function Save-ReleaseDownload($Url, $Destination) {
     Trace "download $Url"
-    [IO.File]::Copy("$env:TOOLS/magpie.exe", $Destination)
+    $asset = if ($env:TEST_LARK) { 'lark.zip' } else { 'magpie.exe' }
+    [IO.File]::Copy("$env:TOOLS/$asset", $Destination)
     if ($env:DISCONNECT) { throw 'temporary-private-url' }
 }
 """
@@ -123,6 +130,13 @@ function Get-StartApps($Name) {
 function Get-FileHash($LiteralPath, $Algorithm) {
     if ($Algorithm -ne 'SHA256' -or -not [IO.File]::Exists($LiteralPath)) { throw 'bad hash input' }
     $hash = '6d60e350575799c5b952225efea9f16dce986dc99667b3cfc11bc16ab4b2d028'
+    if ($env:TEST_LARK) {
+        if ($LiteralPath.EndsWith('.zip')) {
+            $hash = 'd8a1fcc6ab2e6b082c98d63ffaf9fb109575d8bcbf445475af8965de6efe570e'
+        } elseif (!$env:BAD_MEMBER) {
+            $hash = '3bb5daa8a0a0da937ce03640ccb46150124f6eb01657df43c83c112d07a0766a'
+        }
+    }
     if ($env:CORRUPT) { $hash = 'unexpected' }
     [pscustomobject]@{ Hash = $hash }
 }
@@ -181,6 +195,10 @@ if ($env:OTHER_LINK) {
     $link.Save()
 }
 . "$PSScriptRoot/collaboration/windows-apps.ps1"
+if ($env:TEST_LARK) {
+    Invoke-CollaborationLarkCli -Install:([bool]$env:INSTALL)
+    exit 0
+}
 if ($env:TEST_TAILSCALE) {
     function Wait-ForSetup($Message) { Write-Output $Message; exit 2 }
     Invoke-CollaborationTailscale -Install:([bool]$env:INSTALL)
@@ -218,6 +236,55 @@ Invoke-CollaborationApps -Install:([bool]$env:INSTALL)
             text=True,
             timeout=30,
         )
+
+    def test_lark_installs_once_and_checks_only_the_local_version(self):
+        env = {"TEST_LARK": "1", "STATUS_JSON": "lark-cli version 1.0.102"}
+        missing = self.run_apps(**env)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertFalse(self.lark.parent.exists())
+        self.assertEqual(self.trace.read_text(), "")
+        for install in (True, True, False):
+            result = self.run_apps(install=install, **env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("1.0.102", result.stdout)
+            self.assertEqual(list(self.lark.parent.iterdir()), [self.lark])
+        self.assertEqual(self.trace.read_text().splitlines(), [
+            f"download {LARK_URL}", "--version", "--version", "--version",
+        ])
+
+    def test_lark_rejects_bad_downloads_before_running_or_publishing(self):
+        for option in ("CORRUPT", "BAD_MEMBER", "DISCONNECT"):
+            with self.subTest(option=option):
+                failed = self.run_apps(install=True, TEST_LARK="1", **{option: "1"})
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertNotIn("temporary-private-url", failed.stderr)
+                self.assertEqual(list(self.lark.parent.iterdir()), [])
+        self.assertEqual(self.trace.read_text().splitlines(), [f"download {LARK_URL}"] * 3)
+
+    def test_lark_does_not_publish_an_unusable_executable(self):
+        refused = self.run_apps(install=True, TEST_LARK="1", REPARSE=str(self.lark))
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(self.trace.read_text(), "")
+        failed = self.run_apps(install=True, TEST_LARK="1", CLI_FAILURE="yes")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertNotIn("private", failed.stdout + failed.stderr)
+        self.assertEqual(list(self.lark.parent.iterdir()), [])
+        self.assertEqual(self.trace.read_text().splitlines(), [f"download {LARK_URL}", "--version"])
+
+    def test_lark_preserves_the_native_path_command(self):
+        existing = self.root / "lark-cli.exe"
+        shutil.copyfile(self.tools / "tailscale.exe", existing)
+        env = {"TEST_LARK": "1", "PATH": str(self.root)}
+        result = self.run_apps(install=True, STATUS_JSON="lark-cli version 1.0.103", **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1.0.103", result.stdout)
+        for version in ("lark-cli version 1.0.101", "private malformed version"):
+            result = self.run_apps(install=True, STATUS_JSON=version, **env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("private", result.stdout + result.stderr)
+        self.assertFalse(self.lark.parent.exists())
+        self.assertEqual(existing.read_bytes(), (self.tools / "tailscale.exe").read_bytes())
+        self.assertEqual(self.trace.read_text().splitlines(), ["--version"] * 3)
 
     def test_tailscale_installs_once_and_never_prints_peers_or_auth_links(self):
         missing = self.run_apps(TEST_TAILSCALE="1")

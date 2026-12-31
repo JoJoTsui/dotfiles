@@ -131,6 +131,64 @@ function Invoke-CollaborationChatGPT([switch]$Install) {
     Invoke-CollaborationPackage 'ChatGPT' '9PLM9XGG6VKS' 'msstore' { Get-CollaborationChatGPT } -Install:$Install
 }
 
+function Get-CollaborationLarkVersion([string]$Path) {
+    try { $reported = & $Path --version 2>$null }
+    catch { throw 'Cannot run lark-cli.exe. Review the local installation.' }
+    if ($LASTEXITCODE -or $reported -isnot [string] -or $reported -cnotmatch '^lark-cli version (\d+\.\d+\.\d+)$') {
+        throw 'Unexpected lark-cli.exe version output. Review the local installation.'
+    }
+    return $Matches[1]
+}
+
+function Invoke-CollaborationLarkCli([switch]$Install) {
+    $pin = '1.0.102'
+    # The publisher ships the archive checksum in @larksuite/cli's checksums.txt.
+    $archiveHash = 'd8a1fcc6ab2e6b082c98d63ffaf9fb109575d8bcbf445475af8965de6efe570e'
+    $memberHash = '3bb5daa8a0a0da937ce03640ccb46150124f6eb01657df43c83c112d07a0766a'
+    $target = Join-Path $env:USERPROFILE '.local\bin\lark-cli.exe'
+    Assert-CollaborationPath -Path $target -Root $env:USERPROFILE
+    if ([IO.Directory]::Exists($target)) { throw "A folder occupies $target." }
+    $existing = if ([IO.File]::Exists($target)) { $target }
+                else { Get-Command lark-cli.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1 }
+    if ($existing) {
+        $version = Get-CollaborationLarkVersion $existing
+        if ([version]$version -lt [version]$pin) {
+            throw "Lark CLI $version predates $pin. Review the existing installation before updating."
+        }
+        if ($version -eq $pin -and (Get-FileHash -Algorithm SHA256 -LiteralPath $existing).Hash -ne $memberHash) {
+            throw 'Lark CLI SHA-256 mismatch. Review the existing executable.'
+        }
+        Write-Output "Lark CLI $version reused"
+        return
+    }
+    if (!$Install) { throw 'Lark CLI is missing. Run collaboration.ps1 -Action install -Only lark-cli.' }
+    . (Join-Path $PSScriptRoot '..\windows-releases.ps1')
+    $url = "https://github.com/larksuite/cli/releases/download/v$pin/lark-cli-$pin-windows-amd64.zip"
+    $folder = [IO.Path]::GetDirectoryName($target)
+    [IO.Directory]::CreateDirectory($folder) | Out-Null
+    $stage = Join-Path $folder ([IO.Path]::GetRandomFileName())
+    try {
+        try { Save-ReleaseDownload $url "$stage.zip" }
+        catch { throw 'Lark CLI download failed. Check GitHub connectivity and retry.' }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath "$stage.zip").Hash -ne $archiveHash) {
+            throw 'Lark CLI archive SHA-256 mismatch.'
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [IO.Compression.ZipFile]::OpenRead("$stage.zip")
+        try { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('lark-cli.exe'), "$stage.exe") }
+        finally { $zip.Dispose() }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath "$stage.exe").Hash -ne $memberHash) {
+            throw 'Lark CLI executable SHA-256 mismatch.'
+        }
+        if ((Get-CollaborationLarkVersion "$stage.exe") -ne $pin) { throw 'Unexpected Lark CLI release.' }
+        [IO.File]::Move("$stage.exe", $target)
+    } finally {
+        [IO.File]::Delete("$stage.zip")
+        [IO.File]::Delete("$stage.exe")
+    }
+    Write-Output "Lark CLI $pin installed"
+}
+
 function Invoke-CollaborationTailscale([switch]$Install) {
     $root = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
     $cli = Join-Path $root 'Tailscale\tailscale.exe'

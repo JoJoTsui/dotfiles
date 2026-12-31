@@ -82,6 +82,12 @@ the VPN client through an operating system package manager. Windows uses
 `-Only dot` and `-Only tailscale`. The adapters do not change package
 sources or enroll a device. Plans are offline and status never installs.
 
+Windows x64 also supports [`-Only lark-cli`](COLLABORATION_HOST.md#prepare-lark-cli).
+It verifies the native executable or installs the pinned release in the
+signed-in user's local bin directory. The regular collaboration install
+skips it. The user configures and authorizes Lark separately. Neither
+the installer nor the read commands start an event listener.
+
 Use `--agents` or `--without-agents` on an incremental run to change agent
 selection for that invocation. Choose one. A full source initialization
 saves the next default. Profile and bundle changes require that full setup.

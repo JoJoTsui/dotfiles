@@ -2,7 +2,7 @@
 param(
     [ValidateSet('plan', 'install', 'status', 'bind')][string]$Action = 'plan',
     [switch]$WithEgoLite,
-    [ValidateSet('dot', 'ego-lite', 'tailscale')][string]$Only
+    [ValidateSet('dot', 'ego-lite', 'lark-cli', 'tailscale')][string]$Only
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +17,11 @@ Open ChatGPT and sign in. In your Dot profile, choose Computers > Your computer 
 Review and confirm access on this PC. Keep ChatGPT open. Dot access remains unverified by this command.
 '@
 if ($Action -eq 'plan') {
+    if ($Only -eq 'lark-cli') {
+        Write-Output 'Reuse a native lark-cli.exe or verify the Windows x64 release with SHA-256 and install it in ~/.local/bin.'
+        Write-Output 'Sign in separately. This command does not authorize an account or start a listener.'
+        exit 0
+    }
     if ($Only -eq 'tailscale') {
         Write-Output 'Verify or install Tailscale.Tailscale with WinGet on Windows x64. Installation may require administrator approval.'
         Write-Output 'Check local status. Sign in from the system tray. No automatic login or network configuration.'
@@ -158,6 +163,10 @@ if (!$account -or ![IO.Directory]::Exists($account) -or $env:USERPROFILE -ne $ac
 foreach ($path in $account, $env:LOCALAPPDATA, $env:APPDATA) { Assert-CollaborationPath $path $account }
 $install = $Action -eq 'install'
 . (Join-Path $PSScriptRoot 'collaboration\windows-apps.ps1')
+if ($Only -eq 'lark-cli') {
+    Invoke-CollaborationLarkCli -Install:$install
+    exit 0
+}
 if ($Only -eq 'tailscale') {
     Invoke-CollaborationTailscale -Install:$install
     exit 0

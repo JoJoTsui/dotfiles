@@ -63,6 +63,56 @@ client reports `Running`. Peer reachability and access rules need a separate
 check. The command does not log sign-in links or peers, join a tailnet,
 enable SSH, or set routes, DNS, or exit nodes.
 
+### Prepare Lark CLI
+
+Use this setup to [read Feishu documents and chat history from Orca](ORCA.md#start-from-an-orca-chat).
+Sending a DM through Orca and emailing Dot work independently of Lark CLI.
+
+1. On Windows x64, run the following commands from the trusted checkout.
+
+   ```powershell
+   .\deployment\collaboration.ps1 -Action plan -Only lark-cli
+   .\deployment\collaboration.ps1 -Action install -Only lark-cli
+   .\deployment\collaboration.ps1 -Action status -Only lark-cli
+   $lark = Join-Path $HOME '.local\bin\lark-cli.exe'
+   if (!(Test-Path -LiteralPath $lark)) {
+       $lark = (Get-Command lark-cli.exe -CommandType Application -ErrorAction Stop).Source
+   }
+   ```
+
+   The installer reuses a compatible native executable. Otherwise it
+   verifies the [1.0.102 release](https://github.com/larksuite/cli/releases/tag/v1.0.102)
+   archive and executable against the pinned SHA-256 digests before publishing
+   `~/.local/bin/lark-cli.exe`. Status checks the binary offline. It does
+   not prove that your account can read a document.
+2. Keep an existing authorized user profile. On a fresh PC, run
+   `& $lark config init --new --brand feishu --name orca` in your terminal and review
+   the app setup in Feishu. Choose `--brand lark` for international Lark.
+   Keep the CLI profile separate from Orca's bot credentials. Leave the
+   event listener with Orca.
+3. Authorize only the reads you want. The following grants cover
+   [documents](https://github.com/larksuite/cli/blob/v1.0.102/shortcuts/doc/docs_fetch.go),
+   [chat history](https://github.com/larksuite/cli/blob/v1.0.102/shortcuts/im/im_chat_messages_list.go)
+   and [message search](https://github.com/larksuite/cli/blob/v1.0.102/shortcuts/im/im_messages_search.go).
+   The history shortcut checks group and direct message permissions.
+   Both chat shortcuts declare a reactions scope even when the command
+   skips reaction lookups. For document access alone, use only the first scope.
+
+   ```powershell
+   & $lark auth login --scope "docx:document:readonly im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user im:message.reactions:read search:message"
+   ```
+
+   Your organization may need to enable scopes for the app. Review them
+   before consenting. Keep sign-in links, codes and profile files on your
+   device. Use the [Lark CLI guide](https://github.com/larksuite/cli) for
+   other platforms and existing profiles.
+4. Check the active user and effective grants locally with
+   `& $lark auth status --json --verify`. The granted set can exceed the
+   scopes requested at sign-in. Review or revoke access in
+   [Feishu's application authorization settings](https://www.feishu.cn/hc/zh-CN/articles/127420464016).
+   The repository command only reads Lark data. The underlying CLI may
+   have write access. Never publish its account diagnostics.
+
 ## Full collaboration setup
 
 Use the Windows PC as the only Feishu receiver. Its local Orca bot sends
