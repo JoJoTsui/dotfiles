@@ -15,8 +15,15 @@ const chat = {
   worktreeId: "repo-id::C:\\private-path", repo: "project", workspace: "dispatch-proof-win",
   orcaSessionId: "66bdf5f4-04a7-4263-9984-131a47fbe215", lastAssistantMessage: "private-history",
 }
+const card = {
+  orcaSessionId: chat.orcaSessionId, state: "done",
+  mainAgent: { state: "done", outcome: "success" }, activity: { status: "done" },
+}
+const failedCard = { ...card, mainAgent: { state: "done", outcome: "failure" }, activity: { status: "failed" } }
 const flags = ["--environment", "local", "--json"]
 const orca = "C:\\Local App Data\\Programs\\Orca\\resources\\bin\\orca.exe"
+const inventory = [["repo", "list"], ["agent", "list"], ["worktree", "ps"]]
+const isLookup = c => c.file === orca && inventory.some(([cmd, sub]) => c.args[0] === cmd && c.args[1] === sub)
 const requestId = "dab75303-8f08-42d2-9d51-bd7a25898a25"
 const executor = { sessionID: "ses_owner", messageID: "msg_assistant" }
 const digest = value => createHash("sha256").update(value).digest("hex")
@@ -45,6 +52,7 @@ async function fixture(t, line) {
   const replies = {
     "repo list": { repos: [{ id: "repo-id", kind: "git" }, { id: "other", kind: "folder" }] },
     "agent list": { agents: [chat], truncated: false },
+    "worktree ps": { worktrees: [{ worktreeId: chat.worktreeId, agents: [card] }], truncated: false },
     "agent send": {
       status: "accepted",
       receipt: { orcaSessionId: chat.orcaSessionId, requestId, delivery: "admitted_submitted" },
@@ -446,7 +454,7 @@ test("invalid, ambiguous, busy or unpinned fallback targets block even the initi
     replies["agent list"].agents = agents
     assert.match((await mail()).content, /unique idle.*no email/i)
   }
-  assert.ok(calls.every(c => c.file === orca && c.args[1] === "list"))
+  assert.ok(calls.every(isLookup))
 })
 
 test("no fallback on approval, timeout, unknown, pending, ordinary reply, or untrusted output", async t => {
@@ -463,7 +471,7 @@ test("no fallback on approval, timeout, unknown, pending, ordinary reply, or unt
     assert.doesNotMatch(content, /private|declined|submitted to Orca/i)
     assert.match((await mail()).content, /already/i)
     assert.equal(calls.filter(c => c.file === node).length, 1)
-    assert.ok(calls.every(c => c.file === node || c.file === orca && c.args[1] === "list"))
+    assert.ok(calls.every(c => c.file === node || isLookup(c)))
     calls.length = 0
   }
 })
@@ -484,6 +492,7 @@ test("a decline cannot authorize a different owner turn, binding, worker, or can
     () => replace({ mainAgentState: "blocked" }), () => replace({ hostId: "remote" }),
     () => { replies["agent list"].agents = [chat, { ...chat, orcaSessionId: requestId }] },
     () => { replies["agent list"].truncated = true },
+    () => { replies["worktree ps"].worktrees[0].agents = [failedCard] },
     controller => controller.abort(),
   ]) {
     const controller = new AbortController()
@@ -494,13 +503,14 @@ test("a decline cannot authorize a different owner turn, binding, worker, or can
     user.files = []
     await admit()
     replies["agent list"] = { agents: [chat], truncated: false }
+    replies["worktree ps"].worktrees[0].agents = [card]
     replies.dot = async () => {
       await change(controller)
       return JSON.stringify({ state: "declined" })
     }
     assert.match((await mail({ ...executor, signal: controller.signal })).content, /declined.*no prompt/i)
     assert.equal(calls.filter(c => c.file === node).length, 1)
-    assert.ok(calls.every(c => c.file === node || c.file === orca && c.args[1] === "list"))
+    assert.ok(calls.every(c => c.file === node || isLookup(c)))
     calls.length = 0
   }
 })
@@ -517,7 +527,7 @@ test("a changed Dot binding or helper while resolving the fallback prevents the 
     }
     assert.match((await mail()).content, /unavailable/i)
   }
-  assert.ok(calls.every(c => c.file === orca && c.args[1] === "list"))
+  assert.ok(calls.every(isLookup))
 })
 
 test("a decline with no fallback and a late decline during a status check cannot send to any worker", async t => {
@@ -560,7 +570,7 @@ test("status lists only local Git chats and omits history, paths and titles", as
   }
   assert.doesNotMatch(content, /private|repo-id/)
   assert.deepEqual(calls.map(({ file, args }) => [file, ...args]),
-    [[orca, "repo", "list", ...flags], [orca, "agent", "list", ...flags]])
+    inventory.map(args => [orca, ...args, ...flags]))
   for (const failure of [new Error("private error"), { ...replies["repo list"], truncated: true }]) {
     replies["repo list"] = failure
     const result = await status.execute({}, executor)
@@ -703,6 +713,57 @@ test("reminders and separate targets cannot authorize other senders, quoted cont
     assert.match((await dispatch()).content, /owner Feishu DM/, invalid)
   }
   assert.equal(calls.length, 0)
+})
+
+test("a failed Codex turn blocks dispatch even when both agent states are done", async t => {
+  const { calls, dispatch, replies, tools } = await fixture(t, "send orca " + chat.orcaSessionId + " inspect")
+  replies["worktree ps"].worktrees[0].agents = [failedCard]
+  const { content } = await tools.get("orca_status").execute({}, executor)
+  assert.equal(JSON.parse(content)[0].state, "failed")
+  assert.match((await dispatch()).content, /unique idle/)
+  assert.equal(calls.some(c => c.args[1] === "send"), false)
+})
+
+test("a healthy fork beside a failed original requires its exact chat ID", async t => {
+  const { calls, dispatch, replies, tools, user, admit } = await fixture(t, "send orca dispatch-proof-win inspect")
+  replies["agent list"].agents.unshift({ ...chat, orcaSessionId: requestId })
+  replies["worktree ps"].worktrees[0].agents.push({ ...failedCard, orcaSessionId: requestId })
+  const { content } = await tools.get("orca_status").execute({}, executor)
+  assert.deepEqual(JSON.parse(content).map(a => [a.target, a.state]),
+    [[requestId, "failed"], [chat.orcaSessionId, "done"]])
+  assert.match((await dispatch()).content, /unique idle/)
+  assert.ok(calls.every(isLookup))
+  user.id += "x"
+  user.text = envelope("send orca " + chat.orcaSessionId + " inspect")
+  await admit()
+  assert.match((await dispatch()).content, /Submitted/)
+  assert.deepEqual(calls.filter(c => c.args[1] === "send").map(c => c.args[2]), [chat.orcaSessionId])
+})
+
+test("dispatch requires a single matching workspace card with a successful turn", async t => {
+  const { calls, dispatch, replies, tools, user, admit } = await fixture(t, "prompt orca dispatch-proof-win inspect")
+  const ps = replies["worktree ps"]
+  const tree = ps.worktrees[0]
+  for (const [expected, agents] of [
+    ["failed", [{ ...card, mainAgent: failedCard.mainAgent }]],
+    ["failed", [{ ...card, activity: failedCard.activity }]],
+    ["unknown", []], ["unknown", [card, card]], ["unknown", [{ ...card, orcaSessionId: requestId }]],
+    ["unknown", [{ ...card, activity: undefined }]], ["unknown", [{ ...card, mainAgent: { state: "done" } }]],
+    ["unknown", [{ ...card, activity: { status: "working" } }]], ["unknown", [{ ...card, state: "running" }]],
+    ["unknown", [{ ...card, mainAgent: { state: "blocked", outcome: "success" } }]],
+  ]) {
+    user.id += "x"
+    await admit()
+    ps.worktrees = [{ ...tree, agents }, { ...tree, worktreeId: "repo-id::other" }]
+    const { content } = await tools.get("orca_status").execute({}, executor)
+    assert.equal(JSON.parse(content)[0].state, expected)
+    assert.match((await dispatch()).content, /unique idle/)
+  }
+  user.id += "x"
+  await admit()
+  replies["worktree ps"] = { worktrees: [tree], truncated: true }
+  assert.match((await dispatch()).content, /unavailable/)
+  assert.ok(calls.every(isLookup))
 })
 
 test("each DM rechecks both states, target uniqueness and list completeness before sending", async t => {

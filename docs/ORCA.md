@@ -92,6 +92,31 @@ A matching newer pair stays in place even if the recorded version is older.
 Use the bundled CLI's `status --environment local --json` to inspect the
 running local app separately from an SSH or WSL environment.
 
+### Recover a Codex chat open in another client
+
+Keep one writer per Codex thread. If you need the conversation in two
+clients, fork it before you switch. Both chats still use the same worktree.
+Avoid concurrent edits to the same files.
+
+If Orca reports `conversationOpenElsewhere`, another client holds the
+writer lock. Leave the lock file and the SSH tunnel alone.
+
+1. Check **Queued** and the last successful reply. Confirm that the failed
+   message did not start a turn before you send it again.
+2. To keep the same thread, finish the turn in the other client and release
+   the conversation there. Switching tabs can leave the writer active.
+3. If the other client needs to stay open, select **Fork from this response**
+   on the last successful reply in Orca. Verify the reply in the new tab.
+   Name the tabs so you can distinguish the two threads.
+4. Keep any returned message in the original queue until you choose where
+   to send it. A fork copies history through the selected reply. It leaves
+   the queue behind. Send the message in only one chat.
+
+To check a specific chat, match its `worktreeId` and `orcaSessionId` in
+`orca agent list` and `orca worktree ps` on the same host. A failed turn can
+show `done` in the agent list. Check `mainAgent.outcome` and `activity.status`
+on the workspace card. A previous success cannot guarantee the next send.
+
 ### Private Feishu dispatch on Windows
 
 Keep the Windows workstation awake with [Orca open](https://orca.dev/docs/bots).
@@ -277,6 +302,13 @@ targets. A worker acts under its
 existing permissions. A submission receipt confirms delivery to the
 worker interface. Check progress separately. If the result is unknown,
 inspect the worker before sending another request.
+
+For Windows Git chats, `orca_status` reports `failed` when the workspace
+card records a failed turn. An idle chat without a unique card confirming
+success reports `unknown`. Both block direct prompts and Dot fallback.
+Complete a turn in Orca before dispatching again. If the original and its
+[fork](#recover-a-codex-chat-open-in-another-client) share a workspace,
+use the exact chat ID. The dispatcher never picks a sibling automatically.
 
 #### What the session report includes
 
@@ -605,6 +637,48 @@ WSL 1 distro, or a distro absent from Orca. It checks the local
 and WSL distro ID. A saved host can be disconnected. Confirm endpoint changes
 and test a terminal on each selected host in the app. The CLI cannot approve
 these steps, and a stopped desktop may omit SSH labels from its inventory.
+
+### Keep the T9K tunnel open on Windows
+
+Use this guard for an existing Orca pairing on `127.0.0.1:16768`. It forwards
+that port over the Windows OpenSSH alias `workhorse` to the same loopback
+port on T9K. The alias needs noninteractive authentication and a trusted host
+key. If it uses a notebook port forward, keep that forward available.
+The guard waits for SSH to return after an outage. On the notebook, the
+full [legacy home relink](HOST_UP.md#restore-orca-on-t9k) starts or reuses
+the existing Orca profile. The guard never runs the relinker over SSH.
+
+From the repository root in Windows PowerShell, register the guard for the
+current account and start it now.
+
+```powershell
+$guard = '.\deployment\orca\tunnel-guard.ps1'
+& $guard Register
+& $guard Start
+& $guard Status
+```
+
+`Register` copies the script to `%LOCALAPPDATA%\dotfiles\orca-t9k` and adds
+`Orca T9K tunnel 16768.lnk` to the user's Startup folder. It preserves a
+different script or shortcut and reports a conflict. `Start` opens this
+shortcut through Explorer so closing a Codex session leaves the guard running.
+Repeated starts share one guard per user and port.
+
+| Status | Meaning |
+| --- | --- |
+| `listening` | The guard's SSH process owns the loopback listener. Check the T9K workspace in Orca to verify the remote application. |
+| `waiting` | The guard is starting SSH or waiting to retry. Check the `workhorse` route. Retry delays increase to 30 seconds. |
+| `occupied` | The guard cannot confirm it owns the listener. It leaves other processes alone and checks again. |
+| `stopped` | No guard is running for this account and port. |
+
+Run `& $guard Stop` to stop the guard and its own SSH child.
+Run `& $guard Unregister` to remove the matching sign-in shortcut.
+The installed copy stays in place. To use a different port on both ends,
+pass the same `-Port` value to each command.
+
+The guard leaves Orca pairing, the remote server and Codex conversations
+alone. For `conversationOpenElsewhere`,
+[recover the chat in Orca](#recover-a-codex-chat-open-in-another-client).
 
 ## Catppuccin terminal colors
 

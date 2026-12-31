@@ -66,8 +66,10 @@ host preparation from the current checkout. It restores the links, loads
 starts the longstanding Mihomo supervisor if absent, prepares the managed Nu
 startup and completion generation, starts both shared services through
 `with-proxy`, checks CodeGraph and Graphify, and prepares the saved Herdr session.
-The full account relinker selects both shared services by default. Pass
-`--no-agent-services` to skip them or `--links-only` to stop after relinking.
+The full account relinker selects both shared services by default. After
+preparation succeeds it also [restores a configured Orca server](#restore-orca-on-t9k).
+Pass `--no-agent-services` to skip all three or `--links-only` to stop after
+relinking.
 
 Repeat the same command after a failed step or a lost service. It checks
 the selected live tree, refreshes Nu resources when their inputs or files
@@ -101,3 +103,44 @@ agents. Do not connect while preparation is running or after it fails. Loading
 `.env_core` in the link script cannot modify its parent shell, but the started
 dependencies inherit it. The SSH shell separately loads the linked startup files.
 This flow does not run the public bootstrap against the legacy symlink home.
+
+## Restore Orca on T9K
+
+Run the normal full `link-home.sh` command once per notebook start.
+If the notebook already runs that command at startup, no separate Orca
+command is needed. The relinker does not register a boot hook.
+
+On Linux the relinker checks for the existing
+`~/.config/orca/orchestration.db` after host preparation. The
+[Orca helper](../deployment/legacy/orca-up.py) uses the managed
+`~/.local/bin/orca-ide` and the same persistent profile. The `.local`
+and `.config` links preserve both. Herdr's `--restore` flag is independent.
+
+The helper verifies that the local runtime is ready and its PID owns
+`127.0.0.1:16768`. It reuses an existing server, including one in tmux.
+For a stopped server it starts `orca-ide serve` with `--supervise`,
+`--no-pairing` and the fixed loopback endpoint. Native supervision covers
+server exits while the notebook stays up. The
+[Windows tunnel guard](ORCA.md#keep-the-t9k-tunnel-open-on-windows)
+reconnects through SSH.
+
+If Orca reports `stale_bootstrap` and no live process, the helper lets
+Orca recover its own profile. If the port belongs to another process or
+Orca refuses a shared profile lock, inspect the owner before retrying.
+Never remove the lock or force a second server.
+
+Check the notebook and then the paired client.
+
+```bash
+~/.local/bin/orca-ide status --environment local --json
+~/.local/bin/orca-ide orchestration run-list --environment local --json
+```
+
+```powershell
+orca status --environment T9K --json
+orca worktree ps --environment T9K --json
+```
+
+Recovery preserves saved work. Check the existing Run and its Dispatches
+before assigning any interrupted work. A successful chat turn alone does
+not establish that a formal Task completed.

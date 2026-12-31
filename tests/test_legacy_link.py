@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,6 +118,36 @@ class LegacyLinkTests(unittest.TestCase):
         self.assertEqual(log.read_text().splitlines(),
                          [f"loaded up --no-agent-services {self.source}",
                           f"loaded up --agent-services --restore {self.source}"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Orca notebook server runs on Linux")
+    def test_orca_follows_successful_full_account_preparation_only(self):
+        log = self.preparation_fixture()
+        self.link_script.with_name("orca-up.py").write_text(
+            'import os\nwith open(os.environ["PREP_LOG"], "a") as out: print("orca", file=out)\n'
+        )
+        result = self.run_link()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("orca", log.read_text().splitlines())
+
+        profile = self.source / ".config/orca"
+        profile.mkdir(parents=True)
+        (profile / "orchestration.db").touch()
+        for options in (("--no-agent-services",), ("--links-only",), ("--dry-run",),
+                        ("--check",), ("--groups", "runtime")):
+            result = self.run_link(*options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("orca", log.read_text().splitlines())
+        for options in ((), ("--restore",)):
+            result = self.run_link(*options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = log.read_text().splitlines()
+            self.assertEqual(lines[-1], "orca")
+            self.assertIn("loaded up --agent-services", lines[-2])
+
+        before = log.read_text()
+        (self.root / "checkout/dot_local/bin/executable_dotfiles-host-up").write_text("exit 1\n")
+        self.assertNotEqual(self.run_link().returncode, 0)
+        self.assertEqual(log.read_text(), before)
 
     def test_read_only_and_links_only_modes_never_prepare(self):
         log = self.preparation_fixture()

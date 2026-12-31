@@ -83,6 +83,18 @@ function chatTarget(chats, chat) {
   return /\s/.test(name) ? '"' + name + '"' : name
 }
 
+function chatState(agent, worktrees) {
+  if (agent.state !== "done" || agent.mainAgentState !== "done") return agent.state
+  const trees = worktrees.filter(t => t.worktreeId === agent.worktreeId)
+  if (trees.length !== 1 || !Array.isArray(trees[0].agents)) return "unknown"
+  const cards = trees[0].agents.filter(c => c.orcaSessionId === agent.orcaSessionId)
+  if (cards.length !== 1) return "unknown"
+  const { state, mainAgent, activity } = cards[0]
+  if (mainAgent?.outcome === "failure" || activity?.status === "failed") return "failed"
+  return state === "done" && mainAgent?.state === "done" && mainAgent.outcome === "success" &&
+    activity?.status === "done" ? "done" : "unknown"
+}
+
 function dotTask(task) {
   const control = /^(?:send|prompt|dot|status|draft|fallback|orca|t9k|herdr|dispatch_prompt|dot_mail|orca_status|herdr_sessions)\b/i
   const host = /^(?:win(?:dows)?\d*|mac(?:os|book)?|osx|linux|ubuntu|wsl|android|ios|remote|host|server|ssh)\b/i
@@ -176,13 +188,15 @@ export async function register(ctx, run) {
     const git = new Set(repos.filter(r => r.kind === "git" && r.id).map(r => r.id))
     const { agents, truncated } = await orca(signal, "agent", "list")
     if (truncated !== false) throw new Error()
+    const { worktrees, truncated: incomplete } = await orca(signal, "worktree", "ps")
+    if (incomplete !== false) throw new Error()
     return agents.filter(a => {
       if (a.kind !== "chat" || a.hostId !== "local" ||
           typeof a.orcaSessionId !== "string" || !uuid.test(a.orcaSessionId) ||
           typeof a.agent !== "string" || !a.agent || /^(bot|monitor|terminal)$/i.test(a.agent)) return false
       const [id, path] = a.worktreeId?.split("::") ?? []
       return path && git.has(id)
-    })
+    }).map(a => ({ ...a, state: chatState(a, worktrees) }))
   }
 
   function connection({ sshTarget, sshPort }) {
