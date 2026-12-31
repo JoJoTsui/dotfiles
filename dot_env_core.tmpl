@@ -108,6 +108,13 @@ umask {{ .sharedShell.umask }}
 # adapters pick their managed runtime from it.
 export DOTFILES_MIRROR="${DOTFILES_MIRROR:-{{ .mirror }}}"
 export DOTFILES_PLATFORM={{ .platform | toJson }}
+{{ if and (ne .platform "windows") (not (get . "withoutAgents")) -}}
+if [ -z "${WORKTRUNK_PRE_REMOVE__DOTFILES_ARCHIVE+x}" ] &&
+    [ -x "$HOME/.local/bin/dotfiles-wt-archive" ] &&
+    "$HOME/.local/bin/dotfiles-wt-archive" --can-enable 2>/dev/null; then
+    export WORKTRUNK_PRE_REMOVE__DOTFILES_ARCHIVE='{{ .sharedShell.worktrunkArchive }}'
+fi
+{{ end -}}
 
 if command -v vivid >/dev/null 2>&1; then
     : "${LS_COLORS:=$(vivid generate catppuccin-mocha)}"

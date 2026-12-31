@@ -33,6 +33,7 @@ clash
 .local/bin/dotfiles-herdr-status
 .local/bin/dotfiles-magpie
 .local/bin/dotfiles-opencode
+.local/bin/dotfiles-wt-archive
 .local/bin/magpie
 .local/bin/mcode-*
 {{- end }}
@@ -108,6 +109,8 @@ clash
 {{- end }}
 {{- if ne .platform "windows" }}
 .config/dotfiles/windows-terminal-env.ps1
+{{- else }}
+.local/bin/dotfiles-wt-archive
 {{- end }}
 {{- $ego := and (has "desktop" .bundles) (eq .role "workstation") (has .platform (list "macos" "windows")) }}
 {{- if not $ego }}

@@ -2,6 +2,7 @@
 [sharedShell]
 umask = "0022"
 pythonPreference = "managed"
+worktrunkArchive = '"$HOME/.local/bin/dotfiles-wt-archive" {{ target }}'
 defaults = [
   { name = "JOEY", base = "HOME", suffix = "joey" },
   { name = "GIZMO", base = "JOEY", suffix = "gizmo" },

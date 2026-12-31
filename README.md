@@ -319,6 +319,8 @@ CodeGraph discovery, and the checks for indexed and unindexed projects.
 client through the shared skill library, and the Claude Code, Codex, opencode
 and pi plugins report which worktree an agent is using. Native Windows keeps
 the name for Windows Terminal and deploys neither the command nor the plugins.
+In managed Unix shells, [merge cleanup](docs/WORKTRUNK.md#archive-and-clean-up-a-merged-task)
+verifies a local archive tag before Worktrunk removes the task worktree.
 
 ### Model gateway
 

@@ -168,20 +168,17 @@ Never pass a Cursor slug. Omit `model` when the client cannot name a route.
 
 ## Worktree persistence
 
-Create task worktrees under the device's persistent worktree root, never `/tmp`
-(scratch files only there). Before closing a workspace, merge or commit-and-tag
-`archive/<worktree-name>` so a host interruption cannot decide survival.
+Create worktrees under the device's persistent root, never `/tmp`. Before
+closing, merge or commit and verify a local `archive/<worktree-name>` tag.
 
 ## Worktree hygiene
 
-Clean up only worktrees/build dirs the task created — never another's, the
-user's, or the current one, and never unrelated/ignored files. Inventory
-untracked+ignored first (Git removes ignored files even on clean status);
-merge if the work belongs on the default branch, otherwise commit + tag
-`archive/<worktree-name>` and verify the tag resolves before deleting;
-`git worktree remove` without `--force` (stop and report if refused); delete
-only the worktree's own build dir. If a worktree must stay, name path + reason
-in the final response.
+Follow the `worktrunk` skill after merges. Clean up only worktrees and builds
+this task created. Keep the current checkout and user files. In the source run
+`git status --porcelain --untracked-files=normal --ignored --ignore-submodules=none`.
+Stop on output or failure. Before removal verify the target contains the tip
+and the archive tag matches. Use Worktrunk to preserve device hooks. Never
+force removal. Report any retained path and reason.
 
 ## Context and cache discipline
 
