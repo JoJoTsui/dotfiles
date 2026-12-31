@@ -8,6 +8,11 @@ these files.
 
 ## Prepare the launcher and skill
 
+For the GUI and skills together, use the [single-app command](COLLABORATION_HOST.md#set-up-one-app).
+Run `.\deployment\collaboration.ps1 -Action install -Only ego-lite` on Windows
+or `bash deployment/collaboration.sh install --only ego-lite` on either Mac architecture.
+The following alternatives prepare the support files first.
+
 Choose one setup path. The launcher needs Python 3. The skill fetch needs
 Git or a prepared [offline library](AGENT_PAYLOAD.md#choose-a-skill).
 
@@ -46,7 +51,11 @@ If the terminal cannot find the launcher, use its full path. Replace
 | CMD | `"%USERPROFILE%\.local\bin\dotfiles-ego-lite.cmd" status` |
 | macOS | `"$HOME/.local/bin/dotfiles-ego-lite" status` |
 
-`status` reports the GUI version, bundled helper and command found on PATH.
+`status` reports the GUI version, bundled helper, command found on PATH,
+and skill entries in the default folders of the shared library, Claude,
+MiniMax, Codex, Cursor, and OpenCode. It checks entry paths without
+opening or writing the skills. A missing app-managed entry calls for
+onboarding. The bundled guide still works without that entry.
 It returns an error if the app or bundled helper is missing. `install` keeps
 an existing app, including a newer release. If an existing app lacks its
 helper, repair it through Ego. Bootstrap and agent updates never install or

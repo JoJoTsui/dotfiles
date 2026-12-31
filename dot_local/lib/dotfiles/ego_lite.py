@@ -30,6 +30,20 @@ def launch_page(name: str) -> str:
     raise ValueError(f"Expected an ego:// or https:// page for '{name}' in {config}")
 
 
+def report_skills() -> None:
+    home = Path.home()
+    roots = (".agents", ".claude", ".minimax", ".codex", ".cursor", ".config/opencode")
+    for name in ("ego-lite", "ego-browser"):
+        entries = (home / root / "skills" / name / "SKILL.md" for root in roots)
+        found = [str(path) for path in entries if path.is_file()]
+        if found:
+            print(f"{name} skill  " + ", ".join(found))
+        elif name == "ego-browser":
+            print("No ego-browser skill in the default folders. Finish onboarding in Ego Lite.")
+        else:
+            print("No ego-lite companion skill in the default folders. Apply the ego-lite area.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="dotfiles-ego-lite",
@@ -51,6 +65,8 @@ def main() -> int:
         parser.error("only open accepts a page name")
 
     app = ego_native.install() if args.action == "install" else ego_native.discover()
+    if args.action in ("status", "install"):
+        report_skills()
     if not app:
         raise RuntimeError(
             "Ego Lite is missing. Run dotfiles-ego-lite install to install the GUI."

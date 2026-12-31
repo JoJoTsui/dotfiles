@@ -80,6 +80,38 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(self.invoke("guide"), (2, ""))
             command.assert_called_once_with([self.app.cli, "skill"], check=False)
 
+    def test_reports_device_browser_skills_without_changing_them(self):
+        entry = self.home / ".codex/skills/ego-browser/SKILL.md"
+        companion = self.home / ".agents/skills/ego-lite/SKILL.md"
+        for path in (entry, companion):
+            path.parent.mkdir(parents=True)
+            path.write_text("local instructions")
+        code, report = self.invoke("status")
+        self.assertEqual(code, 0)
+        self.assertIn(str(entry), report)
+        self.assertIn(str(companion), report)
+        self.assertEqual(entry.read_text(), "local instructions")
+        entry.unlink()
+        code, report = self.invoke("status")
+        self.assertEqual(code, 0)
+        self.assertIn("ego-browser skill", report)
+        self.assertIn("onboarding", report)
+        self.assertFalse(entry.exists())
+
+    def test_status_shows_the_companion_even_before_the_gui_is_installed(self):
+        companion = self.home / ".agents/skills/ego-lite/SKILL.md"
+        companion.parent.mkdir(parents=True)
+        companion.write_text("installed")
+        output = StringIO()
+        with (
+            patch.object(sys, "argv", ["dotfiles-ego-lite", "status"]),
+            patch.object(ego_lite.ego_native, "discover", return_value=None),
+            redirect_stdout(output),
+            self.assertRaisesRegex(RuntimeError, "Ego Lite is missing"),
+        ):
+            ego_lite.main()
+        self.assertIn(str(companion), output.getvalue())
+
     def test_open_respects_normal_startup_named_pages_and_device_preferences(self):
         with patch.object(subprocess, "Popen") as launch:
             self.invoke("open")
