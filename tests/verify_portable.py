@@ -348,8 +348,12 @@ def verify_local_matrix(root: Path) -> dict[str, Any]:
                     require_shared_plan(selected_plan, platform, arch, role)
                     require(selected_plan.get("bundles") == [bundle],
                             f"supported {bundle} bundle missing from {platform}-{arch}-{role} plan")
-                    require(bool(selected_plan.get("bundlePackages")),
-                            f"supported {bundle} bundle has no declared packages on {platform}-{arch}")
+                    if bundle == "developer-portable":
+                        require(selected_plan.get("bundlePackages") == [],
+                                f"configuration-only {bundle} added packages on {platform}-{arch}")
+                    else:
+                        require(bool(selected_plan.get("bundlePackages")),
+                                f"supported {bundle} bundle has no declared packages on {platform}-{arch}")
                 else:
                     case = case_directory(root)
                     home = case / "target-home"
