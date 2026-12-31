@@ -116,6 +116,7 @@ function Read-Host {
 }
 $arguments = @{}
 if ($env:REQUEST_GUI) { $arguments.WithEgoLite = $true }
+if ($env:ONLY_APP) { $arguments.Only = $env:ONLY_APP }
 & "$PSScriptRoot/deployment/collaboration.ps1" -Action $Action @arguments
 exit $LASTEXITCODE
 """,
@@ -125,6 +126,12 @@ exit $LASTEXITCODE
             r"""
 function Invoke-CollaborationApps([switch]$Install) {
     if ($Install) { Add-Content $env:EXAMPLE 'apps' }
+}
+function Invoke-CollaborationChatGPT([switch]$Install) {
+    Add-Content $env:EXAMPLE "ChatGPT $Install"
+}
+function Invoke-CollaborationTailscale([switch]$Install) {
+    Add-Content $env:EXAMPLE "Tailscale $Install"
 }
 """,
             encoding="utf-8",
@@ -328,6 +335,24 @@ foreach ($p in $paths) {
         self.assertEqual(self.snapshot(), {})
         self.assertFalse(self.events.exists())
 
+    def test_dot_alone_keeps_pairing_and_access_manual(self):
+        plan = self.run_action("plan", ONLY_APP="dot", REAL_HOME_CHECK="yes")
+        self.assertIn("9PLM9XGG6VKS", plan)
+        self.assertIn("Allow access", plan)
+        for name in ("Magpie", "Orca", "Feishu", "Ego Lite", "OpenCode"):
+            self.assertNotIn(name, plan)
+        self.run_action("bind", 1, ONLY_APP="dot")
+        self.run_action("install", 1, ONLY_APP="dot", REQUEST_GUI="yes")
+        self.assertFalse(self.events.exists())
+        self.home.mkdir(exist_ok=True)
+        for action in ("install", "status"):
+            output = self.run_action(action, ONLY_APP="dot")
+            self.assertIn("Computers", output)
+            self.assertIn("unverified", output)
+        self.assertEqual(self.events.read_text().splitlines(), ["ChatGPT True", "ChatGPT False"])
+        self.assertFalse(self.ego_events.exists())
+        self.assertEqual(self.snapshot(), {})
+
     def test_foreign_account_and_architecture_fail_before_any_installer(self):
         self.home.mkdir()
         for args in (
@@ -348,6 +373,34 @@ foreach ($p in $paths) {
                 self.assertFalse(self.events.exists())
                 self.assertFalse(self.ego_events.exists())
                 self.assertEqual(self.snapshot(), {})
+
+    def test_tailscale_alone_requires_the_real_account_before_probing(self):
+        plan = self.run_action("plan", ONLY_APP="tailscale", REAL_HOME_CHECK="yes")
+        self.assertIn("Tailscale.Tailscale", plan)
+        self.assertNotIn("ChatGPT", plan)
+        self.run_action("install", 1, ONLY_APP="tailscale", DEPLOY_HOME=str(self.bin))
+        self.assertFalse(self.events.exists())
+        self.home.mkdir(exist_ok=True)
+        for action in ("install", "status"):
+            self.run_action(action, ONLY_APP="tailscale")
+        self.assertEqual(self.events.read_text().splitlines(), ["Tailscale True", "Tailscale False"])
+        self.assertFalse(self.ego_events.exists())
+
+    def test_ego_alone_sets_up_the_gui_and_skill_without_dispatch(self):
+        plan = self.run_action("plan", ONLY_APP="ego-lite")
+        self.assertIn("ego-browser", plan)
+        self.assertIn("skill", plan)
+        self.assertNotIn("Feishu", plan)
+        self.home.mkdir(exist_ok=True)
+        pending = self.run_action("status", 2, ONLY_APP="ego-lite")
+        self.assertIn("-Action install -Only ego-lite", pending)
+        self.assertFalse(self.ego_events.exists())
+        self.run_action("install", ONLY_APP="ego-lite")
+        before = self.snapshot()
+        self.run_action("status", ONLY_APP="ego-lite")
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.ego_events.read_text().splitlines(), ["support", "install", "status"])
+        self.assertFalse(self.events.exists())
 
     def test_ego_support_precedes_pairing_and_only_explicit_install_invokes_gui_setup(
         self,

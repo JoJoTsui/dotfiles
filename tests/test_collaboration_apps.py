@@ -52,6 +52,25 @@ class CollaborationAppsTests(unittest.TestCase):
                 check=True,
                 timeout=30,
             )
+        source.write_text(
+            r"""using System;
+using System.IO;
+[assembly: System.Reflection.AssemblyFileVersion("1.106.6.0")]
+[assembly: System.Reflection.AssemblyProduct("Tailscale")]
+class App {
+    static int Main(string[] args) {
+        File.AppendAllText("trace", String.Join(" ", args) + "\n");
+        if (Environment.GetEnvironmentVariable("CLI_FAILURE") != null) {
+            Console.Error.WriteLine("private error");
+            return 1;
+        }
+        Console.WriteLine(Environment.GetEnvironmentVariable("STATUS_JSON"));
+        return 0;
+    }
+}"""
+        )
+        subprocess.run([str(CSC), "/nologo", "/platform:x64", "/out:tailscale.exe", source.name],
+                       cwd=cls.tools, check=True, timeout=30)
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="gui-")
@@ -129,6 +148,7 @@ function Get-AuthenticodeSignature($LiteralPath) {
     $cert = [pscustomobject]@{}
     $cert | Add-Member ScriptMethod GetNameInfo {
         if ($env:WRONG_SIGNER) { return 'Other publisher' }
+        if ($env:TEST_TAILSCALE) { return 'Tailscale Inc.' }
         'Beijing Feishu Technology Co.,Ltd.'
     }
     [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $cert }
@@ -142,6 +162,11 @@ function winget.exe {
         $file = "$env:LOCALAPPDATA/Store/app/ChatGPT.exe"
     } elseif ($args -contains 'ByteDance.Feishu') {
         $file = "$env:LOCALAPPDATA/Feishu/app/Feishu.exe"
+    } elseif ($args -contains 'Tailscale.Tailscale') {
+        $file = "$env:ProgramFiles/Tailscale/tailscale.exe"
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
+        [IO.File]::Copy("$env:TOOLS/tailscale.exe", $file)
+        return
     } else { throw 'unknown package' }
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
     [IO.File]::Copy("$env:TOOLS/Feishu.exe", $file)
@@ -156,6 +181,11 @@ if ($env:OTHER_LINK) {
     $link.Save()
 }
 . "$PSScriptRoot/collaboration/windows-apps.ps1"
+if ($env:TEST_TAILSCALE) {
+    function Wait-ForSetup($Message) { Write-Output $Message; exit 2 }
+    Invoke-CollaborationTailscale -Install:([bool]$env:INSTALL)
+    exit 0
+}
 Invoke-CollaborationApps -Install:([bool]$env:INSTALL)
 """
         )
@@ -173,12 +203,14 @@ Invoke-CollaborationApps -Install:([bool]$env:INSTALL)
             check=False,
             env={
                 "SystemRoot": os.environ["SystemRoot"],
+                "PATHEXT": ".EXE;.CMD",
                 "TEMP": str(self.root),
                 "TMP": str(self.root),
                 "USERPROFILE": str(self.root),
                 "LOCALAPPDATA": str(self.local),
                 "APPDATA": str(self.appdata),
                 "TOOLS": str(self.tools),
+                "ProgramFiles": str(self.root / "Program Files"),
                 "INSTALL": "yes" if install else "",
                 **options,
             },
@@ -186,6 +218,34 @@ Invoke-CollaborationApps -Install:([bool]$env:INSTALL)
             text=True,
             timeout=30,
         )
+
+    def test_tailscale_installs_once_and_never_prints_peers_or_auth_links(self):
+        missing = self.run_apps(TEST_TAILSCALE="1")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(self.trace.read_text(), "")
+        pending = self.run_apps(install=True, TEST_TAILSCALE="1",
+                                STATUS_JSON='{"BackendState":"NeedsLogin","AuthURL":"private login"}')
+        self.assertEqual(pending.returncode, 2, pending.stderr)
+        self.assertIn("system tray", pending.stdout)
+        self.assertNotIn("private", pending.stdout + pending.stderr)
+        for install in (True, False):
+            ready = self.run_apps(install=install, TEST_TAILSCALE="1",
+                                  STATUS_JSON='{\n  "BackendState": "Running",\n  "Peer": {"name":"private"}\n}')
+            self.assertEqual(ready.returncode, 0, ready.stderr)
+            self.assertIn("Running", ready.stdout)
+            self.assertNotIn("private", ready.stdout + ready.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), [
+            "winget install --id Tailscale.Tailscale --exact --source winget --silent --no-upgrade",
+            "status --json --peers=false", "status --json --peers=false", "status --json --peers=false",
+        ])
+        for options in ({"CLI_FAILURE": "yes"}, {"STATUS_JSON": "private malformed response"}):
+            result = self.run_apps(TEST_TAILSCALE="1", **options)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertNotIn("private", result.stdout + result.stderr)
+        before = self.trace.read_bytes()
+        failed = self.run_apps(install=True, TEST_TAILSCALE="1", WRONG_SIGNER="1")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.trace.read_bytes(), before)
 
     def test_missing_magpie_status_is_read_only(self):
         result = self.run_apps()

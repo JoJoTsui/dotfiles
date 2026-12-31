@@ -72,7 +72,15 @@ explicit command. Neither full nor incremental bootstrap selects the GUIs,
 local bot files or account pairing. The Windows `bind` action requires
 interactive confirmation. The Mac command prepares a second Dot computer
 and leaves the Feishu listener on Windows. Collaboration calls the Ego
-Lite area before pairing. Only the explicit GUI option invokes its installer.
+Lite area before pairing. Only `--with-ego-lite` or `--only ego-lite` invokes
+its installer. Windows uses `-WithEgoLite` and `-Only ego-lite`.
+
+The [single-app commands](COLLABORATION_HOST.md#set-up-one-app) reuse
+the signed-in account guard. `--only dot` checks the desktop app and leaves
+computer access to the user. Only `--only tailscale` with `install` can add
+the VPN client through an operating system package manager. Windows uses
+`-Only dot` and `-Only tailscale`. The adapters do not change package
+sources or enroll a device. Plans are offline and status never installs.
 
 Use `--agents` or `--without-agents` on an incremental run to change agent
 selection for that invocation. Choose one. A full source initialization

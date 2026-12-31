@@ -31,6 +31,23 @@ unapproved project commands interactively with `wt config approvals add`.
 Commit preview with `wt step commit --dry-run` still runs the configured
 model. Confirm the command and data scope before invoking it.
 
+## Finish a task
+
+After the user authorizes the merge, run it from the target worktree.
+Use `wt merge <target> --branch <task> --no-commit --no-rebase` for a committed
+fast-forward. Keep the worktree if the history needs review.
+Check `wt hook pre-remove --dry-run` for `user:dotfiles-archive` running
+`dotfiles-wt-archive`. It verifies a local archive tag before removal.
+If absent, add `--no-remove` to the merge.
+
+For cleanup after a GitHub merge or a retry, verify that the local target
+contains the task tip and check the hook preview again. If the archive
+hook is absent, run `dotfiles-wt-archive <target>` in the source first.
+Stop on any failure. From the target run `wt remove --foreground <task>`
+only for a clean worktree this task created. Leave squash merges without
+ancestry, ignored files, and other people's worktrees for review. Never
+force removal, bypass a failed hook or prune the entire repository.
+
 See [agent handoffs](reference/tips-patterns.md), [Claude Code integration](reference/claude-code.md),
 [aliases and pipelines](reference/extending.md), [commit generation](reference/llm-commits.md),
 and [troubleshooting](reference/troubleshooting.md) for workflows surrounding

@@ -46,6 +46,7 @@ folklore-variant-evidence|git|https://github.com/K-Dense-AI/scientific-agent-ski
 genomic-coordinates|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 genomic-intelligence|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
 gget|git|https://github.com/K-Dense-AI/scientific-agent-skills|c21d13b3cc2894680229ba9959a53281acb9200e|auto
+gh|git|https://github.com/cli/cli|402901daf95f1035868ff9b3ca73ed4e5a9c9e5c|auto
 git-guardrails-claude-code|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|optional
 graphify|git|https://github.com/Graphify-Labs/graphify|16218bfc80d4ca2799734d045039f7ed1a5fa9fb|graphify
 grill-me|git|https://github.com/mattpocock/skills|59db609eb1e18aaf59b63284d0e52255aff0c63c|optional

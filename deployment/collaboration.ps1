@@ -1,15 +1,38 @@
 [CmdletBinding()]
 param(
     [ValidateSet('plan', 'install', 'status', 'bind')][string]$Action = 'plan',
-    [switch]$WithEgoLite
+    [switch]$WithEgoLite,
+    [ValidateSet('dot', 'ego-lite', 'tailscale')][string]$Only
 )
 
 $ErrorActionPreference = 'Stop'
 $Action = $Action.ToLowerInvariant()
 if ($WithEgoLite -and $Action -eq 'bind') { throw 'Use -WithEgoLite with plan, install or status.' }
+if ($Only -and ($WithEgoLite -or $Action -eq 'bind')) {
+    throw 'Use -Only with plan, install or status and without -WithEgoLite.'
+}
+if ($Only -eq 'ego-lite') { $WithEgoLite = $true }
+$dotInstructions = @'
+Open ChatGPT and sign in. In your Dot profile, choose Computers > Your computer > Allow access.
+Review and confirm access on this PC. Keep ChatGPT open. Dot access remains unverified by this command.
+'@
 if ($Action -eq 'plan') {
+    if ($Only -eq 'tailscale') {
+        Write-Output 'Verify or install Tailscale.Tailscale with WinGet on Windows x64. Installation may require administrator approval.'
+        Write-Output 'Check local status. Sign in from the system tray. No automatic login or network configuration.'
+        exit 0
+    }
+    if ($Only -eq 'dot') {
+        Write-Output 'Verify or install ChatGPT desktop on Windows x64 with WinGet (Microsoft Store 9PLM9XGG6VKS).'
+        Write-Output $dotInstructions
+        exit 0
+    }
     $browser = if ($WithEgoLite) { 'Install or reuse the Ego Lite GUI and check its bundled ego-browser.' }
                else { 'Add -WithEgoLite to install or reuse the GUI.' }
+    if ($Only -eq 'ego-lite') {
+        Write-Output "Prepare the Ego Lite launcher, settings and companion skill. $browser"
+        exit 0
+    }
     @"
 Windows x64 collaboration (current account only)
 1. Magpie GUI (per-user application and Start Menu shortcut)
@@ -135,7 +158,16 @@ if (!$account -or ![IO.Directory]::Exists($account) -or $env:USERPROFILE -ne $ac
 foreach ($path in $account, $env:LOCALAPPDATA, $env:APPDATA) { Assert-CollaborationPath $path $account }
 $install = $Action -eq 'install'
 . (Join-Path $PSScriptRoot 'collaboration\windows-apps.ps1')
-Invoke-CollaborationApps -Install:$install
+if ($Only -eq 'tailscale') {
+    Invoke-CollaborationTailscale -Install:$install
+    exit 0
+}
+if ($Only -eq 'dot') {
+    Invoke-CollaborationChatGPT -Install:$install
+    Write-Output $dotInstructions
+    exit 0
+}
+if (!$Only) { Invoke-CollaborationApps -Install:$install }
 
 if ($Action -ne 'bind') {
     if ($install) {
@@ -148,18 +180,23 @@ if ($Action -ne 'bind') {
         "$account\.agents\skills\ego-lite\SKILL.md", "$account\.claude\skills\ego-lite\SKILL.md",
         "$account\.minimax\skills\ego-lite\SKILL.md") {
         Assert-CollaborationPath $file $account
-        if (![IO.File]::Exists($file)) { Wait-ForSetup "Missing Ego Lite support at $file. Run -Action install." }
+        if (![IO.File]::Exists($file)) {
+            $retry = if ($WithEgoLite) { '.\deployment\collaboration.ps1 -Action install -Only ego-lite' }
+                     else { '.\bootstrap.ps1 -Area ego-lite' }
+            Wait-ForSetup "Missing Ego Lite support at $file. Run $retry"
+        }
     }
     if ($WithEgoLite) {
         & $launcher $Action
         if ($LASTEXITCODE) {
             if ($install) { throw 'Ego Lite setup failed. Check Python, the app and its bundled ego-browser.' }
-            Wait-ForSetup 'Check Python and the Ego Lite GUI. Use -Action install -WithEgoLite to add a missing app.'
+            Wait-ForSetup 'Check Python and the Ego Lite GUI. Use -Action install -Only ego-lite to add a missing app.'
         }
     } else {
         Write-Output 'Ego Lite support files present. Use -WithEgoLite to include the GUI.'
     }
 }
+if ($Only -eq 'ego-lite') { exit 0 }
 
 $openCode = Join-Path $account '.local\bin\opencode.cmd'
 $packages = Join-Path $account '.bun\managed\codex\node_modules\@openai'

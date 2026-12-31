@@ -74,6 +74,16 @@ remote SSH projects and local WSL 2 hosts. Windows and macOS workstations
 also get the [Ego Lite launcher, shortcuts and companion skill](docs/EGO_LITE.md).
 Install the GUI separately with `dotfiles-ego-lite install`.
 
+To [set up one app](docs/COLLABORATION_HOST.md#set-up-one-app), choose
+`dot`, `ego-lite`, or `tailscale`. Preview the command with `plan`, use
+`install` to add missing components, then run `status`.
+
+| Host | Example |
+| --- | --- |
+| Windows x64 | `.\deployment\collaboration.ps1 -Action plan -Only dot` |
+| macOS | `bash deployment/collaboration.sh plan --only ego-lite` |
+| Native Linux, Tailscale only | `bash deployment/collaboration.sh plan --only tailscale` |
+
 Choose [Feishu, Dot and Orca collaboration](docs/COLLABORATION_HOST.md)
 separately. Run `.\deployment\collaboration.ps1 -Action install` on
 Windows x64 or `bash deployment/collaboration.sh install` on an Apple
@@ -314,11 +324,15 @@ Runtime configs merge through the public bootstrap, retaining existing settings
 and authentication. [Client settings](docs/AGENT_SETTINGS.md) describes ownership,
 CodeGraph discovery, and the checks for indexed and unindexed projects.
 
+[GitHub CLI](docs/AGENT_PAYLOAD.md#choose-a-skill) ships with a `gh` skill
+for routine work on the owner's `jojotsui` repositories.
 [Worktrunk](docs/WORKTRUNK.md) gives the agents one shared worktree model: the
 `wt` command is a common tool on Unix hosts, its upstream skill reaches every
 client through the shared skill library, and the Claude Code, Codex, opencode
 and pi plugins report which worktree an agent is using. Native Windows keeps
 the name for Windows Terminal and deploys neither the command nor the plugins.
+In managed Unix shells, [merge cleanup](docs/WORKTRUNK.md#archive-and-clean-up-a-merged-task)
+verifies a local archive tag before Worktrunk removes the task worktree.
 
 ### Model gateway
 

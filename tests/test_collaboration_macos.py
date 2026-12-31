@@ -71,7 +71,8 @@ class CompanionTests(unittest.TestCase):
         self.assertIn(
             "install or reuse", self.invoke("plan", "--with-ego-lite").lower()
         )
-        for args in ((), ("update",), ("plan", "--install")):
+        for args in ((), ("update",), ("plan", "--install"), ("plan", "--only", "invalid"),
+                     ("install", "--with-ego-lite", "--only", "dot")):
             self.assertIn("usage", self.invoke(*args, expected=1))
         self.assertEqual(list(self.root.iterdir()), [])
 
@@ -88,6 +89,7 @@ class CompanionTests(unittest.TestCase):
         self.script.parent.mkdir()
         shutil.copyfile(SCRIPT, self.script)
         for name in (
+            "profile.sh",
             "installer.sh",
             "overrides.sh",
             "installer-tools.tsv",
@@ -139,12 +141,18 @@ case "$1" in
     magpie) app=magpie.app; id=com.yetone.magpie ;;
     orca) app=Orca.app; id=com.stablyai.orca ;;
     chatgpt) app=ChatGPT.app; id=com.openai.codex ;;
+    tailscale-app) app=Tailscale.app; id=io.tailscale.ipn.macsys ;;
     feishu) app=Feishu.app; id=com.bytedance.lark ;;
     *) exit 1 ;;
 esac
 dir="${2:-$HOME/Applications}/$app/Contents"
 mkdir -p "$dir/MacOS"
 echo "$id" > "$dir/Info.plist"
+if [[ $1 == tailscale-app ]]; then
+    cp bin/ts-client "$dir/MacOS/Tailscale"
+    chmod +x "$dir/MacOS/Tailscale"
+    exit
+fi
 if [[ $1 == orca ]]; then
     mkdir -p "$dir/Resources/bin"
     printf '%s\n' '#!/bin/bash' '[[ "$*" == "--version" ]] || exit 1' 'echo "Orca 1.2.3"' > "$dir/Resources/bin/orca"
@@ -179,7 +187,14 @@ esac
             """
 case "$2" in
     CFBundleIdentifier) cat "${!#}" ;;
-    CFBundleExecutable) echo gui ;;
+    CFBundleExecutable) if [[ ${!#} == */Tailscale.app/* ]]; then echo Tailscale; else echo gui; fi ;;
+    BackendState)
+        [[ "$*" == "-extract BackendState raw -o - -" ]]
+        case "$(cat)" in
+            '{"BackendState":"Running"}') echo Running ;;
+            '{"BackendState":"NeedsLogin","AuthURL":"private"}') echo NeedsLogin ;;
+            *) exit 1 ;;
+        esac ;;
     CFBundleShortVersionString) echo 1.2.3 ;;
     *) exit 1 ;;
 esac
@@ -230,6 +245,132 @@ printf '\\n%s' "${HTTP_STATUS:-200}"
         )
         if jq := shutil.which("jq"):
             self.command("bin/jq", f'exec {shlex.quote(Path(jq).as_posix())} "$@"')
+
+    def test_tailscale_alone_accepts_both_mac_variants_and_keeps_status_private(self):
+        plan = self.invoke("plan", "--only", "tailscale")
+        self.assertIn("tailscale-app", plan)
+        self.assertNotIn("Feishu", plan)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.app_tools()
+        self.command("bin/ts-client", r"""
+[[ $TAILSCALE_BE_CLI == 1 && "$*" == "status --json --peers=false" ]]
+echo probe >> probes
+echo 'private diagnostic' >&2
+echo "$REPORT"
+""")
+        self.env["REPORT"] = '{"BackendState":"NeedsLogin","AuthURL":"private"}'
+        missing = self.invoke("status", "--only", "tailscale", expected=2)
+        self.assertIn("install --only tailscale", missing)
+        self.assertFalse(self.log.exists())
+        output = self.invoke("install", "--only", "tailscale", expected=2)
+        self.assertIn("sign in", output)
+        self.assertNotIn("private", output)
+        self.env["REPORT"] = '{"BackendState":"Running"}'
+        self.assertIn("Running", self.invoke("install", "--only", "tailscale"))
+        bundle = self.apps / "Tailscale.app"
+        (bundle / "Contents/Info.plist").write_text("io.tailscale.ipn.macos")
+        self.invoke("status", "--only", "tailscale")
+        self.env["REPORT"] = "private malformed response"
+        self.assertNotIn("private", self.invoke("status", "--only", "tailscale", expected=2))
+        (bundle / "unsigned").touch()
+        self.invoke("install", "--only", "tailscale", expected=1)
+        self.assertEqual(self.log.read_text().splitlines(), ["tailscale-app"])
+        self.assertEqual((self.root / "probes").read_text().splitlines(), ["probe"] * 4)
+        self.assertFalse((self.root / "unexpected").exists())
+
+    @unittest.skipUnless(Path("/usr/bin/apt-get").is_file(), "Linux with apt")
+    def test_linux_tailscale_uses_the_configured_package_manager_without_joining(self):
+        if shutil.which("tailscale", path="/usr/bin:/bin"):
+            self.skipTest("fixture must not see any system Tailscale client")
+        self.mac()
+        self.command("bin/uname", """
+case $1 in -s) echo Linux ;; -m) echo x86_64 ;; -r) echo "${KERNEL:-6.1}" ;; esac
+""")
+        self.command("deployment/system.sh", """
+native_account_value() { echo "$PWD/account"; }
+system_admin() {
+    echo "$*" >> packages
+    [[ -z ${NO_PACKAGE:-} ]] || return 1
+    cp bin/ts-client bin/tailscale
+}
+""")
+        self.command("bin/ts-client", r"""
+echo "$*" >> probes
+echo "private diagnostic" >&2
+echo "${REPORT:-invalid}"
+""")
+        self.assertIn("Linux", self.invoke("plan", "--only", "tailscale"))
+        self.env["KERNEL"] = "6.1-microsoft-standard-WSL2"
+        self.assertIn("Windows", self.invoke("install", "--only", "tailscale", expected=1))
+        del self.env["KERNEL"]
+        self.invoke("status", "--only", "tailscale", expected=2)
+        self.assertFalse((self.root / "packages").exists())
+        self.env["NO_PACKAGE"] = "yes"
+        self.invoke("install", "--only", "tailscale", expected=1)
+        del self.env["NO_PACKAGE"]
+        self.env["REPORT"] = '{"BackendState":"NeedsLogin","AuthURL":"private login"}'
+        pending = self.invoke("install", "--only", "tailscale", expected=2)
+        self.assertIn("tailscale up", pending)
+        self.assertNotIn("private login", pending)
+        self.assertNotIn("private diagnostic", pending)
+        self.env["REPORT"] = '{"BackendState":"Running","Peer":{"name":"private"}}'
+        for action in ("install", "status"):
+            report = self.invoke(action, "--only", "tailscale")
+            self.assertIn("Running", report)
+            self.assertNotIn("private", report)
+        self.assertEqual((self.root / "packages").read_text().splitlines(),
+                         ["/usr/bin/apt-get install --no-upgrade tailscale"] * 2)
+        self.assertEqual((self.root / "probes").read_text().splitlines(),
+                         ["status --json --peers=false"] * 3)
+
+    def test_dot_alone_plans_offline_and_reuses_the_verified_desktop_app(self):
+        plan = self.invoke("plan", "--only", "dot")
+        self.assertIn("ChatGPT.app", plan)
+        self.assertIn("Allow access", plan)
+        for other in ("magpie", "Orca", "Feishu", "Ego Lite", "OpenCode"):
+            self.assertNotIn(other, plan)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.app_tools()
+        missing = self.invoke("status", "--only", "dot", expected=2)
+        self.assertIn("install --only dot", missing)
+        self.assertNotIn("Allow access", missing)
+        self.assertFalse(self.log.exists())
+        for action in ("install", "install", "status"):
+            output = self.invoke(action, "--only", "dot")
+            self.assertIn("Computers", output)
+            self.assertIn("unverified", output)
+        self.assertEqual(self.log.read_text().splitlines(), ["chatgpt"])
+        self.assertFalse((self.root / "unexpected").exists())
+        self.assertFalse((self.root / "ego-events").exists())
+        self.assertFalse(self.plugin.exists())
+
+    def test_mac_keeps_a_separate_tailscale_cli_instead_of_adding_the_gui(self):
+        self.app_tools()
+        self.command("bin/tailscale", "touch unexpected")
+        output = self.invoke("install", "--only", "tailscale", expected=1)
+        self.assertIn("separate Tailscale", output)
+        self.assertFalse(self.log.exists())
+        self.assertFalse((self.root / "unexpected").exists())
+
+    def test_intel_mac_can_prepare_just_the_browser_or_dot(self):
+        plan = self.invoke("plan", "--only", "ego-lite")
+        self.assertIn("ego-browser", plan)
+        self.assertIn("skill", plan)
+        self.assertNotIn("ChatGPT", plan)
+        self.app_tools()
+        self.command("bin/uname", "case $1 in -s) echo Darwin ;; -m) echo x86_64 ;; esac")
+        self.env["ARCH"] = "x86_64"
+        pending = self.invoke("status", "--only", "ego-lite", expected=2)
+        self.assertIn("install --only ego-lite", pending)
+        self.assertFalse((self.root / "ego-events").exists())
+        self.invoke("install", "--only", "ego-lite")
+        self.invoke("status", "--only", "ego-lite")
+        self.assertEqual((self.root / "ego-events").read_text().splitlines(),
+                         ["support", "install", "status"])
+        self.assertFalse(self.log.exists())
+        self.invoke("install", "--only", "dot")
+        self.assertEqual(self.log.read_text().splitlines(), ["chatgpt"])
+        self.assertFalse(self.plugin.exists())
 
     def test_ego_support_without_gui_and_explicit_gui_actions(self):
         self.app_tools()

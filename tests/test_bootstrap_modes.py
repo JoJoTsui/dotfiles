@@ -339,6 +339,7 @@ echo codex-cli %FIXTURE_CODEX_VERSION%
             ".config/opencode",
             ".local/bin/dotfiles-agents",
             ".local/bin/dotfiles-agents.cmd",
+            ".local/bin/dotfiles-wt-archive",
             ".local/state/dotfiles/managed-skills.tsv",
         ):
             self.assertFalse((self.home / relative).exists(), relative)

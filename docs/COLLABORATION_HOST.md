@@ -1,4 +1,69 @@
-# Feishu, Dot and Orca
+# Desktop apps and collaboration
+
+## Set up one app
+
+Run one command from the checkout in your own account. Replace `plan` with
+`install` to add the missing app or `status` to check the local installation.
+The single-app paths skip Magpie, Orca, Feishu, OpenCode, and mail pairing.
+They leave the saved bootstrap profile alone.
+
+| App | Windows x64, PowerShell | macOS, Bash |
+| --- | --- | --- |
+| ChatGPT with Dot | `.\deployment\collaboration.ps1 -Action plan -Only dot` | `bash deployment/collaboration.sh plan --only dot` |
+| Ego Lite with skills | `.\deployment\collaboration.ps1 -Action plan -Only ego-lite` | `bash deployment/collaboration.sh plan --only ego-lite` |
+| Tailscale | `.\deployment\collaboration.ps1 -Action plan -Only tailscale` | `bash deployment/collaboration.sh plan --only tailscale` |
+
+### Connect this computer to Dot
+
+1. Install the new [ChatGPT desktop app](https://help.openai.com/en/articles/20001276-moving-to-the-new-chatgpt-desktop-app)
+   with the Dot command above. It checks the Windows Store package or
+   the signed Mac app. Missing apps require WinGet or Homebrew.
+   OpenAI plans to end Intel Mac support on January 15, 2027.
+2. Open ChatGPT, sign in, and open your Dot's profile. Under
+   **Computers**, find **Your computer** and choose **Allow access**.
+   Review what your Dot can do before you confirm. Repeat on each computer
+   you want to connect. Keep ChatGPT open on each one.
+3. Ask Dot for a read-only check on the selected computer, such as the name
+   of the current Git branch in a specified project. Confirm the local task
+   appears on that computer. The setup command cannot verify account access.
+   To disconnect, choose **Revoke access** in the
+   [Dot profile](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot).
+
+### Prepare Ego Lite
+
+The single-app install prepares the [launcher, settings and companion
+skill](EGO_LITE.md) before installing or reusing the GUI. Complete onboarding
+in the app. Check `dotfiles-ego-lite status` after reopening the terminal.
+The app owns `ego-browser`. Bootstrap owns the separate `ego-lite` companion.
+
+### Connect Tailscale
+
+Use `tailscale` separately. The full collaboration install never adds a VPN.
+Installation can require administrator privileges. Existing clients keep
+their accounts and preferences.
+
+- On [Windows](https://tailscale.com/docs/install/windows), WinGet installs
+  `Tailscale.Tailscale`. Use the system tray to sign in. The check verifies
+  the publisher of the CLI in the standard Program Files folder.
+- On [macOS](https://tailscale.com/docs/install/mac), the command reuses
+  the signed standalone or App Store app. It installs the
+  [standalone cask](https://formulae.brew.sh/cask/tailscale-app) if missing.
+  Review any separate CLI installation before adding another variant.
+  Open Tailscale, review the system extension and VPN prompts, then sign in.
+- On native x86_64 or arm64 Linux, run
+  `bash deployment/collaboration.sh install --only tailscale`.
+  A missing client uses the configured apt, dnf, or pacman repositories.
+  If the package is unavailable, follow the [distribution instructions](https://pkgs.tailscale.com/stable/)
+  and retry. Check that `tailscaled` is running. On a new device, run
+  `sudo tailscale up` in a private terminal and follow the login link.
+  Status needs `jq` or Python 3. For WSL, use the Windows command on the host.
+
+Repeat the command with `status`. A successful check means the local
+client reports `Running`. Peer reachability and access rules need a separate
+check. The command does not log sign-in links or peers, join a tailnet,
+enable SSH, or set routes, DNS, or exit nodes.
+
+## Full collaboration setup
 
 Use the Windows PC as the only Feishu receiver. Its local Orca bot sends
 work to ChatGPT Dot by default. Dot can use the Windows PC or a Mac you

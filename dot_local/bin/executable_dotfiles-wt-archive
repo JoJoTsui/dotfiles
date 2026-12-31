@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+if [ "${1:-}" = --can-enable ]; then
+    [ -z "${WORKTRUNK_PRE_REMOVE+x}" ] || exit 1
+    config=${WORKTRUNK_CONFIG_PATH:-${XDG_CONFIG_HOME:-$HOME/.config}/worktrunk/config.toml}
+    [ -e "$config" ] || exit 0
+    [ -f "$config" ] || exit 1
+    # A named environment hook replaces a string or list in Worktrunk's user config.
+    exec python3 -ISB - "$config" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as file:
+    hooks = tomllib.load(file).get("pre-remove", {})
+sys.exit(0 if isinstance(hooks, dict) and "dotfiles-archive" not in hooks else 1)
+PY
+fi
+
+stop() {
+    printf 'Keeping worktree: %s\n' "$*" >&2
+    exit 1
+}
+
+# During wt merge, the target is already updated when pre-remove runs in the source.
+[ "$#" -eq 1 ] || stop 'expected a local target branch'
+branch=$(git symbolic-ref --quiet --short HEAD) || stop 'detached HEAD'
+tip=$(git rev-parse --verify 'HEAD^{commit}')
+[ "$branch" != "$1" ] || stop 'source and target are the same'
+git merge-base --is-ancestor "$tip" "refs/heads/$1" || stop "cannot confirm $branch was merged into $1"
+changes=$(git status --porcelain --untracked-files=normal --ignored --ignore-submodules=none)
+[ -z "$changes" ] || stop 'review tracked, untracked or ignored files'
+
+tag="archive/${PWD##*/}"
+git check-ref-format "refs/tags/$tag" || tag="archive/$branch"
+ref="refs/tags/$tag"
+if ! git show-ref --verify --quiet "$ref"; then
+    git tag --no-sign "$tag" "$tip" || stop "cannot create $tag"
+fi
+[ "$(git rev-parse --verify "$ref^{commit}")" = "$tip" ] ||
+    stop "$tag already points elsewhere"
+printf 'Archived %s at %s\n' "$branch" "$tag"

@@ -55,6 +55,7 @@ folklore-variant-evidence|git|https://github.com/K-Dense-AI/scientific-agent-ski
 genomic-coordinates|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/genomic-coordinates|auto|yes
 genomic-intelligence|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/genomic-intelligence|auto|yes
 gget|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/gget|auto|yes
+gh|git|https://github.com/cli/cli|v2.107.0|.|auto|yes
 git-guardrails-claude-code|git|https://github.com/mattpocock/skills|main|skills/misc/git-guardrails-claude-code|optional|yes
 graphify|git|https://github.com/Graphify-Labs/graphify|v0.9.103|graphify|graphify|yes
 grill-me|git|https://github.com/mattpocock/skills|main|skills/productivity/grill-me|optional|yes

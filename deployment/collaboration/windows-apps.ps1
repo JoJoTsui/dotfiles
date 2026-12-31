@@ -116,7 +116,7 @@ function Invoke-CollaborationPackage($Name, $Id, $Source, [scriptblock]$Probe, [
         Write-Output "$Name $version reused"
         return
     }
-    if (-not $Install) { throw "$Name is missing. Run collaboration.ps1 -Action install." }
+    if (-not $Install) { throw "$Name is missing. Rerun this command with -Action install." }
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
         throw "Install Windows App Installer to get WinGet, then retry $Name."
     }
@@ -125,6 +125,47 @@ function Invoke-CollaborationPackage($Name, $Id, $Source, [scriptblock]$Probe, [
     $version = & $Probe
     if (-not $version) { throw "WinGet finished but $Name could not be verified. Review the installation." }
     Write-Output "$Name $version installed"
+}
+
+function Invoke-CollaborationChatGPT([switch]$Install) {
+    Invoke-CollaborationPackage 'ChatGPT' '9PLM9XGG6VKS' 'msstore' { Get-CollaborationChatGPT } -Install:$Install
+}
+
+function Invoke-CollaborationTailscale([switch]$Install) {
+    $root = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    $cli = Join-Path $root 'Tailscale\tailscale.exe'
+    Invoke-CollaborationPackage 'Tailscale' 'Tailscale.Tailscale' 'winget' {
+        Assert-CollaborationPath -Path $cli -Root $root
+        if (![IO.File]::Exists($cli)) {
+            if ((Test-Path -LiteralPath (Split-Path -Parent $cli)) -or (Get-StartApps -Name Tailscale) -or
+                (Get-Command tailscale.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+                throw "Review the existing Tailscale installation. Expected $cli."
+            }
+            return
+        }
+        $signature = Get-AuthenticodeSignature -LiteralPath $cli
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($cli)
+        if ($signature.Status -ne 'Valid' -or
+            $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Tailscale Inc.' -or
+            $info.ProductName -ne 'Tailscale' -or $info.OriginalFilename -ne 'tailscale.exe' -or !$info.FileVersion) {
+            throw 'Review the Tailscale CLI. Its publisher or product identity could not be verified.'
+        }
+        return $info.FileVersion
+    } -Install:$Install
+
+    # Status JSON can contain a login URL even when peer output is disabled.
+    $state = $null
+    try {
+        $status = & $cli status --json --peers=false 2>$null
+        if (!$LASTEXITCODE) { $state = ($status | ConvertFrom-Json).BackendState }
+    } catch {
+        Wait-ForSetup 'Check the local Tailscale service and retry status.'
+    }
+    if ($state -is [string] -and $state -ceq 'Running') {
+        Write-Output 'Tailscale is Running.'
+    } else {
+        Wait-ForSetup 'Open Tailscale in the system tray. Check the service, sign in or reconnect, then retry status.'
+    }
 }
 
 function Invoke-CollaborationApps([switch]$Install) {
@@ -138,6 +179,6 @@ function Invoke-CollaborationApps([switch]$Install) {
     & (Join-Path $PSScriptRoot '..\orca.ps1') -Action $action
     if (-not $?) { throw "Orca $action failed. Review the Orca installation." }
 
-    Invoke-CollaborationPackage 'ChatGPT' '9PLM9XGG6VKS' 'msstore' { Get-CollaborationChatGPT } -Install:$Install
+    Invoke-CollaborationChatGPT -Install:$Install
     Invoke-CollaborationPackage 'Feishu' 'ByteDance.Feishu' 'winget' { Get-CollaborationFeishu } -Install:$Install
 }

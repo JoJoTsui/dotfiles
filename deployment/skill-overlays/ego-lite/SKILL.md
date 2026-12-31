@@ -11,7 +11,10 @@ is missing from PATH, use the launcher directly.
 - In PowerShell, run `& "$env:USERPROFILE\.local\bin\dotfiles-ego-lite.cmd" status`.
 - On macOS, run `"$HOME/.local/bin/dotfiles-ego-lite" status`.
 
-For a setup check, report the GUI version, bundled helper and PATH result.
+For a setup check, report the GUI version, bundled helper, PATH result
+and which skill entries are present. Ego Lite provides `ego-browser` during
+onboarding. Keep that entry and any personal copies intact. The `ego-lite`
+companion can load the bundled guide even when the entry is missing.
 Stop if the app or helper is missing. Use `dotfiles-ego-lite install` only
 when the user requests installation. Leave onboarding, imports, sign-in
 and profile choice to the user.
