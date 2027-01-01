@@ -521,6 +521,11 @@ class MacosBrewFirstTests(unittest.TestCase):
             self.assertEqual(status.returncode, 0, status.stderr)
             self.assertIn("last apply: homebrew 9.9.9", status.stdout)
             self.assertIn("live: installed | provider: homebrew | version: 9.9.9", status.stdout)
+            launcher.write_text(launcher.read_text().replace(
+                "export PATH\n", "export PATH\nprintf 'codex-cli 9.9.9\\n'\nexit 0\n", 1))
+            shadow = self.status("codex")
+            self.assertEqual(shadow.returncode, 0, shadow.stderr)
+            self.assertIn("provider: unverified | version: 9.9.9", shadow.stdout)
 
     def test_a_device_without_homebrew_falls_back_to_the_frozen_bun_project(self):
         record = homebrew_record("kimi")

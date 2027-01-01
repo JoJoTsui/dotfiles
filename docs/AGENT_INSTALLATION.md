@@ -318,8 +318,14 @@ global Bun registry. A device-owned version in
 `~/.config/dotfiles/versions.tsv` stays in effect and is shown next to
 the catalog's exact pin or floor. The last apply is reported separately and
 may be unavailable. The live row shows the executable selected by PATH and
-the version reported by a successful probe. An unverifiable provider is
-left unverified even when the version satisfies the policy. A failed probe
+the version reported by a successful probe. For a Unix Bun install set to
+`latest`, status accepts the exact release recorded at installation when the
+live provider and version match and the recorded catalog pin is still current.
+This check runs offline. A hold sets the Homebrew floor and the exact
+deployment-owned version. A device override takes precedence over both.
+Status recognizes the generated Codex launcher only with the expected
+Herdr setup or a plain managed launcher. An unverifiable provider stays
+unverified even when the version satisfies the policy. A failed probe
 is unverified, while an observed policy mismatch or difference from the
 last apply is drift.
 

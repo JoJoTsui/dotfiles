@@ -27,6 +27,7 @@ class AgentUpdateTests(unittest.TestCase):
         self.pin = row.split("|")[1].split("==")[1]
         self.pins = deployment / "agents/providers.tsv"
         self.pins.parent.mkdir()
+        shutil.copy2(SOURCE / "deployment/agents/resolution.tsv", self.pins.parent)
         self.original_pins = (SOURCE / "deployment/agents/providers.tsv").read_text()
         self.pins.write_text(self.original_pins)
         self.home = self.root / "home"
@@ -482,6 +483,56 @@ class AgentUpdateTests(unittest.TestCase):
         self.assertEqual(len(self.recorded_actions()), 2)
         self.assertEqual(self.pins.read_text(), self.original_pins)
         self.assertFalse(self.bootstrap_log.exists())
+
+    def test_status_accepts_the_recorded_bun_release_only_for_the_current_resolution(self):
+        pin = next(line.split("|")[4] for line in self.original_pins.splitlines()
+                   if line.startswith("minimax|bun|"))
+        entry = self.bun(self.home / ".bun/managed/minimax/node_modules/bin/mcode", "8.8.8")
+        launcher = self.common / "mcode"
+        launcher.write_text(f"""#!/bin/sh
+# Managed by dotfiles; fixture.
+exec '{entry}' "$@"
+""")
+        launcher.chmod(0o755)
+        ledger = self.home / ".local/state/dotfiles/agents.lock.tsv"
+        ledger.parent.mkdir(parents=True)
+        resolution = self.pins.with_name("resolution.tsv")
+
+        def status(record, policy="latest|-", path=self.common):
+            ledger.write_text(f"minimax|{record}\n")
+            resolution.write_text(f"minimax|{policy}|fixture\n")
+            result = subprocess.run([self.command, "status", "minimax"], cwd=self.root,
+                                    env=dict(self.env, PATH=f"{path}:/usr/bin:/bin"),
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        current = f"bun|8.8.8|{pin}"
+        self.assertIn("last apply: bun 8.8.8 | live: installed | provider: bun | version: 8.8.8",
+                      status(current))
+        for record in ("bun|8.8.8", "bun|8.8.8|0.0.1", f"bun|8.8.7|{pin}", f"native|8.8.8|{pin}"):
+            with self.subTest(record=record):
+                self.assertIn("live: drift", status(record))
+        shadow = self.bun(self.root / "shadow/mcode", "8.8.8")
+        self.assertIn("live: drift", status(current, path=shadow.parent))
+        self.assertIn("live: drift", status(current, "pin|-"))
+        self.assertIn("live: drift", status(current, "pin|8.8.7"))
+        self.assertIn("live: installed", status(current, "pin|8.8.8"))
+        overrides = self.home / ".config/dotfiles/versions.tsv"
+        overrides.parent.mkdir(parents=True)
+        overrides.write_text("agent|minimax|8.8.7\n")
+        self.assertIn("live: drift", status(current))
+
+    @unittest.skipUnless(sys.platform == "darwin", "Homebrew provider chain")
+    def test_status_applies_the_hold_as_the_homebrew_floor(self):
+        self.bun(self.common / "pi", "8.8.7")
+        self.pins.with_name("resolution.tsv").write_text("pi|pin|8.8.8|fixture\n")
+        result = subprocess.run([self.command, "status", "pi"], cwd=self.root,
+                                env=dict(self.env, PATH=f"{self.common}:/usr/bin:/bin"),
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("homebrew >=8.8.8", result.stdout)
+        self.assertIn("live: drift", result.stdout)
 
     def test_status_requires_the_complete_launcher_before_proving_provider(self):
         entry = self.bun(self.home / ".bun/managed/pi/node_modules/bin/pi", "1.6.0")
