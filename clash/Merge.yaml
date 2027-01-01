@@ -18,8 +18,40 @@
 profile:
   store-selected: true
 
+# MagicDNS names for tailnet nodes (Tailscale 100.x IPs are stable per node).
+# mihomo's own resolver sockets cannot reach 100.100.100.100 on utun4 directly
+# (they bind to the physical interface and time out), so map tailnet names here
+# and exclude +.ts.net from fake-ip via dns.fake-ip-filter below.
+hosts:
+  "conundrum.taild32ab3.ts.net": "100.66.144.30"
+  "joeys-macbook-pro.taild32ab3.ts.net": "100.79.116.83"
+
+# Recover domain names from TLS ClientHello SNI (and HTTP Host) on connections
+# that arrive as bare IPs, so cached or stray addresses still match domain rules.
+sniffer:
+  enable: true
+  override-destination: true
+  parse-pure-ip: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+    TLS:
+      ports: [443, 8443]
+
 dns:
+  use-hosts: true
   use-system-hosts: false
+
+  # Tailscale MagicDNS names must resolve to real 100.x addresses, never fake-IP.
+  fake-ip-filter:
+    - "+.ts.net"
+    - "+.lan"
+    - "+.local"
+    - "*.arpa"
+    - "time.*.com"
+    - "ntp.*.com"
+    - "*.msftncsi.com"
+    - "www.msftconnecttest.com"
 
   # Mainland EdgeOne edges for aihot.news accept TCP and then stall the TLS
   # handshake (180.178.227.7, 36.25.245.118, 119.96.17.181); overseas resolvers

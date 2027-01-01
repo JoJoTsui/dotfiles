@@ -18,6 +18,21 @@
 #
 # ---- personal rules --------------------------------------------------------
 prepend:
+  # Tailscale peer traffic and MagicDNS names stay on Tailscale's own interface,
+  # never proxied through a remote node or rejected by ad rules.
+  - "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve"
+  - "DOMAIN-SUFFIX,ts.net,DIRECT"
+
+  # Send all OpenAI/ChatGPT endpoints to the owned `ai` group (US-first fallback)
+  # ahead of the subscription's rules, so they cannot split between `ai` (US) and
+  # subscription `🤖AI网站` (which may point at non-US auto-select nodes).
+  - "DOMAIN-KEYWORD,openai,ai"
+  - "DOMAIN-SUFFIX,openai.com,ai"
+  - "DOMAIN-SUFFIX,chatgpt.com,ai"
+  - "DOMAIN-SUFFIX,oaistatic.com,ai"
+  - "DOMAIN-SUFFIX,oaiusercontent.com,ai"
+  - "DOMAIN-SUFFIX,openaiapi-site.azureedge.net,ai"
+
   # Mainland EdgeOne edges accept TCP and then stall TLS; the overseas edges
   # serve. Reachability depends on dns.nameserver-policy in Merge.yaml.
   - "DOMAIN-SUFFIX,aihot.news,PROXY"
