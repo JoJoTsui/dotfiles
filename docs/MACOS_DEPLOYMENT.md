@@ -245,6 +245,12 @@ gate makes no claim about its readiness. To verify a scoped deployment, pass
 `--agents` with the canonical comma-separated agent names used by bootstrap;
 the report records the selection and the gate checks that the plan matches it.
 
+If conda-forge lacks the pinned Codex build for this Mac, repeat the check with
+`--skip-pixi-codex` and a new report path. This checks the selected Codex agent
+and omits only its [parallel Pixi installation](AGENT_INSTALLATION.md).
+A report with `skip_pixi_codex` set to `true` covers that scoped installation.
+Keep the original failure report with it.
+
 When DSH and `dst` are selected, the report's `dsh_adapter` field records the
 installed automation adapter's capability verdict for the pinned DSH runtime:
 `validated`, `unvalidated`, or `unknown` when the probe fails or its output is

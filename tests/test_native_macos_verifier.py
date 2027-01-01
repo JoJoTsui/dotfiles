@@ -186,7 +186,7 @@ class NativeVerifierSourceIdentityTests(unittest.TestCase):
 
 
 class NativeVerifierAccountIsolationTests(unittest.TestCase):
-    def test_scoped_agents_reach_plan_and_install(self):
+    def test_scoped_agents_and_pixi_exclusion_reach_plan_and_install(self):
         with tempfile.TemporaryDirectory() as temporary:
             report = Path(temporary) / "report.json"
             commands = []
@@ -196,11 +196,12 @@ class NativeVerifierAccountIsolationTests(unittest.TestCase):
                 if "--plan" in arguments:
                     return subprocess.CompletedProcess(arguments, 0, json.dumps({
                         "platform": "macos", "arch": "aarch64", "role": "workstation",
-                        "magpie": False, "agents": ["claude", "pi"]}))
+                        "magpie": False, "agents": ["codex", "pi"], "skipPixiCodex": True,
+                        "packages": [], "agentPackages": [{"name": "codex"}, {"name": "pi"}]}))
                 raise RuntimeError("fixture stops before installation")
 
             with patch.object(sys, "argv", ["native_macos.py", "--arch", "aarch64",
-                                            "--role", "workstation", "--agents", "claude,pi",
+                                            "--role", "workstation", "--agents", "codex,pi", "--skip-pixi-codex",
                                             "--report", str(report)]), \
                  patch.object(sys, "platform", "darwin"), \
                  patch.object(native_macos.platform, "machine", return_value="arm64"), \
@@ -211,9 +212,12 @@ class NativeVerifierAccountIsolationTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(native_macos.main(), 1)
             self.assertEqual(len(commands), 2)
-            self.assertTrue(all(command[command.index("--agents") + 1] == "claude,pi"
+            self.assertTrue(all(command[command.index("--agents") + 1] == "codex,pi"
                                 for command in commands))
-            self.assertEqual(json.loads(report.read_text())["agents"], ["claude", "pi"])
+            self.assertTrue(all("--skip-pixi-codex" in command for command in commands))
+            data = json.loads(report.read_text())
+            self.assertEqual(data["agents"], ["codex", "pi"])
+            self.assertIs(data["skip_pixi_codex"], True)
 
     def test_synthetic_installs_exclude_the_account_gateway_and_reject_an_enabled_plan(self):
         for gateway in (False, True):
@@ -241,7 +245,9 @@ class NativeVerifierAccountIsolationTests(unittest.TestCase):
                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(native_macos.main(), 1)
                 self.assertTrue(all("--no-magpie" in command for command in commands))
+                self.assertTrue(all("--skip-pixi-codex" not in command for command in commands))
                 data = json.loads(report.read_text())
+                self.assertIs(data["skip_pixi_codex"], False)
                 self.assertEqual(data["account_gateway"],
                                  "excluded: synthetic homes have no operator accounts")
                 self.assertEqual(data["failed_check"], "profile detection" if gateway else "default installation 1")
@@ -305,6 +311,33 @@ class NativeVerifierReportTests(unittest.TestCase):
             failed = outcomes["default installation 1"]
             self.assertEqual(failed["outcome"], "failed")
             self.assertIn("fixture stops before installation", failed["reason"])
+
+
+class NativePreviewToolTests(unittest.TestCase):
+    def test_preview_commands_report_versions_with_their_own_cli_syntax(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            for relative, body in {
+                ".pixi/bin/pixi": "echo pixi",
+                ".cargo/bin/rustup": "echo rustup",
+                ".local/bin/dotfiles-history": "echo 'pending activation'",
+                ".local/bin/7z": """[ "$*" = i ] && printf '\\n7-Zip 26.06\\n'""",
+                ".local/bin/ffmpeg": """[ "$*" = -version ] && echo 'ffmpeg version 9.1'""",
+                ".local/bin/ffprobe": """[ "$*" = -version ] && echo 'ffprobe version 9.1'""",
+                ".local/bin/pdftoppm": """[ "$*" = -v ] && echo 'pdftoppm version 26.12' >&2""",
+                ".local/bin/pdftotext": """[ "$*" = -v ] && echo 'pdftotext version 26.12' >&2""",
+            }.items():
+                target = home / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("#!/bin/sh\n" + body + "\n")
+                target.chmod(0o755)
+            commands = ("7z", "ffmpeg", "ffprobe", "pdftoppm", "pdftotext")
+            plan = {"packages": [{"exposed": {name: name for name in commands}}], "agentPackages": []}
+            report = {}
+            native_macos.check_pinned_tools(home, plan, report)
+            self.assertEqual(report["versions"]["7z"], "7-Zip 26.06")
+            for name in commands[1:]:
+                self.assertTrue(report["versions"][name].startswith(f"{name} version "))
 
 
 class NativeVerifierDshAdapterTests(unittest.TestCase):
