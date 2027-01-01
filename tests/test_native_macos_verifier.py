@@ -347,10 +347,14 @@ class NativeVerifierDshAdapterTests(unittest.TestCase):
             scripts = {
                 ".pixi/bin/pixi": "printf 'pixi 0.83.0\\n'",
                 ".cargo/bin/rustup": "printf 'rustup 1.29.2\\n'",
-                ".bun/bin/dsh": "printf '0.2.2-rc.1\\n'",
+                ".bun/bin/dsh": (
+                    "if [ \"$1\" = --version ]; then printf '0.2.2-rc.1\\n'; "
+                    "elif [ \"$*\" = '--profile headless --help' ]; then echo usage; else exit 2; fi"
+                ),
                 ".bun/bin/dsh-tui": "printf 'dsh-tui 0.20.1\\n'",
                 ".bun/bin/dst": (
                     "if [ \"$1\" = --version ]; then printf 'dst 0.20.1\\n'; "
+                    "elif [ \"$*\" = 'dsh --profile headless --help' ]; then echo usage; "
                     "elif [ \"$*\" = 'cli capabilities --json' ]; then "
                     "printf '%s\\n' '{\"runtimeVersion\":\"0.2.2-rc.1\",\"validated\":false}'; "
                     "else exit 2; fi"
@@ -368,11 +372,11 @@ class NativeVerifierDshAdapterTests(unittest.TestCase):
                 target.chmod(0o755)
             state = home / ".local/state/dotfiles/agents.lock.tsv"
             state.parent.mkdir(parents=True, exist_ok=True)
-            state.write_text("dsh|bun|0.2.2-rc.1|0.2.2-rc.1\n"
+            state.write_text("dsh|bun|0.2.2-rc.1|0.2.1\n"
                              "dsh-tui|bun|0.20.1|0.20.1\n")
             plan = {"packages": [], "agentPackages": [
                 {"name": "dsh", "manager": "bun", "commands": ["dsh"],
-                 "version": "0.2.2-rc.1", "policy": "exact"},
+                 "version": "0.2.1", "policy": "exact"},
                 {"name": "dsh-tui", "manager": "bun", "commands": ["dsh-tui", "dst"],
                  "version": "0.20.1", "policy": "exact"},
             ]}
@@ -380,6 +384,17 @@ class NativeVerifierDshAdapterTests(unittest.TestCase):
             native_macos.check_pinned_tools(home, plan, report)
             self.assertEqual(report["dsh_adapter"], {
                 "status": "unvalidated", "runtime_version": "0.2.2-rc.1"})
+
+            # Both commands can report their versions before profile boot fails.
+            for command in ("dsh", "dst"):
+                with self.subTest(profile_startup=command):
+                    script = "#!/bin/sh\n" + scripts[f".bun/bin/{command}"] + "\n"
+                    for folder in (".bun/bin", ".local/bin"):
+                        (home / folder / command).write_text(script.replace("echo usage", "exit 9"))
+                    with self.assertRaisesRegex(RuntimeError, f"command failed: {command}"):
+                        native_macos.check_pinned_tools(home, plan, {})
+                    for folder in (".bun/bin", ".local/bin"):
+                        (home / folder / command).write_text(script)
 
             cases = (
                 ('{"runtimeVersion":"0.2.2-rc.1","validated":true}', 0, "validated"),
@@ -396,6 +411,7 @@ class NativeVerifierDshAdapterTests(unittest.TestCase):
                     body = (
                         "#!/bin/sh\n"
                         "if [ \"$1\" = --version ]; then printf 'dst 0.20.1\\n'; "
+                        "elif [ \"$*\" = 'dsh --profile headless --help' ]; then echo usage; "
                         "elif [ \"$*\" = 'cli capabilities --json' ]; then "
                         f"printf '%s\\n' '{output}'; exit {exit_code}; "
                         "else exit 2; fi\n"

@@ -865,7 +865,7 @@ class AgentTests(unittest.TestCase):
             launcher = self.home / ".local/bin" / command
             self.assertTrue(launcher.is_file(), command)
             self.assertTrue(launcher.stat().st_mode & 0o111, command)
-            self.assertIn(str(tools / "bun"), launcher.read_text(), command)
+            self.assertNotIn(str(tools / "bun"), launcher.read_text(), command)
             owner = "dsh-tui" if command in ("dsh-tui", "dst") else "dsh"
             self.assertIn(f"/.bun/managed/{owner}/node_modules/.bin/{command}",
                           launcher.read_text(encoding="utf-8"))

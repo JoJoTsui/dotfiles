@@ -251,8 +251,9 @@ and omits only its [parallel Pixi installation](AGENT_INSTALLATION.md).
 A report with `skip_pixi_codex` set to `true` covers that scoped installation.
 Keep the original failure report with it.
 
-When DSH and `dst` are selected, the report's `dsh_adapter` field records the
-installed automation adapter's capability verdict for the pinned DSH runtime:
+The gate starts DSH with `--profile headless --help` directly and through
+`dst dsh` when both commands are selected. The report's `dsh_adapter` field
+records the automation adapter's capability verdict for the installed DSH runtime:
 `validated`, `unvalidated`, or `unknown` when the probe fails or its output is
 unreadable or mismatched. An omitted pair is `not-selected`. This is separate
 from the installation result: a passed installation with an unvalidated or

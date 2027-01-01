@@ -195,14 +195,19 @@ the device back to that tag.
 ## Experimental Bun runtime
 
 [`deployment/agents/runtime.tsv`](../deployment/agents/runtime.tsv) is the
-per-agent JavaScript runtime switch. It currently selects Bun for `dsh`,
-`dsh-tui`, `pi`, `codegraph`, `codex`, `fast-anything`, and `kimi`. With a `bun`
+per-agent JavaScript runtime switch. It currently selects Bun for
+`pi`, `codegraph`, `codex`, `fast-anything`, and `kimi`. With a `bun`
 row, the Unix managed launchers execute the frozen package entrypoint through
 the managed Bun runtime. Node stays installed first on `PATH` for package
 installs, child Node shebangs, native dependencies, and lifecycle scripts.
 Native providers and Homebrew adoptions keep their own runtime. Set a row to
 `node` or remove it to restore the Node launcher. The native Windows adapter
 keeps Node.
+
+Keep `dsh`, `dsh-tui`, and `dst` on Node. DSH loads a native add-on that
+requires V8 context symbols during profile startup. A version probe can pass
+under Bun even when both `dsh --profile headless --help` and
+`dst dsh --profile headless --help` fail.
 
 The native package entrypoints for `opencode`, `claude`, and `pnpm` remain
 direct executables because they ship compiled binaries rather than JavaScript

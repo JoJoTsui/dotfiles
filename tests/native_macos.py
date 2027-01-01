@@ -404,8 +404,12 @@ def check_pinned_tools(home, plan, report):
             versions[command] = output.strip().splitlines()[0]
     report["versions"] = versions
     dsh = next((package for package in plan["agentPackages"] if package["name"] == "dsh"), None)
+    # Profile startup loads native add-ons that --version never exercises.
+    if dsh:
+        run([str(home / ".local/bin/dsh"), "--profile", "headless", "--help"], env=env, cwd=home)
     if dsh and "dst" in versions:
-        report["dsh_adapter"] = check_dsh_adapter(home, dsh["version"], env)
+        run([str(home / ".local/bin/dst"), "dsh", "--profile", "headless", "--help"], env=env, cwd=home)
+        report["dsh_adapter"] = check_dsh_adapter(home, recorded["dsh"][0], env)
     else:
         report["dsh_adapter"] = {"status": "not-selected"}
     status = run([str(home / ".local/bin/dotfiles-history"), "status"], env=env, cwd=home)
