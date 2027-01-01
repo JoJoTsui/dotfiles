@@ -87,6 +87,34 @@ class WindowsBoundaryTests(unittest.TestCase):
                                str(SOURCE / "bootstrap.ps1"), "-TargetHome", str(self.home), *arguments],
                               cwd=SOURCE, env=env or self.env, capture_output=True, text=True, timeout=90)
 
+    def test_render_selectors_are_local_to_each_powershell_invocation(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("requires Chezmoi")
+        script = self.root / "caller.ps1"
+        script.write_text(r'''
+$env:DOTFILES_STARTER = 'caller'
+$env:DOTFILES_WITHOUT_AGENTS = '0'
+& ./bootstrap.ps1 -TargetHome $env:TEST_DEVICE -ApplyOnly -WithoutAgents
+$status = $LASTEXITCODE
+if ($env:DOTFILES_STARTER -ne 'caller' -or $env:DOTFILES_WITHOUT_AGENTS -ne '0' -or
+    $env:DOTFILES_AGENT_SELECTION -or $env:DOTFILES_MAGPIE_ENABLED -or
+    $env:DOTFILES_SKIP_PIXI_CODEX) { throw 'leaked render selector' }
+if ($env:EXPECT_FAILURE -and $status -eq 0) { throw 'expected a missing manager error' }
+if (-not $env:EXPECT_FAILURE -and $status -ne 0) { throw 'expected a successful apply' }
+exit 0
+''')
+        for failure in ("", "yes"):
+            with self.subTest(failure=failure):
+                manager = str(self.root / "missing") if failure else chezmoi
+                result = subprocess.run(
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(script)],
+                    env=dict(self.env, DOTFILES_CHEZMOI_BIN=manager, TEST_DEVICE=str(self.home),
+                             EXPECT_FAILURE=failure),
+                    cwd=SOURCE, check=False, text=True, capture_output=True, timeout=90,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_windows_asset_loader_returns_scalar_metadata(self):
         script = self.root / "asset-loader.ps1"
         script.write_text(r'''function Stop-Deployment([string]$Message) { throw $Message }
@@ -756,7 +784,7 @@ $TargetHome = $env:DOTFILES_TEST_TARGET_HOME
 function Stop-Deployment([string]$Message) { throw $Message }
 $Source = $env:DOTFILES_TEST_SOURCE
 $TargetHome = $env:DOTFILES_TEST_TARGET_HOME
-$roots = @{ appData = (Join-Path $TargetHome 'AppData/Roaming') }
+$roots = @{ appData = (Join-Path $TargetHome 'AppData/Roaming'); localAppData = (Join-Path $TargetHome 'AppData/Local') }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $Source $Relative))) {
@@ -784,6 +812,7 @@ $roots = @{
     cache = (Join-Path $TargetHome '.cache')
     state = (Join-Path $TargetHome '.local/state')
     appData = (Join-Path $TargetHome 'AppData/Roaming')
+    localAppData = (Join-Path $TargetHome 'AppData/Local')
 }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
@@ -1578,6 +1607,7 @@ $roots = @{
     cache = (Join-Path $TargetHome '.cache')
     state = (Join-Path $TargetHome '.local/state')
     appData = (Join-Path $TargetHome 'AppData/Roaming')
+    localAppData = (Join-Path $TargetHome 'AppData/Local')
 }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
@@ -1661,6 +1691,7 @@ $roots = @{
     cache = (Join-Path $TargetHome '.cache')
     state = (Join-Path $TargetHome '.local/state')
     appData = (Join-Path $TargetHome 'AppData/Roaming')
+    localAppData = (Join-Path $TargetHome 'AppData/Local')
 }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
@@ -1995,7 +2026,7 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertEqual(plan["profile"], "windows-remote-compute")
         self.assertEqual(plan["mirror"], "tuna")
         self.assertEqual(plan["settings"]["primaryShell"], "nu")
-        self.assertEqual(plan["settings"]["secondaryShells"], ["git-bash"])
+        self.assertEqual(plan["settings"]["secondaryShells"], ["git-bash", "powershell", "pwsh", "cmd"])
         self.assertFalse(plan["settings"]["systemChanges"])
         self.assertFalse(plan["settings"]["loginShellChanges"])
         for tool in ("pixi", "bun", "atuin", "rtk", "nu", "uv", "zoxide", "tspin", "hx", "jq", "pi", "opencode", "claude", "codex", "mcode", "codegraph"):
@@ -2095,6 +2126,44 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertIn('DOTFILES_MIRROR', result.stderr)
         self.assertFalse(self.home.exists())
 
+    def test_apply_only_accepts_catalog_rows_with_empty_optional_columns(self):
+        # Most client-settings rows leave the optional-bundle column empty.
+        # Their path preflight must not treat that selector as a relative path.
+        chezmoi = os.environ.get('DOTFILES_TEST_CHEZMOI') or shutil.which('chezmoi')
+        if not chezmoi:
+            self.skipTest('actual source apply needs Chezmoi')
+        result = self.deploy('-ApplyOnly', env=dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.home / '.env_core').is_file())
+        self.assertTrue((self.home / '.config/dotfiles/windows-env.ps1').is_file())
+        self.assertTrue((self.home / '.config/lesskey').is_file())
+        roaming = self.home / 'AppData/Roaming'
+        for relative in (
+            'nushell/catppuccin_mocha.nu', 'bottom/bottom.toml', 'lsd/config.yaml', 'lsd/colors.yaml',
+            'yazi/config/yazi.toml', 'yazi/config/theme.toml', 'yazi/config/flavors/catppuccin-mocha.yazi/flavor.toml',
+            'yazi/config/plugins/dotfiles-office.yazi/main.lua', 'yazi/config/plugins/dotfiles-office.yazi/preview.py',
+        ):
+            self.assertTrue((roaming / relative).is_file(), relative)
+        self.assertIn('dotfiles-office', (roaming / 'yazi/config/yazi.toml').read_text())
+        script = self.root / 'check-shared-environment.ps1'
+        script.write_text(r"""
+$ErrorActionPreference = 'Stop'
+. (Join-Path $env:TEST_HOME '.config/dotfiles/windows-env.ps1')
+@($env:YAZI_FILE_ONE, $env:RIPGREP_CONFIG_PATH, $env:BAT_THEME, $env:JQ_COLORS, $env:GLAMOUR_STYLE, $env:LG_BASE_CONFIG_FILE) | ConvertTo-Json
+""")
+        env = dict(self.env, TEST_HOME=str(self.home), BAT_THEME='device-theme')
+        for key in ('YAZI_FILE_ONE', 'JQ_COLORS', 'RIPGREP_CONFIG_PATH', 'GLAMOUR_STYLE', 'LG_BASE_CONFIG_FILE'):
+            env.pop(key, None)
+        values = json.loads(subprocess.check_output(
+            [POWERSHELL, '-NoProfile', '-NonInteractive', '-File', str(script)],
+            cwd=self.root, env=env, text=True, timeout=20))
+        self.assertEqual(Path(values[0]), self.home / '.local/share/dotfiles/git-bash/usr/bin/file.exe')
+        self.assertEqual(Path(values[1]), self.home / '.config/ripgrep/mocha')
+        self.assertEqual(values[2], 'device-theme')
+        self.assertIn('38;2;137;180;250', values[3])
+        self.assertEqual(Path(values[4]), self.home / '.config/glamour/mocha.json')
+        self.assertEqual(Path(values[5]), self.home / 'AppData/Local/lazygit/config.yml')
+
     def test_apply_only_copies_native_discovery_and_preserves_device_content(self):
         chezmoi = os.environ.get('DOTFILES_TEST_CHEZMOI') or shutil.which('chezmoi')
         if not chezmoi:
@@ -2184,6 +2253,9 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertRegex(exceptions['bun']['sha256'], r'^[a-f0-9]{64}$')
         self.assertEqual(exceptions['atuin']['version'], windows_assets()['atuin']['version'])
         self.assertIn('git-bash', exceptions)
+        self.assertEqual(exceptions['clink']['entry'], 'clink_x64.exe')
+        self.assertTrue({'ya', 'yazi', '7z', 'pdftoppm', 'ffmpeg', 'ffprobe', 'chafa',
+                         'resvg', 'magick', 'jq'}.issubset(plan['tools']))
         for item in exceptions.values():
             self.assertTrue(item['url'].startswith('https://'))
             self.assertEqual(len(item['sha256']), 64)
@@ -2568,7 +2640,7 @@ Install-MagpieCli
 function Stop-Deployment([string]$Message) { throw $Message }
 $TargetHome = $env:DOTFILES_TEST_TARGET_HOME
 $Source = $env:DOTFILES_TEST_SOURCE
-$roots = @{ appData = (Join-Path $TargetHome 'AppData/Roaming') }
+$roots = @{ appData = (Join-Path $TargetHome 'AppData/Roaming'); localAppData = (Join-Path $TargetHome 'AppData/Local') }
 $exceptions = @()
 function Read-Catalog([string]$Relative) {
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $Source $Relative))) {
@@ -2734,7 +2806,11 @@ else { Assert-OwnedState }
                 _, _, target, policy = fields[:4]
                 target = {
                     '.config/helix/config.toml': 'AppData/Roaming/helix/config.toml',
+                    '.config/bottom/bottom.toml': 'AppData/Roaming/bottom/bottom.toml',
+                    '.config/lsd/config.yaml': 'AppData/Roaming/lsd/config.yaml',
+                    '.config/lsd/colors.yaml': 'AppData/Roaming/lsd/colors.yaml',
                     '.config/yazi/theme.toml': 'AppData/Roaming/yazi/config/theme.toml',
+                    '.config/yazi/yazi.toml': 'AppData/Roaming/yazi/config/yazi.toml',
                     '.config/lazygit/config.yml': 'AppData/Local/lazygit/config.yml',
                     '.config/zed/settings.json': 'AppData/Roaming/Zed/settings.json',
                 }.get(target, target)

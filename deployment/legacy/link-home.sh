@@ -78,8 +78,8 @@ Options:
                   implies --links-only and never prompts for a password
   --strict        fail if any selected source path is missing
   --links-only    only relink; skip environment and agent-stack preparation
-  --agent-services     prepare Codex and OpenCode services (default for full account links)
-  --no-agent-services  leave both shared services alone
+  --agent-services     prepare Codex, OpenCode and configured Orca (default for full account links)
+  --no-agent-services  leave the shared services and Orca alone
   --restore       start Herdr locally after preflight instead of waiting for remote attach
   -h, --help      show this help
 
@@ -629,6 +629,10 @@ if [ "$LINKS_ONLY" = false ] &&
         fi
         set -- up "$AGENT_SERVICES_FLAG"
         if [ "$RESTORE" = true ]; then set -- "$@" --restore; fi
-        exec bash "$helper" "$@"
+        bash "$helper" "$@" || exit 1
+        if [ "$AGENT_SERVICES_FLAG" = --agent-services ] &&
+            [ -f "$TARGET_HOME/.config/orca/orchestration.db" ] && [ "$(uname -s)" = Linux ]; then
+            exec python3 "$SCRIPT_DIR/orca-up.py"
+        fi
     ) || die "agent preparation failed; do not attach remote Herdr yet"
 fi

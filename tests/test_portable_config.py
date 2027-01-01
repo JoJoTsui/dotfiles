@@ -118,7 +118,7 @@ class PortableConfigTests(TemporaryDevice):
         config = self.home / '.config/dotfiles'
         common = (config / 'pixi-global.toml').read_text()
         for tool in ['sd', 'just', 'hyperfine', 'lazygit', 'lsd', 'skim', 'go-yq', 'xh',
-                     'ast-grep', 'shellcheck', 'shfmt']:
+                     'ast-grep', 'shellcheck', 'shfmt', 'yazi', 'chafa']:
             self.assertIn(f'[envs."{tool}"]', common)
         self.assertNotIn('[envs."bubblewrap"]', common)
         self.assertNotIn('[envs.', (config / 'pixi-bundles.toml').read_text())

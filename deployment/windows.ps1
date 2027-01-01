@@ -4,6 +4,10 @@ $script:TargetedPolicies = @()
 $script:TargetedRenderDirectory = ''
 $script:SkillLibrary = ''
 $script:Pixi = ''
+$script:Deployment = @{
+    starter = ''; runtime = @{}; transportEntry = ''; withoutAgents = $false; incremental = $false; skipPixiCodex = $false
+    area = ''; paths = @(); policies = @(); skillLock = ''
+}
 # An explicit release update runs only the manager stage for its scope. The
 # bootstrap adapter validates and sets it; an empty scope is an ordinary run.
 $script:ReleaseUpdateScope = ''
@@ -11,7 +15,9 @@ $script:ReleaseUpdateScope = ''
 $script:TarIsGnu = $null
 
 function Test-AgentSelected($Row) {
+    if ($script:Deployment.starter) { return $Row.agent -eq $script:Deployment.starter }
     if ($Row.agent -in $selectedAgents) { return $true }
+    if ($script:Deployment.withoutAgents) { return $false }
     if ($script:TargetedUpdate) {
         if ('dsh-tui' -in $selectedAgents -and $Row.agent -eq 'dsh') { return $true }
         # Always-installed tools follow their own catalog switch on updates too.
@@ -21,6 +27,7 @@ function Test-AgentSelected($Row) {
 }
 
 function Test-CodegraphEnabled {
+    if ($script:Deployment.starter -or $script:Deployment.withoutAgents -or $script:Deployment.area) { return $false }
     $providers = Join-Path $Source 'deployment/agents/providers.tsv'
     if (-not [IO.File]::Exists($providers)) { return $true }
     foreach ($line in [IO.File]::ReadAllLines($providers)) {
@@ -38,15 +45,19 @@ function Get-SelectedClientSettings {
     foreach ($row in (Read-Catalog 'deployment/client-settings/targets.tsv')) {
         $bundle = if ($row.columns.Count -gt 4) { [string]$row.columns[4] } else { '' }
         $owner = if ($row.columns.Count -gt 5 -and $row.columns[5]) { [string]$row.columns[5] } else { '-' }
+        if ($script:Deployment.withoutAgents -and $owner -ne '-') { continue }
+        if ($script:Deployment.area -and $row.columns[3] -notin $script:Deployment.policies) { continue }
         $enabled = if ($row.columns.Count -gt 6 -and $row.columns[6]) { [string]$row.columns[6] } else { 'yes' }
         if ($enabled -notin @('yes', 'no')) { Stop-Deployment "invalid client settings enabled switch '$enabled'" }
         if ($enabled -eq 'no') { continue }
+        if ($row.columns[3] -eq 'herdr-theme') { continue }
         if ($bundle) {
             if ($bundle -notin @('bio', 'bio-extra', 'gpu', 'desktop', 'developer', 'developer-portable')) {
                 Stop-Deployment "unknown client settings bundle: $bundle"
             }
             if ($bundle -notin $selectedBundles) { continue }
         }
+        if ($row.columns[3] -eq 'orca-settings' -and $selection.role -ne 'workstation') { continue }
         if ($row.columns[3] -eq 'codegraph-mcp' -and -not $codegraphEnabled) { continue }
         if (-not $script:TargetedUpdate) { $row; continue }
         if ($row.columns[3] -notin $script:TargetedPolicies) { continue }
@@ -57,7 +68,11 @@ function Get-SelectedClientSettings {
 function Get-ClientSettingsDestination($Row) {
     switch ([string]$Row.columns[2]) {
         '.config/helix/config.toml' { return (Join-Path $roots.appData 'helix/config.toml') }
+        '.config/bottom/bottom.toml' { return (Join-Path $roots.appData 'bottom/bottom.toml') }
+        '.config/lsd/config.yaml' { return (Join-Path $roots.appData 'lsd/config.yaml') }
+        '.config/lsd/colors.yaml' { return (Join-Path $roots.appData 'lsd/colors.yaml') }
         '.config/yazi/theme.toml' { return (Join-Path $roots.appData 'yazi/config/theme.toml') }
+        '.config/yazi/yazi.toml' { return (Join-Path $roots.appData 'yazi/config/yazi.toml') }
         '.config/lazygit/config.yml' { return (Join-Path $roots.localAppData 'lazygit/config.yml') }
         '.config/zed/settings.json' { return (Join-Path $roots.appData 'Zed/settings.json') }
         default { return (Join-Path $TargetHome $Row.columns[2]) }
@@ -189,14 +204,35 @@ function Assert-OwnedState {
         if (Test-ReparsePath $ancestor) { Stop-Deployment 'TargetHome parent is a symlink or reparse point' }
         $ancestor = [IO.Path]::GetDirectoryName($ancestor)
     }
+    if ($script:Deployment.area -or $script:Deployment.starter) {
+        $paths = @('.cache/tmp', '.local/state/dotfiles')
+        if (-not $script:Deployment.transportEntry) {
+            $paths += '.cache/chezmoi'
+            if (-not $env:DOTFILES_CHEZMOI_BIN) { $paths += '.local/bin/chezmoi.exe' }
+        }
+        if ($script:Deployment.area) {
+            if ($script:Deployment.area -eq 'yazi') { Assert-SafePath (Join-Path $roots.appData 'yazi/config') }
+        } else {
+            $paths += @('.cache/bun/install', '.cache/npm', ".bun/managed/$($script:Deployment.starter)/node_modules")
+            if ($script:TargetedUpdate) { $paths += @('.local/bin', '.bun/bin', '.local/state/dotfiles/agents.lock.tsv') }
+            if ($script:Deployment.runtime.needBash) { Assert-PortableGitLauncherPaths (Join-Path $roots.data 'dotfiles/git-bash') }
+        }
+        foreach ($relative in $paths) { Assert-SafePath (Join-Path $TargetHome $relative) }
+        if ($script:Deployment.area -eq 'ego-lite') { Assert-EgoLiteArea }
+        if ($script:TargetedUpdate -or $script:Deployment.policies.Count) { Assert-ClientSettingsPaths }
+        return
+    }
     $managedPaths = @('.local', '.local/bin', '.local/share', '.local/state', '.local/run', '.config',
         '.config/chezmoi', '.config/dotfiles', '.cache', '.cache/tmp', '.pixi', '.pixi/bin',
-        '.bun', '.bun/bin', '.bun/managed', '.bun/install/global')
+        '.bun', '.bun/bin')
+    if (-not $script:Deployment.withoutAgents) { $managedPaths += @('.bun/managed', '.bun/install/global') }
     if (-not $script:TargetedUpdate) {
         $managedPaths += @('.local/lib', '.pixi/bin/pixi.exe', '.pixi/manifests', '.pixi/manifests/pixi-global.toml',
             '.cargo', '.cargo/bin', '.rustup', 'AppData', 'AppData/Roaming', 'AppData/Local', '.config/atuin',
-            '.config/atuin/config.toml', '.local/share/atuin', '.codex', '.claude', '.kimi-code', '.pi',
-            '.pi/agent', '.qoder', '.minimax', '.minimax-code', '.minimax-code-install-logs')
+            '.config/atuin/config.toml', '.local/share/atuin')
+        if (-not $script:Deployment.withoutAgents) {
+            $managedPaths += @('.codex', '.claude', '.kimi-code', '.pi', '.pi/agent', '.qoder', '.minimax', '.minimax-code', '.minimax-code-install-logs')
+        }
     } else {
         if ('qoder' -in $selectedAgents) { $managedPaths += '.qoder' }
         if ('minimax' -in $selectedAgents) {
@@ -216,7 +252,7 @@ function Assert-OwnedState {
         Assert-ClientSettingsPaths
         return
     }
-    if (-not $env:DOTFILES_SKILLS_DIR) {
+    if (-not $script:Deployment.withoutAgents -and -not $env:DOTFILES_SKILLS_DIR) {
         Assert-InstallerDirectory (Join-Path $TargetHome '.cache/dotfiles/skills')
     }
     foreach ($name in @('meta.db', 'history.db', 'records.db', 'key', 'session', 'host_id')) { Assert-SafePath (Join-Path -Path $TargetHome -ChildPath ".local/share/atuin/$name") }
@@ -232,6 +268,14 @@ function Assert-OwnedState {
             Assert-PortableGitLauncherPaths $assetPath
         } else { Assert-InstallerDirectory $assetPath }
     }
+    if (-not $script:Deployment.withoutAgents) { Assert-AgentPayloadPaths }
+    Assert-ClientSettingsPaths
+    foreach ($relative in @('nushell', 'uv', 'pip')) { Assert-SafePath (Join-Path $roots.appData $relative) }
+    foreach ($relative in @('nushell/env.nu', 'nushell/config.nu', 'nushell/proxy.nu', 'nushell/rclone.nu', 'nushell/zoxide.nu', 'nushell/direnv.nu', 'nushell/micromamba.nu', 'uv/uv.toml', 'pip/pip.ini')) {
+        Assert-SafePath (Join-Path $roots.appData $relative)
+    }
+}
+function Assert-AgentPayloadPaths {
     foreach ($row in (Read-Catalog 'deployment/agent-payload/targets.tsv')) {
         Assert-Relative $row.columns[1]; Assert-Relative $row.columns[2]
         $destination = Join-Path -Path $TargetHome -ChildPath ([string]$row.columns[2])
@@ -255,16 +299,13 @@ function Assert-OwnedState {
         }
         Assert-CopyTree (Join-Path $Source "deployment/agent-payload/$($row.columns[1])") $destination
     }
-    Assert-ClientSettingsPaths
-    foreach ($relative in @('nushell', 'uv', 'pip')) { Assert-SafePath (Join-Path $roots.appData $relative) }
-    foreach ($relative in @('nushell/env.nu', 'nushell/config.nu', 'nushell/proxy.nu', 'nushell/rclone.nu', 'nushell/zoxide.nu', 'nushell/direnv.nu', 'nushell/micromamba.nu', 'uv/uv.toml', 'pip/pip.ini')) {
-        Assert-SafePath (Join-Path $roots.appData $relative)
-    }
 }
 function Assert-ClientSettingsPaths {
     foreach ($row in (Get-SelectedClientSettings)) {
-        # Only the required fields precede the optional bundle, owner and switch.
-        foreach ($field in 0..3) { Assert-Relative $row.columns[$field] }
+        # Only the source, target, and policy columns are relative paths. The
+        # optional bundle column is empty for most rows, and the owner and
+        # enabled columns are selectors, not paths.
+        foreach ($index in @(1, 2, 3)) { Assert-Relative ([string]$row.columns[$index]) }
         Assert-SafePath (Join-Path $Source "deployment/client-settings/$($row.columns[1])") -SourcePath
         Assert-SafePath (Get-ClientSettingsDestination $row)
         Assert-SafePath (Join-Path $TargetHome ".local/state/dotfiles/client-settings/$($row.columns[3]).json")
@@ -321,6 +362,7 @@ function Set-EnvironmentRoots {
         }
     }
     foreach ($name in $DeviceEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $DeviceEnvironment[$name], 'Process') }
+    if ($script:Deployment.starter -eq 'pi') { $env:KIMI_SHELL_PATH = $script:Deployment.runtime.bash }
     foreach ($name in @('DOTFILES_CLASS', 'DOTFILES_PROFILE', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CLI_CONFIG_CONTENT', 'ATUIN_OTEL', 'MAVIS_DATA_DIR', 'QODER_HOME', 'QODER_USER_CONFIG_DIR')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
     $env:PATH = ((Join-Path $roots.bun 'bin'), (Join-Path $TargetHome '.local/bin'), (Join-Path $roots.pixi 'bin'), (Join-Path $roots.cargo 'bin'), (Join-Path $roots.data 'dotfiles/git-bash/bin')) -join [IO.Path]::PathSeparator
     $env:PATH += [IO.Path]::PathSeparator + $script:InitialPath
@@ -343,10 +385,10 @@ function Invoke-Tool([string]$Executable, [string[]]$Arguments, [switch]$Quiet, 
     if (-not $Quiet) { [Console]::Out.Write($output) }
     return $output
 }
-function Write-Utf8([string]$Path, [string]$Text) {
+function Write-Utf8([string]$Path, [string]$Text, [switch]$Bom) {
     Assert-SafePath $Path
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
-    [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($Bom.IsPresent))
 }
 function Test-PrivateAcl([string]$Path, $DesiredAcl) {
     # The deployment writes one protected DACL that grants the current account
@@ -427,7 +469,7 @@ function Test-SkillPath([string]$Path) {
 }
 function Get-DotfilesStateRoot {
     $stateRoot = $null
-    if ($roots -is [hashtable]) { if ($roots.ContainsKey('state')) { $stateRoot = $roots['state'] } }
+    if ($roots -is [Collections.IDictionary]) { if ($roots.Contains('state')) { $stateRoot = $roots['state'] } }
     elseif ($roots.PSObject.Properties.Name -contains 'state') { $stateRoot = $roots.state }
     if (-not $stateRoot) { $stateRoot = $env:XDG_STATE_HOME }
     if (-not $stateRoot) { $stateRoot = Join-Path $TargetHome '.local/state' }
@@ -470,10 +512,22 @@ function Get-SkillSelections {
     }
     return $map
 }
-function Test-SkillSelected([string]$Name, $Selections) {
+function Test-SkillSelected([string]$Name, $Selections, [switch]$KeepExisting) {
     if (-not $Selections.ContainsKey($Name)) { return $false }
     if ($script:SkillEnabled.ContainsKey($Name) -and $script:SkillEnabled[$Name] -eq 'no') { return $false }
+    if ($script:Deployment.area -eq 'ego-lite') { return ($Name -ceq 'ego-lite' -and $Selections[$Name] -ceq 'desktop') }
     if ($Selections[$Name] -eq 'auto') { return $true }
+    if ($Selections[$Name] -eq 'desktop') {
+        if ($script:TargetedUpdate) { return $KeepExisting.IsPresent }
+        if ($selection.role -ne 'workstation') { return $false }
+        if ($selectedBundles -contains 'desktop') { return $true }
+        if ($KeepExisting -and $Name -eq 'ego-lite') {
+            $marker = Join-Path (Get-DotfilesStateRoot) 'dotfiles/ego-lite.enabled'
+            Assert-SafePath $marker
+            return [IO.File]::Exists($marker)
+        }
+        return $false
+    }
     $requested = ",$env:DOTFILES_SKILLS,"
     return ($requested -like "*,$($Selections[$Name]),*" -or $requested -like "*,$Name,*")
 }
@@ -499,6 +553,12 @@ function Get-DisabledSkills {
 function Assert-SkillSource([string]$Library) {
     if (-not [IO.Directory]::Exists($Library)) { Stop-Deployment "skill library is not a directory: $Library" }
     Assert-SafePath $Library -SourcePath
+    if ($script:Deployment.area -eq 'ego-lite') {
+        $entry = Join-Path $Library 'ego-lite'
+        if ([IO.Directory]::Exists($entry)) { Assert-SkillTree $entry }
+        if (-not [IO.File]::Exists((Join-Path $entry 'SKILL.md'))) { Stop-Deployment 'skill ego-lite has no SKILL.md' }
+        return
+    }
     $selections = Get-SkillSelections
     $disabled = Get-DisabledSkills
     foreach ($entry in (Get-ChildItem -LiteralPath $Library -Force)) {
@@ -522,6 +582,48 @@ function Get-SkillRoots {
         if ($row.columns[0] -eq 'tree' -and $row.columns[1] -eq 'skills') { $owned += [string]$row.columns[2] }
     }
     return $owned
+}
+function Assert-EgoLiteArea {
+    $selections = Get-SkillSelections
+    if (-not (Test-SkillSelected 'ego-lite' $selections) -or 'ego-lite' -in (Get-DisabledSkills)) {
+        Stop-Deployment 'Area ego-lite requires the enabled desktop ego-lite skill'
+    }
+    foreach ($path in $script:Deployment.paths) {
+        if ([IO.Directory]::Exists($path)) { Stop-Deployment "Ego Lite target is a directory: $path" }
+    }
+    foreach ($file in @('managed-skills.tsv', 'generated-skills.tsv', 'skills.lock.tsv', 'ego-lite.enabled')) {
+        $path = Join-Path $roots.state "dotfiles/$file"
+        Assert-SafePath $path
+        if ([IO.Directory]::Exists($path)) { Stop-Deployment "expected a regular file at $path" }
+    }
+    $owned = @(Get-SkillRoots)
+    if (-not $owned.Count) { Stop-Deployment 'no managed skill roots for ego-lite' }
+    foreach ($root in $owned) {
+        Assert-Relative $root
+        $directory = Join-Path $TargetHome $root
+        $target = Join-Path $directory 'ego-lite'
+        Assert-InstallerDirectory $target
+        if ([IO.File]::Exists($directory) -or [IO.File]::Exists($target) -or (Test-GeneratedSkill 'ego-lite' $root)) {
+            Stop-Deployment "preserved a device or generated skill conflicting with ego-lite in $root"
+        }
+    }
+    if ($env:DOTFILES_SKILLS_DIR) { Assert-SkillSource $env:DOTFILES_SKILLS_DIR }
+    else { Assert-InstallerDirectory (Join-Path $roots.cache 'dotfiles/skills') }
+}
+function Merge-EgoLiteRows([string]$File, [string]$Header, [string[]]$Rows) {
+    $path = Join-Path $roots.state "dotfiles/$File"
+    $kept = @($Header)
+    if ([IO.File]::Exists($path)) { $kept = @([IO.File]::ReadAllLines($path) -notmatch '^ego-lite\|') }
+    $text = (($kept + $Rows) -join "`n") + "`n"
+    if ([IO.File]::Exists($path) -and [IO.File]::ReadAllText($path) -ceq $text) { return }
+    $stage = Join-Path ([IO.Path]::GetDirectoryName($path)) ([IO.Path]::GetRandomFileName())
+    try {
+        Write-Utf8 $stage $text
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($stage, $path, [NullString]::Value) }
+        else { [IO.File]::Move($stage, $path) }
+    } finally {
+        if ([IO.File]::Exists($stage)) { [IO.File]::Delete($stage) }
+    }
 }
 function Get-ManagedSkillRows {
     $state = Join-Path (Get-DotfilesStateRoot) 'dotfiles/managed-skills.tsv'
@@ -743,7 +845,7 @@ function Complete-SkillInventory {
             [Console]::Error.WriteLine("dotfiles: preserved skill $name in $root; the deployment does not own that root")
             $kept += $row; continue
         }
-        if ($selections.ContainsKey($name) -and (Test-SkillSelected $name $selections)) { $kept += $row; continue }
+        if (Test-SkillSelected $name $selections -KeepExisting) { $kept += $row; continue }
         $path = Join-Path $TargetHome "$root/$name"
         if (-not (Test-SkillPath $path)) { continue }
         if (Test-GeneratedSkill $name $root) {
@@ -886,33 +988,26 @@ function Import-SkillLibrary {
     }
     if (-not $pins.Count) { Stop-Deployment "empty skill lock: $lockRelative" }
     $selected = @()
+    $selections = Get-SkillSelections
     foreach ($row in (Read-Catalog 'deployment/skills.tsv')) {
         $name = [string]$row.columns[0]
-        if (-not $name -or $name.StartsWith('#')) { continue }
-        $skillSelection = if ($row.columns.Count -gt 5) { [string]$row.columns[5] } else { '' }
-        if (-not $skillSelection) { $skillSelection = 'auto' }
-        $skillEnabled = if ($row.columns.Count -gt 6) { [string]$row.columns[6] } else { '' }
-        if (-not $skillEnabled) { $skillEnabled = 'yes' }
-        if ($skillEnabled -notin @('yes', 'no')) { Stop-Deployment "invalid skill enabled switch: $name" }
-        if ($skillEnabled -eq 'no' -or -not (Test-ProviderToolEnabled $name)) { continue }
-        # Tagged skills are not deployed automatically; a host asks for them.
-        if ($skillSelection -ne 'auto') {
-            $requested = ",$env:DOTFILES_SKILLS,"
-            if ($requested -notlike "*,$skillSelection,*" -and $requested -notlike "*,$name,*") { continue }
-        }
+        if (-not (Test-SkillSelected $name $selections)) { continue }
         $locked = $pins[$name]
         if (-not $locked -or $locked[1] -ne $row.columns[1] -or $locked[2] -ne $row.columns[2]) { Stop-Deployment "skill lock source mismatch: $name" }
         $selected += ,$row
     }
-    $stage = Join-Path $env:TEMP ('skills-' + [Guid]::NewGuid().ToString('N'))
+    if ($script:Deployment.area -eq 'ego-lite') {
+        $script:TargetedRenderDirectory = Get-Scratch 'ego-lite'
+        $stage = Join-Path $script:TargetedRenderDirectory 'skills'
+    } else { $stage = Join-Path $env:TEMP ('skills-' + [Guid]::NewGuid().ToString('N')) }
     $cache = Join-Path $roots.cache 'dotfiles/skills'
-    Assert-InstallerDirectory $cache
+    if ($script:Deployment.area -ne 'ego-lite') { Assert-InstallerDirectory $cache }
     [IO.Directory]::CreateDirectory($stage) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $cache 'git')) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $cache 'tarballs')) | Out-Null
     $marker = Join-Path $cache '.refreshed'
     $refresh = $true
-    if ($env:DOTFILES_SKILLS_REFRESH -eq '0') { $refresh = $false }
+    if ($script:Deployment.area -eq 'ego-lite' -or $env:DOTFILES_SKILLS_REFRESH -eq '0') { $refresh = $false }
     elseif ($env:DOTFILES_SKILLS_REFRESH -ne '1' -and (Test-Path -LiteralPath $marker)) {
         $maxAge = '21600'; if ($env:DOTFILES_SKILLS_MAX_AGE) { $maxAge = $env:DOTFILES_SKILLS_MAX_AGE }
         $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [int64](Get-Content -LiteralPath $marker -Raw)
@@ -1046,8 +1141,21 @@ function Import-SkillLibrary {
     if ($refresh -and $refreshSucceeded) {
         Set-Content -LiteralPath $marker -Value ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     }
-    [IO.Directory]::CreateDirectory((Join-Path $roots.state 'dotfiles')) | Out-Null
-    Set-Content -LiteralPath (Join-Path $roots.state 'dotfiles/skills.lock.tsv') -Value ($lockRows -join "`n")
+    if ($script:Deployment.area -eq 'ego-lite') {
+        $script:Deployment.skillLock = $lockRows[1]
+    } else {
+        $lockPath = Join-Path $roots.state 'dotfiles/skills.lock.tsv'
+        if ($selections['ego-lite'] -eq 'desktop' -and -not (Test-SkillSelected 'ego-lite' $selections) -and
+            (Test-SkillSelected 'ego-lite' $selections -KeepExisting)) {
+            Assert-SafePath $lockPath
+            Assert-SafePath (Join-Path $roots.state 'dotfiles/managed-skills.tsv')
+            if ([IO.File]::Exists($lockPath) -and @(Get-ManagedSkillRows) -match '^ego-lite\|') {
+                $lockRows += @([IO.File]::ReadAllLines($lockPath) -match '^ego-lite\|' | Select-Object -First 1)
+            }
+        }
+        [IO.Directory]::CreateDirectory((Join-Path $roots.state 'dotfiles')) | Out-Null
+        Set-Content -LiteralPath $lockPath -Value ($lockRows -join "`n")
+    }
     $script:SkillLibrary = $stage
 }
 function Copy-AgentPayload {
@@ -1142,9 +1250,6 @@ function Merge-ClientSettings {
     }
 }
 function Get-WindowsTerminalSettingsPaths {
-    # The terminal ships as a stable and a preview app, each with its own
-    # settings file. Every installed app is managed, so the preview app does
-    # not keep a profile that starts an unmanaged Nushell.
     $paths = @()
     $unpackaged = Join-Path $roots.localAppData 'Microsoft/Windows Terminal/settings.json'
     if ([IO.File]::Exists($unpackaged)) { $paths += $unpackaged }
@@ -1152,22 +1257,10 @@ function Get-WindowsTerminalSettingsPaths {
         $settings = Join-Path $roots.localAppData "Packages/$package/LocalState/settings.json"
         if ([IO.File]::Exists($settings)) { $paths += $settings }
     }
-    if (-not $paths.Count) {
-        # No terminal app is present yet: the stable path is created so the
-        # first deployment leaves a managed file behind.
+    if (-not $paths.Count -and $selectedBundles -contains 'desktop') {
         $paths += (Join-Path $roots.localAppData 'Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json')
     }
     return $paths
-}
-function Add-WindowsTerminalNamedEntry($Entries, [string]$Name, $Value) {
-    $result = @()
-    foreach ($entry in @($Entries)) {
-        if ($null -eq $entry) { continue }
-        $nameProperty = $entry.PSObject.Properties['name']
-        if ($null -eq $nameProperty -or [string]$nameProperty.Value -ne $Name) { $result += $entry }
-    }
-    $result += $Value
-    return ,$result
 }
 function Set-WindowsTerminalProperty($Object, [string]$Name, $Value) {
     # The property index is used because the name collection of an object that
@@ -1175,11 +1268,25 @@ function Set-WindowsTerminalProperty($Object, [string]$Name, $Value) {
     if ($null -ne $Object.PSObject.Properties[$Name]) { $Object.$Name = $Value }
     else { $Object | Add-Member -MemberType NoteProperty -Name $Name -Value $Value }
 }
-function Update-WindowsTerminalSettings([string]$Target, [scriptblock]$Transform) {
+function Get-WindowsTerminalInitialProfile {
+    $core = '{574e775e-4f2a-5b96-ac1e-a2962a402336}'
+    foreach ($dir in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if ($dir -and (Test-Path -Path (Join-Path $dir 'PowerShell/[0-9]*/pwsh.exe') -PathType Leaf)) { return $core }
+    }
+    foreach ($path in @(
+        '.dotnet/tools/pwsh.exe',
+        'scoop/shims/pwsh.exe',
+        'AppData/Local/Microsoft/WindowsApps/Microsoft.PowerShell_8wekyb3d8bbwe/pwsh.exe',
+        'AppData/Local/Microsoft/WindowsApps/Microsoft.PowerShellPreview_8wekyb3d8bbwe/pwsh.exe'
+    )) {
+        if ([IO.File]::Exists((Join-Path $TargetHome $path))) { return $core }
+    }
+    return '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'
+}
+function Update-WindowsTerminalSettings([string]$Target, $StarshipShells) {
     # The terminal owns its settings file. The deployment merges its own values
     # into it, keeps a backup of the bytes it replaces, and leaves the file
     # untouched when the merge changes nothing.
-    $target = $Target
     Assert-SafePath $target
     $stage = Get-Scratch 'windows-terminal-settings'
     try {
@@ -1191,13 +1298,15 @@ function Update-WindowsTerminalSettings([string]$Target, [scriptblock]$Transform
         $settings = if ((Test-Path -LiteralPath $normalized) -and (Get-Item -LiteralPath $normalized).Length -gt 0) {
             [IO.File]::ReadAllText($normalized) | ConvertFrom-Json
         } else { '{}' | ConvertFrom-Json }
-        & $Transform $settings
-        $candidate = Join-Path $stage 'settings.candidate.json'
-        Write-Utf8 $candidate ($settings | ConvertTo-Json -Depth 100)
-        if ([IO.File]::Exists($target) -and
-            (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash) {
-            return
+        $before = $settings | ConvertTo-Json -Depth 100
+        if (-not [IO.File]::Exists($target)) {
+            Set-WindowsTerminalProperty $settings 'defaultProfile' (Get-WindowsTerminalInitialProfile)
         }
+        Merge-WindowsTerminalSettings $settings $StarshipShells
+        $after = $settings | ConvertTo-Json -Depth 100
+        if ($before -ceq $after) { return }
+        $candidate = Join-Path $stage 'settings.candidate.json'
+        Write-Utf8 $candidate $after
         if ([IO.File]::Exists($target)) {
             $backupRoot = Join-Path $roots.state 'dotfiles/backups/windows-terminal'
             [IO.Directory]::CreateDirectory($backupRoot) | Out-Null
@@ -1214,73 +1323,53 @@ function Update-WindowsTerminalSettings([string]$Target, [scriptblock]$Transform
         Remove-Item -LiteralPath $stage -Recurse -Force
     }
 }
-function Merge-WindowsTerminalSettings {
-    $script:Step = 'apply-source.windows-terminal-theme'
-    foreach ($target in (Get-WindowsTerminalSettingsPaths)) {
-        Update-WindowsTerminalSettings $target {
-            param($settings)
-            $scheme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mocha.json')) | ConvertFrom-Json
-            $theme = [IO.File]::ReadAllText((Join-Path $Source 'deployment/catppuccin/windows-terminal/mochaTheme.json')) | ConvertFrom-Json
-            # StrictMode rejects a missing property, and a fresh settings file
-            # has no schemes or themes yet, so read them through PSObject.
-            $schemesProperty = $settings.PSObject.Properties['schemes']
-            $schemes = if ($null -ne $schemesProperty) { $schemesProperty.Value } else { @() }
-            $themesProperty = $settings.PSObject.Properties['themes']
-            $themes = if ($null -ne $themesProperty) { $themesProperty.Value } else { @() }
-            Set-WindowsTerminalProperty $settings 'schemes' (Add-WindowsTerminalNamedEntry $schemes 'Catppuccin Mocha' $scheme)
-            Set-WindowsTerminalProperty $settings 'themes' (Add-WindowsTerminalNamedEntry $themes 'Catppuccin Mocha' $theme)
-            Set-WindowsTerminalProperty $settings 'theme' 'Catppuccin Mocha'
-            $profilesProperty = $settings.PSObject.Properties['profiles']
-            if ($null -eq $profilesProperty) {
-                Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json)
-                $profilesProperty = $settings.PSObject.Properties['profiles']
-            }
-            $profilesObject = $profilesProperty.Value
-            $defaultsProperty = $profilesObject.PSObject.Properties['defaults']
-            if ($null -eq $defaultsProperty) {
-                Set-WindowsTerminalProperty $profilesObject 'defaults' ('{}' | ConvertFrom-Json)
-            }
-            Set-WindowsTerminalProperty $profilesObject.PSObject.Properties['defaults'].Value 'colorScheme' 'Catppuccin Mocha'
+function Add-WindowsTerminalDefaults($Settings, $Defaults) {
+    foreach ($field in $Defaults.PSObject.Properties) {
+        $current = $Settings.PSObject.Properties[$field.Name]
+        if ($null -eq $current) {
+            Set-WindowsTerminalProperty $Settings $field.Name $field.Value
+        } elseif ($field.Value -is [pscustomobject] -and $current.Value -is [pscustomobject]) {
+            Add-WindowsTerminalDefaults $current.Value $field.Value
         }
     }
 }
-function Set-WindowsTerminalManagedShell {
-    $script:Step = 'apply-source.windows-terminal-shell'
-    # The terminal's Nushell profile is generated from whatever `nu` the system
-    # PATH holds. Another Nushell parses the pinned completions differently and
-    # breaks the interactive session, so the profile starts the managed shell,
-    # which runs the pinned Nushell with the managed environment.
+
+function Merge-WindowsTerminalSettings($Settings, $StarshipShells) {
+    if ($Settings.PSObject.Properties['profiles']) {
+        if ($Settings.profiles -isnot [pscustomobject]) { Stop-Deployment 'Windows Terminal profiles must be an object' }
+        if ($Settings.profiles.PSObject.Properties['list'] -and $Settings.profiles.list -isnot [array]) {
+            Stop-Deployment 'Windows Terminal profiles.list must be an array'
+        }
+    }
+    if ($selectedBundles -contains 'desktop') {
+        $defaults = [IO.File]::ReadAllText((Join-Path $Source 'deployment/windows-terminal/settings.json')) | ConvertFrom-Json
+        Add-WindowsTerminalDefaults $Settings $defaults
+        foreach ($field in 'schemes', 'themes') {
+            $name = if ($field -eq 'schemes') { 'mocha.json' } else { 'mochaTheme.json' }
+            $entry = [IO.File]::ReadAllText((Join-Path $Source "deployment/catppuccin/windows-terminal/$name")) | ConvertFrom-Json
+            $entries = @()
+            if ($Settings.PSObject.Properties[$field]) { $entries = @($Settings.$field) }
+            if (-not ($entries | Where-Object { $_.PSObject.Properties['name'] -and $_.name -eq $entry.name })) {
+                Set-WindowsTerminalProperty $Settings $field ($entries + $entry)
+            }
+        }
+        Add-WindowsStarshipProfiles $Settings $StarshipShells $defaults.profiles.defaults.colorScheme
+    }
+
+    # Terminal's generated Nu profile can point to a different Nushell than the pinned completions.
+    if (-not $Settings.PSObject.Properties['profiles'] -or -not $Settings.profiles.PSObject.Properties['list']) { return }
     $launcher = Join-Path $TargetHome '.local/bin/dotfiles-shell.cmd'
-    if (-not [IO.File]::Exists($launcher)) { return }
-    foreach ($target in (Get-WindowsTerminalSettingsPaths)) {
-        Update-WindowsTerminalSettings $target {
-            param($settings)
-            $profilesProperty = $settings.PSObject.Properties['profiles']
-            if ($null -eq $profilesProperty) {
-                Set-WindowsTerminalProperty $settings 'profiles' ('{}' | ConvertFrom-Json)
-                $profilesProperty = $settings.PSObject.Properties['profiles']
-            }
-            $listProperty = $profilesProperty.Value.PSObject.Properties['list']
-            # The list is collected into an array first: a single profile would
-            # otherwise arrive as one object, and an empty one as nothing at all.
-            $profiles = @()
-            if ($null -ne $listProperty) { $profiles = @($listProperty.Value) }
-            if (-not $profiles.Count) { return }
-            $updated = @()
-            foreach ($profile in $profiles) {
-                $sourceProperty = $profile.PSObject.Properties['source']
-                $source = if ($null -eq $sourceProperty) { '' } else { [string]$sourceProperty.Value }
-                if ($source -ne 'nu') { $updated += $profile; continue }
-                # The profile keeps its identity so the terminal resolves the same
-                # entry, and only the command it starts changes.
-                $copy = [pscustomobject]@{}
-                foreach ($property in $profile.PSObject.Properties) {
-                    $copy | Add-Member -MemberType NoteProperty -Name $property.Name -Value $property.Value
-                }
-                Set-WindowsTerminalProperty $copy 'commandline' ('"' + $launcher + '"')
-                $updated += $copy
-            }
-            Set-WindowsTerminalProperty $profilesProperty.Value 'list' $updated
+    foreach ($profile in $Settings.profiles.list) {
+        if (-not $profile.PSObject.Properties['source'] -or $profile.source -ne 'nu') { continue }
+        if ($profile.PSObject.Properties['commandline'] -and $profile.commandline) { continue }
+        Set-WindowsTerminalProperty $profile 'commandline' ('"' + $launcher + '"')
+    }
+}
+function Copy-YaziConfiguration {
+    foreach ($folder in @('flavors/catppuccin-mocha.yazi', 'plugins/dotfiles-office.yazi')) {
+        foreach ($item in (Get-ChildItem -LiteralPath (Join-Path $Source "dot_config/yazi/$folder") -File)) {
+            $file = "$folder/$($item.Name)"
+            Copy-RegularTree (Join-Path $roots.config "yazi/$file") (Join-Path $roots.appData "yazi/config/$file")
         }
     }
 }
@@ -1294,11 +1383,7 @@ function Copy-NativeConfiguration {
     }
     Copy-RegularTree (Join-Path $roots.config 'uv/uv.toml') (Join-Path $roots.appData 'uv/uv.toml')
     Copy-RegularTree (Join-Path $roots.config 'pip/pip.conf') (Join-Path $roots.appData 'pip/pip.ini')
-    if ($selectedBundles -contains 'developer') {
-        Copy-RegularTree (Join-Path $roots.config 'yazi/flavors') (Join-Path $roots.appData 'yazi/config/flavors')
-        Copy-RegularTree (Join-Path $roots.config 'gitui/theme.ron') (Join-Path $roots.appData 'gitui/theme.ron')
-    }
-    if ($selectedBundles -contains 'desktop') { Merge-WindowsTerminalSettings }
+    Copy-YaziConfiguration
     $environmentScript = "# Process-scoped managed Windows roots.`n"
     foreach ($name in $DeviceEnvironment.Keys) {
         $literal = $DeviceEnvironment[$name].Replace("'", "''")
@@ -1319,7 +1404,9 @@ if (!$env:NPM_CONFIG_GLOBALCONFIG -and !(Test-Path -LiteralPath (Join-Path $env:
         $environmentScript += "`n"
     }
     $environmentScript += '$dotfilesInheritedPath = $env:PATH; $env:PATH = @((Join-Path $env:BUN_INSTALL ''bin''), (Join-Path $env:HOME ''.local/bin''), (Join-Path $env:PIXI_HOME ''bin''), (Join-Path $env:CARGO_HOME ''bin''), (Join-Path $env:XDG_DATA_HOME ''dotfiles/git-bash/bin'')) -join '';''; $env:PATH += '';'' + $dotfilesInheritedPath; Remove-Variable dotfilesInheritedPath' + "`n"
-    Write-Utf8 (Join-Path $roots.config 'dotfiles/windows-env.ps1') $environmentScript
+    $environmentScript += '. (Join-Path $env:XDG_CONFIG_HOME ''dotfiles/windows-terminal-env.ps1'')' + "`n"
+    # Windows PowerShell 5.1 needs the BOM to read non-ASCII home paths.
+    Write-Utf8 (Join-Path $roots.config 'dotfiles/windows-env.ps1') $environmentScript -Bom
     $literalConfig = (Join-Path $roots.config 'dotfiles/windows-env.ps1').Replace("'", "''")
     Write-Utf8 (Join-Path $TargetHome '.local/bin/dotfiles-shell.ps1') (". '$literalConfig'`n" + '& (Join-Path $env:PIXI_HOME ''bin/nu.exe'') @args; exit $LASTEXITCODE' + "`n")
     Write-Utf8 (Join-Path $TargetHome '.local/bin/dotfiles-history.ps1') (". '$literalConfig'`n" + '& (Join-Path $env:PIXI_HOME ''bin/python.exe'') (Join-Path $env:HOME ''.local/lib/dotfiles/history.py'') @args; exit $LASTEXITCODE' + "`n")
@@ -1327,11 +1414,23 @@ if (!$env:NPM_CONFIG_GLOBALCONFIG -and !(Test-Path -LiteralPath (Join-Path $env:
     foreach ($name in @('dotfiles-shell', 'dotfiles-history', 'dotfiles-git-bash')) {
         Write-Utf8 (Join-Path $TargetHome ".local/bin/$name.cmd") ("@echo off`r`npowershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File `"%~dp0$name.ps1`" %*`r`nexit /b %errorlevel%`r`n")
     }
-    # The managed shell exists now, so the terminal can start it.
-    Set-WindowsTerminalManagedShell
+    $starshipShells = @(Write-WindowsStarshipLaunchers)
+    $script:Step = 'apply-source.windows-terminal-settings'
+    foreach ($target in (Get-WindowsTerminalSettingsPaths)) {
+        Update-WindowsTerminalSettings $target $starshipShells
+    }
 }
 function Set-ChezmoiArguments([string]$ConfigDirectory = (Join-Path $roots.config 'chezmoi')) {
-    $script:ChezmoiArguments = @('--source', $Source, '--destination', $TargetHome, '--config', (Join-Path $ConfigDirectory 'chezmoi.toml'), '--cache', (Join-Path $roots.cache 'chezmoi'), '--persistent-state', (Join-Path $ConfigDirectory 'chezmoistate.boltdb'), '--no-tty', '--force')
+    $cacheRoot = $roots.cache
+    # Chezmoi 2.73.3 parses this path as a URL. Use the same directory's
+    # short name when an unescaped percent would break its HTTP cache.
+    if ($cacheRoot.Contains('%')) {
+        $cacheRoot = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($cacheRoot).ShortPath
+        if (-not $cacheRoot -or $cacheRoot.Contains('%')) {
+            Stop-Deployment 'Chezmoi needs a cache path without % or a Windows short name'
+        }
+    }
+    $script:ChezmoiArguments = @('--source', $Source, '--destination', $TargetHome, '--config', (Join-Path $ConfigDirectory 'chezmoi.toml'), '--cache', (Join-Path $cacheRoot 'chezmoi'), '--persistent-state', (Join-Path $ConfigDirectory 'chezmoistate.boltdb'), '--no-tty', '--force')
 }
 function Initialize-Chezmoi {
     Invoke-Tool $script:Chezmoi (@($script:ChezmoiArguments) + @('init', '--data=false')) -Quiet | Out-Null
@@ -1352,11 +1451,15 @@ function Test-ManagedGitBashEnvironment([string]$Existing, [string]$Rendered) {
     # even when the file passes Bash's syntax check.
     return $existingText.Substring($renderedText.Length) -cmatch '\A(?:\n[ \t]*(?:#[^\n\r]*)?)*\z'
 }
-function Prepare-AgentUpdate {
-    $script:TargetedRenderDirectory = Get-Scratch 'agent-render'
+function Initialize-TargetedRender {
+    if (-not $script:TargetedRenderDirectory) { $script:TargetedRenderDirectory = Get-Scratch 'agent-render' }
     Set-Private $script:TargetedRenderDirectory
     Set-ChezmoiArguments $script:TargetedRenderDirectory
     Initialize-Chezmoi
+}
+function Prepare-AgentUpdate {
+    Initialize-TargetedRender
+    if ($script:Deployment.starter) { return }
     if ($selectedAgents.Count -eq 1 -and $selectedAgents[0] -eq 'qoder') { return }
     $shellEnvironment = Join-Path $TargetHome '.env_core'
     # The Git Bash companions source this at runtime. Repair a missing
@@ -1388,11 +1491,33 @@ function Import-AgentSkills {
 function Copy-AgentSkills {
     $script:Step = 'deploy-agent-skills'
     if ($script:SkillLibrary) { Assert-SkillSource $script:SkillLibrary }
+    $script:SkillWritten = @()
+    $script:PreviousManaged = @(Get-ManagedSkillRows)
+    if ($script:Deployment.area -eq 'ego-lite') {
+        $from = Join-Path $script:SkillLibrary 'ego-lite'
+        $owned = @(Get-SkillRoots)
+        foreach ($root in $owned) {
+            $to = Join-Path $TargetHome "$root/ego-lite"
+            if (-not [IO.Directory]::Exists($to)) { continue }
+            if (Test-SkillTreeIdentical $from $to) { $script:SkillWritten += "ego-lite|$root" }
+            elseif ("ego-lite|$root" -notin $script:PreviousManaged) {
+                Stop-Deployment "preserved ego-lite in $root because its device files differ"
+            }
+        }
+        foreach ($root in $owned) {
+            if ("ego-lite|$root" -in $script:SkillWritten) { continue }
+            Copy-ManagedSkill $from (Join-Path $TargetHome "$root/ego-lite") 'ego-lite' $root
+            if ("ego-lite|$root" -notin $script:SkillWritten) { Stop-Deployment "could not deploy ego-lite in $root" }
+        }
+        Merge-EgoLiteRows 'managed-skills.tsv' '# name|root' $script:SkillWritten
+        if ($script:Deployment.skillLock) {
+            Merge-EgoLiteRows 'skills.lock.tsv' '# name|kind|source|resolved' $script:Deployment.skillLock
+        }
+        return
+    }
     $disabled = Get-DisabledSkills
     $backup = $null
     $selections = Get-SkillSelections
-    $script:SkillWritten = @()
-    $script:PreviousManaged = @(Get-ManagedSkillRows)
     foreach ($row in (Read-Catalog 'deployment/agent-payload/discovery-roots.tsv')) {
         $root = [string]$row.columns[0]; Assert-Relative $root
         foreach ($name in $disabled) {
@@ -1450,13 +1575,33 @@ function Update-AgentCommonTools {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+function Update-DeploymentArea {
+    if ($script:Deployment.area -eq 'ego-lite') {
+        Initialize-TargetedRender
+        # Chezmoi applies individual files here, so their parents must exist on a fresh home.
+        foreach ($path in $script:Deployment.paths) {
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+        }
+    } else { Set-ChezmoiArguments }
+    Invoke-Tool $script:Chezmoi (@($script:ChezmoiArguments) + @('apply') + $script:Deployment.paths) -Quiet | Out-Null
+    if ($script:Deployment.policies.Count) { Merge-ClientSettings }
+    if ($script:Deployment.area -eq 'yazi') { Copy-YaziConfiguration }
+    if ($script:Deployment.area -eq 'ego-lite') {
+        foreach ($path in $script:Deployment.paths) {
+            if (-not [IO.File]::Exists($path)) { Stop-Deployment "missing Ego Lite file: $path" }
+        }
+        Write-Utf8 (Join-Path $roots.state 'dotfiles/ego-lite.enabled') "enabled`n"
+    }
+}
 function Apply-Source {
     $script:Step = 'apply-source'
     Set-ChezmoiArguments
-    Initialize-Chezmoi
+    if (-not $script:Deployment.incremental) { Initialize-Chezmoi }
     Invoke-Tool $script:Chezmoi (@($script:ChezmoiArguments) + @('apply')) -Quiet | Out-Null
-    Import-SkillLibrary
-    Copy-AgentPayload
+    if (-not $script:Deployment.withoutAgents) {
+        Import-SkillLibrary
+        Copy-AgentPayload
+    }
     Merge-ClientSettings
     Copy-NativeConfiguration
 }
@@ -2025,7 +2170,11 @@ function Restore-ManagedReleaseBackup([string]$Leaf, [string]$Digest) {
 # entry that this run never uses.
 function Initialize-DeploymentState([bool]$ReleaseOnly) {
     if ($ReleaseOnly) { return }
-    foreach ($relative in @('.local/bin', '.config/chezmoi', '.cache/tmp', '.local/run')) {
+    $directories = @('.cache/tmp')
+    if (-not $script:Deployment.area -and -not $script:Deployment.starter) {
+        $directories += @('.local/bin', '.config/chezmoi', '.local/run')
+    }
+    foreach ($relative in $directories) {
         [IO.Directory]::CreateDirectory((Join-Path $TargetHome $relative)) | Out-Null
     }
 }
@@ -2219,8 +2368,102 @@ function Install-ReleaseManager([string]$Component, $Rows, $AdoptionRows) {
         default { [Console]::Out.WriteLine("dotfiles: ${Component}: accepted $($decision.version) ($($row.provider))") }
     }
 }
+function Assert-StarterNode([string]$Path) {
+    # Pixi exposes Node as a hard link to its trampoline. Reuse it as an
+    # executable input only. Writes still require an unlinked destination.
+    $bin = [IO.Path]::GetDirectoryName($Path)
+    Assert-SafePath $bin
+    if ([IO.File]::Exists($Path)) {
+        $entry = Get-Item -LiteralPath $Path -Force
+        if ($entry.LinkType -eq 'HardLink' -and (Join-Path $bin 'trampoline_configuration/trampoline_bin') -in $entry.Target) {
+            return
+        }
+    }
+    Assert-SafePath $Path
+}
+function Set-StarterTools($Runtime, [switch]$Probe) {
+    foreach ($name in @('bun','node')) {
+        $Runtime["need$name"] = $false
+        $override = Get-Input "DOTFILES_$($name.ToUpperInvariant())_BIN"
+        if ($override) {
+            if (-not [IO.Path]::IsPathRooted($override) -or -not [IO.File]::Exists($override)) {
+                Stop-Deployment "$name override must be an absolute executable file"
+            }
+            $Runtime[$name] = [IO.Path]::GetFullPath($override)
+            continue
+        }
+        $shared = if ($name -eq 'node') { '.pixi/bin' } else { '.bun/bin' }
+        $Runtime["need$name"] = $true
+        foreach ($bin in @($shared, '.local/share/dotfiles/starter/bin')) {
+            $path = Join-Path $TargetHome "$bin/$name.exe"
+            if ($name -eq 'node') { Assert-StarterNode $path } else { Assert-SafePath $path }
+            $Runtime[$name] = $path
+            if (-not [IO.File]::Exists($path)) { continue }
+            if ($Probe) {
+                $pin = if ($name -eq 'node') { 'v' + (Get-Pin 'nodejs') } else { Get-Pin 'bun' }
+                try { $version = & $path --version 2>$null } catch { continue }
+                if ($LASTEXITCODE -ne 0 -or "$version".Trim() -cne $pin) { continue }
+            }
+            $Runtime["need$name"] = $false
+            break
+        }
+    }
+    if ($Runtime.needNode) {
+        foreach ($relative in @('.cache/pixi', '.local/share/dotfiles/starter/envs/nodejs', '.local/share/dotfiles/starter/manifests/pixi-global.toml')) {
+            Assert-SafePath (Join-Path $TargetHome $relative)
+        }
+        if (-not $env:DOTFILES_PIXI_BIN) { Assert-SafePath (Join-Path $TargetHome '.pixi/bin/pixi.exe') }
+    }
+}
+function Get-StarterRuntime {
+    $runtime = @{
+        bash = Join-Path $TargetHome '.local/share/dotfiles/git-bash/bin/bash.exe'
+        needBash = $false
+    }
+    Set-StarterTools $runtime
+    if ($script:Deployment.starter -eq 'pi') {
+        # WSL's System32\bash.exe is not a Windows shell for Pi. Look beside
+        # Git for Windows instead, where both bin\git.exe and bin\bash.exe live.
+        Assert-SafePath $runtime.bash
+        if (-not [IO.File]::Exists($runtime.bash)) {
+            $bins = @()
+            if ($env:ProgramFiles) { $bins += Join-Path $env:ProgramFiles 'Git/bin' }
+            foreach ($git in (Get-Command 'git.exe' -CommandType Application -All -ErrorAction SilentlyContinue)) {
+                $bins += Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($git.Source))) 'bin'
+            }
+            foreach ($bin in $bins) {
+                $bash = Join-Path $bin 'bash.exe'
+                if ([IO.File]::Exists($bash) -and [IO.File]::Exists((Join-Path $bin 'git.exe'))) {
+                    $runtime.bash = $bash
+                    break
+                }
+            }
+            $runtime.needBash = -not [IO.File]::Exists($runtime.bash)
+        }
+    }
+    return $runtime
+}
+function Install-StarterRuntime {
+    $runtime = $script:Deployment.runtime
+    if ($runtime.needNode) {
+        $previous = $env:PIXI_HOME
+        try {
+            $env:PIXI_HOME = Join-Path $roots.data 'dotfiles/starter'
+            Invoke-Tool $script:Pixi @('global', 'install', '--environment', 'nodejs', '--expose', 'node', ('nodejs==' + (Get-Pin 'nodejs'))) -Quiet | Out-Null
+        } finally { $env:PIXI_HOME = $previous }
+    }
+    if ($runtime.needBun) { Install-Asset 'bun' }
+    if ($runtime.needBash) { Install-Asset 'git-bash' }
+    if ($script:Deployment.starter -eq 'pi' -and
+        (Invoke-Tool $runtime.bash @('--noprofile','--norc','--version') -Quiet) -notmatch 'GNU bash') {
+        Stop-Deployment 'Pi requires a working Git Bash installation'
+    }
+}
 function Install-Managers {
     $script:Step = 'install-managers'
+    # A plan can only check presence. Probe versions after isolating the
+    # target environment, before deciding whether Pixi is needed.
+    if ($script:Deployment.starter) { Set-StarterTools $script:Deployment.runtime -Probe }
     $rows = Read-ReleasePolicy (Join-Path $Source 'deployment/releases.tsv')
     Assert-ManagedReleaseTarget $rows
     $adoptionRows = Read-ReleaseAdoption (Join-Path $Source $script:ReleaseAdoptionCatalog)
@@ -2234,19 +2477,21 @@ function Install-Managers {
         }
         return
     }
-    $script:Step = 'install-managers.chezmoi'
-    $script:Chezmoi = Get-Input 'DOTFILES_CHEZMOI_BIN'
-    if ($script:Chezmoi) {
-        # A device-owned binary is this run's input only. It is never recorded
-        # as the managed installation, so a later run cannot adopt it.
-        if (-not [IO.Path]::IsPathRooted($script:Chezmoi) -or -not [IO.File]::Exists($script:Chezmoi)) { Stop-Deployment 'Chezmoi override must be an absolute executable file' }
-        $diagnostic = Invoke-ReleaseProbe $script:Chezmoi @('--version')
-        if ($diagnostic -cnotmatch 'chezmoi version v[0-9A-Za-z]') { Stop-Deployment 'Chezmoi override did not report a Chezmoi version' }
-    } else {
-        Install-ReleaseManager 'chezmoi' $rows $adoptionRows
-        $script:Chezmoi = Join-Path $TargetHome '.local/bin/chezmoi.exe'
+    if (-not $script:Deployment.transportEntry) {
+        $script:Step = 'install-managers.chezmoi'
+        $script:Chezmoi = Get-Input 'DOTFILES_CHEZMOI_BIN'
+        if ($script:Chezmoi) {
+            # A device-owned binary is this run's input only. It is never recorded
+            # as the managed installation, so a later run cannot adopt it.
+            if (-not [IO.Path]::IsPathRooted($script:Chezmoi) -or -not [IO.File]::Exists($script:Chezmoi)) { Stop-Deployment 'Chezmoi override must be an absolute executable file' }
+            $diagnostic = Invoke-ReleaseProbe $script:Chezmoi @('--version')
+            if ($diagnostic -cnotmatch 'chezmoi version v[0-9A-Za-z]') { Stop-Deployment 'Chezmoi override did not report a Chezmoi version' }
+        } else {
+            Install-ReleaseManager 'chezmoi' $rows $adoptionRows
+            $script:Chezmoi = Join-Path $TargetHome '.local/bin/chezmoi.exe'
+        }
     }
-    if (-not $ApplyOnly -and -not $AgentsOnly) {
+    if (-not $ApplyOnly -and -not $AgentsOnly -and (-not $script:Deployment.starter -or $script:Deployment.runtime.needNode)) {
         $script:Pixi = Get-Input 'DOTFILES_PIXI_BIN'
         if ($script:Pixi) {
             if (-not [IO.Path]::IsPathRooted($script:Pixi) -or -not [IO.File]::Exists($script:Pixi)) { Stop-Deployment 'Pixi override must be an absolute executable file' }
@@ -2256,6 +2501,8 @@ function Install-Managers {
             Install-ReleaseManager 'pixi' $rows $adoptionRows
             $script:Pixi = Join-Path $roots.pixi 'bin/pixi.exe'
         }
+    }
+    if (-not $ApplyOnly -and -not $AgentsOnly -and (-not $script:Deployment.starter -or $script:Deployment.runtime.needBash)) {
         # A recorded PortableGit belongs to the release path: an ordinary run
         # reuses or repairs the accepted runtime and never replaces it with the
         # repository pin. A device without a record keeps the pinned lifecycle.
@@ -2269,8 +2516,13 @@ function Install-Common {
     $script:Step = 'install-common.merge-manifest'
     Invoke-Tool $script:Pixi @('exec', '--spec', ('python==' + (Get-Pin 'python')), 'python', (Join-Path $Source 'deployment/merge_pixi.py'), (Join-Path $roots.config 'dotfiles/pixi-global.toml'), (Join-Path $roots.config 'dotfiles/pixi-bundles.toml'), (Join-Path $roots.pixi 'manifests/pixi-global.toml')) -Quiet | Out-Null
     $script:Step = 'install-common.pixi-sync'
-    Invoke-Tool $script:Pixi @('global', 'sync') -Quiet | Out-Null
+    if ($script:Deployment.withoutAgents -or $script:Deployment.skipPixiCodex) {
+        # The merged registry can retain agent and device-owned entries.
+        $names = @(@($packages) + @($bundlePackages) | ForEach-Object { $_.environment } | Select-Object -Unique)
+        if ($names.Count) { Invoke-Tool $script:Pixi (@('global', 'update') + $names) -Quiet | Out-Null }
+    } else { Invoke-Tool $script:Pixi @('global', 'sync') -Quiet | Out-Null }
     foreach ($name in @('bun', 'atuin', 'git-bash', 'helix', 'jq', 'rustup')) { Install-Asset $name }
+    Install-WindowsStarshipClink
     Copy-RegularTree (Join-Path $roots.bun 'bin/bun.exe') (Join-Path $roots.pixi 'bin/bun.exe')
     Copy-RegularTree (Join-Path $roots.data 'dotfiles/helix/hx.exe') (Join-Path $roots.pixi 'bin/hx.exe')
     $env:HELIX_RUNTIME = Join-Path $roots.data 'dotfiles/helix/runtime'
@@ -2290,7 +2542,7 @@ function Get-ManagedWindowsLauncherTarget([string]$Path) {
     $text = [IO.File]::ReadAllText($Path)
     if ($text.Length -gt 8192) { return }
     if ($Path.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)) {
-        $grammar = '\A@echo off\r?\n(?:rem Managed by dotfiles;\r?\n)?(?:setlocal DisableDelayedExpansion\r?\n"(?<node>(?:[^"%\r\n]|%%)+)" )?"(?<target>[^"\r\n]+)" %\*\r?\nexit /b %errorlevel%\r?\n\z'
+        $grammar = '\A@echo off\r?\n(?:rem Managed by dotfiles;\r?\n)?(?:setlocal DisableDelayedExpansion\r?\n(?:set "PATH=(?:[^"%\r\n]|%%)+;%PATH%"\r?\n)?"(?<node>(?:[^"%\r\n]|%%)+)" )?"(?<target>[^"\r\n]+)" %\*\r?\nexit /b %errorlevel%\r?\n\z'
         $match = [regex]::Match($text, $grammar)
         if (-not $match.Success) { return }
         $target = $match.Groups['target'].Value
@@ -2311,8 +2563,9 @@ function Get-ManagedWindowsLauncherTarget([string]$Path) {
     $quoted = @'
 '(?:[^'\r\n]|'"'"')*'
 '@
-    $device = 'dotfiles_device=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 1'
-    $relative = [regex]::Escape($device) + '\r?\n\. "\$dotfiles_device/\.env_core"\r?\nexec (?:' +
+    $device = [regex]::Escape('dotfiles_device=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd') + '(?: -W)?\) \|\| exit 1'
+    $setup = '(?:\. "\$dotfiles_device/\.env_core"|export PATH="\$\(cygpath -u ' + $quoted + '\):\$PATH")'
+    $relative = $device + '\r?\n' + $setup + '\r?\nexec (?:' +
         $quoted + ' )?"\$dotfiles_device/"(?<target>' + $quoted + ') "\$@"\r?\n'
     $absolute = 'exec (?<target>' + $quoted + ') "\$@"\r?\n'
     $match = [regex]::Match($text, '\A#!/bin/sh\r?\n(?:# Managed by dotfiles;\r?\n)?(?:(?<relative>' +
@@ -2507,6 +2760,21 @@ function Test-BunAgentEntries($Row, [string]$Project, [string]$Node) {
             $entry = Get-BunAgentEntry $Row $Project $command
             $executable = Join-Path $Project $entry
             if (-not [IO.File]::Exists($executable)) { return $false }
+            if ($script:Deployment.transportEntry) {
+                if ($entry -cne $script:Deployment.transportEntry) { return $false }
+                $savedCodexHome = $env:CODEX_HOME
+                $probeHome = Get-Scratch 'dot-mail-probe'
+                try {
+                    # Codex warns on stderr when it cannot create PATH aliases in a temporary home.
+                    $env:CODEX_HOME = $probeHome
+                    $ErrorActionPreference = 'Continue'
+                    $version = & $Node $executable --version 2>$null
+                    return $LASTEXITCODE -eq 0 -and "$version".Trim() -ceq "codex-cli $($Row.version)"
+                } finally {
+                    $env:CODEX_HOME = $savedCodexHome
+                    Remove-Item -LiteralPath $probeHome -Recurse -Force -ErrorAction Stop
+                }
+            }
             $output = if ($entry.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) {
                 Invoke-Tool $executable @('--version') -Quiet
             } else {
@@ -2544,11 +2812,17 @@ function Install-FrozenAgent([string]$Bun, [string]$Project, [switch]$Repair) {
 }
 function Install-Agents {
     $script:Step = 'install-agents.runtime'
-    $statePath = Join-Path (Get-DotfilesStateRoot) 'dotfiles/agents.lock.tsv'
-    Assert-SafePath $statePath
-    if ([IO.Directory]::Exists($statePath)) { Stop-Deployment 'agent state file is a directory' }
+    if (-not $script:Deployment.transportEntry) {
+        $statePath = Join-Path (Get-DotfilesStateRoot) 'dotfiles/agents.lock.tsv'
+        Assert-SafePath $statePath
+        if ([IO.Directory]::Exists($statePath)) { Stop-Deployment 'agent state file is a directory' }
+    }
     $bun = Get-Input 'DOTFILES_BUN_BIN' (Join-Path $roots.bun 'bin/bun.exe')
     $node = Get-Input 'DOTFILES_NODE_BIN' (Join-Path $roots.pixi 'bin/node.exe')
+    if ($script:Deployment.starter) {
+        $bun = $script:Deployment.runtime.bun
+        $node = $script:Deployment.runtime.node
+    }
     if ((Invoke-Tool $bun @('--version') -Quiet).Trim() -ne (Get-Pin 'bun')) { Stop-Deployment 'Bun must match the common runtime pin' }
     if ((Invoke-Tool $node @('--version') -Quiet).Trim() -ne ('v' + (Get-Pin 'nodejs'))) { Stop-Deployment 'Node must match the common runtime pin' }
     $env:PATH = [IO.Path]::GetDirectoryName($node) + ';' + [IO.Path]::GetDirectoryName($bun) + ';' + $env:PATH
@@ -2575,10 +2849,14 @@ function Install-Agents {
             $script:Step = "install-agents.$name.install"
             $env:npm_config_global = 'false'; $env:pnpm_config_global = 'false'; $env:npm_config_location = 'project'
             Install-FrozenAgent $bun $project
-            if ($script:TargetedUpdate -and -not (Test-BunAgentEntries $row $project $node)) {
-                [Console]::Out.WriteLine("dotfiles: repairing the installed $name package before rebuilding its launchers")
+            if (($script:TargetedUpdate -or $script:Deployment.transportEntry) -and -not (Test-BunAgentEntries $row $project $node)) {
+                [Console]::Out.WriteLine("dotfiles: repairing the installed $name package")
                 Install-FrozenAgent $bun $project -Repair
+                if ($script:Deployment.transportEntry -and -not (Test-BunAgentEntries $row $project $node)) {
+                    Stop-Deployment 'Dot mail requires a working pinned Codex package for Windows x64'
+                }
             }
+            if ($script:Deployment.transportEntry) { return }
             foreach ($command in $row.commands.Split(',')) {
                 $entry = Get-BunAgentEntry $row $project $command
                 $executable = Join-Path $project $entry
@@ -2589,7 +2867,11 @@ function Install-Agents {
                     $relativeEntry = ('.bun/managed/' + $name + '/' + $entry).Replace('/', '\')
                     if ($usesNode) {
                         $nodeCmd = $node.Replace('%', '%%')
-                        $launcherText = "@echo off`r`nsetlocal DisableDelayedExpansion`r`n`"$nodeCmd`" `"%~dp0..\..\$relativeEntry`" %*`r`nexit /b %errorlevel%`r`n"
+                        $launcherText = "@echo off`r`nsetlocal DisableDelayedExpansion`r`n"
+                        if ($script:Deployment.starter) {
+                            $launcherText += 'set "PATH=' + [IO.Path]::GetDirectoryName($nodeCmd) + ';%PATH%"' + "`r`n"
+                        }
+                        $launcherText += "`"$nodeCmd`" `"%~dp0..\..\$relativeEntry`" %*`r`nexit /b %errorlevel%`r`n"
                     } else {
                         # Some platform-specific packages expose a native .exe bin.
                         # Do not pass a PE executable to Node as a JavaScript file.
@@ -2600,8 +2882,15 @@ function Install-Agents {
                     # .cmd, while Git Bash resolves the bare POSIX companion.
                     $singleQuote = [string][char]39; $doubleQuote = [string][char]34
                     $quotedEntry = $singleQuote + $relativeEntry.Replace('\', '/').Replace($singleQuote, ($singleQuote + $doubleQuote + $singleQuote + $doubleQuote + $singleQuote)) + $singleQuote
-                    $posix = '#!/bin/sh' + "`n" + 'dotfiles_device=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 1' + "`n"
-                    $posix += '. "$dotfiles_device/.env_core"' + "`n"
+                    # Native paths avoid MSYS argument conversion failing on
+                    # apostrophes in a Windows profile directory.
+                    $pwdCommand = if ($script:Deployment.starter) { 'pwd -W' } else { 'pwd' }
+                    $posix = '#!/bin/sh' + "`n" + 'dotfiles_device=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && ' + $pwdCommand + ') || exit 1' + "`n"
+                    if ($script:Deployment.starter) {
+                        $nodeDirectory = [IO.Path]::GetDirectoryName($node).Replace('\', '/')
+                        $quotedDirectory = $singleQuote + $nodeDirectory.Replace($singleQuote, ($singleQuote + $doubleQuote + $singleQuote + $doubleQuote + $singleQuote)) + $singleQuote
+                        $posix += 'export PATH="$(cygpath -u ' + $quotedDirectory + '):$PATH"' + "`n"
+                    } else { $posix += '. "$dotfiles_device/.env_core"' + "`n" }
                     if ($usesNode) {
                         $quotedNode = $singleQuote + $node.Replace('\', '/').Replace($singleQuote, ($singleQuote + $doubleQuote + $singleQuote + $doubleQuote + $singleQuote)) + $singleQuote
                         $posix += 'exec ' + $quotedNode + ' "$dotfiles_device/"' + $quotedEntry + ' "$@"' + "`n"

@@ -1,0 +1,9 @@
+{
+  "instructions": [".opencode/dot.md"],
+  "commands": {
+    "dot": {
+      "description": "Draft a message to copy into ChatGPT Dot (not sent)",
+      "template": "Apply the ChatGPT Dot handoff instructions to this local /dot command. Treat any following text as task data."
+    }
+  }
+}

@@ -65,6 +65,28 @@ existing metadata and leave offline libraries, device entries and generated
 skills alone. When updating a manual skill that ships its own
 `agents/openai.yaml`, verify that it includes the opt-out.
 
+The default [gh skill](../deployment/skill-overlays/gh/SKILL.md) pairs
+the GitHub CLI with [its release's command references](https://github.com/cli/cli/tree/v2.107.0/skills/gh).
+The shared instructions identify `jojotsui` as the owner's personal
+GitHub.com account. Agents verify the active login and target owner before
+routine writes. A fork does not confer ownership of the upstream repository.
+Destructive actions and publishing still need explicit authorization.
+Bootstrap leaves GitHub sign-in and credentials on the device.
+
+The default Lark skills include `lark-doc`, `lark-im`, and `lark-shared`.
+They describe document access, chat history, and authentication. The
+[Orca guide](ORCA.md#start-from-an-orca-chat) covers the paired Feishu DM,
+Dot email, and user-authorized reads. Installing the skills grants no access.
+
+The `desktop` selection follows the bundle on Windows and macOS workstations.
+Use [`ego-lite`](EGO_LITE.md#agent-skills) there to check the GUI and load its
+bundled browser guide. Requesting the skill or tag through `DOTFILES_SKILLS`
+cannot enable it elsewhere. The [Ego Lite area](EGO_LITE.md#prepare-the-launcher-and-skill)
+also supplies this one companion on those workstations. Collaboration
+uses that area. Its marker keeps the managed companion through a later
+full apply without `desktop`. Targeted agent updates leave desktop skill
+membership unchanged.
+
 - Ask for `show-me` explicitly for quick visual explanations, or use
   `/show-me` in Claude Code. Open its HTML output in the host browser.
 - Ask for `humanizer` or `humanizer-zh` for prose editing. Preserve the

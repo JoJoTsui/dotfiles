@@ -1,6 +1,7 @@
 # Canonical source relative to home|native target relative to home|optional
 .config/nushell/env.nu|Library/Application Support/nushell/env.nu
 .config/nushell/config.nu|Library/Application Support/nushell/config.nu
+.config/nushell/catppuccin_mocha.nu|Library/Application Support/nushell/catppuccin_mocha.nu
 .config/nushell/proxy.nu|Library/Application Support/nushell/proxy.nu
 .config/nushell/rclone.nu|Library/Application Support/nushell/rclone.nu
 .config/nushell/zoxide.nu|Library/Application Support/nushell/zoxide.nu

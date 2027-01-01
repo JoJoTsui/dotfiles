@@ -501,16 +501,21 @@ class ResolutionInstallTests(unittest.TestCase):
         self.bun = self.root / "tools/bun"
         write_tool(self.bun, fake_bun())
 
-    def deploy(self, latest="", status=0):
+    def deploy(self, latest="", status=0, starter=None):
         environment = clean_environment(
             HOME=str(self.root / "original"),
             DOTFILES_SKILLS_DIR=str(SOURCE / "tests/fixtures/skill-library"),
             DOTFILES_CHEZMOI_BIN=self.chezmoi, DOTFILES_BUN_BIN=str(self.bun),
             DOTFILES_NODE_BIN=str(self.node), FAKE_NODE_RECORD=str(self.node_record),
             FAKE_NODE_LATEST=latest, FAKE_NODE_STATUS=str(status))
+        command = ["--agents-only", "--agents", "pi"]
+        if starter:
+            command = ["--starter", starter]
+            environment["DOTFILES_PIXI_BIN"] = str(self.root / "missing-pixi")
+            environment["DOTFILES_SKILLS_DIR"] = str(self.root / "missing-skills")
         return subprocess.run(
             ["/bin/bash", str(SOURCE / "bootstrap.sh"), "--home", str(self.home),
-             "--platform", "linux", "--role", "workstation", "--agents-only", "--agents", "pi"],
+             "--platform", "linux", "--role", "workstation", *command],
             cwd=SOURCE, env=environment, capture_output=True, text=True, timeout=120)
 
     def launcher_version(self):
@@ -523,6 +528,39 @@ class ResolutionInstallTests(unittest.TestCase):
     def state_rows(self):
         state = self.home / ".local/state/dotfiles/agents.lock.tsv"
         return [line.split("|") for line in state.read_text().splitlines() if line]
+
+    def test_starters_use_the_lock_and_need_no_shared_payload_or_shell(self):
+        for name, settings in (("pi", ".pi/agent/settings.json"),
+                               ("opencode", ".config/opencode/opencode.jsonc")):
+            with self.subTest(name=name):
+                self.home = self.root / f"{name} device"
+                version = agent_default_pin(name)
+                result = self.deploy(latest=LATEST, starter=name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.state_rows(), [[name, "bun", version, version]])
+                launcher = self.home / ".local/bin" / name
+                self.assertIn(str(launcher).replace(" ", r"\ "), result.stdout)
+                diagnostic = subprocess.run([launcher, "--version"], check=True, text=True,
+                                            capture_output=True, env={"HOME": str(self.home),
+                                                                      "PATH": "/usr/bin:/bin"})
+                self.assertEqual(diagnostic.stdout.strip(), version)
+                config = self.home / settings
+                data = json.loads(config.read_text())
+                self.assertNotIn("skills", data)
+                self.assertNotIn("codegraph", config.read_text())
+                if name == "pi":
+                    self.assertEqual(data["theme"], "catppuccin-mocha")
+                else:
+                    self.assertEqual(data["update"], "disable")
+                for other in (".agents", ".env_core", ".config/chezmoi/chezmoi.toml",
+                              ".pi/agent/mcp.json", ".local/bin/codex", ".local/bin/pnpm"):
+                    self.assertFalse((self.home / other).exists(), other)
+                data["skills"] = ["device"]
+                config.write_text(json.dumps(data))
+                again = self.deploy(latest=LATEST, starter=name)
+                self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+                self.assertEqual(json.loads(config.read_text())["skills"], ["device"])
+                self.assertEqual(self.state_rows(), [[name, "bun", version, version]])
 
     def test_a_latest_row_installs_the_newest_published_release(self):
         result = self.deploy(latest=LATEST)

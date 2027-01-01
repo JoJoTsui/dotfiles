@@ -6,7 +6,7 @@ set -eu
 completions_module=${DOTFILES_COMPLETIONS_MODULE:-$HOME/.local/lib/dotfiles/completions.py}
 completions_config=${DOTFILES_NU_COMPLETIONS_CONFIG:-$XDG_CONFIG_HOME/dotfiles/nu-completions.json}
 fail() { printf 'dotfiles-shell-prepare: %s\n' "$*" >&2; exit 1; }
-for command in nu starship zoxide fzf python wt; do
+for command in nu starship zoxide fzf python; do
     [ -x "$DOTFILES_COMMON_BIN/$command" ] || fail "required managed command missing: $DOTFILES_COMMON_BIN/$command"
 done
 [ -x "$PIXI_HOME/bin/pixi" ] || fail 'managed Pixi is missing'
@@ -15,7 +15,12 @@ for directory in "$HOME/.local" "$XDG_DATA_HOME" "$XDG_DATA_HOME/nushell" "$XDG_
 done
 autoload="$XDG_DATA_HOME/nushell/vendor/autoload"
 mkdir -p "$autoload"
-for filename in starship.nu pixi-completions.nu fzf.nu nu-scripts.nu wt.nu; do
+wt_hook=
+if [ "${DOTFILES_WITHOUT_AGENTS:-0}" != 1 ] && [ -x "$DOTFILES_COMMON_BIN/wt" ]; then
+    wt_hook=wt.nu
+fi
+hooks="starship.nu pixi-completions.nu fzf.nu $wt_hook"
+for filename in $hooks nu-scripts.nu; do
     [ ! -L "$autoload/$filename" ] || fail "startup artifact is a symlink: $autoload/$filename"
 done
 # macOS resolves Nu's own data and config directories under Library/Application
@@ -62,7 +67,6 @@ trap 'rm -rf "$stage"' EXIT HUP INT TERM
 starship_temporary="$stage/starship.nu"
 pixi_temporary="$stage/pixi-completions.nu"
 fzf_temporary="$stage/fzf.nu"
-wt_temporary="$stage/wt.nu"
 "$DOTFILES_COMMON_BIN/starship" init nu > "$starship_temporary"
 "$PIXI_HOME/bin/pixi" completion --shell nushell > "$pixi_temporary"
 # Atuin owns Ctrl-R. Disable fzf's history binding while its adapter loads,
@@ -70,13 +74,16 @@ wt_temporary="$stage/wt.nu"
 printf '%s\n' 'let __dotfiles_fzf_history_command = ($env | get -o FZF_CTRL_R_COMMAND)' '$env.FZF_CTRL_R_COMMAND = ""' > "$fzf_temporary"
 "$DOTFILES_COMMON_BIN/fzf" --nushell >> "$fzf_temporary"
 printf '%s\n' 'if $__dotfiles_fzf_history_command == null { hide-env FZF_CTRL_R_COMMAND } else { $env.FZF_CTRL_R_COMMAND = $__dotfiles_fzf_history_command }' >> "$fzf_temporary"
-"$DOTFILES_COMMON_BIN/wt" config shell init nu > "$wt_temporary"
-chmod 600 "$starship_temporary" "$pixi_temporary" "$fzf_temporary" "$wt_temporary"
+chmod 600 "$starship_temporary" "$pixi_temporary" "$fzf_temporary"
 # Nu omits vendor autoload under -c. Validate all new resources before any
 # replaces the last working artifact, then validate the managed base config.
 "$DOTFILES_COMMON_BIN/nu" --config "$pixi_temporary" --env-config "$starship_temporary" -c 'null'
 "$DOTFILES_COMMON_BIN/nu" --config "$fzf_temporary" --env-config "$XDG_CONFIG_HOME/nushell/env.nu" -c 'null'
-"$DOTFILES_COMMON_BIN/nu" --config "$wt_temporary" --env-config "$XDG_CONFIG_HOME/nushell/env.nu" -c 'null'
+if [ -n "$wt_hook" ]; then
+    "$DOTFILES_COMMON_BIN/wt" config shell init nu > "$stage/wt.nu"
+    chmod 600 "$stage/wt.nu"
+    "$DOTFILES_COMMON_BIN/nu" --config "$stage/wt.nu" --env-config "$XDG_CONFIG_HOME/nushell/env.nu" -c 'null'
+fi
 "$DOTFILES_COMMON_BIN/nu" --config "$XDG_CONFIG_HOME/nushell/config.nu" --env-config "$XDG_CONFIG_HOME/nushell/env.nu" -c 'null'
 # The completion module owns the pinned loader: it publishes the generation to
 # every active loader and retires a generation only after no loader imports it.
@@ -84,12 +91,11 @@ set --
 if [ -n "$native_vendor_dir" ]; then set -- "$@" --legacy-loader "$native_vendor_dir/nu-scripts.nu"; fi
 if [ -n "$native_user_loader" ]; then set -- "$@" --loader "$native_user_loader"; fi
 "$DOTFILES_COMMON_BIN/python" "$completions_module" --config "$completions_config" --nu "$DOTFILES_COMMON_BIN/nu" "$@"
-mv -f "$starship_temporary" "$autoload/starship.nu"
-mv -f "$pixi_temporary" "$autoload/pixi-completions.nu"
-mv -f "$fzf_temporary" "$autoload/fzf.nu"
-mv -f "$wt_temporary" "$autoload/wt.nu"
+for filename in $hooks; do
+    mv -f "$stage/$filename" "$autoload/$filename"
+done
 if [ -n "$native_vendor_dir" ] && [ -d "$native_vendor_dir" ]; then
-    for filename in starship.nu pixi-completions.nu fzf.nu wt.nu; do
+    for filename in $hooks; do
         [ ! -L "$native_vendor_dir/$filename" ] || fail "native startup artifact is a symlink: $native_vendor_dir/$filename"
         if ! cmp -s "$autoload/$filename" "$native_vendor_dir/$filename"; then
             cp -p "$autoload/$filename" "$native_vendor_dir/$filename"

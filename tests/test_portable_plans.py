@@ -29,7 +29,7 @@ def plan(**overrides):
                            "commands": ["kimi"], "herdr": "kimi", "package": "@kimi-code/kimi",
                            "manager": "bun", "minimumNode": "22.19.0",
                            "lock": "deployment/agents/kimi/bun.lock"}],
-        "settings": {"mode": "copy", "primaryShell": "nu", "secondaryShells": ["git-bash"],
+        "settings": {"mode": "copy", "primaryShell": "nu", "secondaryShells": ["git-bash", "powershell", "pwsh", "cmd"],
                      "systemChanges": False, "loginShellChanges": False},
         "roots": {"config": "/tmp/case/target-home/.config", "data": "/tmp/case/target-home/.local/share",
                   "state": "/tmp/case/target-home/.local/state", "cache": "/tmp/case/target-home/.cache",

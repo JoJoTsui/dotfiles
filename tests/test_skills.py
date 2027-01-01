@@ -243,6 +243,40 @@ class SkillFetchTests(unittest.TestCase):
         for target in targets:
             self.assertEqual((installed / target).read_bytes(), (overlays / target).read_bytes())
 
+    def test_gh_deploys_the_account_rules_and_linked_cli_guides(self):
+        from deployment.skill_links import skill_links
+
+        repo = self.make_git_repo("cli", "skills/gh")
+        guides = {"output-and-api", "search", "issue-relationships", "reading-files", "events"}
+        references = repo / "skills/gh/references"
+        references.mkdir()
+        for name in guides:
+            (references / f"{name}.md").write_text(f"# {name}\n")
+        (repo / "LICENSE").write_text("CLI license\n")
+        subprocess.run(["git", "-C", repo, "add", "."], check=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "-qm", "CLI resources"], check=True)
+        source = SOURCE / "deployment"
+        row = next(line for line in (source / "skills.tsv").read_text().splitlines() if line.startswith("gh|"))
+        self.write_catalog(f"gh|git|{repo}|main|" + row.split("|", 4)[4])
+        shutil.copytree(source / "skill-overlays/gh", self.catalog.parent / "skill-overlays/gh")
+        rows = (source / "skill-layouts.tsv").read_text().splitlines()
+        (self.catalog.parent / "skill-layouts.tsv").write_text(
+            "\n".join(line for line in rows if line.startswith("gh|")) + "\n")
+        self.deploy_skill_payload()
+
+        installed = self.root / ".agents/skills/gh"
+        body = (installed / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("jojotsui", body)
+        self.assertIn("gh api --hostname github.com user", body)
+        self.assertIn("force-push", body)
+        self.assertEqual((installed / "LICENSE").read_bytes(), (repo / "LICENSE").read_bytes())
+        targets = {target for _, target, _, _ in skill_links(".skills/gh/SKILL.md", body) if target}
+        self.assertEqual(targets, {f".skills/gh/references/{name}.md" for name in guides})
+        for target in targets:
+            guide = Path(target).name
+            self.assertEqual((installed / "references" / guide).read_bytes(), (references / guide).read_bytes())
+
     def test_worktrunk_reapply_retires_generated_help_and_keeps_authored_guides(self):
         repo = self.make_git_repo("worktrunk-fixture", "skills/worktrunk")
         skill = repo / "skills/worktrunk"

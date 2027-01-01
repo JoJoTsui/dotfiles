@@ -1,10 +1,18 @@
 # Native discovery copies reuse rendered canonical settings, never a second
 # set of defaults. No account, shell registration, or system changes.
+macos_target_selected() {
+    case "$1" in
+        ''|\#*) return 1 ;;
+        */wt.nu) [ "${DEPLOY_WITHOUT_AGENTS:-false}" != true ] ;;
+        *) return 0 ;;
+    esac
+}
+
 validate_macos_config() {
     [ "$DEPLOY_PLATFORM" = macos ] || return 0
     local source target optional value parent
     while IFS=$'|\r' read -r source target optional; do
-        case "$source" in ''|\#*) continue ;; esac
+        macos_target_selected "$source" || continue
         for value in "$source" "$target"; do
             case "$value" in ''|/*|..|../*|*/../*|*/..) fail 'macOS discovery catalog path must be relative' ;; esac
             payload_safe_destination "$DEPLOY_HOME/$value"
@@ -24,7 +32,7 @@ deploy_macos_config() {
     validate_macos_config
     local source target optional parent
     while IFS=$'|\r' read -r source target optional; do
-        case "$source" in ''|\#*) continue ;; esac
+        macos_target_selected "$source" || continue
         if [ "$optional" = optional ] && [ ! -e "$HOME/$source" ] && [ ! -L "$HOME/$source" ]; then continue; fi
         payload_validate_tree "$HOME/$source" "$HOME/$target"
         parent="$HOME/$target"

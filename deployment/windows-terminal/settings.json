@@ -1,0 +1,16 @@
+{
+  "copyFormatting": "none",
+  "copyOnSelect": false,
+  "defaultInputScope": "alphanumericHalfWidth",
+  "theme": "Catppuccin Mocha",
+  "profiles": {
+    "defaults": {
+      "colorScheme": "Catppuccin Mocha",
+      "font": {
+        "face": "CaskaydiaMono Nerd Font Mono"
+      },
+      "opacity": 65,
+      "useAcrylic": true
+    }
+  }
+}

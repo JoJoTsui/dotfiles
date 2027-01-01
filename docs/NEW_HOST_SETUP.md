@@ -4,6 +4,32 @@ This repository applies a user-scoped environment from its working tree. Start
 with a new or test device; ordinary setup does not change `/etc`, your account
 login shell, credentials, command history, or project indexes.
 
+## Start with one client
+
+Run one of the following pairs from the repository root. Substitute
+`opencode` for `pi` in both commands to use OpenCode.
+
+On Linux, macOS and WSL, run
+
+```sh
+bash bootstrap.sh --starter pi
+"$HOME/.local/bin/pi"
+```
+
+On Windows, use PowerShell 5.1 or newer.
+
+```powershell
+.\bootstrap.ps1 -Starter pi
+& "$HOME\.local\bin\pi.cmd"
+```
+
+The starter installs the client and merges its settings. It prints a path
+that works in the current terminal before any shell profile is installed.
+It leaves the shared skills, other clients, Magpie and shell profiles alone.
+Choose a provider in the client and sign in yourself. You can then ask it
+to preview the full setup, show the profile, bundles and packages, and wait
+for your approval before applying. You can also run every step directly.
+
 ## Select the platform and role
 
 Linux, macOS, and WSL use `bootstrap.sh`. The platform is detected, and the
@@ -58,6 +84,20 @@ role they intend to use.
 
 ## Choose optional tools and agents
 
+To set up shells, tools and your chosen bundles while skipping agents, use
+`bash bootstrap.sh --without-agents` or `.\bootstrap.ps1 -WithoutAgents`.
+This skips client packages and settings, shared instructions and skills,
+Magpie, the Pixi Codex package and agent tools. Installed clients, including
+a starter, stay in place. The older `--agents none` / `-Agents none`
+selection still includes shared agent settings, tools and the Pixi Codex
+package.
+
+If conda-forge lacks the pinned Codex version for your platform, use
+`bash bootstrap.sh --skip-pixi-codex` or `.\bootstrap.ps1 -SkipPixiCodex`.
+This omits only the second copy supplied by Pixi. The selected Codex
+client, settings and skills still deploy. Add `--no-magpie` or `-NoMagpie`
+if you want to leave the gateway or its Windows CLI out of this setup.
+
 The public plan shows the default agent and tool selection. The
 `deployment/agents/providers.tsv` `enabled` switches control which agents belong
 to `all` (currently `kimi`, `qoder`, and `commandcode` are off); explicit names
@@ -96,6 +136,17 @@ capabilities that must be configured separately. Firefox is not part of the
 desktop bundle and its legacy launcher is ignored, so selecting `desktop` does
 not install Firefox. Existing device installations remain untouched.
 
+On Windows x64 or macOS, select `desktop` on a workstation to get
+[Ego Lite](EGO_LITE.md) launch settings and the `ego-lite` agent skill.
+For just these files, run `.\bootstrap.ps1 -Area ego-lite` or
+`bash bootstrap.sh --area ego-lite`. Use `dotfiles-ego-lite status` to
+find an existing app and `dotfiles-ego-lite install` to add a missing one.
+
+For a Windows x64 dispatcher or an Apple silicon Mac connected to Dot,
+follow [Feishu, Dot and Orca](COLLABORATION_HOST.md). The separate
+collaboration command prepares Ego Lite support even without `desktop`.
+Add `-WithEgoLite` or `--with-ego-lite` to include the GUI.
+
 Use `--apply-only` to apply and validate files without installing tools or
 agents. Normal bootstrap installs pinned common tools and selected agents.
 `--agents-only` is for a host with [compatible Bun and Node runtimes](AGENT_INSTALLATION.md).
@@ -132,6 +183,31 @@ account and privately backed-up encryption key. Import only the history files
 you select. Regular bootstrap does not read or import existing shell history,
 activate an account, or copy agent conversations. See
 [shared history](SHARED_HISTORY.md) for the formats and secret filtering.
+
+## Reapply this device
+
+Run from the checkout whose files you want to deploy. Preview with
+`bash bootstrap.sh --incremental --plan` or
+`.\bootstrap.ps1 -Incremental -Plan`, then choose the scope.
+
+| Scope | Linux, macOS or WSL | Windows PowerShell |
+| --- | --- | --- |
+| Packages and files for the saved selection | `bash bootstrap.sh --incremental` | `.\bootstrap.ps1 -Incremental` |
+| Same, skipping agents this time | `bash bootstrap.sh --incremental --without-agents` | `.\bootstrap.ps1 -Incremental -WithoutAgents` |
+| Skip only the Pixi Codex fallback this time | `bash bootstrap.sh --incremental --skip-pixi-codex` | `.\bootstrap.ps1 -Incremental -SkipPixiCodex` |
+| Managed files only | `bash bootstrap.sh --incremental --apply-only` | `.\bootstrap.ps1 -Incremental -ApplyOnly` |
+| One area only | `bash bootstrap.sh --incremental --area git` | `.\bootstrap.ps1 -Incremental -Area git` |
+
+An incremental run reuses the profile, bundles, agent selection and Pixi
+Codex choice saved by a previous source deployment. It can restore a
+missing file even if Git has no new commits. Use a full setup to change
+the saved choices. The starter alone does not save a deployment profile.
+
+Choose `git` for Git defaults, `starship` for the prompt configuration or
+`yazi` for settings, theme and preview files. Each requires Chezmoi and skips
+package reconciliation, agent settings and shell preparation. The Starship
+refresh leaves Windows Terminal profiles and keyboard shortcuts alone.
+For a single agent use the [agent updater](AGENT_INSTALLATION.md#updating-a-client-cli).
 
 ## Verify and update
 

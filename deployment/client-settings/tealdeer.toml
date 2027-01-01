@@ -1,0 +1,16 @@
+[style.description]
+foreground = { rgb = [205, 214, 244] }
+
+[style.command_name]
+foreground = { rgb = [203, 166, 247] }
+bold = true
+
+[style.example_text]
+foreground = { rgb = [148, 226, 213] }
+
+[style.example_code]
+foreground = { rgb = [166, 227, 161] }
+
+[style.example_variable]
+foreground = { rgb = [250, 179, 135] }
+underline = true

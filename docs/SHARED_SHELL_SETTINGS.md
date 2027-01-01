@@ -1,7 +1,10 @@
 # Shared shell settings
 
-`.chezmoidata.toml` supplies defaults to Bash, Zsh, and Nushell. Preserve device
-overrides and keep legacy directories outside the managed PATH.
+`.chezmoidata.toml` supplies defaults to Bash, Zsh and Nushell. Its
+`terminalDefaults` also feed the managed [Windows shell launchers](WINDOWS_STARSHIP.md)
+and interactive Fish and tcsh in the developer bundle. See
+[Catppuccin Mocha](CATPPUCCIN.md) for per-tool overrides. Keep legacy
+directories outside the managed PATH.
 
 Choose [package mirrors](MIRRORS.md) with `DOTFILES_MIRROR=tuna` (default)
 or `DOTFILES_MIRROR=upstream` at bootstrap. The shell adapters and managed
@@ -80,7 +83,9 @@ Nu config uses adjacent owned resources, including the pinned zoxide adapter.
 Standalone startup works before package installation. After packages exist,
 `dotfiles-shell-prepare` generates native Starship/Pixi/fzf resources and
 prepares command completions under
-`XDG_DATA_HOME/nushell/vendor/autoload`. New resources are validated before
+`XDG_DATA_HOME/nushell/vendor/autoload`. It generates the Worktrunk hook
+when the managed `wt` exists. An agent-free run leaves any existing hook
+alone. New resources are validated before
 replacement, and symlinked startup state is rejected. A startup path is inside
 the home when it is spelled under the home or under its canonical spelling; an
 alias outside the home that resolves into it is refused, because the alias is
@@ -207,7 +212,8 @@ The [login regression test](../tests/test_deployment.py) sources the deployed
 Bash and Zsh login files and checks the terminal and agent guards in disposable
 homes.
 
-Herdr and Zellij start panes through `nu-login`. See the
+Common installs supply pane colors. The `developer` bundle also configures
+Herdr and Zellij to start panes through `nu-login`. See the
 [Herdr config](../dot_config/herdr/config.toml) and
 [Zellij template](../dot_config/zellij/config.kdl.tmpl).
 

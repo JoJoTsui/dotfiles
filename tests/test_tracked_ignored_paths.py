@@ -62,9 +62,9 @@ class TrackedIgnoredPathTests(unittest.TestCase):
             ".pi/agent/auth.json", ".claude/.credentials.json", ".env.local", ".netrc", ".npmrc",
             "dot_codex/history.jsonl", "dot_claude/dot_credentials.json", "dot_env", "dot_netrc",
         ]
-        result = subprocess.run(["git", "check-ignore", "--no-index", "--stdin"], cwd=SOURCE,
-                                input="\n".join(paths) + "\n", text=True, capture_output=True)
-        self.assertCountEqual(result.stdout.splitlines(), paths)
+        result = subprocess.run(["git", "check-ignore", "--no-index", "--stdin", "-z"], cwd=SOURCE,
+                                input=("\0".join(paths) + "\0").encode(), capture_output=True, check=True)
+        self.assertCountEqual(result.stdout.decode().rstrip("\0").split("\0"), paths)
 
     def test_ignored_paths_are_not_tracked(self):
         if not (SOURCE / ".git").exists():

@@ -158,13 +158,30 @@ skill_catalog_enabled() {
     [ "$common_switch" != no ]
 }
 
-# A skill is deployed when it is enabled and automatic, or when the host asks
-# for it by tag or name. The Lark skills are tagged: they are not deployed
-# unless a host asks for them.
 skill_selected() {
-    local name=$1 selection=$2 requested
+    local name=$1 selection=$2 requested marker
+    if [ "${DEPLOY_AREA:-}" = ego-lite ]; then
+        [ "$name" = ego-lite ] && [ "$selection" = desktop ] && skill_catalog_enabled "$name"
+        return
+    fi
     skill_catalog_enabled "$name" || return 1
     [ "$selection" = auto ] && return 0
+    if [ "$selection" = desktop ]; then
+        if [ -n "${DEPLOY_TARGET_AGENTS:-}" ]; then
+            [ "${3:-}" = keep-existing ]
+            return
+        fi
+        if [ "${3:-}" = keep-existing ] && [ "$name" = ego-lite ] && [ "${DEPLOY_PROFILE:-}" = macos-workstation ]; then
+            marker="$DEPLOY_HOME/.local/state/dotfiles/ego-lite.enabled"
+            validate_skill_state "$marker"
+            if [ -f "$marker" ]; then return 0; fi
+        fi
+        case "${DEPLOY_PROFILE:-}" in
+            macos-workstation|windows-workstation) bundle_selected desktop ;;
+            *) return 1 ;;
+        esac
+        return
+    fi
     [ -n "${DOTFILES_SKILLS:-}" ] || return 1
     requested=",${DOTFILES_SKILLS},"
     case "$requested" in
@@ -172,6 +189,17 @@ skill_selected() {
         *",$name,"*) return 0 ;;
     esac
     return 1
+}
+
+keep_ego_lite_pin() {
+    local managed
+    [ "${DEPLOY_PROFILE:-}" = macos-workstation ] && [ "$(skill_catalog_selection ego-lite)" = desktop ] || return 1
+    if skill_selected ego-lite desktop || ! skill_selected ego-lite desktop keep-existing || payload_skill_disabled ego-lite; then
+        return 1
+    fi
+    managed=$(payload_managed_skills_state)
+    validate_skill_state "$managed"
+    [ -f "$managed" ] && grep -q '^ego-lite|' "$managed"
 }
 
 # The selection a catalog row declares. An empty result means the catalog
@@ -504,12 +532,12 @@ prepare_skill_library() {
     local cache name kind source ref path index state staged_state selection plan smoke group
     local root
     validate_skill_catalog
-    report_skill_cli_drift
+    if [ "${DEPLOY_AREA:-}" != ego-lite ]; then report_skill_cli_drift; fi
     if [ -n "${DOTFILES_SKILLS_DIR:-}" ]; then
         [ -d "$DOTFILES_SKILLS_DIR" ] || fail "DOTFILES_SKILLS_DIR is not a directory: $DOTFILES_SKILLS_DIR"
         PAYLOAD_SKILLS_DIR=$DOTFILES_SKILLS_DIR
         export PAYLOAD_SKILLS_DIR
-        report_skill_review "$PAYLOAD_SKILLS_DIR"
+        if [ "${DEPLOY_AREA:-}" != ego-lite ]; then report_skill_review "$PAYLOAD_SKILLS_DIR"; fi
         return 0
     fi
     [ ! -L "$lock" ] || fail 'skill lock is a symlink'
@@ -525,9 +553,9 @@ prepare_skill_library() {
     validate_skill_cache_tree "$cache"
     SKILL_STAGING_ROOT=$(mktemp -d "$TMPDIR/skills.XXXXXXXX") || fail 'cannot create skill staging directory'
     root="$SKILL_STAGING_ROOT/library"
-    index="$SKILL_STAGING_ROOT/index"
+    index="$root.index"
     mkdir -p "$root" "$cache/git" "$cache/tarballs"
-    skill_refresh_check
+    if [ "${DEPLOY_AREA:-}" = ego-lite ]; then SKILL_REFRESH=0; else skill_refresh_check; fi
     SKILL_REFRESH_OK=1
     : > "$index"
     plan=$(while IFS=$'|\r' read -r name kind source ref path selection enabled; do
@@ -554,20 +582,24 @@ prepare_skill_library() {
             skill_run_smoke "$name" "$root/$name" || fail "skill smoke check failed: $name"
         fi
     done <<< "$plan"
+    PAYLOAD_SKILLS_DIR=$root
+    export PAYLOAD_SKILLS_DIR
+    if [ "${DEPLOY_AREA:-}" = ego-lite ]; then return 0; fi
     mkdir -p "$XDG_STATE_HOME/dotfiles"
     validate_skill_state "$state"
     staged_state=$(mktemp "$XDG_STATE_HOME/dotfiles/.skills.lock.XXXXXX")
     {
         printf '# name|kind|source|resolved\n'
         cat "$index"
+        if [ -f "$state" ] && keep_ego_lite_pin; then
+            awk -F '|' '$1 == "ego-lite" { print; exit }' "$state"
+        fi
     } > "$staged_state"
     mv -f "$staged_state" "$state"
     rm -f "$index"
     if [ "$SKILL_REFRESH" = 1 ] && [ "$SKILL_REFRESH_OK" = 1 ]; then
         date +%s > "$cache/.refreshed"
     fi
-    PAYLOAD_SKILLS_DIR=$root
-    export PAYLOAD_SKILLS_DIR
     report_skill_review "$PAYLOAD_SKILLS_DIR"
 }
 

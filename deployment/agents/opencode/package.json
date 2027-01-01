@@ -2,7 +2,7 @@
   "name": "dotfiles-managed-opencode",
   "private": true,
   "dependencies": {
-    "@opencode/cli": "2.5.1"
+    "@opencode/cli": "2.6.7"
   },
   "trustedDependencies": [
     "@opencode/cli"

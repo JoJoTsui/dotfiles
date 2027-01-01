@@ -1,13 +1,15 @@
 """Optional bundle acceptance through the public deployment boundary."""
 import json
 import os
-from pathlib import Path
-import shutil
 import shlex
+import shutil
 import subprocess
-import tempfile
-import unittest
 import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
 from pins import common_pin, manager_pin
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -227,6 +229,10 @@ class BundleTests(unittest.TestCase):
                         self.assertEqual(packages["ast-grep"]["dependencies"], {"ast-grep": "==" + common_pin("ast-grep")})
                         for tool in ("shellcheck", "shfmt"):
                             self.assertEqual(tool in plan["tools"], platform != "windows")
+                        self.assertLessEqual({"ya", "yazi", "7z", "pdftoppm", "ffmpeg", "ffprobe",
+                                              "chafa", "resvg", "magick", "jq"}, set(plan["tools"]))
+                        if platform in ("linux", "wsl"):
+                            self.assertIn("file", plan["tools"])
                         self.assertEqual("herdr" in plan["tools"], platform != "windows")
                         self.assertEqual({"sk", "sk-tmux"}.issubset(plan["tools"]), platform != "windows")
                         if platform in ("linux", "wsl"):
@@ -238,9 +244,16 @@ class BundleTests(unittest.TestCase):
                 result = self.deploy("--apply-only", "--platform", "linux", "--role", role,
                                      environment=dict(self.environment, DOTFILES_CHEZMOI_BIN=chezmoi))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl",
-                         ".config/lsd/config.yaml", ".config/lsd/colors.yaml", ".local/bin/fetchChromSizes"):
-                    self.assertFalse((self.home / relative).exists(), relative)
+                self.assertFalse((self.home / ".local/bin/fetchChromSizes").exists())
+                herdr = tomllib.loads((self.home / ".config/herdr/config.toml").read_text())
+                self.assertEqual(herdr["theme"]["name"], "catppuccin")
+                self.assertEqual(set(herdr), {"theme"})
+                zellij = (self.home / ".config/zellij/config.kdl").read_text()
+                self.assertIn('theme "catppuccin-mocha"', zellij)
+                self.assertNotIn("keybinds", zellij)
+                self.assertNotIn("default_shell", zellij)
+                for relative in (".config/lsd/config.yaml", ".config/lsd/colors.yaml", ".config/yazi/yazi.toml"):
+                    self.assertTrue((self.home / relative).is_file(), relative)
                 bundles = (self.home / ".config/dotfiles/pixi-bundles.toml").read_text()
                 common = (self.home / ".config/dotfiles/pixi-global.toml").read_text()
                 self.assertNotIn('[envs."samtools"]', bundles)

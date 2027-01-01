@@ -54,7 +54,7 @@ MANAGER_ROW_RE = re.compile(
 WINDOWS_ASSETS = {
     "pixi": "pixi", "chezmoi": "chezmoi", "rustup": "rustup",
     "bun": "bun", "atuin": "atuin", "git-bash": "git-bash",
-    "helix": "helix", "jq": "jq",
+    "helix": "helix", "jq": "jq", "clink": "clink",
 }
 
 
@@ -221,7 +221,7 @@ def rewrite_manager_digests(path: Path, versions: dict[str, str]) -> list[str]:
             if updated != line:
                 changed.append(f"{manager} {target}")
             lines[number] = updated + "\n"
-    path.write_text("".join(lines), encoding="utf-8")
+    path.write_text("".join(lines), encoding="utf-8", newline="\n")
     return changed
 
 
@@ -517,7 +517,7 @@ def check(root: Path) -> dict[str, int]:
         raise VersionError(f"cannot read Windows asset catalog: {error}") from error
     assets = {item.get("name"): item for item in assets_list if isinstance(item, dict)}
     if set(assets) != set(WINDOWS_ASSETS):
-        raise VersionError("Windows asset catalog must contain exactly the eight declared managed exceptions")
+        raise VersionError("Windows asset catalog must contain exactly the declared managed exceptions")
     for name, asset in assets.items():
         if not isinstance(asset.get("url"), str) or not asset["url"].startswith("https://"):
             raise VersionError(f"Windows asset {name} must use HTTPS")
@@ -578,7 +578,7 @@ def _rewrite_tsv_pins(path: Path, updates: dict[str, str], field_index: int,
     missing = set(updates) - found
     if missing:
         raise VersionError(f"unknown {name_for_error} package(s): {', '.join(sorted(missing))}")
-    path.write_text("".join(output), encoding="utf-8")
+    path.write_text("".join(output), encoding="utf-8", newline="\n")
 
 
 def _rewrite_bundle_pins(path: Path, updates: dict[str, dict[str, str]]) -> None:
@@ -603,7 +603,7 @@ def _rewrite_bundle_pins(path: Path, updates: dict[str, dict[str, str]]) -> None
     if missing:
         names = ", ".join(f"{bundle}/{package}" for bundle, package in sorted(missing))
         raise VersionError(f"unknown bundle package(s): {names}")
-    path.write_text("".join(output), encoding="utf-8")
+    path.write_text("".join(output), encoding="utf-8", newline="\n")
 
 
 def _rewrite_agent_versions(path: Path, agent: str, version: str, previous: str) -> None:
@@ -629,7 +629,7 @@ def _rewrite_agent_versions(path: Path, agent: str, version: str, previous: str)
         output.append(line)
     if not updated:
         raise VersionError(f"missing agent provider catalog record: {agent}")
-    path.write_text("".join(output), encoding="utf-8")
+    path.write_text("".join(output), encoding="utf-8", newline="\n")
 
 
 def _proposal(value: Any) -> dict[str, Any]:
@@ -684,7 +684,7 @@ def _set_constant(path: Path, name: str, version: str) -> None:
     updated, count = pattern.subn(f"{name}={version}", text)
     if count != 1:
         raise VersionError(f"expected one {name} pin in {path}")
-    path.write_text(updated, encoding="utf-8")
+    path.write_text(updated, encoding="utf-8", newline="\n")
 
 
 def npm_metadata(package: str, version: str) -> dict[str, Any]:
@@ -807,7 +807,7 @@ def tool_diagnostic(result: subprocess.CompletedProcess[str]) -> str:
 
 
 def _isolated_env(home: Path, executable: Path) -> dict[str, str]:
-    allowed = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+    allowed = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT"}
     environment = {key: value for key, value in os.environ.items() if key in allowed}
     environment.update({
         "HOME": str(home), "PATH": os.pathsep.join((str(executable.parent), "/usr/bin", "/bin")),
@@ -882,7 +882,7 @@ def rewrite_windows_assets(path: Path, updates: dict[str, Any]) -> None:
         output.append(indent + json.dumps(asset, separators=(",", ":")) + separator + ending)
     if remaining:
         raise VersionError("unknown Windows asset in proposal: " + ", ".join(sorted(remaining)))
-    path.write_text("".join(output), encoding="utf-8")
+    path.write_text("".join(output), encoding="utf-8", newline="\n")
 
 
 def refresh(root: Path, proposal_path: Path, bun: Path) -> list[Path]:
@@ -934,7 +934,7 @@ def refresh(root: Path, proposal_path: Path, bun: Path) -> list[Path]:
                 package_path = staged_deployment / "agents" / name / "package.json"
                 package_json = json.loads(package_path.read_text(encoding="utf-8"))
                 package_json["dependencies"][package] = version
-                package_path.write_text(json.dumps(package_json, indent=2) + "\n", encoding="utf-8")
+                package_path.write_text(json.dumps(package_json, indent=2) + "\n", encoding="utf-8", newline="\n")
                 _rewrite_agent_versions(catalog_path, name, version, original_agents[name]["version"])
                 changed_agents.add(name)
             elif name in original_native:

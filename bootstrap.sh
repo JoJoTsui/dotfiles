@@ -10,6 +10,13 @@ DEPLOY_PLAN=false
 DEPLOY_APPLY_ONLY=false
 DEPLOY_AGENTS_ONLY=false
 DEPLOY_AGENT_UPDATE=false
+DEPLOY_STARTER=''
+DEPLOY_WITHOUT_AGENTS=false
+DEPLOY_SKIP_PIXI_CODEX=false
+DEPLOY_INCREMENTAL=false
+DEPLOY_AREA=''
+DEPLOY_AREA_PATHS=()
+DEPLOY_AREA_POLICIES=''
 DEPLOY_TARGET_AGENTS=''
 DEPLOY_TARGET_POLICIES=''
 DEPLOY_AGENT_RENDER_DIR=''
@@ -100,8 +107,33 @@ apply_source_files() {
 }
 
 apply_source() {
-    initialize_source
+    if ! "$DEPLOY_INCREMENTAL"; then initialize_source; fi
     apply_source_files
+}
+
+initialize_temporary_source() {
+    DEPLOY_AGENT_RENDER_DIR=$(mktemp -d "$TMPDIR/agent-render.XXXXXX")
+    DEPLOY_CHEZMOI_CONFIG="$DEPLOY_AGENT_RENDER_DIR/chezmoi.toml"
+    DEPLOY_CHEZMOI_STATE="$DEPLOY_AGENT_RENDER_DIR/chezmoistate.boltdb"
+    initialize_source
+}
+
+refresh_area() {
+    local path marker
+    if [ "$DEPLOY_AREA" = ego-lite ]; then
+        DOTFILES_STARTER=1 DOTFILES_BUNDLES=desktop initialize_temporary_source
+        for path in "${DEPLOY_AREA_PATHS[@]}"; do mkdir -p "${path%/*}"; done
+    fi
+    apply_source_files "${DEPLOY_AREA_PATHS[@]}"
+    if [ -n "$DEPLOY_AREA_POLICIES" ]; then deploy_client_settings 0 0 "$DEPLOY_AREA_POLICIES"; fi
+    if [ "$DEPLOY_AREA" = ego-lite ]; then
+        for path in "${DEPLOY_AREA_PATHS[@]}"; do
+            [ -f "$path" ] && [ ! -L "$path" ] || fail "missing Ego Lite file: $path"
+        done
+        marker=$(mktemp "$XDG_STATE_HOME/dotfiles/ego-lite.enabled.XXXXXX")
+        printf 'enabled\n' > "$marker"
+        mv -f "$marker" "$XDG_STATE_HOME/dotfiles/ego-lite.enabled"
+    fi
 }
 
 prepare_agent_update() {
@@ -109,10 +141,7 @@ prepare_agent_update() {
         # The existing Chezmoi file can describe an older deployment profile.
         # Render selected targets against the current inputs without applying
         # that profile to unrelated files or modifying the device config.
-        DEPLOY_AGENT_RENDER_DIR=$(mktemp -d "$TMPDIR/agent-render.XXXXXX")
-        DEPLOY_CHEZMOI_CONFIG="$DEPLOY_AGENT_RENDER_DIR/chezmoi.toml"
-        DEPLOY_CHEZMOI_STATE="$DEPLOY_AGENT_RENDER_DIR/chezmoistate.boltdb"
-        initialize_source
+        initialize_temporary_source
     fi
     if agent_selected codex && command -v herdr >/dev/null 2>&1; then
         # The launcher and the resume command it reaches are refreshed
@@ -152,7 +181,7 @@ deploy_steps() {
         fi
         index=$((index + 1))
     done
-    if ! "$DEPLOY_MAGPIE_SELECTED" && ! "$DEPLOY_PLAN"; then
+    if ! "$DEPLOY_MAGPIE_SELECTED" && ! "$DEPLOY_PLAN" && [ -z "$DEPLOY_STARTER$DEPLOY_AREA" ]; then
         printf 'dotfiles: magpie: skipped; %s\n' "$DEPLOY_MAGPIE_REASON"
     fi
 }
@@ -172,6 +201,12 @@ Usage: bash bootstrap.sh [options]
   --arch NAME               x86_64, aarch64 (amd64/arm64 aliases accepted)
   --bundles LIST            none (default), or comma-separated bio,bio-extra,gpu,desktop,developer,developer-portable
   --agents SELECTION        all (default, enabled catalog agents), none, or a comma-separated list
+  --starter pi|opencode     Install one client, its settings and required runtimes only
+  --without-agents          Skip agent packages, settings, skills and gateway
+  --skip-pixi-codex         Omit only the parallel Pixi Codex package
+  --incremental             Reuse the target's profile, bundles and agent policy
+  --area git|starship|yazi  With --incremental, refresh only this area's configuration
+  --area ego-lite           Install the macOS workstation launcher, shortcuts and skill only
   --system-config           Add managed Bash defaults to the system Bash rc
   --login-shell             Set this account's login shell to the managed Nu launcher
   --apply-only              Apply files with chezmoi; skip tool/agent installers
@@ -202,6 +237,16 @@ HELP
             exit 0 ;;
         --plan) DEPLOY_PLAN=true; shift ;;
         --apply-only) DEPLOY_APPLY_ONLY=true; shift ;;
+        --incremental) DEPLOY_INCREMENTAL=true; shift ;;
+        --without-agents) DEPLOY_WITHOUT_AGENTS=true; shift ;;
+        --skip-pixi-codex) DEPLOY_SKIP_PIXI_CODEX=true; shift ;;
+        --starter)
+            [ -z "$DEPLOY_STARTER" ] || fail 'choose one --starter'
+            case ${2:-} in pi|opencode) DEPLOY_STARTER=$2 ;; *) fail '--starter requires pi or opencode' ;; esac
+            shift 2 ;;
+        --area)
+            [ -z "$DEPLOY_AREA" ] && [ -n "${2:-}" ] || fail '--area requires one area'
+            DEPLOY_AREA=$2; shift 2 ;;
         --agents-only) DEPLOY_AGENTS_ONLY=true; shift ;;
         --agent-update) DEPLOY_AGENTS_ONLY=true; DEPLOY_AGENT_UPDATE=true; shift ;;
         --system-config) DEPLOY_SYSTEM_CONFIG=true; shift ;;
@@ -228,7 +273,7 @@ HELP
         *) fail "unknown option: $1" ;;
     esac
 done
-if [ "${DOTFILES_PROXY:-false}" = true ] && ! "$DEPLOY_PROXY"; then DEPLOY_PROXY=true; fi
+if [ -z "$DEPLOY_STARTER$DEPLOY_AREA" ] && [ "${DOTFILES_PROXY:-false}" = true ]; then DEPLOY_PROXY=true; fi
 if "$DEPLOY_APPLY_ONLY" && "$DEPLOY_AGENTS_ONLY"; then fail '--apply-only and --agents-only conflict'; fi
 if "$DEPLOY_AGENT_UPDATE" && "$DEPLOY_SYSTEM_CONFIG"; then
     fail '--system-config cannot be used with --agent-update'
@@ -248,10 +293,18 @@ DEPLOY_SOURCE="$(cd "$DEPLOY_SOURCE" 2>/dev/null && pwd -P)" || fail '--source m
 [ "$DEPLOY_HOME" != "$DEPLOY_SOURCE" ] || fail '--home cannot equal --source'
 # shellcheck source=deployment/legacy/agent-home.sh
 source "$DEPLOY_SOURCE/deployment/legacy/agent-home.sh"
-adopt_legacy_agent_home
+if [ -n "$DEPLOY_STARTER$DEPLOY_AREA" ] || "$DEPLOY_INCREMENTAL" || "$DEPLOY_WITHOUT_AGENTS" || "$DEPLOY_SKIP_PIXI_CODEX"; then
+    # shellcheck source=deployment/operations.sh
+    source "$DEPLOY_SOURCE/deployment/operations.sh"
+    resolve_operation
+fi
+if [ -z "$DEPLOY_STARTER" ]; then adopt_legacy_agent_home; fi
 # shellcheck source=deployment/profile.sh
 source "$DEPLOY_SOURCE/deployment/profile.sh"
 resolve_profile
+if [ "$DEPLOY_AREA" = ego-lite ] && [ "$DEPLOY_PROFILE" != macos-workstation ]; then
+    fail '--area ego-lite requires a macOS workstation'
+fi
 resolve_mirror_environment
 # shellcheck source=deployment/installers.sh
 source "$DEPLOY_SOURCE/deployment/installers.sh"
@@ -287,16 +340,27 @@ RELEASE_UPDATE=$DEPLOY_RELEASE_UPDATE
 if "$DEPLOY_SYSTEM_CONFIG" || "$DEPLOY_LOGIN_SHELL"; then
     case "$DEPLOY_PLATFORM" in linux|wsl|macos) ;; *) fail 'system and login-shell options are unavailable on native Windows' ;; esac
 fi
-if "$DEPLOY_APPLY_ONLY"; then
+if [ -n "$DEPLOY_AREA" ]; then
+    DEPLOY_TOOLS=(chezmoi)
+elif "$DEPLOY_APPLY_ONLY"; then
     DEPLOY_ACTIONS=(apply-source)
 elif "$DEPLOY_AGENTS_ONLY"; then
     DEPLOY_ACTIONS=(install-managers apply-source install-agents)
     if [ -n "$DEPLOY_TARGET_AGENTS" ]; then
         DEPLOY_ACTIONS=(install-managers prepare-agent-update install-agents)
+        if [ -n "$DEPLOY_STARTER" ]; then
+            DEPLOY_ACTIONS=(install-managers install-starter-runtime prepare-agent-update install-agents)
+            DEPLOY_TOOLS=(chezmoi bun node "${DEPLOY_AGENT_TOOLS[@]}")
+        fi
         DEPLOY_TARGET_POLICIES=$(awk -F'|' -v agents=" $DEPLOY_TARGET_AGENTS " '
             index(agents, " " $1 " ") { printf "%s%s", sep, $2; sep = " " }
         ' "$DEPLOY_SOURCE/deployment/client-settings/agent-policies.tsv")
+        if [ -n "$DEPLOY_STARTER" ] && [ -z "$DEPLOY_TARGET_POLICIES" ]; then
+            fail "missing starter settings for $DEPLOY_STARTER"
+        fi
     fi
+elif "$DEPLOY_WITHOUT_AGENTS"; then
+    DEPLOY_ACTIONS=(install-managers apply-source install-installer-tools install-common prepare-shell)
 fi
 # The Magpie step is on by default on macOS, Linux, and WSL, and off on
 # native Windows. It runs after the agents are installed and before the shell
@@ -309,7 +373,7 @@ case "$DEPLOY_PLATFORM" in
         DEPLOY_MAGPIE_REASON='the Magpie step is disabled'
         ;;
 esac
-if [ "${DOTFILES_MAGPIE:-true}" = false ] || "$CLI_NO_MAGPIE"; then
+if [ "${DOTFILES_MAGPIE:-true}" = false ] || "$CLI_NO_MAGPIE" || "$DEPLOY_WITHOUT_AGENTS"; then
     DEPLOY_MAGPIE=false
     DEPLOY_MAGPIE_REASON='the Magpie step is disabled'
 fi
@@ -360,16 +424,24 @@ print_selected_tools() {
 # read the accepted installation through this one printer, so a malformed or
 # aliased receipt fails the plan before any field is written.
 print_plan_json() {
-    local scoped=false plan_pixi_version
+    local scoped=false plan_pixi_version=''
     [ -z "$DEPLOY_RELEASE_UPDATE" ] || scoped=true
     # An invalid device override is rejected before the plan is printed. A
     # scoped release update does not read the override file, so it validates
     # only the inputs its own stage reads.
-    if [ -z "$DEPLOY_RELEASE_UPDATE" ]; then validate_version_overrides; fi
+    if [ -z "$DEPLOY_RELEASE_UPDATE$DEPLOY_AREA" ]; then validate_version_overrides; fi
     # The accepted installation is read, and its record validated, before any
     # plan field is printed: a malformed or aliased record fails the plan
     # instead of appearing as an empty manager version.
-    plan_pixi_version=$(release_accepted_version pixi)
+    if [ -n "$DEPLOY_STARTER" ]; then
+        resolve_starter_runtime
+        if [ -z "$DOTFILES_BUN_BIN" ] || [ -z "$DOTFILES_NODE_BIN" ]; then
+            DEPLOY_TOOLS+=(pixi)
+            plan_pixi_version=$(release_accepted_version pixi)
+        fi
+    elif [ -z "$DEPLOY_AREA" ]; then
+        plan_pixi_version=$(release_accepted_version pixi)
+    fi
     printf '{"platform":'; json_string "$DEPLOY_PLATFORM"
     printf ',"role":'; json_string "$DEPLOY_ROLE"
     printf ',"arch":'; json_string "$DEPLOY_ARCH"
@@ -379,6 +451,12 @@ print_plan_json() {
     printf ',"t9kJobs":'; if [ "$DEPLOY_T9K_JOBS" = 1 ]; then printf 'true'; else printf 'false'; fi
     printf ',"home":'; json_string "$DEPLOY_HOME"
     printf ',"source":'; json_string "$DEPLOY_SOURCE"
+    if [ -n "$DEPLOY_STARTER$DEPLOY_AREA" ] || "$DEPLOY_INCREMENTAL" || "$DEPLOY_WITHOUT_AGENTS" || "$DEPLOY_SKIP_PIXI_CODEX"; then
+        printf ',"starter":'; json_string "$DEPLOY_STARTER"
+        printf ',"incremental":%s,"withoutAgents":%s' "$DEPLOY_INCREMENTAL" "$DEPLOY_WITHOUT_AGENTS"
+        printf ',"skipPixiCodex":%s' "$DEPLOY_SKIP_PIXI_CODEX"
+        printf ',"area":'; json_string "$DEPLOY_AREA"
+    fi
     # A scoped release update selects only its own components, so its plan
     # reports that selection: the selected commands, and no package, bundle,
     # installer, agent, or override selection, because its stage reads none of
@@ -386,24 +464,26 @@ print_plan_json() {
     printf ',"tools":'
     if $scoped; then print_selected_tools; else json_array "${DEPLOY_TOOLS[@]}"; fi
     printf ',"packages":'
-    if $scoped || "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_common_packages; fi
+    if $scoped || "$DEPLOY_AGENTS_ONLY" || [ -n "$DEPLOY_AREA" ]; then printf '[]'; else print_common_packages; fi
     printf ',"bundles":'
     if $scoped; then printf '[]'; else json_array ${DEPLOY_BUNDLES[@]+"${DEPLOY_BUNDLES[@]}"}; fi
     printf ',"bundlePackages":'
-    if $scoped || "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_bundle_packages; fi
+    if $scoped || "$DEPLOY_AGENTS_ONLY" || [ -n "$DEPLOY_AREA" ]; then printf '[]'; else print_bundle_packages; fi
     printf ',"installerTools":'
-    if $scoped || "$DEPLOY_AGENTS_ONLY"; then printf '[]'; else print_installer_tools; fi
+    if $scoped || "$DEPLOY_AGENTS_ONLY" || [ -n "$DEPLOY_AREA" ]; then printf '[]'; else print_installer_tools; fi
     printf ',"bundlePrerequisites":'
-    if $scoped; then printf '{}'; else print_bundle_prerequisites; fi
+    if $scoped || [ -n "$DEPLOY_AREA" ]; then printf '{}'; else print_bundle_prerequisites; fi
     printf ',"agents":'
     if $scoped; then printf '[]'; else json_array ${DEPLOY_AGENTS[@]+"${DEPLOY_AGENTS[@]}"}; fi
     printf ',"agentPackages":'
     if $scoped; then printf '[]'; else print_agent_packages; fi
     printf ',"overrides":'
-    if $scoped; then printf '[]'; else print_version_overrides; fi
-    printf ',"managers":{"pixi":'; json_string "$plan_pixi_version"
-    printf ',"chezmoi":'; json_string "$CHEZMOI_VERSION"
-    printf ',"rustup":'; json_string "$RUSTUP_VERSION"; printf '}'
+    if $scoped || [ -n "$DEPLOY_AREA" ]; then printf '[]'; else print_version_overrides; fi
+    printf ',"managers":{'
+    if [ -n "$plan_pixi_version" ]; then printf '"pixi":'; json_string "$plan_pixi_version"; printf ','; fi
+    printf '"chezmoi":'; json_string "$CHEZMOI_VERSION"
+    if [ -z "$DEPLOY_AREA$DEPLOY_STARTER" ]; then printf ',"rustup":'; json_string "$RUSTUP_VERSION"; fi
+    printf '}'
     printf ',"proxy":'; if "$DEPLOY_PROXY"; then printf 'true'; else printf 'false'; fi
     # The gateway step is part of this run only when the plan selects it: a
     # scoped release update that selects another component runs no gateway
@@ -435,6 +515,17 @@ print_plan_json() {
 DEPLOY_STEP=stage-contract
 deploy_stage_facts
 deploy_stage_resolve
+if [ -n "$DEPLOY_AREA" ]; then
+    DEPLOY_STEP=refresh-area
+    for path in "${DEPLOY_AREA_PATHS[@]}"; do
+        payload_safe_destination "$path"
+        if [ "$DEPLOY_AREA" = ego-lite ] && [ -e "$path" ] && [ ! -f "$path" ]; then
+            fail "expected an Ego Lite file: $path"
+        fi
+    done
+    if [ -n "$DEPLOY_AREA_POLICIES" ]; then validate_client_settings "$DEPLOY_AREA_POLICIES"; fi
+    if [ "$DEPLOY_AREA" = ego-lite ]; then validate_ego_lite_skills; fi
+fi
 if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
     # A scoped release update resolves only its own components. The stage
     # contract still validated the adapter, but the ordinary stages are not
@@ -461,6 +552,7 @@ if "$DEPLOY_PLAN"; then
     else
         DEPLOY_STEPS=()
         deploy_steps
+        if [ -n "$DEPLOY_AREA" ]; then DEPLOY_ACTIONS=("${DEPLOY_STEPS[@]}"); fi
     fi
     print_plan_json
     exit 0
@@ -491,21 +583,36 @@ if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
     # roots that stage and the shared route setup write are this run's state.
     # A source, settings, or agent root another step owns stays unrelated.
     state_roots=(.local .local/share .local/state .cache .pixi .pixi/bin)
+elif [ -n "$DEPLOY_AREA" ]; then
+    state_roots=(.local .local/bin .local/bin/chezmoi .cache .cache/tmp .cache/chezmoi)
+    if [ "$DEPLOY_AREA" != ego-lite ]; then state_roots+=(.config/chezmoi/chezmoistate.boltdb); fi
 else
-state_roots=(.local .local/bin .local/bin/chezmoi .local/run .local/share .local/state .config
-    .config/chezmoi .config/dotfiles .cache .cache/tmp .pixi .pixi/bin .bun .bun/bin .bun/managed .bun/install .bun/install/global)
-if [ -z "$DEPLOY_TARGET_AGENTS" ]; then
-    state_roots+=(.config/opencode .pixi/bin/pixi .pixi/manifests .pixi/manifests/pixi-global.toml
-        .cargo .cargo/bin .rustup .codex .claude .kimi-code .pi .pi/agent .qoder .minimax .minimax-code .minimax-code-install-logs)
-else
-    if agent_selected qoder; then state_roots+=(.qoder); fi
-    if agent_selected minimax; then state_roots+=(.minimax .minimax-code .minimax-code-install-logs); fi
-fi
+    state_roots=(.local .local/bin .local/bin/chezmoi .local/share .local/state .config
+        .config/dotfiles .cache .cache/tmp .pixi .pixi/bin)
+    if ! "$DEPLOY_WITHOUT_AGENTS"; then
+        state_roots+=(.bun .bun/bin .bun/managed .bun/install .bun/install/global)
+    fi
+    if [ -n "$DEPLOY_STARTER" ]; then
+        state_roots+=(.pixi/bin/pixi .cache/pixi .cache/bun .cache/bun/install .local/share/dotfiles
+            .local/share/dotfiles/starter .local/share/dotfiles/starter/bin .local/share/dotfiles/starter/envs
+            .local/share/dotfiles/starter/manifests .local/share/dotfiles/starter/manifests/pixi-global.toml)
+    else
+        state_roots+=(.local/run .config/chezmoi)
+    fi
+    if [ -z "$DEPLOY_TARGET_AGENTS" ]; then
+        state_roots+=(.pixi/bin/pixi .pixi/manifests .pixi/manifests/pixi-global.toml .cargo .cargo/bin .rustup)
+        if ! "$DEPLOY_WITHOUT_AGENTS"; then
+            state_roots+=(.config/opencode .codex .claude .kimi-code .pi .pi/agent .qoder .minimax .minimax-code .minimax-code-install-logs)
+        fi
+    else
+        if agent_selected qoder; then state_roots+=(.qoder); fi
+        if agent_selected minimax; then state_roots+=(.minimax .minimax-code .minimax-code-install-logs); fi
+    fi
 fi
 for relative in "${state_roots[@]}"; do
     [ ! -L "$DEPLOY_HOME/$relative" ] || fail "target state root is a symlink: $DEPLOY_HOME/$relative"
 done
-if [ -z "$DEPLOY_RELEASE_UPDATE" ]; then
+if [ -z "$DEPLOY_RELEASE_UPDATE$DEPLOY_AREA" ]; then
 # An ordinary deployment validates the device inputs of the stages it runs. A
 # scoped release update runs one stage, so these inputs belong to a run that
 # reads them.
@@ -515,21 +622,25 @@ if [ -n "$DEPLOY_TARGET_AGENTS" ]; then
     DEPLOY_STEP=prepare-agent-update
     payload_safe_destination "$DEPLOY_HOME/.cache/chezmoi"
     if [ -n "$DEPLOY_TARGET_POLICIES" ]; then validate_client_settings "$DEPLOY_TARGET_POLICIES"; fi
-    DEPLOY_STEP=apply-agent-skills
-    validate_skill_catalog
-    if [ -z "${DOTFILES_SKILLS_DIR:-}" ]; then
-        validate_skill_state "$DEPLOY_HOME/.local/state/dotfiles/skills.lock.tsv"
+    if [ -z "$DEPLOY_STARTER" ]; then
+        DEPLOY_STEP=apply-agent-skills
+        validate_skill_catalog
+        if [ -z "${DOTFILES_SKILLS_DIR:-}" ]; then
+            validate_skill_state "$DEPLOY_HOME/.local/state/dotfiles/skills.lock.tsv"
+        fi
+        DEPLOY_STEP=deploy-agent-skills
+        validate_agent_payload
     fi
-    DEPLOY_STEP=deploy-agent-skills
-    validate_agent_payload
 else
-    DEPLOY_STEP=apply-source.skills
-    validate_skill_catalog
-    if [ -z "${DOTFILES_SKILLS_DIR:-}" ]; then
-        validate_skill_state "$DEPLOY_HOME/.local/state/dotfiles/skills.lock.tsv"
+    if ! "$DEPLOY_WITHOUT_AGENTS"; then
+        DEPLOY_STEP=apply-source.skills
+        validate_skill_catalog
+        if [ -z "${DOTFILES_SKILLS_DIR:-}" ]; then
+            validate_skill_state "$DEPLOY_HOME/.local/state/dotfiles/skills.lock.tsv"
+        fi
+        DEPLOY_STEP=apply-source.agent-payload
+        validate_agent_payload
     fi
-    DEPLOY_STEP=apply-source.agent-payload
-    validate_agent_payload
     DEPLOY_STEP=apply-source.client-settings
     validate_client_settings
     DEPLOY_STEP=apply-source.macos-discovery
@@ -540,8 +651,10 @@ else
         [ ! -L "$DEPLOY_HOME/$relative" ] || fail "target history state path is a symlink: $DEPLOY_HOME/$relative"
     done
 fi
-DEPLOY_STEP=apply-source.proxy-destinations
-validate_proxy_destinations
+if [ -z "$DEPLOY_STARTER" ]; then
+    DEPLOY_STEP=apply-source.proxy-destinations
+    validate_proxy_destinations
+fi
 fi
 # A designated home also designates every package-manager and XDG state root.
 # Inherited roots cannot route a simulated deployment into the actual host.
@@ -574,6 +687,18 @@ export DOTFILES_PLATFORM="$DEPLOY_PLATFORM" DOTFILES_ROLE="$DEPLOY_ROLE" DOTFILE
 export DOTFILES_T9K_JOBS="$DEPLOY_T9K_JOBS"
 export DOTFILES_BUNDLES="$DEPLOY_BUNDLES_CSV"
 export DOTFILES_MIRROR="$DEPLOY_MIRROR"
+DOTFILES_AGENT_SELECTION=${DOTFILES_AGENTS:-all}
+if "$CLI_AGENTS_SET"; then DOTFILES_AGENT_SELECTION=$CLI_AGENTS; fi
+if "$DEPLOY_WITHOUT_AGENTS"; then DOTFILES_AGENT_SELECTION=none; fi
+case "$DOTFILES_AGENT_SELECTION" in
+    all|none) ;;
+    *) DOTFILES_AGENT_SELECTION=$(IFS=,; printf '%s' "${DEPLOY_AGENTS[*]:-}") ;;
+esac
+export DOTFILES_AGENT_SELECTION DOTFILES_WITHOUT_AGENTS=0 DOTFILES_MAGPIE_ENABLED=0 DOTFILES_STARTER=0 DOTFILES_SKIP_PIXI_CODEX=0
+if [ -n "$DEPLOY_STARTER" ]; then export DOTFILES_STARTER=1; fi
+if "$DEPLOY_WITHOUT_AGENTS"; then export DOTFILES_WITHOUT_AGENTS=1; fi
+if "$DEPLOY_SKIP_PIXI_CODEX"; then export DOTFILES_SKIP_PIXI_CODEX=1; fi
+if "$DEPLOY_MAGPIE_SELECTED"; then export DOTFILES_MAGPIE_ENABLED=1; fi
 apply_mirror_environment
 unset DOTFILES_CLASS DOTFILES_PROFILE
 
@@ -584,6 +709,8 @@ if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
     # A scoped update prepares only the scratch root its stage uses. Source,
     # settings, and agent roots belong to an ordinary deployment.
     mkdir -p "$TMPDIR"
+elif [ -n "$DEPLOY_STARTER$DEPLOY_AREA" ]; then
+    mkdir -p "$HOME/.local/bin" "$TMPDIR"
 else
     mkdir -p "$HOME/.local/bin" "$XDG_CONFIG_HOME/chezmoi" "$TMPDIR" "$XDG_RUNTIME_DIR"
     chmod 700 "$XDG_RUNTIME_DIR"
@@ -599,6 +726,10 @@ else
 fi
 if [ -n "$DEPLOY_RELEASE_UPDATE" ]; then
     printf 'dotfiles: updated %s\n' "${DEPLOY_RELEASE_SELECTED[*]}"
+elif [ -n "$DEPLOY_STARTER" ]; then
+    printf 'dotfiles: configured %s. Run %q\n' "$DEPLOY_STARTER" "$HOME/.local/bin/$DEPLOY_STARTER"
+elif [ -n "$DEPLOY_AREA" ]; then
+    printf 'dotfiles: refreshed %s for %s\n' "$DEPLOY_AREA" "$DEPLOY_PROFILE"
 elif [ -n "$DEPLOY_TARGET_AGENTS" ]; then
     printf 'dotfiles: reconciled %s and dependencies; skipped shared source and unselected client settings\n' "$DEPLOY_TARGET_AGENTS"
 elif "$DEPLOY_AGENTS_ONLY"; then

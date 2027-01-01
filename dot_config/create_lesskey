@@ -1,0 +1,2 @@
+#env
+#version >= 710 LESS = ${LESS} --use-color -DPm -DEr -DNb -DSky

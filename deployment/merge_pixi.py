@@ -109,6 +109,7 @@ def main():
     arguments = sys.argv[1:]
     provided = set()
     overrides = {}
+    print_selected = False
     while arguments[:1] and arguments[0].startswith("--"):
         option = arguments[0]
         if option == "--providers":
@@ -123,6 +124,9 @@ def main():
         elif option == "--overrides":
             overrides = read_tool_overrides(Path(arguments[1]))
             arguments = arguments[2:]
+        elif option == "--print-selected":
+            print_selected = True
+            arguments = arguments[1:]
         else:
             raise ValueError(f"unknown merge option: {option}")
     desired_paths = list(map(Path, arguments[:-1]))
@@ -140,12 +144,14 @@ def main():
         raise ValueError("unsupported Pixi registry version")
     environments = existing.setdefault("envs", {})
     retired_coreutils = False
+    selected = set()
     for desired_path in desired_paths:
         with desired_path.open("rb") as handle:
             desired = tomllib.load(handle)
         for name, owned in desired["envs"].items():
             if name in provided:
                 continue
+            selected.add(name)
             environment = environments.setdefault(name, {})
             retired_coreutils |= retire_uutils_aliases(name, owned, environment)
             for field, value in owned.items():
@@ -180,6 +186,9 @@ def main():
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+    if print_selected:
+        for name in sorted(selected):
+            print(name)
 
 
 if __name__ == "__main__":

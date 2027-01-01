@@ -704,9 +704,14 @@ DEPLOY_PROXY_PORT=""
 DEPLOY_PROXY_PORTS="${DEPLOY_PROXY_PORTS:-7890 7891 7892 7893 7894}"
 DEPLOY_PROXY_CONTROLLER_PORTS="${DEPLOY_PROXY_CONTROLLER_PORTS:-9091 9092 9093 9094 9095}"
 
-# A port is free when nothing answers on it.
+# A filtered WSL loopback port can wait minutes for TCP retries. Give a
+# local listener one second where coreutils is available, including WSL.
 deploy_proxy_port_free() {
-    ! (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1
+    if command -v timeout >/dev/null 2>&1; then
+        ! BASH_ENV='' timeout 1 "$BASH" --noprofile --norc -c "exec 3<>/dev/tcp/127.0.0.1/\$1" _ "$1" >/dev/null 2>&1
+    else
+        ! (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1
+    fi
 }
 
 # A listener is reusable only when it can carry an HTTPS request as a proxy.
@@ -1071,6 +1076,8 @@ deploy_proxy_select_us_node() {
 deploy_proxy_ensure() {
     local root binary profile port attempt secret region
     [ -n "$DEPLOY_PROXY_URL" ] && return 0
+    if [ "${DEPLOY_STEP:-}" = install-managers ] && [ "${DEPLOY_APPLY_ONLY:-}" = true ] &&
+        [ -n "${DOTFILES_CHEZMOI_BIN:-}" ]; then return 0; fi
     root=$(proxy_root)
     # A detected user client keeps its own routing and profile. Only reuse a
     # generic proxy when no such client is running; the subscription-missing
@@ -1085,6 +1092,9 @@ deploy_proxy_ensure() {
             fi
         done
     fi
+    # A starter or area refresh can reuse a running route but must not
+    # install Mihomo, read a subscription or launch a service.
+    if [ -n "${DEPLOY_STARTER:-}${DEPLOY_AREA:-}" ]; then return 0; fi
     # A selected Mihomo update is owned by its named install stage. The
     # temporary route reuses a healthy external endpoint above or downloads
     # directly; it never installs the binary that the update is about to

@@ -22,13 +22,71 @@ source "$DEPLOY_SOURCE/deployment/system.sh"
 source "$DEPLOY_SOURCE/deployment/magpie.sh"
 DEPLOY_ACTIONS=(install-managers apply-source install-installer-tools install-common install-agents prepare-shell)
 
+starter_runtime_path() {
+    local package=$1 command=$2 override=$3 candidate pin version
+    local common="$DEPLOY_HOME/.pixi/bin"
+    if [ "$DEPLOY_PLATFORM" = macos ]; then common="$DEPLOY_HOME/.local/bin"; fi
+    if [ -n "$override" ]; then
+        case "$override" in /*) ;; *) fail "$command binary override must be absolute" ;; esac
+        [ -f "$override" ] && [ -x "$override" ] || fail "$command binary override is not executable"
+        printf '%s' "$override"
+        return
+    fi
+    pin=$(agent_runtime_pin "$package")
+    for candidate in "$common/$command" "$DEPLOY_HOME/.pixi/bin/$command" "$DEPLOY_HOME/.local/share/dotfiles/starter/bin/$command"; do
+        [ -f "$candidate" ] && [ -x "$candidate" ] || continue
+        # A plan must never launch an executable from the target home.
+        if "$DEPLOY_PLAN"; then printf '%s' "$candidate"; return; fi
+        version=$("$candidate" --version 2>/dev/null) || continue
+        if [ "$DEPLOY_PLATFORM" = macos ]; then
+            agent_version_at_least "${version#v}" "$(installer_common_minimum "$package")" || continue
+        elif [ "${version#v}" != "$pin" ]; then
+            continue
+        fi
+        printf '%s' "$candidate"
+        return
+    done
+    return 0
+}
+
+resolve_starter_runtime() {
+    DOTFILES_BUN_BIN=$(starter_runtime_path bun bun "${DOTFILES_BUN_BIN:-}")
+    DOTFILES_NODE_BIN=$(starter_runtime_path nodejs node "${DOTFILES_NODE_BIN:-}")
+}
+
 install_managers() {
-    if ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"; then
+    if [ -n "${DEPLOY_STARTER:-}" ]; then
+        DEPLOY_STEP=install-managers.runtime
+        resolve_starter_runtime
+        if [ -z "$DOTFILES_BUN_BIN" ] || [ -z "$DOTFILES_NODE_BIN" ]; then
+            DEPLOY_STEP=install-managers.pixi
+            install_pixi
+        fi
+    elif ! "$DEPLOY_APPLY_ONLY" && ! "$DEPLOY_AGENTS_ONLY"; then
         DEPLOY_STEP=install-managers.pixi
         install_pixi
     fi
     DEPLOY_STEP=install-managers.chezmoi
     install_chezmoi
+}
+
+# Isolate the two prerequisites from the device registry. An existing
+# registry may contain unrelated packages that cannot resolve on this host.
+install_starter_runtime() {
+    local root="$XDG_DATA_HOME/dotfiles/starter" command package pin
+    if [ -n "$DOTFILES_NODE_BIN" ] && [ -n "$DOTFILES_BUN_BIN" ]; then return 0; fi
+    prepare_pixi_concurrency
+    for command in node bun; do
+        case "$command" in
+            node) [ -z "$DOTFILES_NODE_BIN" ] || continue; package=nodejs ;;
+            bun) [ -z "$DOTFILES_BUN_BIN" ] || continue; package=bun ;;
+        esac
+        DEPLOY_STEP="install-starter-runtime.$command"
+        pin=$(agent_runtime_pin "$package")
+        PIXI_HOME="$root" "$DEPLOY_PIXI" global install --environment "$package" --expose "$command" \
+            ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} "$package==$pin"
+        if [ "$command" = node ]; then DOTFILES_NODE_BIN="$root/bin/node"; else DOTFILES_BUN_BIN="$root/bin/bun"; fi
+    done
 }
 
 # Pixi defaults to 50 concurrent downloads and one solve per CPU. The fresh
@@ -50,17 +108,32 @@ prepare_pixi_concurrency() {
 # the device registry. Pixi owns installation and exposure after that merge.
 install_common() {
     DEPLOY_STEP=install-common.merge-manifest
-    local provider_arguments=() override_arguments=()
+    local provider_arguments=() merge=() selected=() names name
     prepare_pixi_concurrency
     if [ "$DEPLOY_PLATFORM" = macos ]; then provider_arguments=(--providers "$XDG_STATE_HOME/dotfiles/installer-tools.lock.tsv"); fi
     # The device override snapshot is the only version input the merge takes
     # besides the rendered desired manifests.
     DEPLOY_STEP=install-common.version-overrides
     deploy_version_overrides
-    override_arguments=(--overrides "$XDG_STATE_HOME/dotfiles/version-overrides.json")
-    "$DEPLOY_PIXI" exec ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} --spec "$(common_python_spec)" python "$DEPLOY_SOURCE/deployment/merge_pixi.py" ${provider_arguments[@]+"${provider_arguments[@]}"} ${override_arguments[@]+"${override_arguments[@]}"} "$XDG_CONFIG_HOME/dotfiles/pixi-global.toml" "$XDG_CONFIG_HOME/dotfiles/pixi-bundles.toml" "$PIXI_HOME/manifests/pixi-global.toml"
-    DEPLOY_STEP=install-common.pixi-sync
-    "$DEPLOY_PIXI" global sync ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"}
+    merge=("$DEPLOY_PIXI" exec ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} --spec "$(common_python_spec)" python
+        "$DEPLOY_SOURCE/deployment/merge_pixi.py" ${provider_arguments[@]+"${provider_arguments[@]}"}
+        --overrides "$XDG_STATE_HOME/dotfiles/version-overrides.json")
+    local manifests=("$XDG_CONFIG_HOME/dotfiles/pixi-global.toml" "$XDG_CONFIG_HOME/dotfiles/pixi-bundles.toml" "$PIXI_HOME/manifests/pixi-global.toml")
+    DEPLOY_STEP=install-common.merge-manifest
+    if "${DEPLOY_WITHOUT_AGENTS:-false}" || "${DEPLOY_SKIP_PIXI_CODEX:-false}"; then
+        # Sync would also solve agent packages preserved in a device registry.
+        names=$("${merge[@]}" --print-selected "${manifests[@]}")
+        while IFS= read -r name; do
+            case "$name" in ''|-*|*[!a-zA-Z0-9._-]*) fail 'invalid selected Pixi environment' ;; esac
+            selected+=("$name")
+        done <<< "$names"
+        DEPLOY_STEP=install-common.pixi-sync
+        "$DEPLOY_PIXI" global update ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"} "${selected[@]}"
+    else
+        "${merge[@]}" "${manifests[@]}"
+        DEPLOY_STEP=install-common.pixi-sync
+        "$DEPLOY_PIXI" global sync ${DEPLOY_PIXI_CONCURRENCY_ARGS[@]+"${DEPLOY_PIXI_CONCURRENCY_ARGS[@]}"}
+    fi
     installer_expose_common
     DEPLOY_STEP=install-common.rustup
     install_rustup
@@ -73,12 +146,14 @@ install_common() {
     fi
     DEPLOY_STEP=install-common.verify-exposure
     if [ "$DEPLOY_PLATFORM" != windows ]; then
-        [ -x "$DOTFILES_COMMON_BIN/mihomo" ] || fail 'required common command missing: mihomo'
+        # The launcher lives beside the other native common launchers; on
+        # Linux and WSL DOTFILES_COMMON_BIN points at the Pixi bin directory.
+        [ -x "$HOME/.local/bin/mihomo" ] || fail 'required common command missing: mihomo'
     fi
     local environment specifications mappings targets t9k bundle enabled agent_tool mapping saved_ifs
     while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
-        common_row_enabled "$enabled" || continue
+        common_row_enabled "$enabled" "$environment" "$agent_tool" || continue
         common_t9k_excluded "$t9k" && continue
         common_optional_selected "$bundle" || continue
         common_target_matches "$targets" || continue

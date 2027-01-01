@@ -5,6 +5,10 @@ shell values, agent payload/settings adapters, and history setup. The supported
 baseline is macOS 13 or newer, on Intel or Apple silicon. Bootstrap runs with
 system Bash 3.2 and installs into user-scoped roots.
 
+On Apple silicon, [collaboration setup](COLLABORATION_HOST.md#apple-silicon-mac)
+prepares Magpie, Orca, ChatGPT and Feishu for a second Dot computer.
+Run `bash deployment/collaboration.sh plan` to preview it separately.
+
 macOS runs **Zsh**, not Bash: the profile applies no Bash startup file, installs
 no managed Bash runtime, and manages `~/.zprofile` as the Zsh login file.
 `~/.zprofile` matters because Zsh never reads `~/.profile`: `/etc/zprofile`

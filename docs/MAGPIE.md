@@ -20,11 +20,15 @@ remain device-owned; the deployment guards both files against changes.
 
 ## Install and adopt
 
-The Homebrew cask owns the app and the gateway process. The deployment adopts
-the cask and never installs it:
+The optional [collaboration command](COLLABORATION_HOST.md) installs
+Magpie GUI first on Windows x64 and Apple silicon. It leaves an existing
+gateway and startup preferences alone.
+
+Ordinary macOS bootstrap adopts an existing Homebrew app. To install the
+GUI separately before bootstrap, run the cask command.
 
 ```bash
-brew install --cask magpie   # the operator's step; the deployment never installs it
+brew install --cask magpie
 ```
 
 When the application binary is absent, the deployment installs the pinned
@@ -1157,12 +1161,16 @@ that is not a directory is still the device's own file after the refusal.
 
 ## Other platforms
 
-The native Windows adapter plans and installs the pinned Magpie CLI by default,
+Windows bootstrap plans and installs the pinned Magpie CLI by default,
 but does not start or wire a gateway, configure providers, or migrate clients.
 The Unix engine and catalogs stay out of the Windows home, and
 `dotfiles-magpie` is unavailable there. Claude Code and Pi retain their
 device-owned endpoints and models. The Windows CLI changes have not yet passed
 PowerShell or native Windows verification; see `docs/WINDOWS_DEPLOYMENT.md`.
+
+The separate [Windows collaboration command](COLLABORATION_HOST.md#windows-x64)
+adds the desktop app and checks a local gateway for Orca. It leaves an
+existing CLI process and Windows startup settings alone.
 
 ## The command
 

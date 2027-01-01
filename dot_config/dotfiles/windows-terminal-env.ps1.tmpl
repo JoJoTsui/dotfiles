@@ -1,0 +1,13 @@
+# Shared defaults for managed PowerShell and CMD processes.
+{{- range concat .sharedShell.terminalDefaults .sharedShell.windowsDefaults }}
+{{- if (get . "base") }}
+if (!$env:{{ .name }}) { $env:{{ .name }} = Join-Path $env:{{ .base }} '{{ .suffix | replace "'" "''" }}' }
+{{- else }}
+if (!$env:{{ .name }}) { $env:{{ .name }} = '{{ .value | replace "'" "''" }}' }
+{{- end }}
+{{- end }}
+$dotfilesVivid = Join-Path $env:PIXI_HOME 'bin/vivid.exe'
+if (!$env:LS_COLORS -and (Test-Path -LiteralPath $dotfilesVivid -PathType Leaf)) {
+    $env:LS_COLORS = & $dotfilesVivid generate catppuccin-mocha
+}
+Remove-Variable dotfilesVivid

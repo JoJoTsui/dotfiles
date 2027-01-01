@@ -1,5 +1,18 @@
 # Native Windows deployment
 
+For a single configured client, run `.\bootstrap.ps1 -Starter pi` or
+`.\bootstrap.ps1 -Starter opencode`. For a direct installation without
+clients or their settings, run `.\bootstrap.ps1 -WithoutAgents`.
+On an existing device, `.\bootstrap.ps1 -Incremental -Plan` shows the
+saved selection. See [reapplying a device](NEW_HOST_SETUP.md#reapply-this-device)
+for full and scoped refreshes. Inside WSL use `bash bootstrap.sh` and the
+distribution's own home.
+
+For [Feishu, Dot and Orca collaboration](COLLABORATION_HOST.md), preview
+`.\deployment\collaboration.ps1 -Action plan`. The opt-in command installs
+the Magpie GUI first. It uses `-Starter dot-mail` if the local Gmail
+transport is missing. This package-only step preserves Codex settings.
+
 Run the user-scoped boundary from Windows PowerShell 5.1 or newer:
 
 ```powershell
@@ -15,9 +28,18 @@ The platform is native Windows; its host role defaults to workstation. Explicit
 profile/component selections override environment selections and conflicts fail
 before writing. Windows ARM, Unix-only bundles, relative homes, source-as-home,
 and symlink/reparse write paths are rejected. Use `bootstrap.sh` inside WSL for
-the complete Nushell/Bash/Zsh environment. Native Windows supplies Nushell and
-PortableGit's Git Bash. Ordinary deployment changes neither system PATH, account
+the complete Nushell/Bash/Zsh environment. Native Windows supplies Nushell,
+PortableGit's Git Bash and [Starship launchers for PowerShell and CMD](WINDOWS_STARSHIP.md).
+Ordinary deployment changes neither system PATH, account
 login shell, registry, Known Folder registration, nor driver/toolchain settings.
+
+When upgrading an existing Windows install, run a full bootstrap with your
+usual profile and bundles before the next `dotfiles-agents update`. This
+installs the preview tools and Clink and refreshes the shared Git Bash
+environment. `-ApplyOnly` refreshes the configuration without installing
+the new tools. A targeted agent update [checks the existing shell
+environment](AGENT_INSTALLATION.md#updating-a-client-cli) and preserves it
+if it differs from the managed version.
 
 The deployment needs no elevation. Every write lands inside the selected home,
 and the copy mode keeps plain files where Windows would otherwise need
@@ -52,6 +74,72 @@ entries use `cygpath -u`, while native tools receive Windows-absolute state
 paths. Managed Git Bash is on PATH after Pixi; Pixi remains the exposed Git owner.
 Kimi and Claude receive supported Git Bash environment overrides. Pi receives
 a missing-default `shellPath`, preserving an explicit device choice.
+
+Under `%USERPROFILE%\.local\bin`, run `dotfiles-powershell.cmd`,
+`dotfiles-pwsh.cmd` (with PowerShell 7 installed), or `dotfiles-cmd.cmd`.
+A full install supplies portable Clink for CMD. The `desktop` bundle adds
+[Starship profiles and shortcuts](WINDOWS_STARSHIP.md) and the
+[Mocha color scheme](CATPPUCCIN.md). On workstations it also manages
+[Orca's portable terminal preferences](ORCA.md#catppuccin-terminal-colors).
+Use the separate Orca adapter for installation, version checks,
+[SSH discovery and WSL 2 pairing](ORCA.md#ssh-and-wsl-hosts-in-the-windows-app).
+For [private Feishu dispatch](ORCA.md#private-feishu-dispatch-on-windows),
+select `opencode`, open Orca and
+[set up MiniMax through local Magpie](ORCA.md#select-minimax-for-new-opencode-chats).
+Start Magpie again after signing in to Windows if it is stopped.
+Install the [bot's model and approval policy](ORCA.md#require-windows-approval-for-commands-and-edits).
+Run `.\deployment\orca.ps1 -Action dispatch-check` to verify the gateway
+and the Feishu Dispatch catalog for DeepSeek V4.1 Flash 1214 Max.
+Then [test one local prompt](ORCA.md#test-a-local-prompt-before-pairing)
+with `.\deployment\orca.ps1 -Action dispatch-test`. Confirm **Ask for approval**
+in the new side chat before sending. This uses one DeepSeek turn.
+The policy exempts only `orca --help` from shell prompts. For
+[read-only T9K status](ORCA.md#allow-read-only-t9k-status), bind the
+reviewed local monitor separately in the bot folder.
+For [owner DM dispatch](ORCA.md#dispatch-without-feishu-buttons), bind
+the verified OpenCode conversation and SSH route on this device.
+[Session reports](ORCA.md#what-the-session-report-includes) show workspace,
+tab, agent, current state and a dated summary when available. Copy the
+full `pane@fingerprint` target for a follow-up. Status checks and prompts
+to named idle workers need no Feishu approval button.
+To [send a task to ChatGPT Dot](ORCA.md#send-a-task-to-dot-on-windows),
+bind the signed-in Gmail account, Dot address and Windows computer name
+on this device. Use `dot <task>` for Windows by default or `mac <task>`
+after pairing the Mac. With `send dot fallback orca <chat-id> <task>`
+you can name one idle worker to take over if Dot explicitly declines.
+For a direct worker prompt, use `prompt orca` or `prompt herdr`.
+The separate [`/dot` command](ORCA.md#draft-a-message-for-chatgpt-dot)
+returns a draft for you to copy.
+Keep Feishu, ChatGPT and bot sign-ins on the host. The desktop bundle
+does not register a message listener or replace an account.
+
+### Windows Terminal
+
+Only native Windows reads [the shared settings](../deployment/windows-terminal/settings.json).
+The `desktop` bundle fills missing preferences in Stable, Preview and unpackaged
+Terminal settings under `%LOCALAPPDATA%`. When none exist, it seeds Stable
+with [Terminal's first-run profile](https://github.com/microsoft/terminal/blob/v1.25.3131.0/src/cascadia/TerminalSettingsModel/CascadiaSettingsSerialization.cpp#L271-L292).
+It looks for PowerShell Core in the standard Program Files, Store, .NET tool
+and Scoop locations and falls back to Windows PowerShell. Existing files
+keep their choice, including an omitted `defaultProfile`.
+New defaults use CaskaydiaMono Nerd Font Mono, acrylic at 65% opacity,
+half-width alphanumeric input and plain-text copying with automatic copy on
+selection off. New Starship profiles use Catppuccin Mocha.
+The font must be installed separately. Windows may list it as
+`CaskaydiaMono NFM`.
+
+Each edition keeps its default shell, window size, profile order, explicit
+colors, font choices and custom shortcuts. A changed file gets a private
+backup in `%USERPROFILE%\.local\state\dotfiles\backups\windows-terminal`
+before the adapter writes JSON. An unchanged file keeps its comments and
+timestamp. Without `desktop`, only an existing generated Nu profile with no
+command line gets the managed shell launcher.
+
+All managed shells can use [Yazi previews](YAZI.md). Native Windows reads
+the merged Yazi files, flavor and Office previewer from
+`%APPDATA%\yazi\config`. The managed shell defaults point `YAZI_FILE_ONE`
+at PortableGit's `usr\bin\file.exe` without putting all of Git's Unix
+utilities ahead of the Windows commands on PATH.
 
 Pixi owns the supported common environments, including RTK, uv, Nushell,
 Tailspin, less, zoxide and Node. Pixi and Chezmoi themselves are resolved from
@@ -198,6 +286,9 @@ the search/daemon/AI child overrides, is disabled to prevent native-home logs.
 [Pinned native import mapping](https://github.com/atuinsh/atuin/blob/v18.23.0/crates/atuin-client/src/import/nu_histdb.rs).
 
 ## The pinned Magpie CLI on native Windows
+
+For the desktop app, use the separate
+[collaboration command](COLLABORATION_HOST.md#windows-x64).
 
 A full native Windows deployment installs the pinned Magpie CLI. The shared
 release catalog `deployment/magpie/releases.tsv` owns the version every

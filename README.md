@@ -13,15 +13,35 @@ container's live tree predates chezmoi and is never `chezmoi apply`-ed — see
 
 ## Quick start (new host)
 
-```bash
-git clone https://github.com/JoJoTsui/dotfiles.git ~/dotfiles && cd ~/dotfiles
-export KIMI_API_KEY=...    # optional: kimi-code key  (default REPLACE_ME)
-# The Magpie Kimi Code China plan key stays in a device file, never in git:
-#   printf 'KIMI_CODE_CN_API_KEY=...' > ~/.config/dotfiles/magpie.env && chmod 600 ~/.config/dotfiles/magpie.env
-bash bootstrap.sh
+Clone the repository, then run one command from its root.
+
+```sh
+git clone https://github.com/JoJoTsui/dotfiles.git
+cd dotfiles
 ```
 
-Inspect the selected deployment before running it:
+The scripts run directly in your shell. You can also install one client
+first and ask it to help with the remaining steps.
+
+| Goal | Linux, macOS or WSL | Windows PowerShell |
+| --- | --- | --- |
+| Install and configure only Pi | `bash bootstrap.sh --starter pi` | `.\bootstrap.ps1 -Starter pi` |
+| Install and configure only OpenCode | `bash bootstrap.sh --starter opencode` | `.\bootstrap.ps1 -Starter opencode` |
+| Full setup | `bash bootstrap.sh` | `.\bootstrap.ps1` |
+| Full setup with clients when Pixi lacks the Codex pin | `bash bootstrap.sh --skip-pixi-codex` | `.\bootstrap.ps1 -SkipPixiCodex` |
+| Full setup without agent packages or settings | `bash bootstrap.sh --without-agents` | `.\bootstrap.ps1 -WithoutAgents` |
+| Reapply this device's profile and bundles | `bash bootstrap.sh --incremental` | `.\bootstrap.ps1 -Incremental` |
+| Refresh only Yazi settings and previews | `bash bootstrap.sh --incremental --area yazi` | `.\bootstrap.ps1 -Incremental -Area yazi` |
+
+Append `--plan` or `-Plan` to preview any row without writing files. A
+starter prints the launcher path. Run it from the checkout and sign in to
+your chosen provider. A new device still needs a full setup before its
+first incremental run. See [starter and incremental setup](docs/NEW_HOST_SETUP.md#start-with-one-client)
+for examples, including `git` and `starship` refreshes.
+
+For a full setup with clients and no [Magpie gateway](#model-gateway),
+add `--no-magpie`. On Windows `-NoMagpie` skips the Magpie CLI.
+To inspect a compute profile or rehearse a file deployment, run
 
 ```bash
 bash bootstrap.sh --profile linux-remote-compute --plan
@@ -44,9 +64,38 @@ simulated homes. See [the deployment boundary](docs/DEPLOYMENT_BOUNDARY.md)
 for the adapter contract and isolated verification.
 
 Native Windows uses `./bootstrap.ps1 -Profile windows-workstation` from
-PowerShell 5.1 or newer. Its managed shells are Nushell and PortableGit's Git
-Bash; WSL supplies the full trio. See [Windows deployment](docs/WINDOWS_DEPLOYMENT.md)
-for native paths, pinned exceptions and pending runner evidence.
+PowerShell 5.1 or newer. It provides Nushell, Git Bash and
+[Starship launchers for PowerShell and CMD](docs/WINDOWS_STARSHIP.md).
+The `desktop` bundle manages [Windows Terminal](docs/WINDOWS_DEPLOYMENT.md#windows-terminal)
+on native Windows and [Orca preferences](docs/ORCA.md#catppuccin-terminal-colors)
+on Windows, macOS and Linux workstations. See
+[Orca on Windows](docs/ORCA.md#ssh-and-wsl-hosts-in-the-windows-app) for
+remote SSH projects and local WSL 2 hosts. Windows and macOS workstations
+also get the [Ego Lite launcher, shortcuts and companion skill](docs/EGO_LITE.md).
+Install the GUI separately with `dotfiles-ego-lite install`.
+
+To [set up one app](docs/COLLABORATION_HOST.md#set-up-one-app), choose
+`dot`, `ego-lite`, or `tailscale`. Preview the command with `plan`, use
+`install` to add missing components, then run `status`.
+
+| Host | Example |
+| --- | --- |
+| Windows x64 | `.\deployment\collaboration.ps1 -Action plan -Only dot` |
+| macOS | `bash deployment/collaboration.sh plan --only ego-lite` |
+| Native Linux, Tailscale only | `bash deployment/collaboration.sh plan --only tailscale` |
+
+Choose [Feishu, Dot and Orca collaboration](docs/COLLABORATION_HOST.md)
+separately. Run `.\deployment\collaboration.ps1 -Action install` on
+Windows x64 or `bash deployment/collaboration.sh install` on an Apple
+silicon Mac. Each command prepares Magpie GUI first, then Orca, ChatGPT
+and Feishu. Windows receives the private DMs. Both commands also prepare
+Ego Lite support. Add `-WithEgoLite` on Windows or `--with-ego-lite` on
+Mac to install or reuse the browser during setup. To set up just the
+launcher and skill, use the [Ego Lite area](docs/EGO_LITE.md#prepare-the-launcher-and-skill).
+
+From a local Orca chat, [send to your paired Feishu DM or Dot](docs/ORCA.md#start-from-an-orca-chat).
+To read Feishu documents and chat history, [prepare Lark CLI](docs/COLLABORATION_HOST.md#prepare-lark-cli)
+and authorize your user separately.
 
 Use `--apply-only` for configuration validation. Follow the
 [new-host setup guide](docs/NEW_HOST_SETUP.md) for installation, activation,
@@ -92,6 +141,12 @@ never enter git):
 | `role` | `DOTFILES_ROLE` | workstation |
 | `arch` | `DOTFILES_ARCH` | detected; x86_64/aarch64 |
 | `class` | `DOTFILES_CLASS` (legacy input) | compatibility metadata |
+| `t9kJobs` | `DOTFILES_T9K_JOBS` | enabled by the T9K preset |
+| `bundles` | `DOTFILES_BUNDLES` | no optional bundles |
+| `agentSelection` | `DOTFILES_AGENT_SELECTION` | bootstrap records the selected clients |
+| `withoutAgents` | `DOTFILES_WITHOUT_AGENTS` | bootstrap records `--without-agents` |
+| `skipPixiCodex` | `DOTFILES_SKIP_PIXI_CODEX` | bootstrap records `--skip-pixi-codex` |
+| `magpieEnabled` | `DOTFILES_MAGPIE_ENABLED` | bootstrap records whether the gateway or CLI was selected |
 | `proxyUrl` | `HTTP_PROXY_URL` | `http://127.0.0.1:7890`; static value for the vscode-server setting — the shell helpers probe the port instead |
 | `mirror` | `DOTFILES_MIRROR` | [`tuna` regional mirrors](docs/MIRRORS.md) or `upstream`. Ubuntu APT and WinGet use separate system commands |
 | `kimiApiKey` | `KIMI_API_KEY` | `REPLACE_ME` |
@@ -122,6 +177,10 @@ on the device.
 Nushell is the preferred interactive shell. Set `DOTFILES_SECONDARY_SHELL=1`
 to keep the account shell during login. For agent sessions, shell overrides,
 and completion recovery, see [shared shell settings](docs/SHARED_SHELL_SETTINGS.md).
+
+[Catppuccin Mocha](docs/CATPPUCCIN.md) is the default terminal palette.
+[Yazi](docs/YAZI.md) and its preview tools are common across all platforms.
+Run `ya env` in the terminal where you use Yazi to diagnose a missing preview.
 
 Use `logs --print file.log` for unpaged output. Atuin owns Ctrl-R, and optional
 unified utilities use `coreutils <command>`. System package-source changes
@@ -260,7 +319,7 @@ covers watcher errors and legacy state recovery.
 Herdr integrations are installed or repaired for the selected managed agents
 after the agent step, and Herdr's own skill is generated into the shared tree.
 The shared skill library is one catalog with `auto` and the `caveman` and `lark`
-tags; the four design skills and the lark documentation cluster are in the
+tags; the four design skills and the Lark document and messaging skills are in the
 default set, and `find-skills` is disabled. The
 [skill catalog](deployment/skills.tsv) lists the pstack selections,
 `fast-anything`, which supplies instructions for its companion CLI, and each
@@ -284,11 +343,15 @@ Runtime configs merge through the public bootstrap, retaining existing settings
 and authentication. [Client settings](docs/AGENT_SETTINGS.md) describes ownership,
 CodeGraph discovery, and the checks for indexed and unindexed projects.
 
+[GitHub CLI](docs/AGENT_PAYLOAD.md#choose-a-skill) ships with a `gh` skill
+for routine work on the owner's `jojotsui` repositories.
 [Worktrunk](docs/WORKTRUNK.md) gives the agents one shared worktree model: the
 `wt` command is a common tool on Unix hosts, its upstream skill reaches every
 client through the shared skill library, and the Claude Code, Codex, opencode
 and pi plugins report which worktree an agent is using. Native Windows keeps
 the name for Windows Terminal and deploys neither the command nor the plugins.
+In managed Unix shells, [merge cleanup](docs/WORKTRUNK.md#archive-and-clean-up-a-merged-task)
+verifies a local archive tag before Worktrunk removes the task worktree.
 
 ### Model gateway
 
@@ -317,7 +380,9 @@ sessions without a pair can also use
 [one-shot consultation](docs/MAGPIE.md#one-shot-consultation).
 
 The gateway step runs by default on macOS, Linux, and WSL. Use `--no-magpie`
-or `DOTFILES_MAGPIE=false` to skip it. Native Windows installs the CLI only.
+or `DOTFILES_MAGPIE=false` to skip it. Windows bootstrap installs the CLI.
+The [collaboration command](docs/COLLABORATION_HOST.md#windows-x64)
+adds the Windows GUI on request.
 Use `dotfiles-magpie status` for current model routes. Each provider row in
 [deployment/magpie/providers.tsv](deployment/magpie/providers.tsv) has an
 `enabled` switch: `no` disables the provider in Magpie and hides all of its

@@ -1,16 +1,17 @@
 # Optional bundle verification
 
-The optional catalog has 46 direct package pins in 46 environments.
-There are 12 in `bio`, five in `bio-extra`, 27 in `developer`, one in `desktop`, and one
-in `gpu`. `developer-portable` is a compatibility/configuration selector with
-no package rows; all former portable packages are common defaults on their
-declared targets. Common and developer environment ownership is disjoint, and
-fnm is absent from every active package group.
+The optional catalog has 44 direct package pins in 44 environments.
+There are 12 in `bio`, five in `bio-extra`, 25 in `developer`, one in `desktop`,
+and one in `gpu`. The `developer-portable` selector changes configuration only.
+Its former packages are common defaults on their declared targets. The common
+and developer catalogs share no environments. No active package group includes fnm.
 
-The common catalog has 70 environments and 71 direct package pins. Its curl
-entry is gated behind `bio-extra`, alongside DuckDB CLI, Salmon, Sambamba, KMC
-and GDC Client. Bundle selection is independent of host role, and common defaults
-select no optional bundle.
+The common catalog has 77 environments and 78 direct package pins. Yazi,
+7-Zip, Poppler, FFmpeg, Chafa, ImageMagick and resvg are common on all
+targets. Linux and WSL also install `file`. See [preview checks](../YAZI.md).
+The curl entry is gated behind `bio-extra`, alongside DuckDB CLI, Salmon,
+Sambamba, KMC and GDC Client. Bundle selection is independent of host role.
+The default plan selects no optional bundle.
 
 ## Forward-looking pin policy
 

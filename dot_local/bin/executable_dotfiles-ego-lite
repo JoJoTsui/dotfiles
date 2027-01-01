@@ -1,0 +1,6 @@
+#!/bin/sh
+bin=${0%/*}
+python="$bin/python3"
+if [ ! -x "$python" ]; then python="$HOME/.pixi/bin/python3"; fi
+if [ ! -x "$python" ]; then python=python3; fi
+exec "$python" -EsB "$bin/../lib/dotfiles/ego_lite.py" "$@"

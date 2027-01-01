@@ -2,6 +2,7 @@
 # kind git: source is a repository; path is the skill directory inside it.
 # kind tarball: source is an archive whose root is the skill directory.
 # selection auto: the deployment fetches and installs the skill.
+# selection desktop: follows the desktop bundle on Windows and macOS workstations. The ego-lite area selects only its companion.
 # selection <tag>: the skill is not deployed automatically; a host asks for it
 # with DOTFILES_SKILLS=<tag> (or by name).
 # enabled yes/no: the quick switch for a skill and its bundled CLI. yes keeps it
@@ -47,12 +48,14 @@ create-verification-skill|git|https://github.com/cursor/plugins|main|pstack/skil
 deep-research|git|https://github.com/Imbad0202/academic-research-skills|main|deep-research|academic|yes
 diagnosing-bugs|git|https://github.com/mattpocock/skills|main|skills/engineering/diagnosing-bugs|auto|yes
 domain-modeling|git|https://github.com/mattpocock/skills|main|skills/engineering/domain-modeling|auto|yes
+ego-lite|git|https://github.com/citrolabs/ego-lite|main|skills/ego-browser|desktop|yes
 fast-anything|git|https://github.com/EL4CTEO/fast-anything|main|skills/fast-anything|auto|yes
 figure-it-out|git|https://github.com/cursor/plugins|main|pstack/skills/figure-it-out|auto|yes
 folklore-variant-evidence|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/folklore-variant-evidence|auto|yes
 genomic-coordinates|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/genomic-coordinates|auto|yes
 genomic-intelligence|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/genomic-intelligence|auto|yes
 gget|git|https://github.com/K-Dense-AI/scientific-agent-skills|main|skills/gget|auto|yes
+gh|git|https://github.com/cli/cli|v2.107.0|.|auto|yes
 git-guardrails-claude-code|git|https://github.com/mattpocock/skills|main|skills/misc/git-guardrails-claude-code|optional|yes
 graphify|git|https://github.com/Graphify-Labs/graphify|v0.9.103|graphify|graphify|yes
 grill-me|git|https://github.com/mattpocock/skills|main|skills/productivity/grill-me|optional|yes
@@ -84,7 +87,7 @@ lark-contact|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/
 lark-doc|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-doc.tar.gz|||auto|yes
 lark-drive|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-drive.tar.gz|||auto|yes
 lark-event|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-event.tar.gz|||lark|yes
-lark-im|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-im.tar.gz|||lark|yes
+lark-im|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-im.tar.gz|||auto|yes
 lark-mail|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-mail.tar.gz|||lark|yes
 lark-markdown|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-markdown.tar.gz|||auto|yes
 lark-meeting|tarball|https://open.feishu.cn/lark-cli/skills/regular/.well-known/agent-skills/lark-meeting.tar.gz|||lark|yes

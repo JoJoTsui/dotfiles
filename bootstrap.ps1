@@ -10,6 +10,11 @@ param(
     [string]$Arch,
     [string]$Agents,
     [string]$Bundles,
+    [ValidateSet('pi','opencode','dot-mail')][string]$Starter,
+    [switch]$WithoutAgents,
+    [switch]$SkipPixiCodex,
+    [switch]$Incremental,
+    [string]$Area,
     [switch]$Plan,
     [switch]$ApplyOnly,
     [switch]$AgentsOnly,
@@ -25,13 +30,16 @@ $script:FailureCode = 1
 # The stage contract owns the stage identifiers, their common order, and the
 # network class of every stage. This adapter keeps the handler of every stage
 # it runs; the Bash adapter keeps its own.
-$script:StageFactNames = @('source', 'agents', 'full', 'update', 'gateway', 'proxy', 'system', 'login')
+$script:StageFactNames = @('source', 'agents', 'full', 'update', 'gateway', 'proxy', 'system', 'login',
+    'starter', 'targeted', 'payload', 'area', 'skills')
 $script:StageHandlers = [ordered]@{
     'install-managers' = 'Install-Managers'
+    'install-starter-runtime' = 'Install-StarterRuntime'
     'prepare-agent-update' = 'Prepare-AgentUpdate'
     'update-agent-common-tools' = 'Update-AgentCommonTools'
     'apply-agent-skills' = 'Import-AgentSkills'
     'deploy-agent-skills' = 'Copy-AgentSkills'
+    'refresh-area' = 'Update-DeploymentArea'
     'apply-source' = 'Apply-Source'
     'install-common' = 'Install-Common'
     'install-agents' = 'Install-Agents'
@@ -140,11 +148,20 @@ function Test-StageContract($Rows) {
 function Get-StageFacts([bool]$GatewayEnabled) {
     # The facts this run offers. The names are the shared vocabulary; the
     # Bash adapter maps its own mode onto the same names.
+    if ($Area -eq 'ego-lite') { return @('area', 'skills') }
+    if ($Area) { return 'area' }
+    if ($Starter) {
+        if ($script:TargetedUpdate) { return @('starter', 'targeted', 'agents') }
+        return @('starter', 'agents')
+    }
     $facts = @()
-    if (-not $script:TargetedUpdate) { $facts += 'source' }
-    if (-not $ApplyOnly) { $facts += 'agents' }
+    if ($script:TargetedUpdate) { $facts += @('targeted', 'update', 'skills') }
+    else {
+        $facts += 'source'
+        if (-not $WithoutAgents) { $facts += 'payload' }
+    }
+    if (-not $ApplyOnly -and -not $WithoutAgents) { $facts += 'agents' }
     if (-not $ApplyOnly -and -not $AgentsOnly) { $facts += 'full' }
-    if ($script:TargetedUpdate) { $facts += 'update' }
     if ($GatewayEnabled) { $facts += 'gateway' }
     return $facts
 }
@@ -176,9 +193,15 @@ function Test-StagePlan($Stages, $Facts) {
     if ($null -ne $Facts) { $offered = @($Facts) }
     $required = @('install-managers')
     if (-not $script:ReleaseUpdateScope) {
-        if ($script:TargetedUpdate) {
-            $required += @('prepare-agent-update', 'update-agent-common-tools', 'apply-agent-skills', 'deploy-agent-skills')
+        if ($Area) { $required += 'refresh-area' }
+        elseif ($Starter) {
+            $required += 'install-starter-runtime'
+            if ($script:TargetedUpdate) { $required += 'prepare-agent-update' }
+        }
+        elseif ($script:TargetedUpdate) {
+            $required += @('prepare-agent-update', 'update-agent-common-tools')
         } else { $required += 'apply-source' }
+        if ($offered -ccontains 'skills') { $required += @('apply-agent-skills', 'deploy-agent-skills') }
         if ($offered -ccontains 'agents') { $required += 'install-agents' }
     }
     foreach ($stage in $required) {
@@ -252,6 +275,15 @@ function Test-AgentCatalog {
     # An invalid record stops the deployment before it creates any state or
     # file, and the message names the offending record.
     $catalog = @(Get-AgentCatalog)
+    if ($Starter) {
+        $catalog = @($catalog | Where-Object { $_.agent -eq $script:Deployment.starter })
+        if ($script:Deployment.transportEntry) {
+            $windows = @(Select-AgentRecords $catalog $script:Deployment.starter)
+            if ($windows.Count -ne 1 -or $windows[0].provider -ne 'bun' -or $windows[0].package -cne '@openai/codex') {
+                Stop-Deployment 'Dot mail requires the Windows Bun provider for @openai/codex'
+            }
+        }
+    }
     $kinds = @(Get-HerdrKinds)
     $seen = @{}
     foreach ($row in $catalog) {
@@ -338,7 +370,40 @@ function Test-AgentCatalog {
         }
     }
 }
+function Read-IncrementalSelection {
+    # Generated Chezmoi data also contains device secrets. Read only the
+    # bootstrap selectors, before managers or a TOML runtime are available.
+    $config = Join-Path $TargetHome '.config/chezmoi/chezmoi.toml'
+    Assert-SafePath $config
+    if (-not [IO.File]::Exists($config)) { Stop-Deployment 'Incremental requires a previous bootstrap in TargetHome' }
+    $data = @{}
+    $inData = $false
+    foreach ($line in [IO.File]::ReadLines($config)) {
+        if ($line -match '^\s*\[') { $inData = $line -cmatch '^\s*\[data\]\s*$'; continue }
+        if (-not $inData -or $line -cnotmatch '^\s*(platform|role|arch|mirror|bundles|t9kJobs|agentSelection|withoutAgents|magpieEnabled|skipPixiCodex)\s*=\s*(.*?)\s*$') { continue }
+        $key = $Matches[1]; $value = $Matches[2]
+        if ($data.ContainsKey($key)) { Stop-Deployment "duplicate saved selector: $key" }
+        if ($key -eq 'bundles' -and $value -cmatch '^\[\s*(?:"[a-z-]+"(?:\s*,\s*"[a-z-]+")*)?\s*\]$') {
+            $data[$key] = $value -replace '[\[\]"\s]', ''
+        } elseif ($key -in @('t9kJobs','withoutAgents','magpieEnabled','skipPixiCodex') -and $value -cin @('true','false')) {
+            $data[$key] = ($value -eq 'true')
+        } elseif ($key -in @('platform','role','arch','mirror','agentSelection') -and $value -cmatch '^"([a-z0-9_-]+(?:,[a-z0-9_-]+)*)"$') {
+            $data[$key] = $Matches[1]
+        } else { Stop-Deployment "invalid saved selector: $key" }
+    }
+    if ($data['platform'] -cne 'windows' -or $data['arch'] -cne 'x86_64' -or $data['role'] -cnotin @('workstation', 'remote-compute') -or
+        $data['mirror'] -cnotin @('tuna', 'upstream') -or -not $data.ContainsKey('bundles') -or $data['t9kJobs'] -ne $false) {
+        Stop-Deployment 'Incremental requires valid Windows x86_64 deployment data'
+    }
+    if (-not $data.ContainsKey('agentSelection')) { $data.agentSelection = 'all' }
+    if (-not $data.ContainsKey('withoutAgents')) { $data.withoutAgents = $false }
+    if (-not $data.ContainsKey('skipPixiCodex')) { $data.skipPixiCodex = $false }
+    if (-not $data.ContainsKey('magpieEnabled')) { $data.magpieEnabled = $false }
+    $data.profile = "windows-$($data.role)"
+    return $data
+}
 function Get-Selection {
+    if ($Incremental) { return Read-IncrementalSelection }
     $selectedPlatform = Get-Input 'DOTFILES_PLATFORM' 'windows'
     $selectedRole = Get-Input 'DOTFILES_ROLE' 'workstation'
     $preset = Get-Input 'DOTFILES_PROFILE'
@@ -378,9 +443,7 @@ function Get-Selection {
     if ($mirror -notin @('tuna', 'upstream')) { Stop-Deployment 'invalid DOTFILES_MIRROR; use tuna or upstream' }
     return [ordered]@{ platform = 'windows'; role = $selectedRole; arch = 'x86_64'; profile = "windows-$selectedRole"; mirror = $mirror }
 }
-function Get-Agents {
-    $selection = Get-Input 'DOTFILES_AGENTS' 'all'
-    if ($script:EntryParameters.ContainsKey('Agents')) { $selection = $Agents }
+function Get-Agents([string]$selection) {
     $catalog = @(Get-AgentCatalog | Where-Object {
             ($_.selection -eq 'selectable' -or ($AgentUpdate -and $selection -ne 'all')) -and
             ($selection -ne 'all' -or $_.enabled -eq 'yes')
@@ -397,9 +460,7 @@ function Get-Agents {
     }
     return @($catalog | Where-Object { $_ -in $requested })
 }
-function Get-Bundles {
-    $selection = Get-Input 'DOTFILES_BUNDLES' 'none'
-    if ($script:EntryParameters.ContainsKey('Bundles')) { $selection = $Bundles }
+function Get-Bundles([string]$selection) {
     if ($selection -eq 'none') { return @() }
     if (-not $selection -or $selection -match '(^,|,$|,,)') { Stop-Deployment 'invalid bundle selection' }
     $requested = @($selection.Split(','))
@@ -421,14 +482,20 @@ function Get-MagpieSelection {
     $selector = Get-Input 'DOTFILES_MAGPIE' 'true'
     $enabled = $true
     $reason = ''
-    if ($selector -eq 'false' -or $NoMagpie) { $enabled = $false; $reason = 'the Magpie step is disabled' }
-    if ($ApplyOnly) { $enabled = $false; $reason = 'apply-only applies files without the Magpie CLI' }
+    if ($Starter -or $WithoutAgents -or $Area -or ($Incremental -and -not $selection.magpieEnabled)) {
+        $enabled = $false; $reason = 'this deployment does not select Magpie'
+    }
+    elseif ($selector -eq 'false' -or $NoMagpie) { $enabled = $false; $reason = 'the Magpie step is disabled' }
+    elseif ($ApplyOnly) { $enabled = $false; $reason = 'apply-only applies files without the Magpie CLI' }
     elseif ($AgentsOnly) { $enabled = $false; $reason = 'agents-only installs agents without the Magpie CLI' }
     elseif ($script:ReleaseUpdateScope) { $enabled = $false; $reason = 'a release update selects only the named manager components' }
     return [ordered]@{ enabled = $enabled; reason = $reason }
 }
 function Get-Packages {
     foreach ($row in (Read-Catalog 'deployment/common-tools.tsv')) {
+        if ($Starter -and $row.columns[0] -ne 'nodejs') { continue }
+        if (($WithoutAgents -or $SkipPixiCodex) -and $row.columns[0] -eq 'codex') { continue }
+        if ($WithoutAgents -and $row.columns.Count -gt 7 -and $row.columns[7] -eq 'yes') { continue }
         if ($row.columns.Count -gt 6 -and $row.columns[6]) {
             $commonEnabled = [string]$row.columns[6]
             if ($commonEnabled -notin @('yes', 'no')) { Stop-Deployment "invalid common catalog enabled switch '$commonEnabled'" }
@@ -454,10 +521,40 @@ function Get-BundlePackages {
 }
 
 $script:EntryParameters = $PSBoundParameters
+$previousSelectors = @{}
 try {
     if ($AgentUpdate) { $AgentsOnly = $true }
     if ($ApplyOnly -and $AgentsOnly) { Stop-Deployment 'ApplyOnly and AgentsOnly are mutually exclusive' }
-    $selection = Get-Selection
+    if ($Starter) {
+        $Starter = $Starter.ToLowerInvariant()
+        if ($Incremental -or $WithoutAgents -or $SkipPixiCodex -or $ApplyOnly -or $AgentsOnly -or $ReleaseUpdate -or
+            $PSBoundParameters.ContainsKey('Agents') -or $PSBoundParameters.ContainsKey('Bundles')) {
+            Stop-Deployment 'Starter cannot be combined with other deployment modes, Agents or Bundles'
+        }
+    }
+    if ($WithoutAgents -and ($AgentsOnly -or $ReleaseUpdate -or $PSBoundParameters.ContainsKey('Agents'))) {
+        Stop-Deployment 'WithoutAgents cannot be combined with Agents, AgentsOnly, AgentUpdate or ReleaseUpdate'
+    }
+    if ($SkipPixiCodex -and ($AgentsOnly -or $ReleaseUpdate)) {
+        Stop-Deployment 'SkipPixiCodex cannot be combined with agent or release updates'
+    }
+    if ($Incremental) {
+        foreach ($option in @('ProfilePreset', 'Class', 'Platform', 'Role', 'Arch', 'Bundles', 'ReleaseUpdate')) {
+            if ($PSBoundParameters.ContainsKey($option)) { Stop-Deployment "Incremental cannot be combined with $option" }
+        }
+        if ($AgentsOnly) { Stop-Deployment 'Incremental cannot be combined with AgentsOnly or AgentUpdate' }
+    }
+    if ($PSBoundParameters.ContainsKey('Area')) {
+        if ($Area -ceq 'ego-lite') {
+            if ($Starter -or $WithoutAgents -or $AgentsOnly -or $SkipPixiCodex -or $PSBoundParameters.ContainsKey('ReleaseUpdate') -or
+                $PSBoundParameters.ContainsKey('Bundles') -or $PSBoundParameters.ContainsKey('Agents')) {
+                Stop-Deployment 'Area ego-lite cannot be combined with Starter, WithoutAgents, SkipPixiCodex, agent or release updates, Bundles or Agents'
+            }
+        } elseif (-not $Area -or -not $Incremental -or $PSBoundParameters.ContainsKey('Agents')) {
+            Stop-Deployment 'Area requires Incremental and one configuration name without an agent selection'
+        }
+        $ApplyOnly = $true
+    }
     if (-not $TargetHome) { $TargetHome = Get-Input 'USERPROFILE' (Get-Input 'HOME') }
     if (-not $TargetHome -or -not [IO.Path]::IsPathRooted($TargetHome)) { Stop-Deployment 'TargetHome must be an absolute path' }
     $TargetHome = [IO.Path]::GetFullPath($TargetHome).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
@@ -474,6 +571,39 @@ try {
     # available before the plan reports it.
     . (Join-Path $Source 'deployment/windows-releases.ps1')
     . (Join-Path $Source 'deployment/windows.ps1')
+    if (-not $TargetHome -or $TargetHome -eq [IO.Path]::GetPathRoot($TargetHome).TrimEnd([IO.Path]::DirectorySeparatorChar) -or $TargetHome -eq $Source) { Stop-Deployment 'TargetHome cannot be the filesystem root or Source' }
+    if ($Incremental) {
+        Assert-ReleaseHome $TargetHome
+        Assert-SafePath (Join-Path $TargetHome '.config/chezmoi/chezmoistate.boltdb')
+    }
+    $selection = Get-Selection
+    if ($Incremental -and $selection.withoutAgents -and -not $PSBoundParameters.ContainsKey('Agents')) { $WithoutAgents = $true }
+    if ($Incremental -and $selection.skipPixiCodex) { $SkipPixiCodex = $true }
+    if ($Area -eq 'ego-lite' -and ($selection.role -ne 'workstation' -or $WithoutAgents)) {
+        Stop-Deployment 'Area ego-lite requires a Windows workstation with agents enabled'
+    }
+    $script:Deployment.starter = $Starter
+    if ($Starter -eq 'dot-mail') {
+        $script:Deployment.starter = 'codex'
+        $script:Deployment.transportEntry = 'node_modules/@openai/codex/bin/codex.js'
+    }
+    $script:Deployment.withoutAgents = [bool]$WithoutAgents
+    $script:Deployment.skipPixiCodex = [bool]$SkipPixiCodex
+    $script:Deployment.incremental = [bool]$Incremental
+    if ($Area) {
+        $rows = @(Read-Catalog 'deployment/areas.tsv' | Where-Object { $_.columns[0] -ceq $Area })
+        if ($rows.Count -ne 1 -or $rows[0].columns.Count -ne 3) { Stop-Deployment 'unknown or invalid deployment area' }
+        $script:Deployment.area = $Area
+        foreach ($relative in $rows[0].columns[1].Split(' ')) {
+            Assert-Relative $relative
+            if ($relative -ceq '.local/bin/dotfiles-ego-lite') { $relative += '.cmd' }
+            $path = Join-Path $TargetHome $relative
+            Assert-SafePath $path
+            $script:Deployment.paths += $path
+        }
+        if ($rows[0].columns[2]) { $script:Deployment.policies = $rows[0].columns[2].Split(' ') }
+    }
+    if ($Starter) { $script:Deployment.runtime = Get-StarterRuntime }
     $mirrorDefaults = Get-MirrorEnvironment $selection.mirror
     # The release policy is finite data. It is validated before the plan is
     # printed or anything is written, and the explicit update scope is
@@ -509,7 +639,8 @@ try {
     # only when those stages are selected: an unrelated missing or malformed
     # catalog cannot fail a manager update, and the plan cannot advertise
     # work the run does not do.
-    if (-not $releaseOnly) { Test-AgentCatalog }
+    $includeAgents = -not ($releaseOnly -or $WithoutAgents -or $Area)
+    if ($includeAgents) { Test-AgentCatalog }
     $magpie = Get-MagpieSelection
     # An opted-out or restricted run never installs the CLI, so it must not
     # need the release catalog either. A full run still reads the one pin the
@@ -517,23 +648,34 @@ try {
     $magpiePin = $null
     if ($magpie.enabled) { $magpiePin = Get-MagpiePin }
     $selectedAgents = @()
-    if (-not $releaseOnly) {
-        $selectedAgents = @(Get-Agents)
-        if ($AgentUpdate -and $selectedAgents.Count -gt 0) {
+    $agentSelection = 'none'
+    if ($includeAgents -and -not $script:Deployment.transportEntry) {
+        $agentSelection = if ($Starter) { $Starter } elseif ($PSBoundParameters.ContainsKey('Agents')) { $Agents }
+                          elseif ($Incremental) { $selection.agentSelection } else { Get-Input 'DOTFILES_AGENTS' 'all' }
+        $selectedAgents = @(Get-Agents $agentSelection)
+        $agentSelection = if ($agentSelection -in @('all','none')) { $agentSelection.ToLowerInvariant() } else { $selectedAgents -join ',' }
+        if (($AgentUpdate -or $Starter) -and $selectedAgents.Count -gt 0) {
             $script:TargetedUpdate = $true
             $script:TargetedPolicies = @(Read-Catalog 'deployment/client-settings/agent-policies.tsv' |
                 Where-Object { $_.columns[0] -in $selectedAgents } |
                 ForEach-Object { $_.columns[1].Split(' ') })
+            if ($Starter -and -not $script:TargetedPolicies.Count) { Stop-Deployment "missing starter settings for $Starter" }
         }
     }
     $selectedBundles = @(); $packages = @(); $bundlePackages = @()
     if (-not $releaseOnly) {
-        $selectedBundles = @(Get-Bundles)
-        $packages = @(Get-Packages)
-        $bundlePackages = @(Get-BundlePackages)
+        if (-not $Starter) {
+            $bundleSelection = if ($PSBoundParameters.ContainsKey('Bundles')) { $Bundles }
+                               elseif ($Incremental) { if ($selection.bundles) { $selection.bundles } else { 'none' } }
+                               elseif ($Area -eq 'ego-lite') { 'none' }
+                               else { Get-Input 'DOTFILES_BUNDLES' 'none' }
+            $selectedBundles = @(Get-Bundles $bundleSelection)
+            if (-not $Area) { $bundlePackages = @(Get-BundlePackages) }
+        }
+        if (-not $Area -and (-not $Starter -or $script:Deployment.runtime.needNode)) { $packages = @(Get-Packages) }
     }
     $exceptions = @()
-    if (-not $releaseOnly) {
+    if (-not $releaseOnly -and -not $Area) {
         $rawExceptions = @([IO.File]::ReadAllText((Join-Path $Source 'deployment/windows-assets.json')) | ConvertFrom-Json)
         $exceptionRecords = New-Object System.Collections.ArrayList
         $pendingAssetRecords = New-Object System.Collections.Stack
@@ -545,6 +687,15 @@ try {
             } else { [void]$exceptionRecords.Add($candidate) }
         }
         $exceptions = @($exceptionRecords.ToArray())
+        if ($Starter) {
+            $exceptions = @($exceptions | Where-Object {
+                ($_.name -eq 'bun' -and (-not $Plan -or $script:Deployment.runtime.needBun)) -or
+                ($_.name -eq 'git-bash' -and $script:Deployment.runtime.needBash)
+            })
+            foreach ($asset in $exceptions) {
+                if ($asset.name -eq 'bun') { $asset.target = '.local/share/dotfiles/starter/bin/bun.exe' }
+            }
+        }
     }
     $roots = [ordered]@{
         config = Join-Path $TargetHome '.config'; data = Join-Path $TargetHome '.local/share'
@@ -554,10 +705,17 @@ try {
         appData = Join-Path $TargetHome 'AppData/Roaming'; localAppData = Join-Path $TargetHome 'AppData/Local'
     }
     $agentPackages = @(); $tools = @('pixi', 'chezmoi', 'rustup', 'bun', 'bunx', 'atuin', 'hx', 'jq', 'bash', 'sh')
+    if ($Area) { $tools = @('chezmoi') }
+    if ($Starter) {
+        $tools = @('bun', 'node')
+        if ($script:TargetedUpdate) { $tools = @('chezmoi') + $tools }
+        if ($script:Deployment.runtime.needNode) { $tools += 'pixi' }
+        if ($Starter -eq 'pi') { $tools += 'bash' }
+    }
     foreach ($package in $packages) { $tools += @($package.exposed.Keys) }
     foreach ($package in $bundlePackages) { $tools += @($package.exposed.Keys) }
     $agentCatalog = @()
-    if (-not $releaseOnly) { $agentCatalog = @(Get-AgentCatalog) }
+    if ($includeAgents) { $agentCatalog = @(Get-AgentCatalog) }
     foreach ($agent in @($agentCatalog | ForEach-Object { $_.agent } | Select-Object -Unique)) {
         $records = @($agentCatalog | Where-Object { $_.agent -eq $agent })
         if (-not (Test-AgentSelected $records[0])) { continue }
@@ -566,11 +724,15 @@ try {
         $row = $viable[0]
         $ownedRecords = @($records | Where-Object { $_.provider -in @('bun', 'native') })
         $owned = $ownedRecords[0]
-        $tools += $row.commands.Split(',')
         $entry = [ordered]@{
             name = $agent; provider = $row.provider; policy = $row.policy; version = $row.version
             commands = @($row.commands.Split(',')); herdr = $(if ($row.herdr -eq '-') { $null } else { $row.herdr })
         }
+        if ($script:Deployment.transportEntry) {
+            $entry.commands = @()
+            $entry.herdr = $null
+            $entry['entry'] = ".bun/managed/$agent/$($script:Deployment.transportEntry)"
+        } else { $tools += $entry.commands }
         # The entry describes the provider the plan selects. Its own record
         # decides the fields.
         Set-AgentProviderFields $entry $row
@@ -606,9 +768,8 @@ try {
     $actions = @($steps.Keys)
     if ($script:ReleaseUpdateScope) {
         $actions = @('install-managers')
-    } elseif ($ApplyOnly) { $actions = @('apply-source') }
+    } elseif ($ApplyOnly -and -not $Area) { $actions = @('apply-source') }
     elseif ($AgentsOnly -and -not $script:TargetedUpdate) { $actions = @('apply-source', 'install-agents') }
-    if (-not $TargetHome -or $TargetHome -eq [IO.Path]::GetPathRoot($TargetHome).TrimEnd([IO.Path]::DirectorySeparatorChar) -or $TargetHome -eq $Source) { Stop-Deployment 'TargetHome cannot be the filesystem root or Source' }
     if ($Plan) {
         # The plan reports the accepted identity of each migrated component and
         # never resolves a provider. It builds its answer here because a plan
@@ -622,6 +783,11 @@ try {
         # that reads the same file succeeds.
         $plannedComponents = @()
         foreach ($component in $script:ManagedReleaseComponents) {
+            if ($script:Deployment.transportEntry -and $component -eq 'chezmoi') { continue }
+            if (($Area -or $Starter) -and $component -ne 'chezmoi') {
+                if ($Area -or ($component -eq 'pixi' -and -not $script:Deployment.runtime.needNode) -or
+                    ($component -eq 'git-bash' -and -not $script:Deployment.runtime.needBash)) { continue }
+            }
             if ($script:ReleaseUpdateScope) {
                 if (-not (Test-ReleaseUpdateScoped $component $script:ReleaseUpdateScope)) { continue }
             }
@@ -675,7 +841,15 @@ try {
                 gatewayReason = 'the Windows adapter installs the CLI; it does not wire the model gateway, the providers, or the clients'
                 reason = $magpie.reason
             }
-            settings = [ordered]@{ mode = 'copy'; primaryShell = 'nu'; secondaryShells = @('git-bash'); systemChanges = $false; loginShellChanges = $false }
+            settings = [ordered]@{
+                mode = 'copy'; primaryShell = 'nu'; secondaryShells = @('git-bash', 'powershell', 'pwsh', 'cmd')
+                systemChanges = $false; loginShellChanges = $false
+            }
+        }
+        if ($Area -or $Starter -or $Incremental -or $WithoutAgents -or $SkipPixiCodex) {
+            $result['starter'] = $Starter; $result['incremental'] = [bool]$Incremental
+            $result['area'] = $Area; $result['withoutAgents'] = [bool]$WithoutAgents
+            $result['skipPixiCodex'] = [bool]$SkipPixiCodex
         }
         $result | ConvertTo-Json -Depth 12
         exit 0
@@ -684,6 +858,9 @@ try {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and -not $EntryParameters.ContainsKey('TargetHome')) { Stop-Deployment 'foreign rendering requires an explicitly isolated TargetHome' }
     $script:InitialPath = $env:PATH
     $script:Step = 'validate-state'
+    if ($steps.Contains('apply-source')) {
+        . (Join-Path $Source 'deployment/windows-starship.ps1')
+    }
     if ($script:ReleaseUpdateScope) {
         # A manager-scoped update validates only the manager and receipt paths
         # it can write. Unrelated device state is not this run's guard, so an
@@ -697,6 +874,18 @@ try {
     # released by the finally block and by process exit if the run is killed.
     $script:ReleaseLease = Enter-ReleaseLease $TargetHome
     Set-EnvironmentRoots
+    $renderSelectors = @{
+        DOTFILES_AGENT_SELECTION = $agentSelection
+        DOTFILES_STARTER = [int]($Starter -or $Area -eq 'ego-lite')
+        DOTFILES_WITHOUT_AGENTS = [int][bool]$WithoutAgents
+        DOTFILES_SKIP_PIXI_CODEX = [int][bool]$SkipPixiCodex
+        DOTFILES_MAGPIE_ENABLED = [int][bool]$magpie.enabled
+    }
+    if ($Area -eq 'ego-lite') { $renderSelectors['DOTFILES_BUNDLES'] = 'desktop' }
+    foreach ($name in $renderSelectors.Keys) {
+        $previousSelectors[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $renderSelectors[$name], 'Process')
+    }
     $script:Step = 'prepare-state'
     Initialize-DeploymentState -ReleaseOnly:([bool]$script:ReleaseUpdateScope)
     foreach ($stepName in $steps.Keys) {
@@ -704,7 +893,14 @@ try {
         if ($env:DOTFILES_STEP_TRACE -eq '1') { [Console]::Error.WriteLine("dotfiles: step $stepName started") }
         & ($steps[$stepName])
     }
-    if ($script:TargetedUpdate) {
+    if ($script:Deployment.transportEntry) {
+        [Console]::Out.WriteLine("dotfiles: installed Dot mail transport at $($agentPackages[0].entry)")
+    } elseif ($Starter) {
+        $launcher = (Join-Path $TargetHome ".local/bin/$Starter.cmd").Replace("'", "''")
+        [Console]::Out.WriteLine("dotfiles: installed and configured $Starter. Launch with & '$launcher'")
+    } elseif ($Area) {
+        [Console]::Out.WriteLine("dotfiles: refreshed $Area for $($selection.profile) in $TargetHome")
+    } elseif ($script:TargetedUpdate) {
         [Console]::Out.WriteLine("dotfiles: reconciled $($selectedAgents -join ' ') and dependencies; skipped shared source and unselected client settings")
     } elseif ($script:ReleaseUpdateScope) {
         [Console]::Out.WriteLine("dotfiles: updated managed releases ($script:ReleaseUpdateScope); skipped unrelated stages")
@@ -720,6 +916,9 @@ try {
     [Console]::Error.WriteLine("dotfiles: step $script:Step failed (exit $script:FailureCode)")
     exit $script:FailureCode
 } finally {
+    foreach ($name in $previousSelectors.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previousSelectors[$name], 'Process')
+    }
     if (Get-Variable -Name ReleaseLease -Scope Script -ErrorAction SilentlyContinue) {
         if ($script:ReleaseLease) {
             $script:ReleaseLease.Dispose()

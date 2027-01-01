@@ -13,6 +13,7 @@ selects. The deployment installs it and teaches the managed agents to use it.
 | Agent guidance | `deployment/skills.tsv` | shared `worktrunk` skill and opt-in `wt-switch-create` |
 | Bash/Zsh integration | `dot_bashrc`, `dot_zshrc` | the managed binary's `wt config shell init bash|zsh` |
 | Nushell integration | `dot_local/bin/executable_dotfiles-shell-prepare` | generated `wt.nu` in the vendor autoload directory |
+| Archive before cleanup | [dotfiles-wt-archive](../dot_local/bin/executable_dotfiles-wt-archive) | Blocking `pre-remove` hook in the managed Unix shell environment |
 | Client plugins | `deployment/agents.sh` | `wt config plugins <client> install` for the installed clients |
 
 Bash and Zsh use Worktrunk's detector-recognized `command wt config shell init`
@@ -50,8 +51,8 @@ its Worktrunk commands on native Windows.
 
 The worktrunk user configuration (`~/.config/worktrunk/config.toml`), the
 per-client plugin files, the Claude Code statusline, and the worktrees
-themselves belong to the device. The deployment does not manage them and does
-not remove them.
+themselves belong to the device. Bootstrap never removes a worktree or
+edits the Worktrunk configuration.
 
 ```bash
 wt config show      # configuration, shell integration, and plugin state
@@ -64,6 +65,63 @@ user sees:
 ```bash
 wt config plugins claude install-statusline
 ```
+
+## Archive and clean up a merged task
+
+Open a new managed Bash, Zsh, or Nushell on Linux, WSL, or macOS.
+Run these commands in the target checkout. Replace `main` with the target
+branch and `feature/search` with the branch you want to merge. The example
+requires a committed change that can fast-forward the target.
+
+```bash
+wt list
+wt hook pre-remove --dry-run
+wt merge main --branch feature/search --no-commit --no-rebase
+git tag --list 'archive/*'
+wt list
+```
+
+Check for `user:dotfiles-archive` and the `dotfiles-wt-archive` command
+in the preview before merging. The shell supplies
+`WORKTRUNK_PRE_REMOVE__DOTFILES_ARCHIVE` alongside other named hooks.
+Worktrunk updates the target first. Before it removes the source, the
+hook checks that the source tip is in the target's history, rejects local
+changes and ignored files, and verifies a local `archive/<worktree-name>`
+tag at that tip. If the directory name is invalid in a Git tag, the hook
+uses the branch name. It reuses a matching tag and stops on a conflict.
+No tag is pushed. Use `git show archive/<worktree-name>` to inspect it.
+
+The shell preserves a device override, including an existing hook named
+`dotfiles-archive`. Worktrunk would replace a string or list of commands
+with the new named hook. The shell therefore skips the addition for those
+configurations. Checking an existing config file requires Python 3.11 or
+newer. If the file cannot be parsed, the shell leaves the hooks alone.
+Use a named `[pre-remove]` table to run both hooks, then open a new shell.
+If the preview lacks the archive command, merge with `--no-remove` and
+run the helper from the source before removing it. For example, replace
+`../search` with the source path shown by `wt list`.
+
+```bash
+wt merge main --branch feature/search --no-commit --no-rebase --no-remove &&
+    (cd ../search && "$HOME/.local/bin/dotfiles-wt-archive" main) &&
+    wt remove --foreground feature/search
+```
+
+If cleanup stops, the merge may already have succeeded. Review
+`git status --ignored` in the source. Preserve any files you need.
+For retries and GitHub merges, first confirm that the local target
+contains the task commit. Preview the hook again. If it is missing,
+run the helper in the source as shown above and stop on failure.
+From the target run `wt remove --foreground feature/search`. This still
+runs your other device hooks. Squash or rebase merges on GitHub can
+leave a different commit, so the hook keeps the source for review.
+
+Only the selected worktree is removed. There is no background sweep.
+Merging from the source can leave an empty directory briefly while the
+shell changes to the target. Check `wt list` to confirm removal.
+Use `--no-remove` to keep a worktree through a merge. Direct Git commands
+and `--no-hooks` skip the archive. Avoid `wt step prune` for unattended
+cleanup because it can select unrelated worktrees and branches.
 
 ## Agent handoff
 

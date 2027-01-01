@@ -670,6 +670,58 @@ deactivate
                 self.assertTrue(result.stderr.startswith("dotfiles:"), result.stderr)
                 self.assertFalse(self.home.exists())
 
+    def test_orca_preferences_follow_native_desktops_only(self):
+        chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
+        if not chezmoi:
+            self.skipTest("requires Chezmoi")
+        env = dict(self.env, DOTFILES_CHEZMOI_BIN=chezmoi)
+        for platform, role, bundles, server, desktop in (
+            ("linux", "workstation", "desktop", False, True),
+            ("macos", "workstation", "desktop", False, True),
+            ("linux", "workstation", "desktop", True, False),
+            ("linux", "remote-compute", "desktop", False, False),
+            ("wsl", "workstation", "desktop", False, False),
+            ("linux", "workstation", "none", False, False),
+        ):
+            with self.subTest(platform=platform, role=role, bundles=bundles, server=server):
+                self.home = self.root / f"{platform}-{role}-{bundles}-{server}"
+                if server:
+                    cli = self.home / ".local/share/dotfiles/orca/current/bin/orca-ide"
+                    cli.parent.mkdir(parents=True)
+                    cli.write_bytes(b"server only")
+                args = ("--apply-only", "--platform", platform, "--role", role,
+                        "--arch", "aarch64" if platform == "macos" else "x86_64",
+                        "--bundles", bundles, "--agents", "none")
+                result = self.deploy(*args, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.home / "AppData").exists())
+                self.assertFalse((self.home / ".config/dotfiles/windows-terminal-env.ps1").exists())
+                path = self.home / ".orca/settings.json"
+                baseline = self.home / ".local/state/dotfiles/client-settings/orca-settings.json"
+                self.assertEqual(path.is_file(), desktop)
+                self.assertEqual(baseline.is_file(), desktop)
+                if server:
+                    self.assertEqual(cli.read_bytes(), b"server only")
+                if desktop:
+                    managed = path.read_bytes()
+                    self.assertEqual(json.loads(managed), {"terminal.darkTheme": "Catppuccin Mocha",
+                                                          "terminal.separateLightTheme": False})
+                    old = b'{\n  "terminal.darkTheme": "Old",\n  "terminal.lightTheme": "Old"\n}'
+                    path.write_bytes(old)
+                    baseline.write_bytes(old)
+                    result = self.deploy(*args, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(path.read_bytes(), managed)
+                    bindings = self.home / ".orca/keybindings.json"
+                    bindings.write_bytes(b'{"custom": true}')
+                    custom = b'{\n  // device override\n  "terminal.darkTheme": "Nord",\n}\n'
+                    path.write_bytes(custom)
+                    result = self.deploy(*args, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(path.read_bytes(), custom)
+                    self.assertEqual(bindings.read_bytes(), b'{"custom": true}')
+                    self.assertEqual(baseline.read_bytes(), managed)
+
     def test_apply_uses_working_source_in_copy_mode_and_is_idempotent(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
         if not chezmoi:
@@ -904,7 +956,8 @@ deactivate
         self.assertEqual(list(self.original_home.iterdir()), [])
 
     def test_privileged_options_reject_a_simulated_home_before_writing(self):
-        result = self.deploy("--platform", "linux", "--system-config", "--login-shell")
+        # A forced Linux target on WSL exercises the foreign-platform guard instead.
+        result = self.deploy("--system-config", "--login-shell")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot target a simulated or different home", result.stderr)
         self.assertNotIn("forbidden external command", result.stderr)

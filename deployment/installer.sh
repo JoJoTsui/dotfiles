@@ -316,6 +316,11 @@ installer_retire_common_launchers() {
         done
         IFS=$saved_ifs
     done < "$DEPLOY_SOURCE/deployment/common-tools.tsv"
+    # Mihomo is installed by the common stage outside the Pixi catalog, so its
+    # owned launcher is not retired with stale catalog commands.
+    if [ "$DEPLOY_PLATFORM" != windows ]; then
+        exposed="$exposed mihomo "
+    fi
     for candidate in "$HOME/.local/bin"/*; do
         [ -f "$candidate" ] && [ ! -L "$candidate" ] || continue
         command=${candidate##*/}
@@ -339,7 +344,7 @@ installer_expose_common() {
     fi
     while IFS=$'|\r' read -r environment specifications mappings targets t9k bundle enabled agent_tool; do
         case "$environment" in ''|\#*) continue ;; esac
-        common_row_enabled "$enabled" || continue
+        common_row_enabled "$enabled" "$environment" "$agent_tool" || continue
         if [ "$scope" = agent-tools ] && [ "$agent_tool" != yes ]; then continue; fi
         common_t9k_excluded "$t9k" && continue
         common_optional_selected "$bundle" || continue
@@ -390,7 +395,12 @@ install_installer_tools() {
     while IFS=$'|\r' read -r name installer kind package minimum bundle platforms; do
         case "$name" in ''|\#*) continue ;; esac
         installer_selected "$bundle" || continue
-        if [ "$bundle" = common ] && ! common_environment_enabled "$name"; then continue; fi
+        if [ "$bundle" = common ] && ! common_environment_enabled "$name"; then
+            if "${DEPLOY_WITHOUT_AGENTS:-false}" && [ -f "$state" ]; then
+                awk -F'|' -v name="$name" '$1 == name' "$state" >> "$staged"
+            fi
+            continue
+        fi
         installer_tool_matches "$platforms" || continue
         # A device override raises the floor the device accepts.
         override_lookup cli "$name" override

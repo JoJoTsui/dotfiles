@@ -26,6 +26,74 @@ against the selected home, including caches and client overrides.
 Account activation, history import and indexing require separate decisions.
 Use `DOTFILES_CHEZMOI_BIN` to supply a known executable for an isolated check.
 
+## Deployment scope
+
+Use the [setup examples](NEW_HOST_SETUP.md#start-with-one-client) for both
+adapters. The public scripts can run without an AI client or a provider
+session. Each resolves the same [stages](../deployment/stages.tsv).
+
+- `--starter pi` or `--starter opencode` selects one client, its runtime
+  prerequisites and owned settings. It uses temporary Chezmoi data and
+  keeps any existing device profile. The starter has no shared payload stage.
+- Windows `-Starter dot-mail` prepares Node, Bun and the frozen
+  `@openai/codex` package for the [collaboration command](COLLABORATION_HOST.md).
+  Its plan lists the package entry with no clients or public commands.
+  It skips Chezmoi, client settings, launchers and agent receipts.
+- `--without-agents` excludes agents from a full or file-only run. The
+  source ignores agent files, the settings merger skips their targets and
+  no skill inventory is pruned. The common manifest excludes Codex and
+  `agent-tool=yes` rows. Pixi updates the selected environments by name so
+  unrelated entries in the device registry survive without being solved.
+- `--skip-pixi-codex` omits the parallel Codex environment from the
+  common package plan and updates only selected environments. The
+  provider catalog and client settings still follow the agent selection.
+- `--incremental` reads the generated `[data]` fields in
+  `~/.config/chezmoi/chezmoi.toml` before installing anything. It reuses
+  platform, role, architecture, mirror, T9K mode, bundles, agent policy
+  and the saved `skipPixiCodex` choice.
+  It leaves the file intact and applies the current source. Older profiles
+  without agent policy use the enabled client defaults with Magpie off.
+  Review the plan or use `--without-agents` on such devices.
+- `--incremental --area NAME` limits Chezmoi to the relative paths in
+  [areas.tsv](../deployment/areas.tsv) and applies only the listed merge
+  policies. Yazi also publishes its owned preview and theme files under
+  AppData on Windows. A missing profile, invalid selection or unknown
+  area stops the run before installation.
+- [Ego Lite](EGO_LITE.md) supports a standalone `--area ego-lite` or
+  `-Area ego-lite` on Windows and macOS workstations. Use it with or without
+  an existing profile. The `skills` stage condition selects the pinned
+  companion alone for this area. The copier preserves other inventory
+  entries and skips quarantine and pruning. Temporary desktop data renders
+  the native launcher, two Python modules and create-only settings. An
+  incremental run also checks the saved role and agent policy.
+
+The [collaboration installers](COLLABORATION_HOST.md) require their own
+explicit command. Neither full nor incremental bootstrap selects the GUIs,
+local bot files or account pairing. The Windows `bind` action requires
+interactive confirmation. The Mac command prepares a second Dot computer
+and leaves the Feishu listener on Windows. Collaboration calls the Ego
+Lite area before pairing. Only `--with-ego-lite` or `--only ego-lite` invokes
+its installer. Windows uses `-WithEgoLite` and `-Only ego-lite`.
+
+The [single-app commands](COLLABORATION_HOST.md#set-up-one-app) reuse
+the signed-in account guard. `--only dot` checks the desktop app and leaves
+computer access to the user. Only `--only tailscale` with `install` can add
+the VPN client through an operating system package manager. Windows uses
+`-Only dot` and `-Only tailscale`. The adapters do not change package
+sources or enroll a device. Plans are offline and status never installs.
+
+Windows x64 also supports [`-Only lark-cli`](COLLABORATION_HOST.md#prepare-lark-cli).
+It verifies the native executable or installs the pinned release in the
+signed-in user's local bin directory. The regular collaboration install
+skips it. The user configures and authorizes Lark separately. Neither
+the installer nor the read commands start an event listener.
+
+Use `--agents` or `--without-agents` on an incremental run to change agent
+selection for that invocation. Choose one. A full source initialization
+saves the next default. Profile and bundle changes require that full setup.
+Account and system changes stay separate. See the
+[isolated command tests](../tests/test_bootstrap_modes.py).
+
 ## Verified releases and the installation record
 
 Use the [release policy](../deployment/releases.tsv) and the

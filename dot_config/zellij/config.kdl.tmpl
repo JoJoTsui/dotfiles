@@ -1,3 +1,5 @@
+{{- $developer := has "developer" (get . "bundles" | default list) -}}
+{{- if $developer -}}
 keybinds clear-defaults=true {
     locked {
         bind "Ctrl g" { SwitchToMode "normal"; }
@@ -267,6 +269,7 @@ load_plugins {
 // 
 // simplified_ui true
  
+{{- end }}
 // Choose the theme that is specified in the themes section.
 // Default: default
 // 
@@ -298,6 +301,7 @@ terminal {
     }
 }
  
+{{- if $developer }}
 // Choose the base input mode of zellij.
 // Default: normal
 // 
@@ -462,3 +466,4 @@ default_shell "{{ .chezmoi.homeDir }}/.local/bin/nu-login"
 // Default: true (if the host terminal supports it)
 // 
 // support_kitty_keyboard_protocol false
+{{- end }}

@@ -143,7 +143,10 @@ class ContractRecordTests(unittest.TestCase):
             seen.add(stage)
 
     def test_every_record_names_a_known_platform_fact_and_network_class(self):
-        facts = {"source", "agents", "full", "update", "gateway", "proxy", "system", "login"}
+        facts = {
+            "source", "agents", "full", "update", "gateway", "proxy", "system", "login",
+            "starter", "targeted", "payload", "area", "skills",
+        }
         for fields in self.records():
             stage, platforms, requires, network = fields[0], fields[2], fields[3], fields[4]
             self.assertIn(platforms, {"all", "unix", "windows"}, stage)

@@ -20,7 +20,7 @@ CAVEMAN_GROUP = (
 )
 DEFAULT_WORKFLOWS = (
     "bro", "code-review", "diagnosing-bugs", "domain-modeling", "fast-anything",
-    "grilling", "migration", "poteto-help", "poteto-mode", "safe-refactor",
+    "gh", "grilling", "migration", "poteto-help", "poteto-mode", "safe-refactor",
 )
 ACADEMIC_SUITE = {
     "academic-paper", "academic-paper-reviewer", "deep-research", "sr-screener",
@@ -34,8 +34,8 @@ OPTIONAL_WORKFLOWS = (
     "investigate-first", "wait-what",
 )
 DESIGN_GROUP = ("baoyu-diagram", "baoyu-slide-deck", "guizang-ppt-skill", "impeccable")
-LARK_DOCS = ("lark-base", "lark-doc", "lark-drive", "lark-markdown",
-             "lark-shared", "lark-sheets", "lark-whiteboard", "lark-wiki")
+DEFAULT_LARK = ("lark-base", "lark-doc", "lark-drive", "lark-im", "lark-markdown",
+                "lark-shared", "lark-sheets", "lark-whiteboard", "lark-wiki")
 MANAGED_ROOTS = (".agents/skills", ".claude/skills", ".minimax/skills")
 
 
@@ -182,6 +182,8 @@ console.log(JSON.stringify({ok: true}));
                 self.assertRegex(pins[name][3], r"^[a-f0-9]{40}$")
 
     def test_fast_anything_skill_pairs_with_the_bun_cli(self):
+        from deployment.update_versions import parse_bun_lock
+
         # The skill and its CLI ship together: the skill is automatic, and
         # the provider catalog installs the CLI from a frozen Bun project on
         # every run (selection=always, like CodeGraph), never through npm.
@@ -192,13 +194,14 @@ console.log(JSON.stringify({ok: true}));
                 fields = line.split("|")
                 rows[fields[0]] = fields
         row = rows["fast-anything"]
-        self.assertEqual(row[1:7], ["bun", "@el4cteo/fast-anything", "-", "1.8.1", "exact", "fast-anything"])
-        self.assertEqual(row[9], "always")
+        package = "@el4cteo/fast-anything"
         project = SOURCE / "deployment/agents/fast-anything"
-        self.assertTrue((project / "package.json").is_file())
-        self.assertIn('"@el4cteo/fast-anything": "1.8.1"',
-                      (project / "package.json").read_text())
-        self.assertIn("@el4cteo/fast-anything@1.8.1", (project / "bun.lock").read_text())
+        manifest = json.loads((project / "package.json").read_text(encoding="utf-8"))
+        version = manifest["dependencies"][package]
+        self.assertEqual(row[1:7], ["bun", package, "-", version, "exact", "fast-anything"])
+        self.assertEqual(row[9], "always")
+        lock = parse_bun_lock(project / "bun.lock")
+        self.assertEqual(lock["packages"][package][0], f"{package}@{version}")
 
     def test_setup_pstack_reports_the_magpie_mapping(self):
         overlay = SOURCE / "deployment/skill-overlays/setup-pstack/SKILL.md"
@@ -261,19 +264,19 @@ console.log(JSON.stringify({ok: true}));
         self.assertIn("disable-model-invocation: true", metadata)
         self.assertIn("unknown` over `any`", text)
 
-    def test_the_design_skills_and_lark_doc_cluster_are_automatic(self):
+    def test_design_skills_and_lark_documents_and_messaging_are_automatic(self):
         selections = catalog_selections()
         for name in DESIGN_GROUP:
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
-        for name in LARK_DOCS:
+        for name in DEFAULT_LARK:
             with self.subTest(name=name):
                 self.assertEqual(selections[name], "auto")
         lark = [name for name, selection in selections.items() if selection == "lark"]
         self.assertTrue(lark)
         for name in lark:
             self.assertTrue(name.startswith("lark-"), name)
-            self.assertNotIn(name, LARK_DOCS)
+            self.assertNotIn(name, DEFAULT_LARK)
 
     def test_openapi_explorer_is_optional_and_daily_skills_stay_automatic(self):
         selections = catalog_selections()
@@ -346,7 +349,7 @@ class SkillSelectionTests(unittest.TestCase):
         shutil.copytree(STATIC_LIBRARY, self.library)
         # Tagged representatives plus every optional workflow make selection
         # and pruning observable without fetching upstream resources.
-        for name in ("caveman-review", "impeccable", "lark-openapi-explorer",
+        for name in ("caveman-review", "impeccable", "lark-im", "lark-openapi-explorer",
                      "worktrunk", "academic-pipeline", *DEFAULT_WORKFLOWS, *OPTIONAL_WORKFLOWS,
                      *sorted(ACADEMIC_SUITE)):
             skill = self.library / name
@@ -396,6 +399,14 @@ class SkillSelectionTests(unittest.TestCase):
         self.assertNotIn("caveman-review", self.managed_names())
         for root in MANAGED_ROOTS:
             self.assertEqual(ACADEMIC_SUITE & self.managed_names(root), set(), root)
+            self.assertIn("gh", self.managed_names(root))
+            self.assertIn("lark-im", self.managed_names(root))
+            self.assertIn(("lark-im", root), self.inventory())
+        instructions = (self.home / ".agents/AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("jojotsui", instructions)
+        self.assertIn("lark-im", instructions)
+        guide = (self.home / ".agents/COLLABORATION.md").read_text(encoding="utf-8")
+        self.assertIn("deployment/orca/outbound.mjs", guide)
         for name in ("tdd", "show-me", "humanizer", "humanizer-zh", "implement-spec",
                      "impeccable"):
             self.assertIn(name, self.managed_names())
@@ -601,4 +612,5 @@ class SkillSelectionTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(SOURCE))
     unittest.main()

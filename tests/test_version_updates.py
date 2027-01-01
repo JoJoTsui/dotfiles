@@ -2,7 +2,6 @@
 import json
 import os
 import shutil
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -67,10 +66,10 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertEqual(counts["agents"], len(agent_pins()))
         self.assertEqual(counts["nativeAgents"], len(native_agent_pins()))
         self.assertEqual(counts["agents"], len(list((SOURCE / "deployment/agents").glob("*/bun.lock"))))
-        self.assertEqual(counts["commonEnvironments"], 70)
-        self.assertEqual(counts["commonPins"], 71)
-        self.assertEqual(counts["bundlePins"], 46)
-        self.assertEqual(counts["windowsAssets"], 8)
+        self.assertEqual(counts["commonEnvironments"], 77)
+        self.assertEqual(counts["commonPins"], 78)
+        self.assertEqual(counts["bundlePins"], 44)
+        self.assertEqual(counts["windowsAssets"], 9)
         self.assertEqual(common_versions(SOURCE)["codex"], agent_rows(SOURCE)["codex"]["version"])
 
     def test_node_engine_ranges_cover_supported_npm_forms_and_reject_unknown_syntax(self):
@@ -131,43 +130,53 @@ class VersionUpdateTests(unittest.TestCase):
                     "--override-data", json.dumps({"platform": platform, "role": "workstation",
                                                      "arch": "aarch64", "bundles": []}),
                     "execute-template", template,
-                ], env={"HOME": str(self.root / "original"), "PATH": os.defpath},
+                ], env={"HOME": str(self.root / "original"), "USERPROFILE": str(self.root / "original"),
+                        "PATH": os.defpath},
                     capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["atuinVersion"], "99.1.0")
         self.assertEqual(importer.read_bytes(), before)
 
+    def run_bun(self, command, **kwargs):
+        if command[1:] == ["--version"]:
+            return subprocess.CompletedProcess(command, 0, stdout=common_versions(self.root)["bun"])
+        self.assertEqual(command[1], "install")
+        env = kwargs["env"]
+        self.assertEqual(env.get("SYSTEMROOT"), os.environ.get("SYSTEMROOT"))
+        self.assertNotEqual(env["BUN_INSTALL_CACHE_DIR"], os.environ.get("BUN_INSTALL_CACHE_DIR"))
+        project = Path(command[command.index("--cwd") + 1])
+        manifest = json.loads((project / "package.json").read_text(encoding="utf-8"))
+        path = project / "bun.lock"
+        self.assertFalse(path.exists())
+        package, version = next(iter(manifest["dependencies"].items()))
+        lock = {
+            "lockfileVersion": 1,
+            "workspaces": {"": {"dependencies": manifest["dependencies"]}},
+            "packages": {package: [f"{package}@{version}", "", {}]},
+        }
+        path.write_text(json.dumps(lock) + "\n", encoding="utf-8", newline="\n")
+        return subprocess.CompletedProcess(command, 0)
+
+    @patch.dict(os.environ, SYSTEMROOT=r"C:\Windows", BUN_INSTALL_CACHE_DIR="device-cache")
     def test_agent_refresh_updates_catalog_manifest_and_lock_using_isolated_bun(self):
         name = "pi"
         providers_before = self.provider_records()
-        current = common_versions(self.root)["bun"]
         package = agent_rows(self.root)[name]["package"]
-        fake_bun = Path(self.temporary.name) / "bun"
-        fake_bun.write_text(
-            "#!/bin/sh\n"
-            "exec " + shlex.quote(sys.executable) + " - \"$@\" <<'PY'\n"
-            "import json, pathlib, re, sys\n"
-            "if sys.argv[1] == '--version': print(" + repr(current) + "); raise SystemExit(0)\n"
-            "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
-            "manifest = json.loads((project / 'package.json').read_text())\n"
-            "path = project / 'bun.lock'\n"
-            "if path.exists(): raise SystemExit(92)\n"
-            "package, version = next(iter(manifest['dependencies'].items()))\n"
-            "lock = {'lockfileVersion': 1, 'workspaces': {'': {'dependencies': manifest['dependencies']}}, 'packages': {package: [f'{package}@{version}', '', {}]}}\n"
-            "path.write_text(json.dumps(lock) + '\\n')\n"
-            "PY\n"
-        , encoding="utf-8")
-        fake_bun.chmod(0o755)
         with patch("deployment.update_versions.npm_metadata", return_value={
             "version": "99.1.0", "engines": {"node": ">=20.0.0"}
-        }) as metadata:
+        }) as metadata, patch("deployment.update_versions.subprocess.run", side_effect=self.run_bun):
             candidate = self.proposal({"agents": {name: "99.1.0"}})
-            changed = refresh(self.root, candidate, fake_bun)
-            self.assertEqual(refresh(self.root, candidate, fake_bun), [])
+            changed = refresh(self.root, candidate, Path(sys.executable))
+            self.assertEqual(refresh(self.root, candidate, Path(sys.executable)), [])
         self.assertEqual(metadata.call_count, 2)
         metadata.assert_called_with(package, "99.1.0")
-        self.assertIn(Path(f"deployment/agents/{name}/package.json"), changed)
-        self.assertIn(Path(f"deployment/agents/{name}/bun.lock"), changed)
+        self.assertEqual(set(changed), {
+            Path("deployment/agents/providers.tsv"),
+            Path(f"deployment/agents/{name}/package.json"),
+            Path(f"deployment/agents/{name}/bun.lock"),
+        })
+        for relative in changed:
+            self.assertNotIn(b"\r\n", (self.root / relative).read_bytes(), relative)
         self.assertEqual(agent_rows(self.root)[name]["version"], "99.1.0")
         self.assert_bun_pin_updated(providers_before, name, "99.1.0")
         self.assertEqual(check(self.root)["agents"], len(list((self.root / "deployment/agents").glob("*/bun.lock"))))
@@ -178,28 +187,11 @@ class VersionUpdateTests(unittest.TestCase):
         # installed version, so the deployment keeps accepting it.
         name = "codex"
         providers_before = self.provider_records()
-        current = common_versions(self.root)["bun"]
-        fake_bun = Path(self.temporary.name) / "bun"
-        fake_bun.write_text(
-            "#!/bin/sh\n"
-            "exec " + shlex.quote(sys.executable) + " - \"$@\" <<'PY'\n"
-            "import json, pathlib, re, sys\n"
-            "if sys.argv[1] == '--version': print(" + repr(current) + "); raise SystemExit(0)\n"
-            "project = pathlib.Path(sys.argv[sys.argv.index('--cwd') + 1])\n"
-            "manifest = json.loads((project / 'package.json').read_text())\n"
-            "path = project / 'bun.lock'\n"
-            "if path.exists(): raise SystemExit(92)\n"
-            "package, version = next(iter(manifest['dependencies'].items()))\n"
-            "lock = {'lockfileVersion': 1, 'workspaces': {'': {'dependencies': manifest['dependencies']}}, 'packages': {package: [f'{package}@{version}', '', {}]}}\n"
-            "path.write_text(json.dumps(lock) + '\\n')\n"
-            "PY\n"
-        , encoding="utf-8")
-        fake_bun.chmod(0o755)
         with patch("deployment.update_versions.npm_metadata", return_value={
             "version": "99.1.0", "engines": {"node": ">=16.0.0"}
-        }):
+        }), patch("deployment.update_versions.subprocess.run", side_effect=self.run_bun):
             candidate = self.proposal({"agents": {name: "99.1.0"}})
-            changed = refresh(self.root, candidate, fake_bun)
+            changed = refresh(self.root, candidate, Path(sys.executable))
         self.assertIn(Path("deployment/agents/providers.tsv"), changed)
         records = self.provider_records()
         owned = [record for record in records if record[0] == name and record[5] == "exact"]
@@ -475,7 +467,7 @@ class VersionUpdateTests(unittest.TestCase):
         assets = json.loads((self.root / "deployment/windows-assets.json").read_text())
         pixi = next(asset for asset in assets if asset["name"] == "pixi")
         self.assertEqual(pixi["version"], "0.82.0")
-        self.assertEqual(check(self.root)["windowsAssets"], 8)
+        self.assertEqual(check(self.root)["windowsAssets"], 9)
 
     def test_invalid_candidate_does_not_change_source_files(self):
         original = (self.root / "deployment/common-tools.tsv").read_bytes()

@@ -22,8 +22,11 @@ A full link pass targeting the account's own `$HOME` also loads the linked
 Mihomo, shell resources, client integrations, Magpie, the Codex daemon and
 the OpenCode shared service before preparing the saved Herdr session. It
 starts missing services through the proxy and leaves healthy ones running.
-Use `--no-agent-services` to leave Codex and OpenCode alone. The earlier
-`--agent-services` flag still works. On a host with a
+On Linux, if `~/.config/orca/orchestration.db` exists, the relinker then
+[restores the Orca server](HOST_UP.md#restore-orca-on-t9k) on
+`127.0.0.1:16768`. This uses the existing pairing and leaves a healthy
+server running. Use `--no-agent-services` to skip Codex, OpenCode and Orca.
+The earlier `--agent-services` flag still works. On a host with a
 persistent `.codex` directory, the relinker also refreshes the managed Codex
 launchers, the proxy launcher, the Herdr wrapper, the resume command, and the
 SessionStart hook. Install the health script through the approved legacy apply
@@ -46,7 +49,7 @@ From the repository root:
 bash deployment/legacy/link-home.sh --check
 bash deployment/legacy/link-home.sh --dry-run
 
-# Relink and prepare for remote Herdr attach. Repeat after a partial failure.
+# Relink, restore configured Orca and prepare for remote Herdr attach.
 bash deployment/legacy/link-home.sh
 
 # Alternatively, start Herdr locally after the dependency checks.
