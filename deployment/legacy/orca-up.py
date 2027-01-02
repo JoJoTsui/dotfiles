@@ -78,6 +78,45 @@ def ensure_server(launcher: Path, port: int, lock: int) -> None:
     raise SystemExit(f"Orca did not become ready on 127.0.0.1:{port}. Check the local Orca profile and locks.")
 
 
+def ensure_skills(launcher: Path) -> None:
+    root = Path.home() / ".agents/skills"
+    skills = {name: root / name / "SKILL.md" for name in ("orca-cli", "orchestration")}
+    if all(path.is_file() for path in skills.values()):
+        return
+
+    # Concurrent installers can reject each other's plans. Lock this directory
+    # because the server holds the profile lock through pass_fds while it runs.
+    root.mkdir(parents=True, exist_ok=True)
+    lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise SystemExit(
+                        "Another Orca skill installation is still pending"
+                    ) from None
+                time.sleep(0.5)
+        missing = [name for name, path in skills.items() if not path.is_file()]
+        if not missing:
+            return
+        command = [launcher, "skills", "install", "--agent", "codex"]
+        for name in missing:
+            command.extend(["--skill", name])
+        try:
+            subprocess.run(command, check=True, timeout=30)
+        except subprocess.SubprocessError as exc:
+            raise SystemExit(f"Orca skill installation failed: {exc}") from None
+        for path in skills.values():
+            if not path.is_file():
+                raise SystemExit(f"Orca installer left a missing Codex skill: {path}")
+    finally:
+        os.close(lock)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=16768)
@@ -97,17 +136,19 @@ def main() -> None:
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
             except BlockingIOError:
                 if status(launcher, port) == "ready":
                     print(f"Orca already running on 127.0.0.1:{port}")
-                    return
+                    break
                 if time.monotonic() >= deadline:
                     raise SystemExit("Another Orca startup is still pending") from None
                 time.sleep(0.5)
-        ensure_server(launcher, port, lock)
+            else:
+                ensure_server(launcher, port, lock)
+                break
     finally:
         os.close(lock)
+    ensure_skills(launcher)
 
 
 if __name__ == "__main__":

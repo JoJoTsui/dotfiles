@@ -116,6 +116,13 @@ On Linux the relinker checks for the existing
 `~/.local/bin/orca-ide` and the same persistent profile. The `.local`
 and `.config` links preserve both. Herdr's `--restore` flag is independent.
 
+The helper also checks the Codex skills `orca-cli` and `orchestration`, even
+when Orca is already running. The helper runs `orca-ide skills install` to add
+missing skills under `~/.agents/skills/`. The `.agents` link keeps them on the
+persistent volume. The helper leaves existing skills in place. If Orca skips a
+conflicting directory, inspect that folder under `~/.agents/skills/` and move
+it aside before you retry.
+
 The helper verifies that the local runtime is ready and its PID owns
 `127.0.0.1:16768`. It reuses an existing server, including one in tmux.
 For a stopped server it starts `orca-ide serve` with `--supervise`,
