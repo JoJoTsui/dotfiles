@@ -628,6 +628,13 @@ reminder or execute the actions in a note. Check the receipt and the
 saved file before repeating a request. To disable this route, move the
 inbox JSON outside the bot and remove the inbox paragraph from custom Soul.
 
+##### Optional private Feishu reminders
+
+The separate [Dot Inbox schedule](DOT_INBOX_REMINDERS.md) sends a daily
+summary, due to-dos and upcoming notices from that file. It requires an
+explicit request for recurring delivery. The filing rule itself never
+creates a scheduled task.
+
 For an optional Windows fallback, include exactly one target in the same
 DM. The helper checks the sent thread for up to 150 seconds. Only an
 authenticated reply from this Dot with the exact request-specific
