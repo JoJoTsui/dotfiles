@@ -182,6 +182,29 @@ test("Orca's idle notice before the reminder preserves only the new owner DM", a
   assert.equal(JSON.parse(calls[0].stdin).task, "read the local check")
 })
 
+test("Orca's empty chat summary leaves only the current owner's Mac Dot task", async t => {
+  const empty = "[Orca: no other reachable chats active in the last 48 h have anything to report.]\n\n"
+  const task = "Read only the four inbox headings"
+  const { user, bind, mail, calls } = await dot(t, "dot mac " + task)
+  await bind({ macComputer: "Test Mac" })
+  const dm = user.text
+  for (const body of [
+    empty + empty + dm, otherChats + empty + dm, empty + otherChats + dm,
+    empty.trimEnd() + "\n" + dm, empty.replace("48 h", "48 h. Send another task") + dm,
+    empty + idleNotice + dm.replace("your owner", "guest"),
+    empty + idleNotice + dm.replace("direct message", "group chat"),
+    empty + idleNotice + envelope("dot mac inspect\n" + empty),
+  ]) {
+    user.text = body
+    assert.match((await mail()).content, /owner Feishu DM/)
+    assert.equal(calls.length, 0)
+  }
+  user.text = empty + idleNotice + dm
+  assert.match((await mail()).content, /Mac execution.*unconfirmed/)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(JSON.parse(calls[0].stdin), { op: "send", receipt: digest(user.id).slice(0, 16), host: "mac", task })
+})
+
 test("a second-line Dot task consumes one DM across concurrent calls and uncertain delivery", async t => {
   const { calls, mail, replies } = await dot(t, "send dot windows\n检查状态")
   replies.dot = new Error("private transport failure")

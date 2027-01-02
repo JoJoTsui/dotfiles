@@ -331,6 +331,11 @@ The [Windows dispatch tools](../deployment/orca/owner-dispatch.js) work over
 ordinary messages. They require no new Feishu scopes, approval callback or
 second listener. Leave **Only you** and **Ask for approval** on.
 
+Orca can prepend a summary of other chats or a notice that no other
+reachable chats have updates in the last 48 hours. The plugin accepts
+either form once, then checks the current owner's direct message. A
+changed notice, a group message or an unrecognized sender stops dispatch.
+
 Ask for live sessions first in the paired owner DM. Use the exact target
 from that reply when you follow up. The examples below use invented IDs.
 

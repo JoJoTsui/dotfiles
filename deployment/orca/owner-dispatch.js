@@ -38,6 +38,8 @@ function currentOwnerText(user) {
     const end = lines.indexOf(">>>")
     if (lines[1] !== "<<<" || end < 3 || lines[end + 1] !== "" || lines.slice(2, end).includes("<<<")) return
     lines.splice(0, end + 2)
+  } else if (lines[0] === "[Orca: no other reachable chats active in the last 48 h have anything to report.]" && lines[1] === "") {
+    lines.splice(0, 2)
   }
   if (lines[0] === "[Orca: you have no live work now: no open items or running workers.]" && lines[1] === "") {
     lines.splice(0, 2)
