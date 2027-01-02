@@ -93,6 +93,7 @@ application() {
     local managed="$HOME/.local/share/dotfiles/orca/current/Orca.app"
     local paths=("$HOME/Applications/$bundle" "/Applications/$bundle")
     if [ "$bundle" = Orca.app ]; then paths=("$managed" "${paths[@]}"); fi
+    if [ "$bundle" = Feishu.app ]; then paths+=("$HOME/Applications/Lark.app" /Applications/Lark.app); fi
     if ! path=$(find_app "${paths[@]}"); then
         if [ "$bundle" = Tailscale.app ] && { type -P tailscale || type -P tailscaled; } >/dev/null; then
             fail 'Found a separate Tailscale CLI or daemon. Review that installation before adding the Mac app.'

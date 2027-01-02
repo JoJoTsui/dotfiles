@@ -439,6 +439,19 @@ echo "${REPORT:-invalid}"
         self.assertFalse(self.log.exists())
         self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_reuses_feishu_with_the_lark_bundle_name_only_after_verification(self):
+        self.app_tools()
+        self.invoke("install", expected=2)
+        lark = self.apps / "Lark.app"
+        (self.apps / "Feishu.app").rename(lark)
+        (lark / "Contents/Info.plist").write_text("com.electron.lark")
+        before = self.log.read_bytes()
+        for action in ("status", "install"):
+            self.assertIn("Lark.app", self.invoke(action, expected=2))
+        (lark / "unsigned").touch()
+        self.assertIn("preserving", self.invoke("install", expected=1))
+        self.assertEqual(self.log.read_bytes(), before)
+
     def test_preserves_wrong_product_unsigned_and_intel_apps(self):
         self.app_tools()
         self.env["INTERRUPT_AT"] = "feishu"

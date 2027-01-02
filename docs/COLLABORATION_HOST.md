@@ -246,6 +246,8 @@ The Mac command checks or installs [Magpie](https://formulae.brew.sh/cask/magpie
 [ChatGPT](https://formulae.brew.sh/cask/chatgpt) and
 [Feishu](https://formulae.brew.sh/cask/feishu) in that order. It checks
 app signatures, arm64 support and Orca's bundled CLI, then prepares OpenCode.
+If Feishu is installed as `Lark.app`, setup checks its bundle ID, signature
+and executable before reusing it. Keep the existing app name.
 Open the apps yourself. Follow the printed launch path for a managed Orca
 app. Use one Magpie gateway on `127.0.0.1:3425` with the same model.
 Run `install` again once the gateway is up. The command checks the
