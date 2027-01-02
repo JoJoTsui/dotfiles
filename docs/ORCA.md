@@ -351,6 +351,9 @@ from that reply when you follow up. The examples below use invented IDs.
 | `prompt orca "Repo tests" Summarize the failing test` | Send the task to the unique idle Windows chat in that workspace. |
 | `派发 t9k wB:p7@25965d883b3f 检查测试结果并报告` | Submit only to the matching idle session on this pane. |
 | `Check the build results` or `dot Check the build results` | Ask Dot to work on the Windows PC. |
+| `I need to return a book` or `明天交报告` | Add a to-do to the [configured Mac inbox](#file-notes-from-feishu). |
+| `The library closes early on Friday` or `会议改到周五` | Record a notice in the Mac inbox. |
+| `I have an idea for a book swap` or `我有个想法，做一个读书角` | Save an idea without a deadline. |
 | `send dot windows Check local Orca status` | Ask Dot for a read-only Orca check on Windows. |
 | `mac Review the project README` | Ask Dot to work only on the configured Mac. |
 | `send dot fallback orca my-branch Run the tests` | Try Dot on Windows first. Permit one prompt to the named idle chat on a confirmed decline. |
@@ -583,6 +586,47 @@ the request. The helper emails only the task and routing instructions
 to one fixed address. Gmail retains the mail. Worker targets and chat
 history stay out of the email. Check which computer Dot used before
 relying on local results.
+
+#### File notes from Feishu
+
+Open `~/Dot` as a local Codex project on the connected Mac. Use an
+existing **Dot Inbox** task there with write access to `Inbox.md` and
+headings `## To-dos`, `## Notices`, `## Ideas` and `## Completed`.
+Copy the thread ID from that task. Keep ChatGPT running on the Mac.
+A new Dot-created task may have read-only access.
+
+On Windows, use the same paired owner and Mac binding as above. Install
+the current owner dispatch plugin. For a custom bot, add the Mac Dot Inbox
+paragraph from [dispatch.md](../deployment/collaboration/dispatch.md) to
+**Soul**. Preserve local rules. Write the existing thread ID on Windows
+in the device-only file
+`~/.orca/bots/feishu-dispatch/.opencode/dot-inbox.json` as UTF-8 without
+a BOM. Use exactly one field and replace the example UUID.
+
+```json
+{"threadId":"12345678-1234-4678-9abc-123456789abc"}
+```
+
+After a plugin update, let the current Feishu turn finish. If the old
+worker still requests a command prefix, restart the idle Feishu agent
+in Orca and check a fresh note. Keep the existing owner chat and Mac
+task. Check prior receipts before repeating any request.
+
+Use the paired private chat. Each line should start with a clear note
+such as the examples above. Short labels like `Todo:`, `通知：` and
+`Idea:` also work. The router recognizes common English and Chinese
+phrases. It filters common questions, draft and privacy cues, credential
+keywords and opt-outs. These checks cannot identify every sensitive
+note. Keep confidential content out of this chat. Explicit commands
+take priority. Other work requests still
+default to Windows. Missing or invalid inbox settings stop note delivery.
+
+Orca sends the current note as quoted data to the paired Dot by email.
+Gmail retains it. Dot continues the named existing task on the Mac,
+adds missing items and checks the file. Filing does not schedule a
+reminder or execute the actions in a note. Check the receipt and the
+saved file before repeating a request. To disable this route, move the
+inbox JSON outside the bot and remove the inbox paragraph from custom Soul.
 
 For an optional Windows fallback, include exactly one target in the same
 DM. The helper checks the sent thread for up to 150 seconds. Only an
