@@ -353,8 +353,15 @@ These checks are source-reviewed and covered by the public fixture tests;
 the Windows behavior tests run only where PowerShell is available. The
 installed CLI did not wire a gateway or provide native acceptance evidence.
 
-Run `tests/native/windows.ps1` on Windows for the native acceptance gate. The
-workflow uses windows-2025 for both roles with read-only permissions and pinned
+Run `tests/native/windows.ps1` on Windows for the native acceptance gate.
+For a host deployed with `-SkipPixiCodex`, run
+`tests/native/windows.ps1 -Role workstation -SkipPixiCodex`. This excludes
+only the secondary Pixi Codex environment from installation and reapplication.
+The gate still checks the pinned Bun Codex agent. A passing report with
+`skip_pixi_codex: true` covers only this profile. Run the gate without the
+switch to verify the default installation.
+
+The workflow uses windows-2025 for both roles with read-only permissions and pinned
 Actions. It exercises actual installs/reapplication, stock PowerShell, managed
 Nu/Git Bash paths, TUNA discovery, all five skill-discovery interfaces, native
 MCP launches/connections, temporary CodeGraph indexing only, and real Windows

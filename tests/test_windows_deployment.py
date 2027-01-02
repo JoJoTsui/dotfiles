@@ -3059,15 +3059,21 @@ class WindowsNativeInstallTests(unittest.TestCase):
         self.env['DOTFILES_ROLE'] = role
         bundles = [name for name in os.environ.get('DOTFILES_TEST_WINDOWS_BUNDLES', '').split(',') if name]
         selection = ('-Bundles', ','.join(bundles)) if bundles else ()
-        arguments = ('-Role', role, *selection)
+        pixi = ("-SkipPixiCodex",) if os.environ.get("DOTFILES_TEST_WINDOWS_SKIP_PIXI_CODEX") == "1" else ()
+        arguments = ('-Role', role, *selection, *pixi)
         traced = dict(self.env, DOTFILES_STEP_TRACE='1')
         planned = self.deploy('-Plan', *arguments, env=traced)
         self.assertEqual(planned.returncode, 0, planned.stderr)
+        plan = json.loads(planned.stdout)
+        if pixi:
+            self.assertIs(plan["skipPixiCodex"], True)
+            self.assertNotIn("codex", {p["environment"] for p in plan["packages"]})
+            self.assertIn("codex", plan["agents"])
         self.assertFalse(self.home.exists())
         result = self.deploy(*arguments, env=traced)
         self.assertEqual(result.returncode, 0, result.stderr)
         observed = re.findall(r'^dotfiles: step ([a-z.-]+) started$', result.stderr, re.MULTILINE)
-        self.assertEqual(observed, json.loads(planned.stdout)['steps'])
+        self.assertEqual(observed, plan['steps'])
         self.assertIn('sync pending activation', result.stdout)
         environment = self.env.copy()
         environment.update(HOME=str(self.home), USERPROFILE=str(self.home), APPDATA=str(self.home / 'AppData/Roaming'),
@@ -3254,7 +3260,7 @@ class WindowsNativeInstallTests(unittest.TestCase):
         self.assertIn('install-agents.', failed.stderr)
         self.assertEqual(ledger.read_bytes(), stale)
 
-        again = self.deploy('-Role', role, '-Agents', 'pi')
+        again = self.deploy('-Role', role, '-Agents', 'pi', *pixi)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertCountEqual(ledger.read_text().splitlines(), before)
         self.assertEqual(protected.read_text(), '{"synthetic":"native-preserve"}')

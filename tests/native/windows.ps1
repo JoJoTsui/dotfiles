@@ -1,7 +1,7 @@
 # Native Windows acceptance; report files contain no homes, keys or history DBs.
 [CmdletBinding()]
 param([ValidateSet('workstation', 'remote-compute')][string]$Role = 'workstation',
-      [string]$Bundles, [string]$ReportDirectory)
+      [string]$Bundles, [string]$ReportDirectory, [switch]$SkipPixiCodex)
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -64,6 +64,7 @@ $fields = [ordered]@{
     os = [Environment]::OSVersion.VersionString; powershell = $PSVersionTable.PSVersion.ToString()
     image = $env:ImageVersion; run = "https://github.com/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
     nativeExecution = $false
+    skip_pixi_codex = [bool]$SkipPixiCodex
 }
 if ($Bundles) { $fields.bundles = @($Bundles.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 
@@ -153,6 +154,7 @@ try {
         if (-not [IO.File]::Exists($env:DOTFILES_TEST_POWERSHELL)) { $env:DOTFILES_TEST_POWERSHELL = Join-Path $PSHOME 'pwsh.exe' }
         $env:DOTFILES_TEST_NATIVE_WINDOWS_INSTALL = '1'
         $env:DOTFILES_TEST_WINDOWS_ROLE = $Role
+        $env:DOTFILES_TEST_WINDOWS_SKIP_PIXI_CODEX = [int][bool]$SkipPixiCodex
         if ($Bundles) { $env:DOTFILES_TEST_WINDOWS_BUNDLES = $Bundles } else { Remove-Item Env:\DOTFILES_TEST_WINDOWS_BUNDLES -ErrorAction SilentlyContinue }
         $env:PYTHONUTF8 = '1'
         $env:DOTFILES_TEST_WINDOWS_TEMP = $workingRoot
@@ -161,7 +163,7 @@ try {
             # and supplies the pinned renderer to every preservation test. It
             # applies the source without installing a package, so it cannot
             # establish that a selected bundle is exposed.
-            $seed = @{ TargetHome = $managerHome; Role = $Role; ApplyOnly = $true }
+            $seed = @{ TargetHome = $managerHome; Role = $Role; ApplyOnly = $true; SkipPixiCodex = $SkipPixiCodex }
             if ($Bundles) { $seed.Bundles = $Bundles }
             $global:LASTEXITCODE = 0
             & (Join-Path $source 'bootstrap.ps1') @seed
@@ -292,6 +294,7 @@ try {
         $fallback = [ordered]@{
             platform = 'windows'; role = $Role; arch = 'x86_64'; started = $started
             nativeExecution = [bool]$fields.nativeExecution; status = $fallbackStatus; acceptance = $false
+            skip_pixi_codex = [bool]$SkipPixiCodex
             checkout = $identity
             scenarios = @($scenarios.ToArray())
             reason = "the shared report contract could not assemble this report: $($_.Exception.Message)"

@@ -489,6 +489,7 @@ class NativeWindowsReportTests(unittest.TestCase):
         self.assertEqual(report["checkout"]["commit"], revision)
         self.assertRegex(report["checkout"]["source_sha256"], r"^[0-9a-f]{64}$")
         self.assertFalse(report["acceptance"], "a foreign runner cannot establish acceptance")
+        self.assertIs(report["skip_pixi_codex"], False)
         self.assertEqual(report["status"], native_report.UNAVAILABLE)
         scenarios = {record["name"]: record for record in report["scenarios"]}
         self.assertEqual(scenarios["checkout identity"]["outcome"], native_report.PASSED)
@@ -508,10 +509,11 @@ class NativeWindowsReportTests(unittest.TestCase):
         # bundle, so it cannot establish that the bundle is exposed.
         with tempfile.TemporaryDirectory(prefix="dotfiles-windows-report-") as temporary:
             report_directory = Path(temporary) / "report"
-            result = self.run_adapter("-Role", "workstation", "-Bundles", "desktop",
+            result = self.run_adapter("-Role", "workstation", "-Bundles", "desktop", "-SkipPixiCodex",
                                        "-ReportDirectory", str(report_directory))
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             report = json.loads((report_directory / "windows.json").read_text())
+        self.assertIs(report["skip_pixi_codex"], True)
         scenarios = {record["name"]: record for record in report["scenarios"]}
         exposure = scenarios["native bundle exposure"]
         self.assertNotEqual(exposure["outcome"], native_report.PASSED,
