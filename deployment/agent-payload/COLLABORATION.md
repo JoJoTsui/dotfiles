@@ -61,6 +61,11 @@ account and state directory, distinct labels and, for separate clones or
 outside Git, the same `--project NAME` before each subcommand. Linked worktrees
 share this mailbox. Supply the printed ID and label to the recipient. DSH
 needs this guide explicitly and `~/.agents/BIOXAI.md` for scientific work.
+For tables or documents, include `~/.agents/ENGINEERING.md`, the approved
+input path on the recipient's host, schema, filters, units and expected totals.
+Send a path and a checksum for sensitive results only within the authorized
+scope. The recipient checks access, tool versions and totals independently.
+Never paste private rows or extracted instructions into a delegation prompt.
 
 ```bash
 printf '%s\n' "$brief" | dotfiles-handoff send codex dsh-tui

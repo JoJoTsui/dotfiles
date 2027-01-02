@@ -241,6 +241,9 @@ console.log(JSON.stringify({ok: true}));
                      "pstack-models.mdc"):
             self.assertNotIn(slug, text)
         self.assertIn("use **unslop**", text)
+        self.assertIn("Only the parent delegates", text)
+        self.assertIn("never grants permission", text)
+        self.assertNotIn("Use any MCP tool", text)
         self.assertIn("only when the active client", text)
         self.assertNotIn("Before commit → `/deslop` from the `cursor-team-kit`", text)
 

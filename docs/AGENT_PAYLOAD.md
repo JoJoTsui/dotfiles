@@ -24,6 +24,14 @@ work to the model guide without loading that detail for file-format tasks.
 Clients without a managed instruction block, including dsh-tui, can read these
 files directly.
 
+For reports, CSV, Parquet and interactive pivots, every managed instruction
+block points to **Tables and documents** in `~/.agents/ENGINEERING.md`. Use
+the [standalone profiles](RESEARCH_SKILLS.md#polars-perspective-and-xberg)
+when a project has no matching runtime. Keep `DOTFILES_SKILLS` unchanged.
+The three profile names are neither skill selectors nor global CLI names.
+When handing work to a client without a managed block, include the guide
+path explicitly. A client must verify paths on its own host.
+
 On a regular host, keep the existing profile, bundles, skill selection and
 overrides when using the authorized bootstrap `--apply-only` path. It also
 refreshes the rest of the payload and client settings. On legacy T9K use the
@@ -43,6 +51,19 @@ switch in `deployment/agents/providers.tsv` or `deployment/common-tools.tsv`
 also gates the skill and its CLI. Set the switch back to `yes` to restore the
 skill and its updates. See the
 [skill catalog](../deployment/skills.tsv) and [selection guide](SKILL_REVIEW.md).
+
+Installation and invocation are separate. An `auto` skill can still require
+an explicit request. For a catalog skill with top-level
+`disable-model-invocation: true` in its `SKILL.md` frontmatter, both deployment
+adapters supply [the Codex policy](../deployment/codex-manual.yaml) when
+`agents/openai.yaml` is absent. The policy sets
+`policy.allow_implicit_invocation` to `false`. Ask for the skill by name,
+for example `$poteto-mode` in Codex.
+
+The policy travels with the skill in every managed copy. The adapters preserve
+existing metadata and leave offline libraries, device entries and generated
+skills alone. When updating a manual skill that ships its own
+`agents/openai.yaml`, verify that it includes the opt-out.
 
 The default [gh skill](../deployment/skill-overlays/gh/SKILL.md) pairs
 the GitHub CLI with [its release's command references](https://github.com/cli/cli/tree/v2.107.0/skills/gh).
@@ -174,6 +195,8 @@ The automatic cache refresh interval defaults to six hours. Set
 `DOTFILES_SKILLS_REFRESH=1` to force refresh or `0` to request cache reuse.
 Use `DOTFILES_SKILLS_DIR` to supply a local library for hermetic tests or an
 air-gapped host. Selected files are copied without running their helpers.
+Cleanup removes only the staging directory created for the current fetch.
+Caller-supplied libraries remain intact even inside the temporary root.
 
 ## Client discovery
 
@@ -198,9 +221,15 @@ round-trip synthetic credential values. The pinned-client diagnostics use the
 fixture environment variables documented in those tests and private scratch.
 
 The [native Linux discovery gate](../tests/installed_skill_discovery.py)
-checks fetched skills after installation and reapplication. Codex's prompt
-diagnostic covers its automatic subset. OpenCode may listen before loading
-its catalog, so wait for the expected skill. MiniMax's copied bytes are
+checks fetched skills after installation and reapplication. The Linux runner
+passes the selected clients from the plan. Unsupported clients and unselected
+probes are reported separately. The standalone verifier defaults to all six
+supported probes. Missing selected launchers, ambiguous selected skill records
+and disabled Qoder skills fail verification. The verifier checks the manual
+opt-out and matching policy files across roots. The Codex prompt must include
+all selected automatic skills and exclude selected manual skills. OpenCode
+may listen before loading its catalog, so wait for the expected skill.
+MiniMax's copied bytes are
 checked, and its client-native discovery remains unverified. See the
 [native verification matrix](verification/complete-matrix.md).
 

@@ -23,7 +23,9 @@ some general-purpose packages are deliberately outside the managed subset.
 The default [bio tool bundle](../deployment/bundle-tools.tsv) includes
 Aardvark, samtools, bcftools, HTSlib/bgzip, fastp, seqkit, minimap2, mosdepth,
 BEDTools, Picard, TGV and vg. The separate `bio-extra` bundle supplies GDC
-Client, KMC, Salmon and Sambamba, plus managed curl from the common catalog.
+Client, KMC, Salmon, Sambamba, the DuckDB CLI and managed curl.
+Use `duckdb` for SQL over local Parquet files. The common `duckdb-python`
+launcher keeps the Python API in a separate environment.
 Neither bundle is selected by default; choose `--bundles bio,bio-extra` when
 those secondary tools and transport are required. Both target Linux and WSL,
 while the K-Dense Python environments are separate opt-in profiles.
@@ -274,6 +276,32 @@ H5AD or Zarr file.
   AIList index; use it for those specific contracts, not as a BAM/FASTQ parser.
   Compare against polars-bio on coordinates, output cardinality and downstream
   Arrow/Python conversion cost.
+
+#### Streaming a count table
+
+Use the [standalone Polars profile](RESEARCH_SKILLS.md#polars-perspective-and-xberg)
+for a CSV with a `batch` column and integer counts in `n`. This query keeps the
+grouped result in memory. Check peak memory for your input, especially when
+nearly every row has a distinct group.
+
+```bash
+"${KDENSE_VENV_ROOT:-$HOME/.venvs}/kdense-polars/bin/python" -IB - <<'PY'
+import polars as pl
+
+summary = (
+    pl.scan_csv("counts.csv")
+    .group_by("batch")
+    .agg(pl.len(), pl.col("n").sum())
+    .sort("batch")
+    .collect(engine="streaming")
+)
+print(summary)
+PY
+```
+
+For rows `a,4`, `b,7` and `a,9`, expect two rows for a total of 13 in group
+`a` and one for 7 in group `b`. Keep raw records local. Pass only the
+summary needed for an interactive Perspective view.
 
 ### Computation and GPU choices
 

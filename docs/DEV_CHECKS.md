@@ -40,10 +40,28 @@ procedural macros and tests, and write build artifacts. Cargo's offline mode
 only governs Cargo's own network use. The checker never installs a toolchain or
 fetches dependencies.
 
+## Workflow audits in Linux CI
+
+On version tags and manual runs, [Linux CI](../.github/workflows/linux.yml)
+runs actionlint, then audits workflow permissions with
+[zizmor](https://docs.zizmor.sh/audits/#excessive-permissions). CI installs
+zizmor in its own Pixi environment. Bootstrap leaves it out of user homes.
+The job first verifies that the audit rejects a temporary workflow with
+`permissions: write-all`. It then runs this check on the repository.
+
+```bash
+zizmor --offline --strict-collection --no-config --no-progress --format json \
+  --persona pedantic --min-severity high .github/workflows/*.yml
+```
+
+The pedantic persona catches overly broad permissions. High-severity findings
+or invalid workflow inputs fail the check. Offline mode omits online rules.
+
 ## Add only missing tools
 
 Ruff, ty, maturin, actionlint, Bun, ShellCheck and shfmt belong to the
 [common catalog](../deployment/common-tools.tsv) on their declared targets.
+Linux, WSL and macOS include both commands for `dotfiles-dev-check shell`.
 Keep device overrides and project pins. The Python launcher uses the standard
 library. On native Windows, invoke the extensionless launcher through Python
 when the launcher has been copied to the home.

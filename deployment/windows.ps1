@@ -706,7 +706,39 @@ function Remove-OwnedTree([string]$Path) {
     Remove-Item -LiteralPath $Path -Force
     return $true
 }
+function Test-ManualSkill([string]$Path) {
+    if (-not [IO.File]::Exists($Path)) { return $false }
+    $header = $false
+    $manual = $false
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        if (-not $header) {
+            if ($line -cne '---') { return $false }
+            $header = $true
+        } elseif ($line -in @('---', '...')) {
+            return $manual
+        } elseif ($line -cmatch '^disable-model-invocation:\s+true(\s+#.*)?\s*$') {
+            $manual = $true
+        }
+    }
+    return $false
+}
 function Copy-ManagedSkill([string]$From, [string]$To, [string]$Name, [string]$Root) {
+    if ((Test-SkillPath (Join-Path $From 'agents/openai.yaml')) -or
+        -not (Test-ManualSkill (Join-Path $From 'SKILL.md'))) {
+        Publish-ManagedSkill $From $To $Name $Root
+        return
+    }
+    # Include the policy in the adoption comparison, without editing an offline source.
+    $stage = Get-Scratch 'manual-skill'
+    try {
+        Copy-StagedRegularTree $From $stage
+        Copy-StagedRegularTree (Join-Path $Source 'deployment/codex-manual.yaml') (Join-Path $stage 'agents/openai.yaml')
+        Publish-ManagedSkill $stage $To $Name $Root
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+}
+function Publish-ManagedSkill([string]$From, [string]$To, [string]$Name, [string]$Root) {
     if (Test-SkillLink $To) {
         [Console]::Error.WriteLine("dotfiles: preserved skill $Name in $Root; a device symlink has that name")
         return

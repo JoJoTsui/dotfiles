@@ -93,6 +93,7 @@ application() {
     local managed="$HOME/.local/share/dotfiles/orca/current/Orca.app"
     local paths=("$HOME/Applications/$bundle" "/Applications/$bundle")
     if [ "$bundle" = Orca.app ]; then paths=("$managed" "${paths[@]}"); fi
+    if [ "$bundle" = Feishu.app ]; then paths+=("$HOME/Applications/Lark.app" /Applications/Lark.app); fi
     if ! path=$(find_app "${paths[@]}"); then
         if [ "$bundle" = Tailscale.app ] && { type -P tailscale || type -P tailscaled; } >/dev/null; then
             fail 'Found a separate Tailscale CLI or daemon. Review that installation before adding the Mac app.'
@@ -128,8 +129,19 @@ application() {
 
 check_tailscale() {
     local state next
-    local -a query
+    local -a query probe
+    probe=("$1" status --json --peers=false)
     if [ "$DEPLOY_PLATFORM" = macos ]; then
+        # VPN approval can block the CLI. Stop only the child we started.
+        # shellcheck disable=SC2016 # Perl owns the variables below.
+        probe=(/usr/bin/perl -e '
+            my $pid = fork // exit 1;
+            if (!$pid) { exec @ARGV; exit 1 }
+            $SIG{ALRM} = sub { kill "KILL", $pid };
+            alarm 5;
+            waitpid($pid, 0);
+            exit($? != 0);
+        ' "${probe[@]}")
         query=(plutil -extract BackendState raw -o - -)
         next='Open Tailscale, review the VPN and extension prompts, then sign in or reconnect and retry status.'
     else
@@ -142,7 +154,7 @@ check_tailscale() {
         fi
         next='Check tailscaled. For a new device, run sudo tailscale up in a private terminal and sign in.'
     fi
-    if state=$(TAILSCALE_BE_CLI=1 "$1" status --json --peers=false 2>/dev/null |
+    if state=$(TAILSCALE_BE_CLI=1 "${probe[@]}" 2>/dev/null |
         "${query[@]}" 2>/dev/null) && [ "$state" = Running ]; then
         printf '%s\n' 'Tailscale is Running.'
     else

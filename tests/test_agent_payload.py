@@ -59,8 +59,7 @@ def verify_codex_discovery(case, codex, environment):
         case.assertIn("- " + name + ":", text)
     case.assertNotIn("- clinical-trials-database:", text)
     case.assertNotIn("- show-me:", text)
-    # Codex 0.174 includes descriptions. 0.177 lists just the file reference.
-    case.assertRegex(text, r"(?m)^- implement-spec: (?:explicit\b|\(file: .*[/\\]implement-spec[/\\]SKILL\.md\))")
+    case.assertNotIn("- implement-spec:", text)
     installed = case.home / ".agents/skills/implement-spec/SKILL.md"
     fixture = SOURCE / "tests/fixtures/skill-library/implement-spec/SKILL.md"
     case.assertEqual(installed.read_bytes(), fixture.read_bytes())
@@ -191,6 +190,7 @@ class AgentPayloadTests(unittest.TestCase):
             relative = path.relative_to(self.skills_fixture)
             if relative.parts[0] in self.expected_skills and path.is_file():
                 selected_files[relative] = path.read_bytes()
+        selected_files[Path("implement-spec/agents/openai.yaml")] = b"policy:\n  allow_implicit_invocation: false\n"
         required_resources = {Path(relative) for relative in (
             "tdd/SKILL.md", "show-me/SKILL.md", "show-me/agents/openai.yaml",
             "humanizer/SKILL.md", "humanizer/agents/openai.yaml", "humanizer/LICENSE",
@@ -327,7 +327,7 @@ class AgentPayloadTests(unittest.TestCase):
         self.assertFalse(installed_probe.is_symlink())
         self.assertEqual(installed_probe.read_bytes(),
                          (SOURCE / "dot_local/lib/dotfiles/resource_budget.py").read_bytes())
-        guides = ("BIOXAI.md", "ENGINEERING.md", "COLLABORATION.md")
+        guides = ("BIOXAI.md", "ENGINEERING.md", "COLLABORATION.md", "CLIENTS.md")
         for guide in guides:
             copy = self.home / ".agents" / guide
             self.assertFalse(copy.is_symlink())
@@ -343,6 +343,11 @@ class AgentPayloadTests(unittest.TestCase):
             instructions = (self.home / relative).read_text()
             for guide in guides:
                 self.assertIn(f"~/.agents/{guide}", instructions)
+            routing = instructions.split("## Preferred workflows", 1)[1].split("\n## ", 1)[0]
+            row, = (line for line in routing.splitlines() if "Tables and documents" in line)
+            for tool in ("Polars", "DuckDB", "Perspective", "Xberg", "~/.agents/ENGINEERING.md"):
+                self.assertIn(tool, row, relative)
+            self.assertIn("## Tables and documents", (self.home / ".agents/ENGINEERING.md").read_text())
             self.assertIn("## Completion", instructions)
             self.assertIn("## CodeGraph", instructions)
             self.assertIn("~/.agents/RTK.md", instructions)

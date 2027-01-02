@@ -1,0 +1,11 @@
+{
+  "name": "dotfiles-perspective-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node pivot.mjs"
+  },
+  "dependencies": {
+    "@perspective-dev/client": "5.13.1"
+  }
+}

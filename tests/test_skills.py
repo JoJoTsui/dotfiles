@@ -189,6 +189,7 @@ class SkillFetchTests(unittest.TestCase):
         payload.mkdir(exist_ok=True)
         (payload / "targets.tsv").write_text("tree|skills|.agents/skills\n", encoding="utf-8")
         shutil.copy2(SOURCE / "deployment/skill_compare.py", deployment / "skill_compare.py")
+        shutil.copy2(SOURCE / "deployment/codex-manual.yaml", deployment / "codex-manual.yaml")
         env = {"HOME": str(self.root), "GIT_ALLOW_PROTOCOL": "file", "DOTFILES_SKILLS": "",
                "DOTFILES_SKILLS_DIR": "", "DOTFILES_SKILLS_CACHE": str(self.cache),
                "DOTFILES_SKILLS_REFRESH": "0", "DOTFILES_SKILLS_LOCK": str(self.catalog.with_name("skills.lock.tsv"))}
@@ -231,7 +232,9 @@ class SkillFetchTests(unittest.TestCase):
 
         layout.write_text("\n".join(staged) + "\n")
         self.deploy_skill_payload()
-        self.assertEqual({entry.name for entry in help_root.iterdir()}, {"SKILL.md"})
+        self.assertEqual({entry.name for entry in help_root.iterdir()}, {"SKILL.md", "agents"})
+        self.assertEqual((help_root / "agents/openai.yaml").read_bytes(),
+                         b"policy:\n  allow_implicit_invocation: false\n")
         body = (help_root / "SKILL.md").read_bytes()
         self.assertEqual(body, (overlays / "poteto-help/SKILL.md").read_bytes())
         links = list(skill_links(".skills/poteto-help/SKILL.md", body.decode()))
@@ -924,6 +927,40 @@ prepare_skill_library
                                  env={"DOTFILES_SKILLS": "manual"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("tagged", result.stdout)
+
+    def test_cleanup_preserves_override_library_and_sibling_index(self):
+        self.write_catalog("demo|git|https://example.invalid/r|main|skills/demo", reviewed=False)
+        for exit_code in (0, 1):
+            with self.subTest(exit_code=exit_code):
+                library = self.tmp / f"skills.reviewed-{exit_code}"
+                library.mkdir()
+                index = library.with_name(library.name + ".index")
+                (library / "local").write_text("offline input")
+                index.write_text("unrelated index")
+                result = self.run_script(
+                    f"trap cleanup_skill_library EXIT\nprepare_skill_library\nexit {exit_code}",
+                    env={"DOTFILES_SKILLS_DIR": str(library)})
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                self.assertTrue((library / "local").is_file(), "deleted caller's library")
+                self.assertEqual(index.read_text(), "unrelated index")
+
+    def test_cleanup_removes_only_its_own_staging_even_after_fetch_failure(self):
+        repo = self.make_git_repo("cleanup")
+        for path, success in (("skills/demo", True), ("missing", False)):
+            with self.subTest(path=path):
+                self.tmp = self.root / f"scratch-{success}"
+                self.tmp.mkdir()
+                self.write_catalog(f"demo|git|{repo}|main|{path}")
+                result = self.run_script(
+                    'trap cleanup_skill_library EXIT\n'
+                    'mkdir "$TMPDIR/skills.$$"\n'
+                    'printf keep > "$TMPDIR/skills.$$/local"\n'
+                    'prepare_skill_library\n'
+                    'test -f "$PAYLOAD_SKILLS_DIR/demo/SKILL.md"\n')
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                entries = list(self.tmp.glob("skills.*"))
+                self.assertEqual(len(entries), 1, entries)
+                self.assertEqual((entries[0] / "local").read_text(), "keep")
 
     def test_override_library_skips_fetching(self):
         library = self.root / "override"

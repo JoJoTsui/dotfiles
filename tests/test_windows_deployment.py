@@ -2031,10 +2031,12 @@ Invoke-Tool $env:DOTFILES_TEST_COMMAND @() -Quiet -ShowFailureOutput
         self.assertFalse(plan["settings"]["loginShellChanges"])
         for tool in ("pixi", "bun", "atuin", "rtk", "nu", "uv", "zoxide", "tspin", "hx", "jq", "pi", "opencode", "claude", "codex", "mcode", "codegraph"):
             self.assertIn(tool, plan["tools"])
-        for tool in ("kimi", "qoder", "qodercli", "commandcode", "cmdc"):
+        self.assertIn("ast-grep", plan["tools"])
+        for tool in ("kimi", "qoder", "qodercli", "commandcode", "cmdc", "sg", "shellcheck", "shfmt", "duckdb"):
             self.assertNotIn(tool, plan["tools"])
         packages = {item["environment"]: item for item in plan["packages"]}
         self.assertEqual(packages["rtk-cli"]["dependencies"], {"rtk-cli": "==" + common_pin("rtk-cli")})
+        self.assertEqual(packages["ast-grep"]["exposed"], {"ast-grep": "ast-grep"})
         self.assertNotIn("zsh", packages)
         self.assertNotIn("bun", packages)
         self.assertEqual(plan["roots"]["appData"], str(self.home / "AppData/Roaming"))
@@ -2219,6 +2221,9 @@ $ErrorActionPreference = 'Stop'
             self.assertEqual(custom_skill.read_text(), 'custom skill\n')
             assert_skill_copies(self, self.home, STATIC_LIBRARY,
                                 ('show-me/SKILL.md', 'show-me/agents/openai.yaml'))
+            for root in ('.agents/skills', '.claude/skills', '.minimax/skills'):
+                self.assertEqual((self.home / root / 'implement-spec/agents/openai.yaml').read_bytes(),
+                                 b'policy:\n  allow_implicit_invocation: false\n')
             self.assertEqual(auth.read_text(), '{"synthetic":"device-auth"}\n')
             self.assertEqual(history.read_bytes(), b'synthetic-existing-history')
             self.assertEqual(native_nu_history.read_text(), 'synthetic-existing-native-history\n')
@@ -3054,15 +3059,21 @@ class WindowsNativeInstallTests(unittest.TestCase):
         self.env['DOTFILES_ROLE'] = role
         bundles = [name for name in os.environ.get('DOTFILES_TEST_WINDOWS_BUNDLES', '').split(',') if name]
         selection = ('-Bundles', ','.join(bundles)) if bundles else ()
-        arguments = ('-Role', role, *selection)
+        pixi = ("-SkipPixiCodex",) if os.environ.get("DOTFILES_TEST_WINDOWS_SKIP_PIXI_CODEX") == "1" else ()
+        arguments = ('-Role', role, *selection, *pixi)
         traced = dict(self.env, DOTFILES_STEP_TRACE='1')
         planned = self.deploy('-Plan', *arguments, env=traced)
         self.assertEqual(planned.returncode, 0, planned.stderr)
+        plan = json.loads(planned.stdout)
+        if pixi:
+            self.assertIs(plan["skipPixiCodex"], True)
+            self.assertNotIn("codex", {p["environment"] for p in plan["packages"]})
+            self.assertIn("codex", plan["agents"])
         self.assertFalse(self.home.exists())
         result = self.deploy(*arguments, env=traced)
         self.assertEqual(result.returncode, 0, result.stderr)
         observed = re.findall(r'^dotfiles: step ([a-z.-]+) started$', result.stderr, re.MULTILINE)
-        self.assertEqual(observed, json.loads(planned.stdout)['steps'])
+        self.assertEqual(observed, plan['steps'])
         self.assertIn('sync pending activation', result.stdout)
         environment = self.env.copy()
         environment.update(HOME=str(self.home), USERPROFILE=str(self.home), APPDATA=str(self.home / 'AppData/Roaming'),
@@ -3080,6 +3091,7 @@ class WindowsNativeInstallTests(unittest.TestCase):
                     'atuin': (windows_assets()['atuin']['version'], '.pixi/bin/atuin.exe'),
                     'nu': (common_pin('nushell'), '.pixi/bin/nu.exe'),
                     'rtk': (common_pin('rtk-cli'), '.pixi/bin/rtk.exe'),
+                    'ast-grep': (common_pin('ast-grep'), '.pixi/bin/ast-grep.exe'),
                      'rclone': (common_pin('rclone'), '.pixi/bin/rclone.exe'),
                     'hx': (windows_assets()['helix']['version'], '.pixi/bin/hx.exe'),
                     'jq': (windows_assets()['jq']['version'], '.pixi/bin/jq.exe'),
@@ -3248,7 +3260,7 @@ class WindowsNativeInstallTests(unittest.TestCase):
         self.assertIn('install-agents.', failed.stderr)
         self.assertEqual(ledger.read_bytes(), stale)
 
-        again = self.deploy('-Role', role, '-Agents', 'pi')
+        again = self.deploy('-Role', role, '-Agents', 'pi', *pixi)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertCountEqual(ledger.read_text().splitlines(), before)
         self.assertEqual(protected.read_text(), '{"synthetic":"native-preserve"}')

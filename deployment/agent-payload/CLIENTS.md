@@ -17,6 +17,11 @@ took effect.
 | MiniMax Code | Inspect `AGENTS.md` under `MINIMAX_DATA_DIR`. |
 | Qoder | Check `QODER_CONFIG_DIR`, project `AGENTS.local.md` and `.qoder/rules` for truncation. |
 
+These are instruction locations. Check the active client's actual skill list
+and executable separately. Kimi and Qoder can have instructions even when
+their CLI providers are off. For DSH, DSH TUI or Command Code, pass the relevant
+guide path and task explicitly. No automatic skill discovery is assumed.
+
 ## Skills
 
 Check the client's own discovery output before resolving a duplicate.
@@ -32,3 +37,5 @@ the workflow. Report any remaining gap.
 
 Honor explicit invocation even when a client lists the skill automatically.
 Review each integration's prerequisites and authorization before first use.
+For document and table work, use `~/.agents/ENGINEERING.md` even without a
+matching skill. A profile name such as `polars` is not a skill selector.

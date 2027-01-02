@@ -10,7 +10,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from pins import manager_pin
+from pins import common_pin, manager_pin
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -60,6 +60,8 @@ class BundleTests(unittest.TestCase):
     def test_unsupported_and_unknown_full_bundles_fail_before_any_state_is_created(self):
         for platform, architecture, bundle in (
             ("macos", "x86_64", "bio"),
+            ("macos", "aarch64", "bio-extra"),
+            ("windows", "x86_64", "bio-extra"),
             ("windows", "x86_64", "gpu"),
             ("linux", "aarch64", "desktop"),
             ("macos", "aarch64", "developer"),
@@ -85,7 +87,7 @@ class BundleTests(unittest.TestCase):
         desired = (self.home / ".config/dotfiles/pixi-bundles.toml").read_text()
         for tool in ("aardvark", "bcftools", "bedtools", "fastp", "gdc-client", "htslib", "kmc", "minimap2",
                      "mosdepth", "picard", "salmon", "sambamba", "samtools", "seqkit", "tgv", "vg", "nvtop", "zed",
-                     "awscli", "dust"):
+                     "awscli", "dust", "duckdb-cli"):
             self.assertIn(f'[envs."{tool}"]', desired)
         common = (self.home / ".config/dotfiles/pixi-global.toml").read_text()
         for tool in ("shellcheck", "shfmt", "sd", "lsd", "skim", "duckdb", "zellij", "herdr", "curl"):
@@ -95,6 +97,7 @@ class BundleTests(unittest.TestCase):
             self.assertNotIn('[envs."fnm"]', manifest)
         self.assertFalse((self.home / ".local/bin/firefox").exists())
         self.assertIn('"duckdb-python" = "python"', common)
+        self.assertIn('"duckdb" = "duckdb"', desired)
         self.assertIn('"samtools" = "==1.25"', desired)
         for relative in (".config/herdr/config.toml", ".config/zellij/config.kdl",
                          ".config/lsd/config.yaml", ".config/lsd/colors.yaml", ".local/bin/fetchChromSizes"):
@@ -120,7 +123,7 @@ class BundleTests(unittest.TestCase):
         pixi.write_text('#!/bin/sh\ncase "$1 $2" in "--version ") echo "pixi ' + manager_pin("PIXI_VERSION") + '" ;; "exec "*) shift 3; shift; exec ' + shlex.quote(sys.executable) + ' "$@" ;; "global sync") exit 37 ;; *) exit 95 ;; esac\n')
         pixi.chmod(0o755)
         environment = dict(self.environment, DOTFILES_CHEZMOI_BIN=chezmoi, DOTFILES_PIXI_BIN=str(pixi))
-        for selection in ("bio", "none"):
+        for selection in ("bio,bio-extra", "none"):
             # The simulated home is not the account home, so the live-only
             # Magpie gateway step is out of its reach. This check measures the
             # bundle installation, so the gateway step stays out of the run.
@@ -130,6 +133,8 @@ class BundleTests(unittest.TestCase):
             self.assertIn("install-common.pixi-sync", result.stderr)
             registered = tomllib.loads(registry.read_text())
             self.assertEqual(registered["envs"]["samtools"]["dependencies"], {"samtools": "==1.25"})
+            self.assertEqual(registered["envs"]["duckdb"]["exposed"], {"duckdb-python": "python"})
+            self.assertEqual(registered["envs"]["duckdb-cli"]["exposed"], {"duckdb": "duckdb"})
             self.assertEqual(registered["envs"]["device-extra"]["exposed"], {"device-zoxide": "zoxide"})
 
     def test_bundle_plan_declares_exact_tools_channels_and_host_prerequisites(self):
@@ -147,7 +152,7 @@ class BundleTests(unittest.TestCase):
         ):
             with self.subTest(environment=environment):
                 self.assertEqual(packages[environment]["dependencies"], {package: version})
-        for environment in ("gdc-client", "kmc", "salmon", "sambamba"):
+        for environment in ("duckdb-cli", "gdc-client", "kmc", "salmon", "sambamba"):
             self.assertNotIn(environment, packages)
         self.assertNotIn("curl", {item["environment"] for item in plan["packages"]})
         self.assertEqual(packages["nvtop"]["exposed"], {"nvtop": "nvtop"})
@@ -160,7 +165,7 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(set(packages), {
             "aardvark", "bcftools", "bedtools", "fastp", "htslib", "minimap2",
             "mosdepth", "picard", "samtools", "seqkit", "tgv", "vg",
-            "gdc-client", "kmc", "salmon", "sambamba",
+            "duckdb-cli", "gdc-client", "kmc", "salmon", "sambamba",
         })
         self.assertEqual(packages["salmon"]["dependencies"], {"salmon": "==2.13.0"})
         self.assertEqual(packages["gdc-client"]["dependencies"], {"gdc-client": "==2.7.0"})
@@ -168,6 +173,19 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(common["curl"]["dependencies"], {"curl": "==8.24.0"})
         self.assertIn("curl", plan["tools"])
         self.assertNotIn("fnm", plan["tools"])
+
+    def test_bio_extra_exposes_duckdb_alongside_the_common_python_api(self):
+        for platform in ("linux", "wsl"):
+            for arch in ("x86_64", "aarch64"):
+                with self.subTest(platform=platform, arch=arch):
+                    plan = self.plan("--platform", platform, "--arch", arch, "--bundles", "bio-extra")
+                    common = {item["environment"]: item for item in plan["packages"]}
+                    bundles = {item["environment"]: item for item in plan["bundlePackages"]}
+                    self.assertEqual(common["duckdb"]["exposed"], {"duckdb-python": "python"})
+                    self.assertEqual(bundles["duckdb-cli"]["dependencies"], {"duckdb-cli": "==2.0.1"})
+                    self.assertEqual(bundles["duckdb-cli"]["exposed"], {"duckdb": "duckdb"})
+                    self.assertEqual(bundles["duckdb-cli"]["channels"], ["conda-forge"])
+                    self.assertLessEqual({"duckdb", "duckdb-python"}, set(plan["tools"]))
 
     def test_bio_helper_has_a_harmless_help_boundary_and_declares_its_transport(self):
         chezmoi = os.environ.get("DOTFILES_TEST_CHEZMOI") or shutil.which("chezmoi")
@@ -189,10 +207,10 @@ class BundleTests(unittest.TestCase):
 
     def test_common_defaults_leave_every_optional_bundle_unselected_for_both_roles(self):
         optional_tools = {"samtools", "nvtop", "zed", "firefox", "gdc-client", "kmc",
-                          "kmc_dump", "kmc_tools", "salmon", "sambamba", "curl", "fnm"}
+                          "kmc_dump", "kmc_tools", "salmon", "sambamba", "curl", "duckdb", "fnm"}
         former_portable = {"btm", "yq", "graphify", "hyperfine", "just", "lsd", "lazygit", "sd", "xh"}
         moved_linux_tools = {"coreutils", "parallel", "watchexec", "difft", "git-cliff",
-                             "git-filter-repo", "gitui", "shellcheck", "shfmt", "tokei", "herdr",
+                             "git-filter-repo", "gitui", "tokei", "herdr",
                              "batdiff", "duckdb-python", "gawk", "glow", "jless", "rga", "aria2c",
                              "rsync", "yazi", "wget", "dua", "grex", "zellij"}
         for platform in ("linux", "wsl", "macos", "windows"):
@@ -204,6 +222,13 @@ class BundleTests(unittest.TestCase):
                         self.assertEqual(plan["bundlePackages"], [])
                         self.assertTrue(optional_tools.isdisjoint(plan["tools"]))
                         self.assertLessEqual(former_portable, set(plan["tools"]))
+                        packages = {item["environment"]: item for item in plan["packages"]}
+                        self.assertIn("ast-grep", plan["tools"])
+                        self.assertNotIn("sg", plan["tools"])
+                        self.assertEqual(packages["ast-grep"]["exposed"], {"ast-grep": "ast-grep"})
+                        self.assertEqual(packages["ast-grep"]["dependencies"], {"ast-grep": "==" + common_pin("ast-grep")})
+                        for tool in ("shellcheck", "shfmt"):
+                            self.assertEqual(tool in plan["tools"], platform != "windows")
                         self.assertLessEqual({"ya", "yazi", "7z", "pdftoppm", "ffmpeg", "ffprobe",
                                               "chafa", "resvg", "magick", "jq"}, set(plan["tools"]))
                         if platform in ("linux", "wsl"):
@@ -232,8 +257,14 @@ class BundleTests(unittest.TestCase):
                 bundles = (self.home / ".config/dotfiles/pixi-bundles.toml").read_text()
                 common = (self.home / ".config/dotfiles/pixi-global.toml").read_text()
                 self.assertNotIn('[envs."samtools"]', bundles)
+                self.assertNotIn('[envs."duckdb-cli"]', bundles)
                 self.assertNotIn('[envs."curl"]', common)
                 self.assertIn('[envs."zellij"]', common)
+
+    def test_t9k_includes_structural_search_without_shadowing_sg(self):
+        plan = self.plan("--profile", "t9k")
+        self.assertIn("ast-grep", plan["tools"])
+        self.assertNotIn("sg", plan["tools"])
 
     def test_desktop_does_not_deploy_firefox(self):
         for platform, architecture in (

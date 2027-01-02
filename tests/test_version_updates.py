@@ -66,9 +66,9 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertEqual(counts["agents"], len(agent_pins()))
         self.assertEqual(counts["nativeAgents"], len(native_agent_pins()))
         self.assertEqual(counts["agents"], len(list((SOURCE / "deployment/agents").glob("*/bun.lock"))))
-        self.assertEqual(counts["commonEnvironments"], 76)
-        self.assertEqual(counts["commonPins"], 77)
-        self.assertEqual(counts["bundlePins"], 43)
+        self.assertEqual(counts["commonEnvironments"], 77)
+        self.assertEqual(counts["commonPins"], 78)
+        self.assertEqual(counts["bundlePins"], 44)
         self.assertEqual(counts["windowsAssets"], 9)
         self.assertEqual(common_versions(SOURCE)["codex"], agent_rows(SOURCE)["codex"]["version"])
 

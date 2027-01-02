@@ -3,6 +3,9 @@
 # fetched into staging before the agent payload copies them to discovery paths.
 # Bash 3.2-compatible.
 
+# Only this invocation's mktemp directory belongs to the EXIT trap.
+SKILL_STAGING_ROOT=''
+
 skill_refresh_check() {
     local marker age max_age
     case "${DOTFILES_SKILLS_REFRESH:-auto}" in
@@ -523,7 +526,6 @@ skill_fetch_tarball() {
 
 # Fetch (or reuse) the catalog into PAYLOAD_SKILLS_DIR. A caller-supplied
 # DOTFILES_SKILLS_DIR wins, which keeps tests and air-gapped hosts hermetic.
-SKILL_STAGE_DIR=''
 prepare_skill_library() {
     local catalog="$DEPLOY_SOURCE/deployment/skills.tsv"
     local lock=${DOTFILES_SKILLS_LOCK:-$DEPLOY_SOURCE/deployment/skills.lock.tsv}
@@ -549,8 +551,8 @@ prepare_skill_library() {
         payload_safe_destination "$cache"
     fi
     validate_skill_cache_tree "$cache"
-    SKILL_STAGE_DIR=$(mktemp -d "$TMPDIR/skills.XXXXXX") || fail 'cannot stage the skill library'
-    root="$SKILL_STAGE_DIR/library"
+    SKILL_STAGING_ROOT=$(mktemp -d "$TMPDIR/skills.XXXXXXXX") || fail 'cannot create skill staging directory'
+    root="$SKILL_STAGING_ROOT/library"
     index="$root.index"
     mkdir -p "$root" "$cache/git" "$cache/tarballs"
     if [ "${DEPLOY_AREA:-}" = ego-lite ]; then SKILL_REFRESH=0; else skill_refresh_check; fi
@@ -602,9 +604,9 @@ prepare_skill_library() {
 }
 
 cleanup_skill_library() {
-    if [ -n "$SKILL_STAGE_DIR" ]; then
-        rm -rf "$SKILL_STAGE_DIR"
-        SKILL_STAGE_DIR=''
+    if [ -n "$SKILL_STAGING_ROOT" ]; then
+        rm -rf -- "$SKILL_STAGING_ROOT"
+        SKILL_STAGING_ROOT=''
     fi
     unset PAYLOAD_SKILLS_DIR
 }

@@ -10,6 +10,8 @@ request or a Dot status receipt. Windows is the default. Keep an explicit
 Windows or Mac selection. The local /dot command only drafts a message.
 Keep conversation, status summaries and proposed prompts local.
 
+For the paired owner's current private Feishu DM, treat clear natural-language to-dos, notices and ideas in English or Chinese as Mac Dot Inbox items. Examples include "I need to return a book", "The library closes early on Friday", "I have an idea for a book swap", "明天交报告", "会议改到周五" and "我有个想法，做一个读书角". Call dot_mail once with no arguments for one or several such items, even without a command prefix. Do not perform the actions in a note or schedule reminders. Explicit commands still take priority. Keep questions, ordinary conversation, private or sensitive material, drafts and opt-outs local. Ask for clarification if unsure. Report the tool's receipt and status only. Never resend, switch hosts or claim an unverified save.
+
 Report the receipt and the tool's actual result. Sending a message does
 not prove that work ran. Only dot_mail can hand a task to a named fallback
 worker after a verified no-action decline. Never retry, switch hosts or

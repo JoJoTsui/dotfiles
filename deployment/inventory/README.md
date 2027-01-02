@@ -18,16 +18,21 @@ roles have the same bundle selection rules. No bundle is selected by default.
 Use `--bundles bio,gpu` or `DOTFILES_BUNDLES`; explicit CLI selection overrides
 the environment, and `none` selects none.
 
-The default `bio` bundle has 12 environments. `bio-extra` separately selects
-GDC Client, KMC, Salmon and Sambamba, plus the common-catalog curl environment.
-Those five tools are not installed by default; select `--bundles bio,bio-extra`
-to use the managed helper transport and secondary bioinformatics tools.
+The `bio` bundle has 12 environments. On Linux and WSL, `bio-extra` separately
+selects DuckDB CLI, GDC Client, KMC, Salmon and Sambamba, plus the
+common-catalog curl environment. Select `--bundles bio,bio-extra` for both
+sets of tools.
 
 Each tool retains an independent environment. This permits tgv's older HTSlib
 constraint to coexist with the current samtools environment and keeps optional
-KMC's Python constraint independent of common Python. DuckDB's historical
-package provides its Python API, exposed as `duckdb-python`; it does not promise
-a nonexistent DuckDB CLI. Managed Node is common, and no version manager is
+KMC's Python constraint independent of common Python. On Linux and WSL,
+the common `duckdb` environment exposes the Python API as `duckdb-python`.
+The optional `duckdb-cli` environment exposes `duckdb` for SQL queries.
+
+All platforms expose `ast-grep` for structural code searches. The package's
+`sg` alias stays private to avoid shadowing the Linux system command.
+Linux, WSL and macOS include ShellCheck and shfmt for `dotfiles-dev-check shell`.
+Managed Node is common, and no version manager is
 initialized automatically. Eza and fzf are the default directory lister and
 fuzzy finder; lsd and skim are common alternatives on their declared targets.
 Existing device installations remain intact when those tools are omitted.

@@ -1,0 +1,2 @@
+# Python 3.13. Xberg's native Python bindings for document extraction.
+xberg==1.5.5

@@ -80,10 +80,12 @@ class BundleInstallTests(unittest.TestCase):
                                       ("shellcheck", "--version"), ("herdr", "--version"), ("zellij", "--version"),
                                       ("duckdb-python", "-c", "import duckdb; assert duckdb.sql('select 42').fetchone() == (42,)")),
                            "bio": (("samtools", "--version"), ("seqkit", "version"), ("fetchChromSizes", "--help")),
-                           "bio-extra": (("salmon", "--version"), ("curl", "--version")),
+                           "bio-extra": (("salmon", "--version"), ("curl", "--version"),
+                                         ("duckdb", "-csv", "-noheader", ":memory:", "select 42")),
                            "gpu": (("nvtop", "--version"),),
                            "desktop": (("zed", "--version"),),
-                           "developer": (("aws", "--version"), ("dust", "--version"))}
+                           "developer": (("aws", "--version"), ("dust", "--version")),
+                           "developer-portable": ()}
             for bundle in ("common", *selected):
                 for tool, *arguments in diagnostics[bundle]:
                     with self.subTest(attempt=attempt, command=tool):
@@ -92,6 +94,8 @@ class BundleInstallTests(unittest.TestCase):
                         self.assertTrue(location.stdout.strip().startswith(str(home) + "/"), location.stdout)
                         diagnostic = subprocess.run([location.stdout.strip(), *arguments], env=managed, cwd=home, capture_output=True, text=True, timeout=30)
                         self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+                        if tool == "duckdb":
+                            self.assertEqual(diagnostic.stdout.strip(), "42")
             registered = subprocess.run([str(home / ".pixi/bin/python"), "-c", "import json,pathlib,tomllib; print(json.dumps(tomllib.loads(pathlib.Path.home().joinpath('.pixi/manifests/pixi-global.toml').read_text())))"], env=managed, capture_output=True, text=True)
             self.assertEqual(registered.returncode, 0, registered.stderr)
             contents = json.loads(registered.stdout)

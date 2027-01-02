@@ -161,9 +161,11 @@ from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(root))
-from deployment.update_versions import agent_rows, native_agent_rows, probe_agents, provider_rows, selected_agents
+from deployment.update_versions import agent_rows, native_agent_rows, probe_agents, provider_rows, rows, selected_agents
 
 catalog = provider_rows(root)
+resolutions = {name: (mode, hold) for name, mode, hold, _ in
+               rows(root / "deployment/agents/resolution.tsv", 4)}
 platform = "macos" if sys.platform == "darwin" else "linux"
 # Report the same PATH that would select an executable for the caller. An
 # internally sourced .env_core may have moved managed paths to the front.
@@ -212,7 +214,7 @@ def recorded_state():
             continue
         fields = line.split("|")
         if len(fields) >= 3:
-            state[fields[0]] = (fields[1], fields[2])
+            state[fields[0]] = (fields[1], fields[2], fields[3] if len(fields) >= 4 else None)
     return state
 
 
@@ -278,6 +280,12 @@ def executable_provider(path, chain):
         try:
             with target.open("rb") as launcher:
                 raw = launcher.read(4097)
+            if path.name == "codex":
+                # Only the exact Herdr block emitted after PATH is trusted.
+                prefix, marker, body = raw.partition(b"\nexport PATH\n")
+                if marker:
+                    setup = (root / "deployment/agents/codex-herdr-terminal.sh").read_bytes()
+                    raw = prefix + marker + body.removeprefix(setup)
             match = launcher_pattern.fullmatch(raw.decode())
             if match:
                 entry = Path(shlex.split(match["entry"])[0])
@@ -370,27 +378,35 @@ herdr = herdr_states(kinds)
 
 def status_row(name):
     chain = serving(name)
-    policies = [(row["provider"], row["version"], row["policy"]) for row in chain]
+    mode, hold = resolutions.get(name, ("pin", "-"))
+    policies = [(row["provider"], row["version"] if hold == "-" else hold, row["policy"])
+                for row in chain]
     intent = ", ".join(f"{p} {'>=' if policy == 'floor' else '='}{v}" for p, v, policy in policies)
     override = overrides.get(name)
     if override:
         owned = next((p for p, _, policy in policies if policy == "exact"), "-")
         policies = [(owned, override, "exact")]
         intent += f" | override: {owned} ={override} (device-owned version)"
+    elif mode == "latest":
+        intent += " (Bun resolves latest)"
     command = chain[0]["commands"].split(",")[0] if chain else ""
     path, observed, provider, status = inspect_command(command, chain)
     if not status:
         policy_provider = "bun" if name == "fast-anything" and provider == "cargo" else provider
         applicable = [row for row in policies if policy_provider in (row[0], "unverified")]
         accepted = any(version_matches(observed, v, policy) for _, v, policy in applicable)
+        # The registry selects an exact release at install time. A matching
+        # ledger ties that release to the current pin without a network probe.
+        if not override and mode == "latest" and hold == "-" and policy_provider == "bun":
+            accepted |= any(state.get(name) == (provider, observed, pin) for _, pin, _ in applicable)
         status = "installed" if accepted else "drift (version or provider mismatch)"
         if accepted and name in state:
-            recorded_provider, recorded_version = state[name]
+            recorded_provider, recorded_version, _ = state[name]
             if observed != recorded_version or provider not in (recorded_provider, "unverified"):
                 status += " (drift since last apply)"
     kind = herdr_kind(name)
     integration = "unsupported" if kind is None else herdr.get(kind, "unsupported")
-    recorded = " ".join(state[name]) if name in state else "unavailable"
+    recorded = " ".join(state[name][:2]) if name in state else "unavailable"
     return (f"{name:<10} intent: {intent or 'unavailable'} | last apply: {recorded} | "
             f"live: {status} | provider: {provider} | version: {observed} | "
             f"command: {command or '-'} | path: {path} | herdr: {integration}")

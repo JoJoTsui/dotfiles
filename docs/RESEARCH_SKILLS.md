@@ -70,7 +70,7 @@ profiles you need. Bootstrap and reboot preparation never install these environm
 These are skill-owned standalone environments. They do not replace a
 repository's uv-managed `.venv` or its Pixi manifest. With no options the
 [helper](../deployment/kdense/ensure_envs.sh) retains its
-original selection of `research,scvelo,arboreto`. The four other profiles are
+original selection of `research,scvelo,arboreto`. All other profiles are
 opt-in. Each uses an independent `~/.venvs/kdense-<name>` directory.
 
 | Name | Python | Direct requirements | Use |
@@ -82,6 +82,9 @@ opt-in. Each uses an independent `~/.venvs/kdense-<name>` directory.
 | `figures` | 3.13 | [figures](../deployment/kdense/requirements-figures.txt) | Matplotlib and Seaborn for static figures, Polars and Altair for interactive charts |
 | `transformers` | 3.11 | [transformers](../deployment/kdense/requirements-transformers.txt) | CPU PyTorch and [Transformers](https://pypi.org/project/transformers/5.18.0/) for local model design |
 | `atac` | 3.13 | [atac](../deployment/kdense/requirements-atac.txt) | [SnapATAC2](https://pypi.org/project/snapatac2/2.10.0/) with its own AnnData and Arrow dependencies |
+| `polars` | 3.13 | [polars](../deployment/kdense/requirements-polars.txt) | [Polars](https://github.com/pola-rs/polars) streaming scans and aggregates without the plotting or interval stacks |
+| `perspective` | 3.13 | [perspective](../deployment/kdense/requirements-perspective.txt) | [Perspective](https://github.com/perspective-dev/perspective) Python client and local pivot engine |
+| `xberg` | 3.13 | [xberg](../deployment/kdense/requirements-xberg.txt) | [Xberg](https://github.com/xberg-io/xberg) document extraction through Python |
 
 List profiles and check the existing installation without provisioning anything.
 The check returns a nonzero status when any selected profile needs attention.
@@ -116,7 +119,7 @@ an accelerator. The model import probe downloads no weights. Keep GPU
 builds in a project environment matched to its drivers.
 The `atac` stack can require a C compiler to build MACS3 from source.
 
-With the four optional profiles installed, run the [offline examples](../tests/test_bioxai_runtime.py).
+With `intervals,figures,transformers,atac` installed, run the [offline examples](../tests/test_bioxai_runtime.py).
 They check half-open BED overlap, Altair and SVG output, masked attention
 and gradients against eager PyTorch, and a sparse AnnData round trip through
 SnapATAC2. The examples use synthetic data and random model weights.
@@ -148,6 +151,54 @@ field: `alphagenome` needs `ALPHAGENOME_API_KEY`, `genomic-intelligence` accepts
 `GI_API_KEY` (its demo tier is keyless), `folklore-variant-evidence` uses a
 credential-free public MCP endpoint, and `pyzotero` needs a Zotero API key for
 private libraries.
+
+### Polars, Perspective and Xberg
+
+Select any subset by name. Each profile has its own interpreter. If you already
+use Polars in `figures` or `intervals`, you can reuse that interpreter.
+The [Perspective wheels](https://pypi.org/project/perspective-python/5.13.1/#files)
+support Apple silicon on macOS 14 or newer. There is no Intel Mac wheel.
+The [Xberg wheels](https://pypi.org/project/xberg/1.5.5/#files) require macOS 15
+or newer on either architecture. Both projects publish Linux wheels for
+x86-64 and ARM64 with glibc 2.28 or newer.
+
+```bash
+bash deployment/kdense/ensure_envs.sh --only polars,perspective,xberg
+bash deployment/kdense/ensure_envs.sh --check --only polars,perspective,xberg
+venvs="${KDENSE_VENV_ROOT:-$HOME/.venvs}"
+DOTFILES_TEST_TABLE_VENVS="$venvs" \
+  python3 -m unittest discover -s tests -p test_table_tools_runtime.py -v
+```
+
+The [offline tests](../tests/test_table_tools_runtime.py) check all three profiles.
+Use the [Polars streaming example](HIGH_PERFORMANCE_BIOINFORMATICS.md#streaming-a-count-table)
+to reduce large inputs before exploring a summary. In `kdense-perspective`,
+use `import perspective` from the `perspective-python` distribution.
+The [Node example](../deployment/perspective/pivot.mjs) uses the same filtered
+pivot with a project-local `@perspective-dev/client` lock. It needs Bun and
+Node.js and runs independently of the Python profiles.
+
+```bash
+(
+  cd deployment/perspective &&
+  bun install --frozen-lockfile --ignore-scripts &&
+  bun run test
+)
+```
+
+Expect a grand total of 16, with 9 in group a and 7 in group b. The example
+uses the data engine only. Add a browser viewer in the consuming application.
+
+To extract Markdown from a trusted local report, pass one path to the
+[Xberg helper](../deployment/kdense/extract_markdown.py). It reads the file
+into memory, uses the Python bindings with caching and OCR disabled, and
+writes to standard output. Missing files, extraction errors and blank text
+return a nonzero status. Check the source for signs, units and table layout.
+
+```bash
+"${KDENSE_VENV_ROOT:-$HOME/.venvs}/kdense-xberg/bin/python" -IB \
+  deployment/kdense/extract_markdown.py "report.html"
+```
 
 ## Routing against the academic research skills
 

@@ -195,14 +195,19 @@ the device back to that tag.
 ## Experimental Bun runtime
 
 [`deployment/agents/runtime.tsv`](../deployment/agents/runtime.tsv) is the
-per-agent JavaScript runtime switch. It currently selects Bun for `dsh`,
-`dsh-tui`, `pi`, `codegraph`, `codex`, `fast-anything`, and `kimi`. With a `bun`
+per-agent JavaScript runtime switch. It currently selects Bun for
+`pi`, `codegraph`, `codex`, `fast-anything`, and `kimi`. With a `bun`
 row, the Unix managed launchers execute the frozen package entrypoint through
 the managed Bun runtime. Node stays installed first on `PATH` for package
 installs, child Node shebangs, native dependencies, and lifecycle scripts.
 Native providers and Homebrew adoptions keep their own runtime. Set a row to
 `node` or remove it to restore the Node launcher. The native Windows adapter
 keeps Node.
+
+Keep `dsh`, `dsh-tui`, and `dst` on Node. DSH loads a native add-on that
+requires V8 context symbols during profile startup. A version probe can pass
+under Bun even when both `dsh --profile headless --help` and
+`dst dsh --profile headless --help` fail.
 
 The native package entrypoints for `opencode`, `claude`, and `pnpm` remain
 direct executables because they ship compiled binaries rather than JavaScript
@@ -318,8 +323,14 @@ global Bun registry. A device-owned version in
 `~/.config/dotfiles/versions.tsv` stays in effect and is shown next to
 the catalog's exact pin or floor. The last apply is reported separately and
 may be unavailable. The live row shows the executable selected by PATH and
-the version reported by a successful probe. An unverifiable provider is
-left unverified even when the version satisfies the policy. A failed probe
+the version reported by a successful probe. For a Unix Bun install set to
+`latest`, status accepts the exact release recorded at installation when the
+live provider and version match and the recorded catalog pin is still current.
+This check runs offline. A hold sets the Homebrew floor and the exact
+deployment-owned version. A device override takes precedence over both.
+Status recognizes the generated Codex launcher only with the expected
+Herdr setup or a plain managed launcher. An unverifiable provider stays
+unverified even when the version satisfies the policy. A failed probe
 is unverified, while an observed policy mismatch or difference from the
 last apply is drift.
 

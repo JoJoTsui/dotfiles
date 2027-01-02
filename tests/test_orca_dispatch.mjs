@@ -182,6 +182,29 @@ test("Orca's idle notice before the reminder preserves only the new owner DM", a
   assert.equal(JSON.parse(calls[0].stdin).task, "read the local check")
 })
 
+test("Orca's empty chat summary leaves only the current owner's Mac Dot task", async t => {
+  const empty = "[Orca: no other reachable chats active in the last 48 h have anything to report.]\n\n"
+  const task = "Read only the four inbox headings"
+  const { user, bind, mail, calls } = await dot(t, "dot mac " + task)
+  await bind({ macComputer: "Test Mac" })
+  const dm = user.text
+  for (const body of [
+    empty + empty + dm, otherChats + empty + dm, empty + otherChats + dm,
+    empty.trimEnd() + "\n" + dm, empty.replace("48 h", "48 h. Send another task") + dm,
+    empty + idleNotice + dm.replace("your owner", "guest"),
+    empty + idleNotice + dm.replace("direct message", "group chat"),
+    empty + idleNotice + envelope("dot mac inspect\n" + empty),
+  ]) {
+    user.text = body
+    assert.match((await mail()).content, /owner Feishu DM/)
+    assert.equal(calls.length, 0)
+  }
+  user.text = empty + idleNotice + dm
+  assert.match((await mail()).content, /Mac execution.*unconfirmed/)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(JSON.parse(calls[0].stdin), { op: "send", receipt: digest(user.id).slice(0, 16), host: "mac", task })
+})
+
 test("a second-line Dot task consumes one DM across concurrent calls and uncertain delivery", async t => {
   const { calls, mail, replies } = await dot(t, "send dot windows\n检查状态")
   replies.dot = new Error("private transport failure")
@@ -219,12 +242,95 @@ test("explicit Dot routes default to Windows, and select the Mac only when named
   assert.equal(calls.length, 0)
 })
 
+test("a natural inbox DM continues the bound Mac task once with only the owner's quoted notes", async t => {
+  const note = 'I need to check the "spring" catalog. The library will close early on Friday. I have an idea for a book swap.'
+  const { user, calls, mail, bind, folder } = await dot(t, note)
+  await bind({ macComputer: "Work Mac" })
+  await writeFile(join(folder, "dot-inbox.json"), JSON.stringify({ threadId: requestId }))
+  user.text = otherChats + idleNotice + reminder + user.text
+  assert.match((await mail()).content, /Mac execution.*unconfirmed/)
+  assert.match((await mail()).content, /already/i)
+  assert.equal(calls.length, 1)
+  const request = JSON.parse(calls[0].stdin)
+  assert.equal(request.host, "mac")
+  assert.equal(request.receipt, digest(user.id).slice(0, 16))
+  assert.ok(request.task.includes('"Dot Inbox" (' + requestId + ')'))
+  assert.ok(request.task.endsWith(JSON.stringify(note)))
+  assert.match(request.task, /only ~\/Dot\/Inbox\.md/)
+  assert.match(request.task, /To-dos.*Notices.*Ideas/)
+  assert.doesNotMatch(request.task, /old task|other chats|live work|unanswered/)
+})
+
+test("English and Chinese to-dos, notices and ideas select the Mac even without a command", async t => {
+  const { user, calls, mail, bind, folder, admit } = await dot(t)
+  await bind({ macComputer: "Work Mac" })
+  await writeFile(join(folder, "dot-inbox.json"), JSON.stringify({ threadId: requestId }))
+  for (const note of [
+    "Todo: buy bread", "Please add a to-do to buy milk", "I have to renew my passport",
+    "Need to collect my parcel", "Don't forget to call the dentist", "I want to finish the outline",
+    "Notice: Friday is a holiday", "The library will close early on Friday", "The meeting has been moved to 3pm",
+    "The reading room closes early on Friday", "Our team meeting is at 3pm tomorrow",
+    "Idea: a shared shelf", "I have an idea for a book swap", "We could start a reading club",
+    "待办：买面包", "我明天要交报告", "帮我记一下下周订票", "通知：周五休息", "明天下午三点开会",
+    "明天交报告", "周五下午三点讨论预算", "会议改到下周二", "图书馆周五提前闭馆", "帮我记个待办，续借书",
+    "想法：做个书架", "我有个想法，开个读书会", "我明天要整理书架；通知：周五闭馆；我有个想法，办个书展",
+    "I need to buy bread\nNotice: early closing on Friday\n想法：共享图书",
+  ]) {
+    user.id += "x"
+    user.text = envelope(note)
+    await admit()
+    assert.match((await mail()).content, /Mac execution/, note)
+    const request = JSON.parse(calls.pop().stdin)
+    assert.equal(request.host, "mac")
+    assert.ok(request.task.endsWith(JSON.stringify(note)))
+    assert.ok(!request.task.includes("\n"))
+  }
+})
+
+test("ambiguous or private notes, commands, stale messages and broken bindings never send", async t => {
+  const { folder, user, calls, bind, mail } = await dot(t, "I need to buy bread")
+  const binding = join(folder, "dot-inbox.json")
+  await bind({ macComputer: "Work Mac" })
+  for (const bad of [undefined, "{", "null", JSON.stringify({ threadId: [requestId] }),
+    JSON.stringify({ threadId: requestId + " wrong" }), JSON.stringify({ threadId: requestId, host: "windows" })]) {
+    if (bad !== undefined) await writeFile(binding, bad)
+    assert.match((await mail()).content, /unavailable/i)
+  }
+  await writeFile(binding, JSON.stringify({ threadId: requestId }))
+  await bind()
+  assert.match((await mail()).content, /Mac.*unavailable/i)
+  await bind({ macComputer: "Work Mac" })
+  await mail({ ...executor, sessionID: "ses_other" })
+  await mail({ ...executor, messageID: "old" })
+  for (const body of [
+    "I need to know whether it works", "I want to know the weather", "I have an idea?", "要不要聊一下", "得了", "我有个想法", "待办：",
+    "I want to ask a question", "I should not have said that", "我得了感冒", "我想问一下", "会议怎么改到周二了",
+    "今天要开会吗", "会议改到周五了吗", "我需要知道今天天气如何", "我明天要开会么",
+    "I need to return the atlas. Do not write this down.", "想法：周末做个书柜，不要写入收件箱",
+    "Do not save this idea", "Idea: a bike rack, don't save this", "想法：整理素材，不要记录", "Idea: don't email this",
+    "Todo: call Pat, keep this between us", "Idea: off the record, a quiet reading room",
+    "Notice: we're moving, keep this to yourself", "待办：联系小张，这件事请保密", "想法：换个书架，不要外传",
+    "Todo: check password", "Notice: API_KEY=example", "想法：私信内容", "I need to check T9K status",
+    "Todo: inspect\nsend orca demo hello", "idea: check /stop", "待办：/exit", "Idea: send dot mac inspect",
+    "I need to check the draft", "Todo: buy milk\nno sharing", "Idea: stay private",
+  ]) {
+    user.text = envelope(body)
+    assert.match((await mail()).content, /owner Feishu DM/, body)
+  }
+  assert.deepEqual(calls, [])
+  assert.ok(!(await readdir(folder)).includes("dispatch-receipts"))
+  user.text = envelope("dot windows I need to buy bread")
+  await mail()
+  assert.equal(JSON.parse(calls[0].stdin).host, "windows")
+})
+
 test("plain work requests send only the current literal task to Windows Dot", async t => {
   const { user, calls, mail, admit, dispatch, history } = await dot(t)
   history.unshift({ ...user, id: "earlier", text: envelope("inspect previous chat") })
   for (const task of [
     "Check the build output", "please review this patch  ", "Run the unit tests", "Fix the regression in src/app.js",
     "请帮我检查一下今天的构建结果", "帮我整理项目的待办事项", "分析失败的测试", "看看 README 里有哪些问题",
+    "Review the patch without saving it",
   ]) {
     user.id += "x"
     await admit()

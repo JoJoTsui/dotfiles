@@ -357,13 +357,17 @@ def check_pinned_tools(home, plan, report):
     recorded = recorded_agent_versions(home)
     tools = {exposed for package in plan["packages"] for exposed in package["exposed"]}
     tools.update(("pixi", "rustup"))
+    version_args = {
+        "git-lfs": "version", "7z": "i", "ffmpeg": "-version", "ffprobe": "-version",
+        "pdftoppm": "-v", "pdftotext": "-v",
+    }
     for command in sorted(tools):
         directory = ".local/bin"
         if command == "rustup": directory = ".cargo/bin"
         if command == "pixi": directory = ".pixi/bin"
         location = home / directory / command
         require(location.is_file() and os.access(location, os.X_OK), f"managed exposure: {command}")
-        arguments = [str(location), "version" if command == "git-lfs" else "--version"]
+        arguments = [str(location), version_args.get(command, "--version")]
         diagnostic = run(arguments, env=env, cwd=home)
         versions[command] = (diagnostic.stdout + diagnostic.stderr).strip().splitlines()[0]
     for package in plan["agentPackages"]:
@@ -400,8 +404,12 @@ def check_pinned_tools(home, plan, report):
             versions[command] = output.strip().splitlines()[0]
     report["versions"] = versions
     dsh = next((package for package in plan["agentPackages"] if package["name"] == "dsh"), None)
+    # Profile startup loads native add-ons that --version never exercises.
+    if dsh:
+        run([str(home / ".local/bin/dsh"), "--profile", "headless", "--help"], env=env, cwd=home)
     if dsh and "dst" in versions:
-        report["dsh_adapter"] = check_dsh_adapter(home, dsh["version"], env)
+        run([str(home / ".local/bin/dst"), "dsh", "--profile", "headless", "--help"], env=env, cwd=home)
+        report["dsh_adapter"] = check_dsh_adapter(home, recorded["dsh"][0], env)
     else:
         report["dsh_adapter"] = {"status": "not-selected"}
     status = run([str(home / ".local/bin/dotfiles-history"), "status"], env=env, cwd=home)
@@ -538,6 +546,8 @@ def main():
                         help="comma-separated optional bundle names to install with the common defaults")
     parser.add_argument("--agents", default="",
                         help="comma-separated agent selection to verify instead of the defaults")
+    parser.add_argument("--skip-pixi-codex", action="store_true",
+                        help="exclude the parallel Pixi Codex package and keep the selected agent provider")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--package-cache", type=Path,
                         help="seed allowed public caches from a canonical private snapshot; reports cache-assisted installation")
@@ -558,6 +568,7 @@ def main():
               "installation_cache": "cache-assisted" if args.package_cache else "empty",
               "account_gateway": "excluded: synthetic homes have no operator accounts",
               "agents": [name for name in args.agents.split(",") if name] if args.agents else "default",
+              "skip_pixi_codex": args.skip_pixi_codex,
               "bundles": [name for name in args.bundles.split(",") if name]}
     if os.environ.get("GITHUB_RUN_ID"):
         report["run_url"] = f"https://github.com/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
@@ -612,12 +623,21 @@ def main():
                 command += ["--bundles", args.bundles]
             if args.agents:
                 command += ["--agents", args.agents]
+            if args.skip_pixi_codex:
+                command.append("--skip-pixi-codex")
             phase = "profile detection"
             checkpoint(phase)
             plan = json.loads(run([*command, "--plan"], env=env, cwd=SOURCE).stdout)
             require(plan["platform"] == "macos" and plan["arch"] == args.arch and plan["role"] == args.role,
                     "detected macOS deployment profile")
             require(plan.get("magpie") is False, "synthetic installation excludes account gateway wiring")
+            if args.skip_pixi_codex:
+                require(plan.get("skipPixiCodex") is True and
+                        all(p["environment"] != "codex" for p in plan["packages"]),
+                        "the scoped plan must omit the parallel Pixi Codex package")
+                if "codex" in plan["agents"]:
+                    require(any(p["name"] == "codex" for p in plan["agentPackages"]),
+                            "the scoped plan must keep the selected Codex agent")
             if args.agents:
                 require(set(plan["agents"]) == set(args.agents.split(",")),
                         "requested agent selection reached the native plan")
@@ -627,7 +647,7 @@ def main():
             log.passed(phase)
             snapshot = None
             for attempt in (1, 2):
-                phase = f"default installation {attempt}"
+                phase = f"scoped installation {attempt}" if args.skip_pixi_codex else f"default installation {attempt}"
                 checkpoint(phase)
                 run(command, env=env, cwd=SOURCE, timeout=args.install_timeout)
                 check_preservation(home, originals)

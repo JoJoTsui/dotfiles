@@ -326,6 +326,47 @@ payload_copy_skill() {
     PAYLOAD_SKILL_WRITTEN+=("$name|$root")
 }
 
+# Read only the top-level Boolean in the catalog's SKILL.md frontmatter.
+payload_manual_skill() {
+    local line manual=1 flag='^disable-model-invocation:[[:space:]]+true([[:space:]]+#.*)?[[:space:]]*$'
+    IFS= read -r line && [ "${line%$'\r'}" = '---' ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "${line%$'\r'}" in ---|...) return "$manual" ;; esac
+        if [[ $line =~ $flag ]]; then manual=0; fi
+    done
+    return 1
+}
+
+# Compare and publish the same bytes. A fetched library is private staging,
+# while an offline library must remain untouched.
+payload_stage_codex_policy() {
+    local name dir policy="$DEPLOY_SOURCE/deployment/codex-manual.yaml"
+    local -a sources=() missing=()
+    for name in "${PAYLOAD_SELECTED_SKILLS[@]}"; do
+        dir="$PAYLOAD_SKILLS_DIR/$name"
+        sources+=("$dir")
+        [ ! -e "$dir/agents/openai.yaml" ] && [ -f "$dir/SKILL.md" ] || continue
+        if payload_manual_skill < "$dir/SKILL.md"; then missing+=("$name"); fi
+    done
+    [ "${#missing[@]}" -gt 0 ] || return 0
+    [ -f "$policy" ] && [ ! -L "$policy" ] || fail "invalid Codex manual policy: $policy"
+    if [ -z "${SKILL_STAGING_ROOT:-}" ]; then
+        SKILL_STAGING_ROOT=$(mktemp -d "$TMPDIR/skills.XXXXXXXX") || fail 'cannot create skill staging directory'
+        PAYLOAD_SKILLS_DIR="$SKILL_STAGING_ROOT/library"
+        mkdir -p "$PAYLOAD_SKILLS_DIR"
+        cp -Rp -- "${sources[@]}" "$PAYLOAD_SKILLS_DIR/" || fail 'cannot stage offline skills'
+        # Read-only media can supply 0555 directories. Only the private copy
+        # needs to accept metadata and allow cleanup by its owner.
+        find "$PAYLOAD_SKILLS_DIR" -type d ! -perm -0200 -exec chmod u+w {} + ||
+            fail 'cannot prepare offline skill directories'
+    fi
+    for name in "${missing[@]}"; do
+        dir="$PAYLOAD_SKILLS_DIR/$name/agents"
+        mkdir -p "$dir" || fail "cannot create Codex policy directory for $name"
+        cp -p "$policy" "$dir/openai.yaml" || fail "cannot stage Codex policy for $name"
+    done
+}
+
 # All roots and selected sources have passed validation. An unavailable
 # interpreter or failed comparison simply leaves every copy to the shell.
 payload_compare_skills() {
@@ -802,6 +843,15 @@ payload_quarantine_disabled() {
     done < "$roots"
 }
 
+payload_prepare_copies() {
+    validate_agent_payload
+    payload_quarantine_disabled
+    if [ "${#PAYLOAD_COPY_ROOTS[@]}" -gt 0 ] && [ "${#PAYLOAD_SELECTED_SKILLS[@]}" -gt 0 ]; then
+        payload_stage_codex_policy
+        payload_compare_skills
+    fi
+}
+
 validate_ego_lite_skills() {
     local XDG_STATE_HOME="$DEPLOY_HOME/.local/state" root path
     local targets="$DEPLOY_SOURCE/deployment/agent-payload/targets.tsv"
@@ -872,9 +922,7 @@ deploy_ego_lite_skill() {
 deploy_agent_skills() {
     local payload="$DEPLOY_SOURCE/deployment/agent-payload" kind source target origin
     if [ "${DEPLOY_AREA:-}" = ego-lite ]; then deploy_ego_lite_skill; return; fi
-    validate_agent_payload
-    payload_quarantine_disabled
-    if [ "${#PAYLOAD_COPY_ROOTS[@]}" -gt 0 ] && [ "${#PAYLOAD_SELECTED_SKILLS[@]}" -gt 0 ]; then payload_compare_skills; fi
+    payload_prepare_copies
     while IFS=$'|\r' read -r kind source target; do
         [ "$kind" = tree ] && [ "$source" = skills ] || continue
         mkdir -p "$HOME/$target"
@@ -887,9 +935,7 @@ deploy_agent_skills() {
 
 deploy_agent_payload() {
     local payload="$DEPLOY_SOURCE/deployment/agent-payload" kind source target origin
-    validate_agent_payload
-    payload_quarantine_disabled
-    if [ "${#PAYLOAD_COPY_ROOTS[@]}" -gt 0 ] && [ "${#PAYLOAD_SELECTED_SKILLS[@]}" -gt 0 ]; then payload_compare_skills; fi
+    payload_prepare_copies
     PAYLOAD_DEFINITION_WRITTEN=()
     PAYLOAD_DEFINITION_ROOTS=$'\n'
     PAYLOAD_DEFINITION_BATCH=''

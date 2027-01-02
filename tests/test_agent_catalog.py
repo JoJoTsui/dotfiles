@@ -322,7 +322,7 @@ class ProviderCatalogTests(unittest.TestCase):
             if line and not line.startswith("#"):
                 rows.append(line.split("|"))
         self.assertEqual({row[0] for row in rows},
-                         {"dsh", "dsh-tui", "pi", "codegraph", "codex",
+                         {"pi", "codegraph", "codex",
                           "fast-anything", "kimi"})
         for name, runtime, reason in rows:
             with self.subTest(agent=name):
