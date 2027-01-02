@@ -278,6 +278,31 @@ echo "$REPORT"
         self.assertEqual((self.root / "probes").read_text().splitlines(), ["probe"] * 4)
         self.assertFalse((self.root / "unexpected").exists())
 
+    def test_mac_tailscale_stalled_during_approval_reports_pending(self):
+        self.mac()
+        self.command("bin/codesign", '[[ $1 == --verify ]]')
+        self.command("bin/file", 'echo "Mach-O executable arm64"')
+        self.command("bin/plutil", """
+case $2 in
+    CFBundleIdentifier) echo io.tailscale.ipn.macsys ;;
+    CFBundleExecutable) echo Tailscale ;;
+    BackendState) grep -q '"BackendState":"Running"' && echo Running ;;
+esac
+""")
+        client = "account/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        self.command(client, """
+[[ $TAILSCALE_BE_CLI == 1 && "$*" == "status --json --peers=false" ]]
+echo 'private diagnostic' >&2
+echo '{"BackendState":"Running"}'
+if [[ -n ${DELAY:-} ]]; then exec sleep "$DELAY"; fi
+""")
+        self.assertIn("Running", self.invoke("status", "--only", "tailscale"))
+        self.env["DELAY"] = "8"
+        result = self.invoke("status", "--only", "tailscale", expected=2)
+        self.assertIn("sign in", result)
+        self.assertNotIn("private diagnostic", result)
+        self.assertFalse((self.root / "unexpected").exists())
+
     @unittest.skipUnless(Path("/usr/bin/apt-get").is_file(), "Linux with apt")
     def test_linux_tailscale_uses_the_configured_package_manager_without_joining(self):
         if shutil.which("tailscale", path="/usr/bin:/bin"):

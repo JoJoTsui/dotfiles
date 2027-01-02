@@ -50,6 +50,9 @@ their accounts and preferences.
   [standalone cask](https://formulae.brew.sh/cask/tailscale-app) if missing.
   Review any separate CLI installation before adding another variant.
   Open Tailscale, review the system extension and VPN prompts, then sign in.
+  The Mac check uses the system Perl to stop its own CLI probe after five
+  seconds. If approval is still pending or the probe stalls, the command
+  returns 2 and leaves the desktop app running. Retry `status` after signing in.
 - On native x86_64 or arm64 Linux, run
   `bash deployment/collaboration.sh install --only tailscale`.
   A missing client uses the configured apt, dnf, or pacman repositories.
